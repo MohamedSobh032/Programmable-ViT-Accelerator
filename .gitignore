@@ -1,0 +1,4 @@
+*.png
+data
+__pycache__
+*.pt
