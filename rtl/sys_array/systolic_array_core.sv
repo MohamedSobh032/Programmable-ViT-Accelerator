@@ -1,8 +1,8 @@
 module systolic_array_core #(
-    parameter int ROW        = 4,
-    parameter int COL        = 4,
-    parameter int DATA_WIDTH = 16,
-    parameter int ACC_WIDTH  = 40
+    parameter int ROW,
+    parameter int COL,
+    parameter int DATA_WIDTH,
+    parameter int ACC_WIDTH
 ) (
     input  logic                                        clk,
     input  logic                                        rst_n,

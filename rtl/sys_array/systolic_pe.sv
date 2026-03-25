@@ -1,5 +1,5 @@
 module systolic_pe #(
-    parameter int DATA_WIDTH = 8,
+    parameter int DATA_WIDTH,
     parameter int ACC_WIDTH
 ) (
     input  logic                                clk,

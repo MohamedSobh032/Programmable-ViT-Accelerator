@@ -1,6 +1,6 @@
 module shift_chain #(
-    parameter int DATA_WIDTH = 16,
-    parameter int CHAIN_LEN  = 0
+    parameter int DATA_WIDTH,
+    parameter int CHAIN_LEN
 ) (
     input logic clk,
     input logic rst_n,
