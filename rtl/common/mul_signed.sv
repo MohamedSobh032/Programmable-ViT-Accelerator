@@ -1,5 +1,5 @@
 module mul_signed #(
-    parameter int DATA_WIDTH,
+    parameter int DATA_WIDTH = 8,
     parameter int OUT_WIDTH = DATA_WIDTH + DATA_WIDTH
 ) (
     input  logic signed [DATA_WIDTH-1:0] a,
