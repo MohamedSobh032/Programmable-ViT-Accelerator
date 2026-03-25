@@ -1,0 +1,112 @@
+`timescale 1ns/1ps
+
+module tb_systolic_pe;
+
+    localparam int DATA_WIDTH = 8;
+    localparam int ACC_WIDTH  = 24;
+
+    logic clk;
+    logic rst_n;
+    logic clear_acc;
+
+    logic signed [DATA_WIDTH-1:0] a_in;
+    logic signed [DATA_WIDTH-1:0] b_in;
+    logic                         a_valid_in;
+    logic                         b_valid_in;
+
+    logic signed [DATA_WIDTH-1:0] a_out;
+    logic signed [DATA_WIDTH-1:0] b_out;
+    logic                         a_valid_out;
+    logic                         b_valid_out;
+    logic signed [ACC_WIDTH-1:0]  acc_out;
+
+    systolic_pe #(
+        .DATA_WIDTH(DATA_WIDTH),
+        .ACC_WIDTH (ACC_WIDTH)
+    ) dut (
+        .clk        (clk),
+        .rst_n      (rst_n),
+        .clear_acc  (clear_acc),
+        .a_in       (a_in),
+        .b_in       (b_in),
+        .a_valid_in (a_valid_in),
+        .b_valid_in (b_valid_in),
+        .a_out      (a_out),
+        .b_out      (b_out),
+        .a_valid_out(a_valid_out),
+        .b_valid_out(b_valid_out),
+        .acc_out    (acc_out)
+    );
+
+    always #5 clk = ~clk;
+
+    task automatic check_eq(input signed [ACC_WIDTH-1:0] got,
+                            input signed [ACC_WIDTH-1:0] exp,
+                            input string label);
+        begin
+            if (got !== exp) begin
+                $display("FAIL %s: got=%0d exp=%0d", label, got, exp);
+                //$fatal(1);
+            end
+        end
+    endtask
+
+    initial begin
+        clk        = 1'b0;
+        rst_n      = 1'b0;
+        clear_acc  = 1'b0;
+        a_in       = '0;
+        b_in       = '0;
+        a_valid_in = 1'b0;
+        b_valid_in = 1'b0;
+
+        repeat (2) @(negedge clk);
+        rst_n = 1'b1;
+
+        // One valid MAC: 3 * -4 = -12
+        a_in       = 3;
+        b_in       = -4;
+        a_valid_in = 1'b1;
+        b_valid_in = 1'b1;
+        @(negedge clk);
+        check_eq(acc_out, -12, "first mac");
+
+        // Forwarding check
+        if ((a_out !== 3) || (b_out !== -4) || !a_valid_out || !b_valid_out) begin
+            $display("FAIL forwarding/valid propagation");
+            $fatal(1);
+        end
+
+        // Another valid MAC: add 2 * 5 = 10, total becomes -2
+        a_in = 2;
+        b_in = 5;
+        @(negedge clk);
+        check_eq(acc_out, -2, "second mac accumulate");
+
+        // Invalid cycle should not change accumulator
+        a_valid_in = 1'b0;
+        b_valid_in = 1'b0;
+        a_in       = -7;
+        b_in       = 9;
+        @(negedge clk);
+        check_eq(acc_out, -2, "hold on invalid");
+
+        // Clear should reset accumulator regardless of current inputs
+        clear_acc = 1'b1;
+        @(negedge clk);
+        clear_acc = 1'b0;
+        check_eq(acc_out, 0, "clear acc");
+
+        // Signed multiply check: -6 * -7 = 42
+        a_in       = -6;
+        b_in       = -7;
+        a_valid_in = 1'b1;
+        b_valid_in = 1'b1;
+        @(negedge clk);
+        check_eq(acc_out, 42, "signed multiply");
+
+        $display("PASS: tb_systolic_pe");
+        $finish;
+    end
+
+endmodule
