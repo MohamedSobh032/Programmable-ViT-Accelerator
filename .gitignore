@@ -2,3 +2,10 @@
 data
 __pycache__
 *.pt
+work
+*.mpf
+*.mpf_new
+*.mti
+*.bak
+transcript
+vsim.wlf
