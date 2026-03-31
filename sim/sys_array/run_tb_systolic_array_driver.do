@@ -29,14 +29,25 @@ add wave -radix decimal sim:/tb_systolic_array_driver/K_size
 add wave sim:/tb_systolic_array_driver/dut/state
 add wave sim:/tb_systolic_array_driver/dut/feed_valid
 add wave sim:/tb_systolic_array_driver/dut/clear_acc
-add wave -radix decimal sim:/tb_systolic_array_driver/dut/k_offset
+add wave -radix decimal sim:/tb_systolic_array_driver/dut/m_offset
+add wave -radix decimal sim:/tb_systolic_array_driver/dut/n_offset
 add wave -radix decimal sim:/tb_systolic_array_driver/dut/feed_count
-add wave -radix decimal sim:/tb_systolic_array_driver/dut/tile_k
+
+# Memory interface
+add wave sim:/tb_systolic_array_driver/a_rd_en
+add wave -radix decimal sim:/tb_systolic_array_driver/a_row_addr
+add wave -radix decimal sim:/tb_systolic_array_driver/a_col_addr
+add wave sim:/tb_systolic_array_driver/b_rd_en
+add wave -radix decimal sim:/tb_systolic_array_driver/b_row_addr
+add wave -radix decimal sim:/tb_systolic_array_driver/b_col_addr
 
 # Outputs
-add wave sim:/tb_systolic_array_driver/result_valid
+add wave sim:/tb_systolic_array_driver/res_valid
+add wave sim:/tb_systolic_array_driver/res_last
+add wave -radix decimal sim:/tb_systolic_array_driver/res_row_addr
+add wave -radix decimal sim:/tb_systolic_array_driver/res_col_addr
+add wave -radix decimal sim:/tb_systolic_array_driver/res_data
 add wave sim:/tb_systolic_array_driver/busy
-add wave -radix decimal sim:/tb_systolic_array_driver/result
 
 run -all
 wave zoom full
