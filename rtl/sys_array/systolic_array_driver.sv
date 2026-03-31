@@ -79,6 +79,7 @@ module systolic_array_driver #(
     logic [DIM_WIDTH-1:0] m_offset;
     logic [DIM_WIDTH-1:0] n_offset;
     logic [DIM_WIDTH-1:0] feed_count;   // 0 .. K_size-1, continuous across K
+    logic [DIM_WIDTH-1:0] drain_count;  // 0 .. COL-1
     logic                 last_m_tile;
     logic                 last_n_tile;
 
@@ -95,7 +96,7 @@ module systolic_array_driver #(
     logic                               clear_acc;
     logic signed [ACC_WIDTH-1:0]        acc [ROW][COL];
 
-    logic det_start, det_done;
+    // det_start and det_done removed
 
     // =========================================================================
     // Combinational: tile geometry & active masks
@@ -149,20 +150,19 @@ module systolic_array_driver #(
     // =========================================================================
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            state      <= S_IDLE;
-            m_offset   <= '0;
-            n_offset   <= '0;
-            feed_count <= '0;
-            write_row  <= '0;
-            feed_valid <= '0;
-            clear_acc  <= '0;
-            det_start  <= '0;
-            res_valid  <= '0;
-            res_last   <= '0;
-            busy       <= '0;
+            state       <= S_IDLE;
+            m_offset    <= '0;
+            n_offset    <= '0;
+            feed_count  <= '0;
+            drain_count <= '0;
+            write_row   <= '0;
+            feed_valid  <= '0;
+            clear_acc   <= '0;
+            res_valid   <= '0;
+            res_last    <= '0;
+            busy        <= '0;
         end else begin
             // Defaults
-            det_start  <= '0;
             res_valid  <= '0;
             res_last   <= '0;
             feed_valid <= '0;
@@ -173,12 +173,13 @@ module systolic_array_driver #(
                 S_IDLE: begin
                     busy <= '0;
                     if (start_mul) begin
-                        m_offset   <= '0;
-                        n_offset   <= '0;
-                        feed_count <= '0;
-                        write_row  <= '0;
-                        busy       <= '1;
-                        state      <= S_CLEAR;
+                        m_offset    <= '0;
+                        n_offset    <= '0;
+                        feed_count  <= '0;
+                        drain_count <= '0;
+                        write_row   <= '0;
+                        busy        <= '1;
+                        state       <= S_CLEAR;
                     end
                 end
 
@@ -191,47 +192,53 @@ module systolic_array_driver #(
                 // Continuous feed: 0 .. K_size-1 (no K-tile boundaries)
                 S_FEED: begin
                     feed_valid <= '1;
-                    det_start  <= (feed_count == '0);
 
-                    if (feed_count == K_size - 1) begin
-                        feed_count <= '0;
-                        state      <= S_DRAIN;
-                    end else begin
-                        feed_count <= feed_count + 1;
+                    if (feed_valid) begin // only evaluate if actually valid this cycle
+                        if (feed_count == K_size - 1) begin
+                            feed_count  <= '0;
+                            drain_count <= '0;
+                            state       <= S_DRAIN;
+                            feed_valid  <= '0;
+                        end else begin
+                            feed_count <= feed_count + 1;
+                        end
                     end
                 end
 
-                // Wait for done_detector (feed_valid leaks for 1 cycle → column 0)
+                // Wait EXACTLY (COL - 1) cycles for Row 0 to cascade through columns
                 S_DRAIN: begin
-                    if (det_done) begin
+                    if (drain_count == DIM_WIDTH'(COL) - 1 || DIM_WIDTH'(COL) == 1 && drain_count == 0) begin
                         write_row <= '0;
                         state     <= S_WRITE_RESULT;
+                        res_valid <= '1; // Pre-assert so it matches write_row=0 perfectly
+                    end else begin
+                        drain_count <= drain_count + 1;
                     end
                 end
 
-                // Serialize accumulator results row by row
+                // Serialize accumulator results row by row exactly when they become valid
                 S_WRITE_RESULT: begin
-                    res_valid <= '1;
-
-                    if (write_row == DIM_WIDTH'(ROW) - 1 ||
-                        m_offset + write_row + 1 >= M_size) begin
+                    if (write_row == DIM_WIDTH'(ROW) - 1 || m_offset + write_row + 1 >= M_size) begin
                         if (last_n_tile && last_m_tile) begin
                             res_last <= '1;
                             state    <= S_DONE;
                         end else if (last_n_tile) begin
-                            m_offset   <= m_offset + DIM_WIDTH'(ROW);
-                            n_offset   <= '0;
-                            feed_count <= '0;
-                            write_row  <= '0;
-                            state      <= S_CLEAR;
+                            m_offset    <= m_offset + DIM_WIDTH'(ROW);
+                            n_offset    <= '0;
+                            feed_count  <= '0;
+                            write_row   <= '0;
+                            drain_count <= '0;
+                            state       <= S_CLEAR;
                         end else begin
-                            n_offset   <= n_offset + DIM_WIDTH'(COL);
-                            feed_count <= '0;
-                            write_row  <= '0;
-                            state      <= S_CLEAR;
+                            n_offset    <= n_offset + DIM_WIDTH'(COL);
+                            feed_count  <= '0;
+                            write_row   <= '0;
+                            drain_count <= '0;
+                            state       <= S_CLEAR;
                         end
                     end else begin
                         write_row <= write_row + 1;
+                        res_valid <= '1; // Override default 0
                     end
                 end
 
@@ -264,16 +271,6 @@ module systolic_array_driver #(
         .acc       (acc)
     );
 
-    systolic_done_detector #(
-        .ROW      (ROW),
-        .COL      (COL),
-        .CTR_WIDTH(DIM_WIDTH)
-    ) u_done (
-        .clk    (clk),
-        .rst_n  (rst_n),
-        .start  (det_start),
-        .tile_k (K_size),
-        .done   (det_done)
-    );
+
 
 endmodule
