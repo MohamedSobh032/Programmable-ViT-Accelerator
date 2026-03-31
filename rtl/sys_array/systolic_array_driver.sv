@@ -59,9 +59,7 @@ module systolic_array_driver #(
     output logic                                    busy
 );
 
-    // =========================================================================
     // FSM
-    // =========================================================================
     typedef enum logic [2:0] {
         S_IDLE,
         S_CLEAR,
@@ -73,9 +71,7 @@ module systolic_array_driver #(
 
     state_t state;
 
-    // =========================================================================
     // Counters
-    // =========================================================================
     logic [DIM_WIDTH-1:0] m_offset;
     logic [DIM_WIDTH-1:0] n_offset;
     logic [DIM_WIDTH-1:0] feed_count;   // 0 .. K_size-1, continuous across K
@@ -85,9 +81,7 @@ module systolic_array_driver #(
 
     logic [DIM_WIDTH-1:0] write_row;
 
-    // =========================================================================
     // Core interface
-    // =========================================================================
     logic                               feed_valid;
     logic [ROW-1:0]                     row_active;
     logic [COL-1:0]                     col_active;
@@ -98,9 +92,7 @@ module systolic_array_driver #(
 
     // det_start and det_done removed
 
-    // =========================================================================
-    // Combinational: tile geometry & active masks
-    // =========================================================================
+    // tile geometry & active masks
     always_comb begin
         last_m_tile = (m_offset + DIM_WIDTH'(ROW) >= M_size);
         last_n_tile = (n_offset + DIM_WIDTH'(COL) >= N_size);
@@ -111,11 +103,6 @@ module systolic_array_driver #(
             col_active[c] = (n_offset + DIM_WIDTH'(c) < N_size);
     end
 
-    // =========================================================================
-    // Memory address generation
-    // a_rd_en tracks feed_valid (registered) so reads stay active during the
-    // leaked S_DRAIN beat where feed_valid is still high from S_FEED.
-    // =========================================================================
     always_comb begin
         a_rd_en    = feed_valid;
         b_rd_en    = feed_valid;
@@ -125,9 +112,6 @@ module systolic_array_driver #(
         b_col_addr = n_offset;
     end
 
-    // =========================================================================
-    // Feed mux
-    // =========================================================================
     always_comb begin
         for (int r = 0; r < ROW; r++)
             a_feed[r] = (m_offset + DIM_WIDTH'(r) < M_size) ? a_row_data[r] : '0;
@@ -135,9 +119,7 @@ module systolic_array_driver #(
             b_feed[c] = (n_offset + DIM_WIDTH'(c) < N_size) ? b_col_data[c] : '0;
     end
 
-    // =========================================================================
     // Result output mux
-    // =========================================================================
     always_comb begin
         res_row_addr = m_offset + write_row;
         res_col_addr = n_offset;
@@ -145,9 +127,7 @@ module systolic_array_driver #(
             res_data[c] = acc[write_row][c];
     end
 
-    // =========================================================================
     // Main FSM
-    // =========================================================================
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             state       <= S_IDLE;
@@ -189,7 +169,7 @@ module systolic_array_driver #(
                     state      <= S_FEED;
                 end
 
-                // Continuous feed: 0 .. K_size-1 (no K-tile boundaries)
+                // Continuous feed: 0 ---> K_size-1 (no K-tile boundaries)
                 S_FEED: begin
                     feed_valid <= '1;
 
@@ -205,12 +185,12 @@ module systolic_array_driver #(
                     end
                 end
 
-                // Wait EXACTLY (COL - 1) cycles for Row 0 to cascade through columns
+                // Wait COL-1 cycles for Row 0 to cascade through columns
                 S_DRAIN: begin
                     if (drain_count == DIM_WIDTH'(COL) - 1 || DIM_WIDTH'(COL) == 1 && drain_count == 0) begin
                         write_row <= '0;
                         state     <= S_WRITE_RESULT;
-                        res_valid <= '1; // Pre-assert so it matches write_row=0 perfectly
+                        res_valid <= '1; // Pre-assertion to match write_row=0
                     end else begin
                         drain_count <= drain_count + 1;
                     end
@@ -251,9 +231,6 @@ module systolic_array_driver #(
         end
     end
 
-    // =========================================================================
-    // Sub-modules
-    // =========================================================================
     systolic_array_core #(
         .ROW       (ROW),
         .COL       (COL),
@@ -270,7 +247,5 @@ module systolic_array_driver #(
         .b_feed    (b_feed),
         .acc       (acc)
     );
-
-
 
 endmodule
