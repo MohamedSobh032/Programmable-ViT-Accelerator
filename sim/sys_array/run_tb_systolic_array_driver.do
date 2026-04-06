@@ -37,9 +37,11 @@ add wave -radix decimal sim:/tb_systolic_array_driver/dut/feed_count
 add wave sim:/tb_systolic_array_driver/a_rd_en
 add wave -radix decimal sim:/tb_systolic_array_driver/a_row_addr
 add wave -radix decimal sim:/tb_systolic_array_driver/a_col_addr
+add wave -radix decimal sim:/tb_systolic_array_driver/a_row_data
 add wave sim:/tb_systolic_array_driver/b_rd_en
 add wave -radix decimal sim:/tb_systolic_array_driver/b_row_addr
 add wave -radix decimal sim:/tb_systolic_array_driver/b_col_addr
+add wave -radix decimal sim:/tb_systolic_array_driver/b_col_data
 
 # Outputs
 add wave sim:/tb_systolic_array_driver/res_valid

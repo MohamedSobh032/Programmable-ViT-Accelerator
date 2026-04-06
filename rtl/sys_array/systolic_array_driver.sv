@@ -90,8 +90,6 @@ module systolic_array_driver #(
     logic                               clear_acc;
     logic signed [ACC_WIDTH-1:0]        acc [ROW][COL];
 
-    // det_start and det_done removed
-
     // tile geometry & active masks
     always_comb begin
         last_m_tile = (m_offset + DIM_WIDTH'(ROW) >= M_size);
