@@ -1,32 +1,23 @@
-// =============================================================================
-// memory_bank.sv
-// =============================================================================
-// A passive, statically parameterized SRAM buffer. 
-// Evaluates its physical line mapping by deferring to the linearizer unit.
-// =============================================================================
-
 module memory_bank #(
     parameter string ACCESS_PATTERN // "ROW", "COL", or "SCALAR"
     parameter int BLOCK_STRIDE,     // Dimension span (most cases = VECTOR_SIZE)
     parameter int DATA_WIDTH,
     parameter int VECTOR_SIZE,      // Structural elements per word line
                                     // For "SCALAR" access, VECTOR_SIZE should be set to 1
-    parameter int DEPTH             // Number of lines (power of 2 for optimal synthesis)
+    parameter int DEPTH             // Number of lines (power of 2)
 ) (
-    input  logic                                 clk,
-    input  logic                                 rst_n,
-    
-    // Core Control
-    input  logic                                 we,
+    input  logic                            clk,
+    input  logic                            rst_n,
+    input  logic                            we,
 
     // Logical Coordinate Inputs
-    input  logic [$clog2(DEPTH)-1:0]             base_addr,
-    input  logic [$clog2(DEPTH)-1:0]             row,
-    input  logic [$clog2(DEPTH)-1:0]             col,
+    input  logic [$clog2(DEPTH)-1:0]        base_addr,
+    input  logic [$clog2(DEPTH)-1:0]        row,
+    input  logic [$clog2(DEPTH)-1:0]        col,
     
     // Vector Data Paths
-    input  logic signed [DATA_WIDTH-1:0]         wdata [VECTOR_SIZE],
-    output logic signed [DATA_WIDTH-1:0]         rdata [VECTOR_SIZE]
+    input  logic signed [DATA_WIDTH-1:0]    wdata [VECTOR_SIZE],
+    output logic signed [DATA_WIDTH-1:0]    rdata [VECTOR_SIZE]
 );
 
     // Linear Address Resolution

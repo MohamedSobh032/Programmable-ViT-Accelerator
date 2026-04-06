@@ -1,14 +1,7 @@
-// =============================================================================
-// linearizer.sv
-// =============================================================================
-// Translates a 2D access request into a flat 1D memory array address.
-// Resolves logic linearly depending on what pattern is parameterized.
-// =============================================================================
-
 module linearizer #(
-    parameter string ACCESS_PATTERN = "ROW", // "ROW", "COL", or "SCALAR"
-    parameter int BLOCK_STRIDE = 16,         // Typical row or col dimension stride
-    parameter int ADDR_WIDTH = 16
+    parameter string ACCESS_PATTERN,
+    parameter int BLOCK_STRIDE,
+    parameter int ADDR_WIDTH
 ) (
     input  logic [ADDR_WIDTH-1:0] base_addr,
     input  logic [ADDR_WIDTH-1:0] row,
