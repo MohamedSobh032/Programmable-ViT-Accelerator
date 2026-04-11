@@ -1,8 +1,8 @@
 // ============================================================================
 // LayerNorm Module
 // ============================================================================
-// Runtime-configurable for all Swin-T stages via swin_stage[1:0]:
-//   00 = C=96,  01 = C=192,  10 = C=384,  11 = C=768
+// Fully parametric: accepts num_chunks (C/16) and recip_c (⌊65536/C⌋)
+// as runtime inputs. Works with any normalization dimension C.
 //
 // Streaming chunk I/O: 16 INT8 elements per cycle.
 // Internal FIFO stores the row for second-pass normalization.
@@ -15,13 +15,15 @@ module layer_norm #(
     parameter int DATA_W     = 8,
     parameter int CHUNK_SIZE = 16,
     parameter int MAX_CHUNKS = 96,     // 1536 / 16
+    parameter int CHUNK_CNT_W = $clog2(MAX_CHUNKS + 1),  // 7 bits for up to 96 chunks
     parameter int PARAM_DEPTH = 1024
 )(
     input  logic                            clk,
     input  logic                            rst_n,
 
-    // --- Stage configuration (latch on first chunk) ---
-    input  logic [2:0]                      swin_stage,       // 000=C96 001=C192 010=C384 011=C768 100=C1536
+    // --- Normalization configuration (latch on first chunk) ---
+    input  logic [CHUNK_CNT_W-1:0]          num_chunks,       // C / 16 (e.g. 6 for C=96)
+    input  logic [15:0]                     recip_c,          // ⌊65536 / C⌋ (e.g. 683 for C=96)
     input  logic [9:0]                      param_base_addr,  // base address in param BRAM
 
     // --- Streaming input (valid/ready handshake) ---
@@ -40,10 +42,7 @@ module layer_norm #(
     input  logic signed [DATA_W-1:0]        cfg_beta  [CHUNK_SIZE]
 );
 
-    // =====================================================================
-    // Local parameters
-    // =====================================================================
-    localparam int CHUNK_CNT_W = $clog2(MAX_CHUNKS + 1);  // 6 bits
+    // (CHUNK_CNT_W is now a parameter — see module header)
 
     // =====================================================================
     // FSM
@@ -58,25 +57,11 @@ module layer_norm #(
     state_t current_state, next_state;
 
     // =====================================================================
-    // Stage-dependent constants (set on IDLE → LOAD_ACC transition)
+    // Latched configuration (set on IDLE → LOAD_ACC transition)
     // =====================================================================
-    logic [CHUNK_CNT_W-1:0]  max_chunks_reg;   // 6, 12, 24, or 48
-    logic [9:0]               recip_c_reg;       // 683, 341, 171, or 85
-    logic [9:0]               base_addr_reg;     // param BRAM base
-
-    logic [CHUNK_CNT_W-1:0]  max_chunks_next;
-    logic [9:0]               recip_c_next;
-
-    always_comb begin
-        case (swin_stage)
-            3'd0: begin max_chunks_next = 7'd6;  recip_c_next = 10'd683; end  // C=96
-            3'd1: begin max_chunks_next = 7'd12; recip_c_next = 10'd341; end  // C=192
-            3'd2: begin max_chunks_next = 7'd24; recip_c_next = 10'd171; end  // C=384
-            3'd3: begin max_chunks_next = 7'd48; recip_c_next = 10'd85;  end  // C=768
-            3'd4: begin max_chunks_next = 7'd96; recip_c_next = 10'd42;  end  // C=1536 (patch merge)
-            default: begin max_chunks_next = 7'd6; recip_c_next = 10'd683; end
-        endcase
-    end
+    logic [CHUNK_CNT_W-1:0]  max_chunks_reg;
+    logic [15:0]              recip_c_reg;
+    logic [9:0]               base_addr_reg;
 
     // =====================================================================
     // Row FIFO: 48 entries × 128 bits (packed 16 × INT8)
@@ -263,9 +248,9 @@ module layer_norm #(
                 // ─────────────────────────────────────────────────
                 IDLE: begin
                     if (chunk_valid) begin
-                        // Latch stage config
-                        max_chunks_reg <= max_chunks_next;
-                        recip_c_reg    <= recip_c_next;
+                        // Latch config from inputs
+                        max_chunks_reg <= num_chunks;
+                        recip_c_reg    <= recip_c;
                         base_addr_reg  <= param_base_addr;
 
                         // Store first chunk in FIFO
