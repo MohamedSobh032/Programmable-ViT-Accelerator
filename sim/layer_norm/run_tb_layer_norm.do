@@ -18,7 +18,8 @@ add wave sim:/tb_layer_norm/ready
 add wave sim:/tb_layer_norm/valid_out
 
 add wave -divider "Config"
-add wave -radix unsigned sim:/tb_layer_norm/swin_stage
+add wave -radix unsigned sim:/tb_layer_norm/num_chunks
+add wave -radix unsigned sim:/tb_layer_norm/recip_c
 add wave -radix unsigned sim:/tb_layer_norm/param_base_addr
 
 add wave -divider "FSM"
