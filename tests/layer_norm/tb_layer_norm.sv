@@ -26,7 +26,8 @@ module tb_layer_norm;
     // DUT signals
     // =========================================================================
     logic                       clk, rst_n;
-    logic [2:0]                 swin_stage;
+    logic [6:0]                 num_chunks;
+    logic [15:0]                recip_c;
     logic [9:0]                 param_base_addr;
     logic                       chunk_valid;
     logic                       ready;
@@ -49,7 +50,8 @@ module tb_layer_norm;
     ) dut (
         .clk            (clk),
         .rst_n          (rst_n),
-        .swin_stage     (swin_stage),
+        .num_chunks     (num_chunks),
+        .recip_c        (recip_c),
         .param_base_addr(param_base_addr),
         .chunk_valid    (chunk_valid),
         .ready          (ready),
@@ -115,8 +117,8 @@ module tb_layer_norm;
 
     // Generic stream task using max-sized arrays (ModelSim compat)
     task automatic stream_and_collect(
-        input  int num_chunks,
-        input  logic [2:0] stage,
+        input  int n_chunks,
+        input  int reciprocal_c,
         input  int base_addr
     );
         // Uses module-level tmp_src (preloaded by caller) and writes to tmp_dst
@@ -124,14 +126,15 @@ module tb_layer_norm;
 
         while (!ready) @(negedge clk);
 
-        swin_stage      = stage;
+        num_chunks      = n_chunks;
+        recip_c         = reciprocal_c;
         param_base_addr = base_addr;
         chunks_sent     = 0;
         chunks_received = 0;
 
         fork
             begin
-                while (chunks_sent < num_chunks) begin
+                while (chunks_sent < n_chunks) begin
                     @(negedge clk);
                     if (ready) begin
                         for (int i = 0; i < CHUNK_SIZE; i++)
@@ -146,7 +149,7 @@ module tb_layer_norm;
                 chunk_valid = 1'b0;
             end
             begin
-                while (chunks_received < num_chunks) begin
+                while (chunks_received < n_chunks) begin
                     @(negedge clk);
                     if (valid_out) begin
                         for (int i = 0; i < CHUNK_SIZE; i++)
@@ -241,7 +244,7 @@ module tb_layer_norm;
         for (int r = 0; r < NUM_ROWS; r++) begin
             $display("[T=%0t] Phase1 row %0d ...", $time, r);
             for (int i = 0; i < C_96; i++) tmp_src[i] = matrix_96[r][i];
-            stream_and_collect(CHUNKS_96, 3'd0, 0);
+            stream_and_collect(CHUNKS_96, 683, 0);
             for (int i = 0; i < C_96; i++) out_96[r][i] = tmp_dst[i];
         end
         $display("");
@@ -259,7 +262,7 @@ module tb_layer_norm;
         $display("  PHASE 2: C=96, gamma=2.0, beta=0.0");
         $display("==============================================");
         for (int i = 0; i < C_96; i++) tmp_src[i] = matrix_96[2][i];
-        stream_and_collect(CHUNKS_96, 3'd0, 6);
+        stream_and_collect(CHUNKS_96, 683, 6);
         for (int i = 0; i < C_96; i++) out_96[4][i] = tmp_dst[i];
         $display("");
         $display("--- PHASE 2 OUTPUT ---");
@@ -273,7 +276,7 @@ module tb_layer_norm;
         $display("  PHASE 3: C=96, gamma=1.0, beta=0.5");
         $display("==============================================");
         for (int i = 0; i < C_96; i++) tmp_src[i] = matrix_96[2][i];
-        stream_and_collect(CHUNKS_96, 3'd0, 12);
+        stream_and_collect(CHUNKS_96, 683, 12);
         for (int i = 0; i < C_96; i++) out_96[5][i] = tmp_dst[i];
         $display("");
         $display("--- PHASE 3 OUTPUT ---");
@@ -288,7 +291,7 @@ module tb_layer_norm;
         $display("==============================================");
         $display("[T=%0t] Phase4 C=192 ramp ...", $time);
         for (int i = 0; i < C_192; i++) tmp_src[i] = matrix_192[0][i];
-        stream_and_collect(CHUNKS_192, 3'd1, 18);
+        stream_and_collect(CHUNKS_192, 341, 18);
         for (int i = 0; i < C_192; i++) out_192[0][i] = tmp_dst[i];
         $display("");
         $display("--- PHASE 4 OUTPUT (C=192) ---");
