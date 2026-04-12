@@ -1,0 +1,206 @@
+// ============================================================================
+// Memory Read Unit — AXI4 Burst Read Master
+// ============================================================================
+// Reads data from DRAM (via AXI4 HP port) and writes it into an on-chip
+// BRAM buffer. No data transformation — 128-bit AXI beats map directly
+// to 16 INT8 elements per BRAM entry.
+//
+// Operation:
+//   1. Control unit pulses `start` with src_addr and num_beats
+//   2. MRU issues AXI4 INCR bursts (up to 256 beats each)
+//   3. Each received beat is written to the buffer at an auto-incrementing
+//      address starting from buf_base_addr
+//   4. `done` pulses when all beats are transferred
+//
+// The destination buffer's write port (wr_en, wr_addr, wr_data) should be
+// connected directly to a bram_dp instance. The selection of WHICH buffer
+// is driven by the control unit via external MUX routing.
+// ============================================================================
+
+module memory_read_unit #(
+    parameter int AXI_DATA_W = 128,
+    parameter int AXI_ADDR_W = 32,
+    parameter int BUF_ADDR_W = 16
+) (
+    input  logic                        clk,
+    input  logic                        rst_n,
+
+    // ── Control Interface ──
+    input  logic                        start,          // pulse to begin
+    input  logic [AXI_ADDR_W-1:0]       src_addr,       // DRAM byte address
+    input  logic [BUF_ADDR_W-1:0]       num_beats,      // total 128-bit beats
+    input  logic [BUF_ADDR_W-1:0]       buf_base_addr,  // starting buffer address
+    output logic                        done,
+    output logic                        busy,
+
+    // ── AXI4 Read Master — Address Channel ──
+    output logic [AXI_ADDR_W-1:0]       m_axi_araddr,
+    output logic [7:0]                  m_axi_arlen,    // burst length - 1
+    output logic [2:0]                  m_axi_arsize,   // bytes per beat (log2)
+    output logic [1:0]                  m_axi_arburst,  // burst type
+    output logic                        m_axi_arvalid,
+    input  logic                        m_axi_arready,
+
+    // ── AXI4 Read Master — Data Channel ──
+    input  logic [AXI_DATA_W-1:0]       m_axi_rdata,
+    input  logic [1:0]                  m_axi_rresp,
+    input  logic                        m_axi_rvalid,
+    input  logic                        m_axi_rlast,
+    output logic                        m_axi_rready,
+
+    // ── Buffer Write Port ──
+    output logic                        buf_wr_en,
+    output logic [BUF_ADDR_W-1:0]       buf_wr_addr,
+    output logic [AXI_DATA_W-1:0]       buf_wr_data
+);
+
+    // =====================================================================
+    // Constants
+    // =====================================================================
+    localparam int BYTES_PER_BEAT = AXI_DATA_W / 8;  // 16
+
+    // AXI4 burst type: INCR
+    assign m_axi_arsize  = $clog2(BYTES_PER_BEAT);   // 3'b100 = 16 bytes
+    assign m_axi_arburst = 2'b01;                     // INCR
+
+    // =====================================================================
+    // FSM
+    // =====================================================================
+    typedef enum logic [2:0] {
+        S_IDLE,
+        S_CALC,
+        S_AR_SEND,
+        S_R_RECV,
+        S_DONE
+    } state_t;
+
+    state_t state;
+
+    // =====================================================================
+    // Registers
+    // =====================================================================
+    logic [AXI_ADDR_W-1:0]  current_addr;    // DRAM address for next burst
+    logic [BUF_ADDR_W-1:0]  buf_addr_reg;    // current buffer write address
+    logic [BUF_ADDR_W-1:0]  beats_total;     // total beats to transfer
+    logic [BUF_ADDR_W-1:0]  beats_done;      // beats transferred so far
+    logic [7:0]             burst_len_reg;   // current burst length - 1
+
+    // =====================================================================
+    // Burst length calculation
+    // =====================================================================
+    logic [BUF_ADDR_W-1:0] beats_remaining;
+    logic [7:0]            burst_len_next;
+
+    assign beats_remaining = beats_total - beats_done;
+    assign burst_len_next  = (beats_remaining >= BUF_ADDR_W'(256))
+                             ? 8'd255
+                             : beats_remaining[7:0] - 8'd1;
+
+    // =====================================================================
+    // Buffer write — direct passthrough from AXI data channel
+    // =====================================================================
+    assign buf_wr_data = m_axi_rdata;
+    assign buf_wr_en   = (state == S_R_RECV) && m_axi_rvalid;
+
+    // =====================================================================
+    // AXI handshake signals
+    // =====================================================================
+    assign m_axi_arvalid = (state == S_AR_SEND);
+    assign m_axi_rready  = (state == S_R_RECV);
+
+    // AXI address channel outputs
+    assign m_axi_araddr  = current_addr;
+    assign m_axi_arlen   = burst_len_reg;
+
+    // =====================================================================
+    // FSM + Datapath
+    // =====================================================================
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            state         <= S_IDLE;
+            current_addr  <= '0;
+            buf_addr_reg  <= '0;
+            beats_total   <= '0;
+            beats_done    <= '0;
+            burst_len_reg <= '0;
+            done          <= 1'b0;
+            busy          <= 1'b0;
+        end else begin
+            done <= 1'b0;  // default: done is a pulse
+
+            case (state)
+
+                // ─────────────────────────────────────────────
+                // IDLE: Wait for start command
+                // ─────────────────────────────────────────────
+                S_IDLE: begin
+                    busy <= 1'b0;
+                    if (start) begin
+                        current_addr  <= src_addr;
+                        buf_addr_reg  <= buf_base_addr;
+                        beats_total   <= num_beats;
+                        beats_done    <= '0;
+                        busy          <= 1'b1;
+                        state         <= S_CALC;
+                    end
+                end
+
+                // ─────────────────────────────────────────────
+                // CALC: Compute burst length for next burst
+                // ─────────────────────────────────────────────
+                S_CALC: begin
+                    burst_len_reg <= burst_len_next;
+                    state         <= S_AR_SEND;
+                end
+
+                // ─────────────────────────────────────────────
+                // AR_SEND: Issue AXI read address
+                // ─────────────────────────────────────────────
+                S_AR_SEND: begin
+                    if (m_axi_arready) begin
+                        state <= S_R_RECV;
+                    end
+                end
+
+                // ─────────────────────────────────────────────
+                // R_RECV: Receive data beats, write to buffer
+                // ─────────────────────────────────────────────
+                S_R_RECV: begin
+                    if (m_axi_rvalid) begin
+                        // Write this beat to buffer
+                        buf_addr_reg <= buf_addr_reg + 1'b1;
+                        beats_done   <= beats_done + 1'b1;
+
+                        // Advance DRAM address for next burst
+                        current_addr <= current_addr + AXI_ADDR_W'(BYTES_PER_BEAT);
+
+                        // Check if this burst is finished
+                        if (m_axi_rlast) begin
+                            if (beats_done + 1'b1 >= beats_total) begin
+                                // All beats transferred
+                                state <= S_DONE;
+                            end else begin
+                                // More bursts needed
+                                state <= S_CALC;
+                            end
+                        end
+                    end
+                end
+
+                // ─────────────────────────────────────────────
+                // DONE: Pulse done, return to idle
+                // ─────────────────────────────────────────────
+                S_DONE: begin
+                    done  <= 1'b1;
+                    busy  <= 1'b0;
+                    state <= S_IDLE;
+                end
+
+            endcase
+        end
+    end
+
+    // Buffer write address is the registered value
+    assign buf_wr_addr = buf_addr_reg;
+
+endmodule
