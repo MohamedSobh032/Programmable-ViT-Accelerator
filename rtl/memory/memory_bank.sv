@@ -1,5 +1,5 @@
 module memory_bank #(
-    parameter string ACCESS_PATTERN // "ROW", "COL", or "SCALAR"
+    parameter string ACCESS_PATTERN, // "ROW", "COL", or "SCALAR"
     parameter int BLOCK_STRIDE,     // Dimension span (most cases = VECTOR_SIZE)
     parameter int DATA_WIDTH,
     parameter int VECTOR_SIZE,      // Structural elements per word line
@@ -45,7 +45,7 @@ module memory_bank #(
     end
 
     // Memory Read Logic
-    always comb begin
+    always_comb begin
         rdata = mem[physical_addr];
     end
 
