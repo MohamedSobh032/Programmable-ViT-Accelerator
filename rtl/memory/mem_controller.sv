@@ -1,0 +1,285 @@
+// =============================================================================
+// Module  : mem_controller
+// =============================================================================
+// Bridges the Control Unit to the Memory Read Unit (MRU) and Memory Write
+// Unit (MWU). Handles:
+//
+//   1. DMA command dispatch: translates high-level "load activations" /
+//      "load weights" / "write results" commands into MRU/MWU start pulses
+//      with proper DRAM addresses and beat counts.
+//
+//   2. Buffer port routing: MUXes the MRU's buffer-write port and the MWU's
+//      buffer-read port to the correct buffer in the buffer_subsystem,
+//      based on the current transfer target.
+//
+// ── Interface to Control Unit ───────────────────────────────────────────────
+//
+//   The control unit issues simple commands:
+//     xfer_start  = 1-cycle pulse
+//     xfer_type   = 00: MRU → buf_act
+//                   01: MRU → buf_wt
+//                   10: MRU → buf_sa_out (e.g., load bias)
+//                   11: MWU ← buf_out
+//     xfer_addr   = DRAM byte address
+//     xfer_len    = number of 128-bit beats
+//     xfer_buf_base = starting BRAM address in the target buffer
+//
+//   The mem_controller translates this into the specific MRU/MWU interface.
+//
+// ── Buffer Port Assignment ──────────────────────────────────────────────────
+//
+//   MRU always writes to Port A of the target buffer.
+//   MWU always reads from Port B of buf_out.
+//   This leaves Port B of buf_act/buf_wt/buf_sa_out free for compute reads.
+//
+// =============================================================================
+
+module mem_controller #(
+    parameter int AXI_DATA_W = 128,
+    parameter int AXI_ADDR_W = 32,
+    parameter int BUF_ADDR_W = 12     // log2(4096)
+) (
+    input  logic                        clk,
+    input  logic                        rst_n,
+
+    // ── From Control Unit ───────────────────────────────────────────────────
+    input  logic                        xfer_start,
+    input  logic [1:0]                  xfer_type,      // 00=act, 01=wt, 10=sa, 11=write
+    input  logic [AXI_ADDR_W-1:0]       xfer_addr,      // DRAM address
+    input  logic [BUF_ADDR_W-1:0]       xfer_len,       // num beats
+    input  logic [BUF_ADDR_W-1:0]       xfer_buf_base,  // BRAM base address
+
+    output logic                        xfer_done,
+    output logic                        xfer_busy,
+
+    // ── MRU AXI4 Read Master (directly wired to AXI HP port) ────────────────
+    output logic [AXI_ADDR_W-1:0]       mru_m_axi_araddr,
+    output logic [7:0]                  mru_m_axi_arlen,
+    output logic [2:0]                  mru_m_axi_arsize,
+    output logic [1:0]                  mru_m_axi_arburst,
+    output logic                        mru_m_axi_arvalid,
+    input  logic                        mru_m_axi_arready,
+
+    input  logic [AXI_DATA_W-1:0]       mru_m_axi_rdata,
+    input  logic [1:0]                  mru_m_axi_rresp,
+    input  logic                        mru_m_axi_rvalid,
+    input  logic                        mru_m_axi_rlast,
+    output logic                        mru_m_axi_rready,
+
+    // ── MWU AXI4 Write Master (directly wired to AXI HP port) ───────────────
+    output logic [AXI_ADDR_W-1:0]       mwu_m_axi_awaddr,
+    output logic [7:0]                  mwu_m_axi_awlen,
+    output logic [2:0]                  mwu_m_axi_awsize,
+    output logic [1:0]                  mwu_m_axi_awburst,
+    output logic                        mwu_m_axi_awvalid,
+    input  logic                        mwu_m_axi_awready,
+
+    output logic [AXI_DATA_W-1:0]       mwu_m_axi_wdata,
+    output logic [AXI_DATA_W/8-1:0]     mwu_m_axi_wstrb,
+    output logic                        mwu_m_axi_wvalid,
+    output logic                        mwu_m_axi_wlast,
+    input  logic                        mwu_m_axi_wready,
+
+    input  logic [1:0]                  mwu_m_axi_bresp,
+    input  logic                        mwu_m_axi_bvalid,
+    output logic                        mwu_m_axi_bready,
+
+    // ── Buffer Port A: MRU writes (MUXed to target buffer) ──────────────────
+    output logic                        buf_act_a_wr_en,
+    output logic [BUF_ADDR_W-1:0]       buf_act_a_addr,
+    output logic [AXI_DATA_W-1:0]       buf_act_a_wr_data,
+
+    output logic                        buf_wt_a_wr_en,
+    output logic [BUF_ADDR_W-1:0]       buf_wt_a_addr,
+    output logic [AXI_DATA_W-1:0]       buf_wt_a_wr_data,
+
+    output logic                        buf_sa_a_wr_en,
+    output logic [BUF_ADDR_W-1:0]       buf_sa_a_addr,
+    output logic [AXI_DATA_W-1:0]       buf_sa_a_wr_data,
+
+    // ── Buffer Port B: MWU reads from buf_out ───────────────────────────────
+    output logic [BUF_ADDR_W-1:0]       buf_out_b_rd_addr,
+    input  logic [AXI_DATA_W-1:0]       buf_out_b_rd_data
+);
+
+    // =========================================================================
+    // MRU internal signals
+    // =========================================================================
+    logic                       mru_start;
+    logic [AXI_ADDR_W-1:0]     mru_src_addr;
+    logic [BUF_ADDR_W-1:0]     mru_num_beats;
+    logic [BUF_ADDR_W-1:0]     mru_buf_base;
+    logic                       mru_done;
+    logic                       mru_busy;
+
+    logic                       mru_buf_wr_en;
+    logic [BUF_ADDR_W-1:0]     mru_buf_wr_addr;
+    logic [AXI_DATA_W-1:0]     mru_buf_wr_data;
+
+    // =========================================================================
+    // MWU internal signals
+    // =========================================================================
+    logic                       mwu_start;
+    logic [AXI_ADDR_W-1:0]     mwu_dst_addr;
+    logic [BUF_ADDR_W-1:0]     mwu_num_beats;
+    logic [BUF_ADDR_W-1:0]     mwu_buf_base;
+    logic                       mwu_done;
+    logic                       mwu_busy;
+
+    logic [BUF_ADDR_W-1:0]     mwu_buf_rd_addr;
+
+    // =========================================================================
+    // Transfer type register (latched on xfer_start)
+    // =========================================================================
+    logic [1:0] xfer_type_r;
+    logic       is_write_xfer;
+
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n)
+            xfer_type_r <= '0;
+        else if (xfer_start)
+            xfer_type_r <= xfer_type;
+    end
+
+    assign is_write_xfer = (xfer_type_r == 2'b11);
+
+    // =========================================================================
+    // Command dispatch
+    // =========================================================================
+    always_comb begin
+        mru_start    = 1'b0;
+        mru_src_addr = xfer_addr;
+        mru_num_beats= xfer_len;
+        mru_buf_base = xfer_buf_base;
+
+        mwu_start    = 1'b0;
+        mwu_dst_addr = xfer_addr;
+        mwu_num_beats= xfer_len;
+        mwu_buf_base = xfer_buf_base;
+
+        if (xfer_start) begin
+            if (xfer_type == 2'b11)
+                mwu_start = 1'b1;  // Write: MWU ← buf_out
+            else
+                mru_start = 1'b1;  // Read: MRU → target buffer
+        end
+    end
+
+    assign xfer_done = is_write_xfer ? mwu_done : mru_done;
+    assign xfer_busy = mru_busy | mwu_busy;
+
+    // =========================================================================
+    // MRU buffer write port routing
+    // =========================================================================
+    // Route MRU's write output to the correct buffer based on xfer_type_r
+    always_comb begin
+        // Default: all buffer writes disabled
+        buf_act_a_wr_en   = 1'b0;
+        buf_act_a_addr    = mru_buf_wr_addr;
+        buf_act_a_wr_data = mru_buf_wr_data;
+
+        buf_wt_a_wr_en    = 1'b0;
+        buf_wt_a_addr     = mru_buf_wr_addr;
+        buf_wt_a_wr_data  = mru_buf_wr_data;
+
+        buf_sa_a_wr_en    = 1'b0;
+        buf_sa_a_addr     = mru_buf_wr_addr;
+        buf_sa_a_wr_data  = mru_buf_wr_data;
+
+        case (xfer_type_r)
+            2'b00: begin  // MRU → buf_act
+                buf_act_a_wr_en   = mru_buf_wr_en;
+                buf_act_a_addr    = mru_buf_wr_addr;
+            end
+            2'b01: begin  // MRU → buf_wt
+                buf_wt_a_wr_en    = mru_buf_wr_en;
+                buf_wt_a_addr     = mru_buf_wr_addr;
+            end
+            2'b10: begin  // MRU → buf_sa_out
+                buf_sa_a_wr_en    = mru_buf_wr_en;
+                buf_sa_a_addr     = mru_buf_wr_addr;
+            end
+            default: ;  // 2'b11 = write transfer, MRU not used
+        endcase
+    end
+
+    // =========================================================================
+    // MWU buffer read port routing
+    // =========================================================================
+    // MWU always reads from buf_out Port B
+    assign buf_out_b_rd_addr = mwu_buf_rd_addr;
+
+    // =========================================================================
+    // MRU instantiation
+    // =========================================================================
+    memory_read_unit #(
+        .AXI_DATA_W (AXI_DATA_W),
+        .AXI_ADDR_W (AXI_ADDR_W),
+        .BUF_ADDR_W (BUF_ADDR_W)
+    ) u_mru (
+        .clk            (clk),
+        .rst_n          (rst_n),
+        .start          (mru_start),
+        .src_addr       (mru_src_addr),
+        .num_beats      (mru_num_beats),
+        .buf_base_addr  (mru_buf_base),
+        .done           (mru_done),
+        .busy           (mru_busy),
+
+        .m_axi_araddr   (mru_m_axi_araddr),
+        .m_axi_arlen    (mru_m_axi_arlen),
+        .m_axi_arsize   (mru_m_axi_arsize),
+        .m_axi_arburst  (mru_m_axi_arburst),
+        .m_axi_arvalid  (mru_m_axi_arvalid),
+        .m_axi_arready  (mru_m_axi_arready),
+
+        .m_axi_rdata    (mru_m_axi_rdata),
+        .m_axi_rresp    (mru_m_axi_rresp),
+        .m_axi_rvalid   (mru_m_axi_rvalid),
+        .m_axi_rlast    (mru_m_axi_rlast),
+        .m_axi_rready   (mru_m_axi_rready),
+
+        .buf_wr_en      (mru_buf_wr_en),
+        .buf_wr_addr    (mru_buf_wr_addr),
+        .buf_wr_data    (mru_buf_wr_data)
+    );
+
+    // =========================================================================
+    // MWU instantiation
+    // =========================================================================
+    memory_write_unit #(
+        .AXI_DATA_W (AXI_DATA_W),
+        .AXI_ADDR_W (AXI_ADDR_W),
+        .BUF_ADDR_W (BUF_ADDR_W)
+    ) u_mwu (
+        .clk            (clk),
+        .rst_n          (rst_n),
+        .start          (mwu_start),
+        .dst_addr       (mwu_dst_addr),
+        .num_beats      (mwu_num_beats),
+        .buf_base_addr  (mwu_buf_base),
+        .done           (mwu_done),
+        .busy           (mwu_busy),
+
+        .m_axi_awaddr   (mwu_m_axi_awaddr),
+        .m_axi_awlen    (mwu_m_axi_awlen),
+        .m_axi_awsize   (mwu_m_axi_awsize),
+        .m_axi_awburst  (mwu_m_axi_awburst),
+        .m_axi_awvalid  (mwu_m_axi_awvalid),
+        .m_axi_awready  (mwu_m_axi_awready),
+
+        .m_axi_wdata    (mwu_m_axi_wdata),
+        .m_axi_wstrb    (mwu_m_axi_wstrb),
+        .m_axi_wvalid   (mwu_m_axi_wvalid),
+        .m_axi_wlast    (mwu_m_axi_wlast),
+        .m_axi_wready   (mwu_m_axi_wready),
+
+        .m_axi_bresp    (mwu_m_axi_bresp),
+        .m_axi_bvalid   (mwu_m_axi_bvalid),
+        .m_axi_bready   (mwu_m_axi_bready),
+
+        .buf_rd_addr    (mwu_buf_rd_addr),
+        .buf_rd_data    (buf_out_b_rd_data)
+    );
+
+endmodule
