@@ -21,8 +21,6 @@ module i_gelu_vector #(
 
     // Runtime constants (shared by all lanes)
     input  logic signed [15:0]          q_scale,
-    input  logic signed [15:0]          q_b,
-    input  logic signed [15:0]          q_upper,
 
     // Datapath
     input  logic                        valid_in,
@@ -42,8 +40,6 @@ module i_gelu_vector #(
                 .clk       (clk),
                 .rst_n     (rst_n),
                 .q_scale   (q_scale),
-                .q_b       (q_b),
-                .q_upper   (q_upper),
                 .valid_i   (valid_in),
                 .q_in      (data_in[i]),
                 .q_out     (data_out[i]),

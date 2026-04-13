@@ -35,8 +35,6 @@
 //                 -- combined scale for x/sqrt(2) conversion to canonical domain.
 //                 Absorbs the 1/sqrt(2) constant into the layer-dependent scale
 //                 factor, avoiding an extra multiplier per lane.
-//     q_b       : floor(b / S_canonical) -- polynomial offset (b = -1.769)
-//     q_upper   : floor(-b / S_canonical) -- clip boundary  (= |q_b|)
 //
 //   The polynomial coefficient |a| = 0.2888 is a hardware constant because
 //   it depends only on the erf approximation shape, not the scale.
@@ -58,9 +56,7 @@ module i_gelu #(
     input  logic                        rst_n,
 
     // Runtime-configurable constants (loaded by Control Unit per layer)
-    input  logic signed [15:0]          q_scale,     // floor(S_acc / (sqrt(2)*S_can) * 256)
-    input  logic signed [15:0]          q_b,         // floor(b / S_can), b = -1.769
-    input  logic signed [15:0]          q_upper,     // floor(-b / S_can) = clip boundary
+    input  logic signed [15:0]          q_scale,     // floor(S_acc / (sqrt(2)*1/256) * 256)
 
     // Datapath
     input  logic                        valid_i,
@@ -80,6 +76,11 @@ module i_gelu #(
     // Quadratic coefficient of the erf polynomial fit -- shape only,
     // independent of scale.
     localparam [15:0] A_Q16 = 16'd18932;
+
+    // Polynomial offset (b = -1.769) and clip boundary
+    // S_canonical = 1/256 -> b_quant = floor(-1.769 * 256) = -453
+    localparam signed [15:0] q_b     = -16'sd453;
+    localparam signed [15:0] q_upper =  16'sd453;
 
     // =========================================================================
     // STAGE 0: Scale input to compute z = x / sqrt(2) in canonical domain
