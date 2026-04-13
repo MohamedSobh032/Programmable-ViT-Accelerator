@@ -1,6 +1,6 @@
 module exp_lut #(
     parameter int DATA_WIDTH  = 8,
-    parameter int ADDR_WIDTH  = 3, // quantization boundary (e.g., 3 bits for 8 entries)
+    parameter int ADDR_WIDTH  = 6, // quantization boundary (e.g., 3 bits for 8 entries)
     parameter int VECTOR_SIZE = 49,
     parameter string ROM_FILE = "exp_lut.mem"
 ) (
