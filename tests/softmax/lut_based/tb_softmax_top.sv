@@ -4,9 +4,6 @@ module tb_softmax;
 
     localparam int VECTOR_DIM = 49;
     localparam int DATA_WIDTH = 8;
-    localparam int EXP_ADDR_WIDTH = 3;
-    localparam int SIGMA_ADDR1_WIDTH = 4;
-    localparam int SIGMA_ADDR2_WIDTH = 6;
     localparam int SUM_WIDTH = DATA_WIDTH + $clog2(VECTOR_DIM) + 1;
 
     localparam string EXP_ROM_FILE = "./rtl/softmax/lut_based/exp_lut.mem";
@@ -33,9 +30,6 @@ module tb_softmax;
     softmax_top #(
         .VECTOR_DIM(VECTOR_DIM),
         .DATA_WIDTH(DATA_WIDTH),
-        .EXP_ADDR_WIDTH(EXP_ADDR_WIDTH),
-        .SIGMA_ADDR1_WIDTH(SIGMA_ADDR1_WIDTH),
-        .SIGMA_ADDR2_WIDTH(SIGMA_ADDR2_WIDTH),
         .SUM_WIDTH(SUM_WIDTH),
         .EXP_ROM_FILE(EXP_ROM_FILE),
         .SIGMA_ROM_FILE(SIGMA_ROM_FILE)

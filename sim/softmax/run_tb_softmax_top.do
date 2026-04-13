@@ -10,7 +10,7 @@ vlog -sv ./rtl/softmax/lut_based/softmax_input_vectors.sv
 vlog -sv ./rtl/softmax/lut_based/exp_lut.sv
 vlog -sv ./rtl/softmax/lut_based/sigma_lut.sv
 vlog -sv ./rtl/softmax/lut_based/softmax_top.sv
-vlog -sv ./tests/softmax/lut_based/tb_softmax.sv
+vlog -sv ./tests/softmax/lut_based/tb_softmax_top.sv
 
 vsim -voptargs=+acc=npr work.tb_softmax
 view wave

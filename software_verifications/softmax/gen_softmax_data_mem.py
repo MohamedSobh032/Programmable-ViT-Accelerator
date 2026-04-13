@@ -41,7 +41,8 @@ def run_approx_case(
         return out_vec
 
     active_vals = [to_s8(in_vec_u8[i]) for i in active_idx]
-    x = torch.tensor([active_vals], dtype=torch.float32)
+    scaled_vals = [v * approx_sm.input_range / approx_sm.prec for v in active_vals]
+    x = torch.tensor([scaled_vals], dtype=torch.float32)
 
     with torch.no_grad():
         y = approx_sm(x)
@@ -89,38 +90,17 @@ def build_cases(num_random: int, seed: int) -> list[tuple[list[int], list[int]]]
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Generate packed data.mem vectors for combinational softmax_top TB.")
-    parser.add_argument(
-        "--output",
-        type=Path,
-        default=Path("tests/softmax/lut_based/data.mem"),
-        help="Output data.mem path",
-    )
-    parser.add_argument(
-        "--num-random",
-        type=int,
-        default=32,
-        help="Number of additional random vectors",
-    )
-    parser.add_argument(
-        "--seed",
-        type=int,
-        default=20260412,
-        help="Random seed",
-    )
+    parser.add_argument("--output", type=Path, default=Path("tests/softmax/lut_based/data.mem"), help="Output data.mem path")
+    parser.add_argument("--num-random", type=int, default=32, help="Number of additional random vectors")
+    parser.add_argument("--seed", type=int, default=20260412, help="Random seed")
     parser.add_argument("--w", type=int, default=8, help="ApproximateSoftmax bit-width")
     parser.add_argument("--input-range", type=float, default=12.0, help="ApproximateSoftmax input_range")
-    parser.add_argument("--n-exp", type=int, default=512, help="ApproximateSoftmax n_exp")
-    parser.add_argument("--n-sum", type=int, default=512, help="ApproximateSoftmax n_sum")
-    parser.add_argument("--max-sum", type=float, default=64.0, help="ApproximateSoftmax max_sum")
     args = parser.parse_args()
 
     torch.manual_seed(args.seed)
     approx_sm = ApproximateSoftmax(
         w=args.w,
-        input_range=args.input_range,
-        n_exp=args.n_exp,
-        n_sum=args.n_sum,
-        max_sum=args.max_sum,
+        input_range=args.input_range
     ).eval()
 
     cases = build_cases(num_random=args.num_random, seed=args.seed)
@@ -143,13 +123,6 @@ def main() -> None:
                 f"{mask_pack:0{mask_hex_digits}X} "
                 f"{out_pack:0{in_hex_digits}X}\n"
             )
-
-    print(
-        f"Wrote {len(cases)} vectors to {args.output} "
-        f"(ApproximateSoftmax: w={args.w}, input_range={args.input_range}, "
-        f"n_exp={args.n_exp}, n_sum={args.n_sum}, max_sum={args.max_sum})"
-    )
-
 
 if __name__ == "__main__":
     main()
