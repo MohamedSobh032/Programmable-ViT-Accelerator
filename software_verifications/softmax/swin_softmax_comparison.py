@@ -212,7 +212,7 @@ def main():
         torch.save(model.head.state_dict(), CKPT_PATH)
         print(f"Saved head weights: {CKPT_PATH}")
 
-    approx_sm = ApproximateSoftmax(w=8, input_range=12.0, n_exp=512, n_sum=512, max_sum=APPROX_MAX_SUM).to(DEVICE)
+    approx_sm = ApproximateSoftmax().to(DEVICE)
     install_patch()
 
     # Quick sanity check that patching works

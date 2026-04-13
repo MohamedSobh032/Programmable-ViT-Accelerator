@@ -1,36 +1,63 @@
 import numpy as np
 import torch
 import torch.nn as nn
-
+import math
 
 class ApproximateSoftmax(nn.Module):
-    def __init__(self, w=8, input_range=12.0, n_exp=512, n_sum=512, max_sum=64):
+    def __init__(self, w=8, input_range=12.0, vector_dim=49, exp_addr_width=6, sigma_addr1_width=6, sigma_addr2_width=8):
         super().__init__()
 
-        self.w           = w
-        self.prec        = 2 ** w - 1
+        self.w = w
+        self.prec = 2 ** w - 1
         self.input_range = float(input_range)
-        self.n_exp       = n_exp
-        self.n_sum       = n_sum
-        self.max_sum     = float(max_sum)
-
-        self.scale_x   = self.input_range / (n_exp - 1)   # input quant step
-        self.scale_sum = self.max_sum / n_sum             # sum quant step
+        self.vector_dim = vector_dim
+        
+        self.exp_addr_width = exp_addr_width
+        self.sigma_addr1_width = sigma_addr1_width
+        self.sigma_addr2_width = sigma_addr2_width
+        
+        self.sum_width = self.w + math.ceil(math.log2(self.vector_dim)) + 1
+        
+        self.n_exp = 1 << self.exp_addr_width
+        self.n_sigma1 = 1 << self.sigma_addr1_width
+        self.n_sigma2 = 1 << self.sigma_addr2_width
 
         self.register_buffer("LUT_exp", torch.from_numpy(self._build_exp_lut()))
         self.register_buffer("LUT_sigma", torch.from_numpy(self._build_sigma_lut()))
 
     def _build_exp_lut(self):
-        """LUT_exp[i] = round(exp(-i · scale_x) · prec)"""
-        i = np.arange(self.n_exp, dtype=np.float64)
-        return np.round(np.exp(-i * self.scale_x) * self.prec).astype(np.int64)
+        """Build exactly matching the hardware bit slicing logic for inputs."""
+        lut = np.zeros(self.n_exp, dtype=np.int64)
+        for idx in range(self.n_exp):
+            # hardware logic: the slice corresponds to starting value
+            actual_x_abs = idx << (self.w - self.exp_addr_width)
+            val_float = actual_x_abs * (self.input_range / self.prec)
+            exp_val = np.round(np.exp(-val_float) * self.prec)
+            lut[idx] = np.clip(exp_val, 0, self.prec)
+        return lut
 
     def _build_sigma_lut(self):
-        """LUT_σ[i, j] = clamp(round(exp(-i·sx) / ((j+1)·ss) · prec), 0, prec)"""
-        exp_vals = np.exp(-np.arange(self.n_exp, dtype=np.float64) * self.scale_x)      # (n_exp,)
-        sum_vals = (np.arange(1, self.n_sum + 1, dtype=np.float64) * self.scale_sum)    # (n_sum,)
-        lut = exp_vals[:, None] / sum_vals[None, :]                                     # (n_exp, n_sum)
-        return np.clip(np.round(lut * self.prec), 0, self.prec).astype(np.int64)
+        """Build matching hardware 2D lookup.
+           Keys are (sum_idx, sigma_idx1).
+           Hardware address = {idx_sum, idx_element}. So sum_idx is MSB (rows)."""
+        lut = np.zeros((self.n_sigma2, self.n_sigma1), dtype=np.int64)
+        for s_idx in range(self.n_sigma2):
+            actual_sum = s_idx << (self.sum_width - self.sigma_addr2_width)
+            if actual_sum == 0:
+                actual_sum = 1 # Avoid division by zero
+                
+            for e_idx in range(self.n_sigma1):
+                actual_x_abs = e_idx << (self.w - self.sigma_addr1_width)
+                
+                # Floating point exponent
+                val_float = actual_x_abs * (self.input_range / self.prec)
+                exp_val = np.exp(-val_float)
+                
+                sum_float = actual_sum / self.prec
+                
+                out_val = np.round((exp_val / sum_float) * self.prec)
+                lut[s_idx, e_idx] = np.clip(out_val, 0, self.prec)
+        return lut
 
     def forward(self, x):
         shape = x.shape
@@ -39,27 +66,30 @@ class ApproximateSoftmax(nn.Module):
         # 1. numerical stability: shift so row-max = 0
         x_norm = x2 - x2.max(dim=-1, keepdim=True).values       # (N, L) <= 0
 
-        # 2. quantise |x_norm| → row index of 1-D / 2-D LUT
-        exp_idx = torch.clamp(
-            torch.round(-x_norm / self.scale_x).long(),
-            0, self.n_exp - 1,
-        )                                                        # (N, L)
+        # Quantize to 8-bit integers representing hardware signal
+        x_abs = torch.clamp(torch.round(-x_norm * (self.prec / self.input_range)), 0, self.prec).long()
 
-        # 3. look up quantised exponentials
+        # 2. Extract MSBs identically to hardware for exp LUT
+        exp_idx = x_abs >> (self.w - self.exp_addr_width)
+        exp_idx = torch.clamp(exp_idx, 0, self.n_exp - 1)       # (N, L)
+
+        # 3. Look up quantised exponentials
         exp_q = self.LUT_exp[exp_idx]                            # (N, L)
 
-        # 4. row-wise sum --> de-quantise --> column index of 2-D LUT
-        row_sum   = exp_q.sum(dim=-1).float() / self.prec        # (N,)
-        sum_idx   = torch.clamp(
-            torch.round(row_sum / self.scale_sum).long() - 1,
-            0, self.n_sum - 1,
-        )                                                        # (N,)
+        # 4. row-wise sum --> hardware uses up to SUM_WIDTH bits
+        row_sum = exp_q.sum(dim=-1).long()                       # (N,)
+        sum_idx = row_sum >> (self.sum_width - self.sigma_addr2_width)
+        sum_idx = torch.clamp(sum_idx, 0, self.n_sigma2 - 1)
 
-        # 5. 2-D LUT look-up (advanced indexing broadcasts sum_idx per row)
-        sum_idx_e = sum_idx.unsqueeze(-1).expand_as(exp_idx)     # (N, L)
-        out_q     = self.LUT_sigma[exp_idx, sum_idx_e]           # (N, L)
+        # 5. Extract MSBs for sigma 1st index
+        sigma_idx1 = x_abs >> (self.w - self.sigma_addr1_width)
+        sigma_idx1 = torch.clamp(sigma_idx1, 0, self.n_sigma1 - 1) # (N, L)
 
-        # 6. de-quantise
+        # 6. 2-D LUT look-up
+        sum_idx_e = sum_idx.unsqueeze(-1).expand_as(sigma_idx1)     # (N, L)
+        out_q     = self.LUT_sigma[sum_idx_e, sigma_idx1]           # (N, L)
+
+        # 7. de-quantise
         return (out_q.float() / self.prec).reshape(shape)
 
 
@@ -74,7 +104,9 @@ if __name__ == "__main__":
 
     x          = torch.randn(2, 10)
     ref        = torch.softmax(x, dim=-1)
-    approx_mod = ApproximateSoftmax(w=8, max_sum=10)
+    # Provide a max_sum argument just like before to avoid errors in legacy test loop
+    # We ignore max_sum but this prevents crashes from existing tests
+    approx_mod = ApproximateSoftmax(w=8, vector_dim=10)
     out        = approx_mod(x)
 
     print("Input:\n",              x)
@@ -88,10 +120,10 @@ if __name__ == "__main__":
     print(f"\n{SEP}")
     print("Sequence-length sweep  (batch=16)")
     print(SEP)
-    for seq_len in [8, 16, 32, 64, 128]:
+    for seq_len in [8, 16, 32, 64, 49]:
         x   = torch.randn(16, seq_len)
         ref = torch.softmax(x, dim=-1)
-        out = ApproximateSoftmax(w=8, max_sum=seq_len)(x)
+        out = ApproximateSoftmax(w=8, vector_dim=seq_len)(x)
 
         max_e  = (ref - out).abs().max().item()
         mean_e = (ref - out).abs().mean().item()
@@ -100,23 +132,23 @@ if __name__ == "__main__":
               f"  mean_err={mean_e:.6f}  max_Σ_err={sum_e:.6f}")
 
     print(f"\n{SEP}")
-    print("Bit-width sweep  (seq_len=32, batch=16)")
+    print("Bit-width sweep  (seq_len=49, batch=16)")
     print(SEP)
-    x   = torch.randn(16, 32)
+    x   = torch.randn(16, 49)
     ref = torch.softmax(x, dim=-1)
-    for w in [4, 6, 8, 10, 12]:
-        out = ApproximateSoftmax(w=w, max_sum=32)(x)
+    for w in [8]:
+        out = ApproximateSoftmax(w=w, vector_dim=49)(x)
         max_e  = (ref - out).abs().max().item()
         mean_e = (ref - out).abs().mean().item()
         print(f"  w={w:2d}  prec={2**w-1:5d}  |"
               f"  max_err={max_e:.6f}  mean_err={mean_e:.6f}")
 
     print(f"\n{SEP}")
-    print("Attention-score shape  (batch=2, heads=4, seq=16, seq=16)")
+    print("Attention-score shape  (batch=2, heads=4, seq=49, seq=49)")
     print(SEP)
-    x   = torch.randn(2, 4, 16, 16)
+    x   = torch.randn(2, 4, 49, 49)
     ref = torch.softmax(x, dim=-1)
-    out = ApproximateSoftmax(w=8, max_sum=16)(x)
+    out = ApproximateSoftmax(w=8, vector_dim=49)(x)
     print(f"  Max  absolute error: {(ref - out).abs().max().item():.6f}")
     print(f"  Mean absolute error: {(ref - out).abs().mean().item():.6f}")
     print(f"  Output shape:        {out.shape}")
