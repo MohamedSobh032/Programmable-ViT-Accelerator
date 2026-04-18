@@ -5,8 +5,8 @@ module two_way_adder #(
     parameter int RES_WIDTH       // residual precision (INT8)
 ) (
     // Control
-    input logic mode[1:0], // [00] = passthrough, [01] = add bias, [10] = add residual_1, [11] = add bias + residual_2
-    
+    input logic [1:0] mode, // [00] = passthrough, [01] = add bias, [10] = add residual_1, [11] = add bias + residual_2
+
     // Data interface
     input logic signed [ACC_WIDTH-1:0]  sa_output  [SA_DIM],
     input logic signed [BIAS_WIDTH-1:0] bias       [SA_DIM],

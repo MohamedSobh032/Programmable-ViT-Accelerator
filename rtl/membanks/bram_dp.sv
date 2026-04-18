@@ -22,8 +22,13 @@ module bram_dp #(
     (* ram_style = "block" *) logic signed [DATA_WIDTH-1:0] mem [DEPTH][WIDTH_ELEMENTS];
 
     always_ff @(posedge clk) begin
-        if (wr_en)
+        if (!rst_n) begin
+            for (int i = 0; i < DEPTH; i++)
+                for (int j = 0; j < WIDTH_ELEMENTS; j++)
+                    mem[i][j] <= '0;
+        end else if (wr_en) begin
             mem[wr_addr] <= wr_data;
+        end
     end
     assign a_rd_data = mem[a_rd_addr];
     assign b_rd_data = mem[b_rd_addr];
