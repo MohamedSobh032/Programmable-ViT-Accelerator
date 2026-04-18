@@ -1,11 +1,7 @@
-// =============================================================================
-// tb_attention_mask.sv
-// =============================================================================
-
 timeunit 1ns;
 timeprecision 1ps;
 
-module tb_attention_mask;
+module tb_attnmask;
 
     parameter int HEIGHT = 56;
     parameter int WIDTH = 56;
@@ -16,7 +12,7 @@ module tb_attention_mask;
     parameter int DATA_WIDTH = 32;
     parameter int N_WINDOWS = (HEIGHT / WINDOW_SIZE) * (WIDTH / WINDOW_SIZE);
     parameter int GOLDEN_ROWS = N_WINDOWS * VECTOR_SIZE;
-    parameter string GOLDEN_FILE = "./tests/attention_mask/golden_gating_h56_w56_m7_s3.mem";
+    parameter string GOLDEN_FILE = "./tests/attnmask/golden_gating_h56_w56_m7_s3.mem";
 
     logic                                clk;
     logic                                rst_n;
@@ -39,7 +35,7 @@ module tb_attention_mask;
     logic [VECTOR_SIZE-1:0]              golden_mask_rows [0:GOLDEN_ROWS-1];
     int                                  active_window_idx;
 
-    attention_mask #(
+    attnmask #(
         .VECTOR_SIZE(VECTOR_SIZE),
         .DATA_WIDTH(DATA_WIDTH)
     ) dut (
