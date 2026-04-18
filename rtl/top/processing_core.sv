@@ -230,7 +230,7 @@ module processing_core #(
     );
 
     // ---- Attention Mask ----
-    attention_mask #(
+    attnmask #(
         .VECTOR_SIZE(SA_ROW), .DATA_WIDTH(DATA_WIDTH), .MIN_VAL({1'b1, {(DATA_WIDTH-1){1'b0}}})
     ) u_attn_mask (
         .clk(clk), .rst_n(rst_n), .config_valid(run_start),
