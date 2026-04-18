@@ -14,6 +14,8 @@ add wave -radix decimal sim:/tb_processing_core_temp/ctrl_sa_m
 add wave -radix decimal sim:/tb_processing_core_temp/ctrl_sa_n
 add wave -radix decimal sim:/tb_processing_core_temp/ctrl_sa_k
 add wave -radix binary  sim:/tb_processing_core_temp/ctrl_si_mode
+add wave -radix binary  sim:/tb_processing_core_temp/ctrl_twa_mode
+add wave -radix decimal sim:/tb_processing_core_temp/agu_fmib_resid_base
 
 # Buffer preload ports (TB simulates control + AGU)
 add wave sim:/tb_processing_core_temp/fmib_wr_en
@@ -46,6 +48,12 @@ add wave sim:/tb_processing_core_temp/sa_res_last
 add wave -radix decimal sim:/tb_processing_core_temp/sa_res_row_addr
 add wave -radix decimal sim:/tb_processing_core_temp/sa_res_col_addr
 add wave -radix decimal sim:/tb_processing_core_temp/sa_res_data
+
+# Two-way adder data path
+add wave -radix decimal sim:/tb_processing_core_temp/dut/fmib_resid_rd_data
+add wave -radix decimal sim:/tb_processing_core_temp/bias_in
+add wave -radix decimal sim:/tb_processing_core_temp/dut/residual_2
+add wave -radix decimal sim:/tb_processing_core_temp/twa_res_data
 
 # Driver internals for debug
 add wave sim:/tb_processing_core_temp/dut/u_sa_driver/state
