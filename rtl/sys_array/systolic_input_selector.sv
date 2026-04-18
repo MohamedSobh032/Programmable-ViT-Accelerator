@@ -38,14 +38,14 @@ module systolic_input_selector #(
 
             // Activation * Weights path (pre-normalization)
             2'b01: begin
-                a_out = activation_input[SA_DIM-1:0];
+                a_out = activation_input[0:SA_DIM-1];
                 b_out = weights_input;
             end
 
             // Activation * Activation path (projection)
             2'b10: begin
-                a_out = activation_input[SA_DIM-1:0];
-                b_out = activation_input[SA_DIM*2-1:SA_DIM];
+                a_out = activation_input[0:SA_DIM-1];
+                b_out = activation_input[SA_DIM:SA_DIM*2-1];
             end
 
             default:;
