@@ -20,12 +20,12 @@ module systolic_input_selector #(
 ) (
     input logic [1:0] mode,
 
-    input logic signed [DATA_WIDTH-1:0] fmib_input [SA_DIM],
-    input logic signed [DATA_WIDTH-1:0] weights_input [SA_DIM],
-    input logic signed [DATA_WIDTH-1:0] activation_input [SA_DIM*2],
+    input logic signed [DATA_WIDTH-1:0]  fmib_input       [SA_DIM],
+    input logic signed [DATA_WIDTH-1:0]  weights_input    [SA_DIM],
+    input logic signed [DATA_WIDTH-1:0]  activation_input [SA_DIM*2],
 
-    output logic signed [DATA_WIDTH-1:0]       a_out [SA_DIM],
-    output logic signed [DATA_WIDTH-1:0]       b_out [SA_DIM]
+    output logic signed [DATA_WIDTH-1:0] a_out [SA_DIM],
+    output logic signed [DATA_WIDTH-1:0] b_out [SA_DIM]
 );
 
     always_comb begin
