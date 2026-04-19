@@ -71,33 +71,35 @@ add wave -radix decimal sim:/tb_processing_core_temp/dut/twa_res_data
 # Non-Linear Block control
 add wave -radix unsigned sim:/tb_processing_core_temp/ctrl_nl_mode
 add wave              sim:/tb_processing_core_temp/ctrl_nl_valid
+add wave -radix unsigned sim:/tb_processing_core_temp/ctrl_requant_shift
 add wave              sim:/tb_processing_core_temp/nl_busy
 add wave              sim:/tb_processing_core_temp/nl_out_valid
 add wave -radix decimal sim:/tb_processing_core_temp/nl_out_data
 
-# Non-Linear unit datapath signals
-add wave -radix decimal sim:/tb_processing_core_temp/dut/u_nl_block/nl_src_acc
-add wave -radix decimal sim:/tb_processing_core_temp/dut/u_nl_block/nl_src_8
+# Requantizer INT32->INT8 (shared, inside NL block)
+add wave -radix decimal sim:/tb_processing_core_temp/dut/u_nl_block/requant8_out
+add wave              sim:/tb_processing_core_temp/dut/u_nl_block/requant8_valid
 
 # ReLU
 add wave -radix decimal sim:/tb_processing_core_temp/dut/u_nl_block/u_relu/data_in
 add wave -radix decimal sim:/tb_processing_core_temp/dut/u_nl_block/u_relu/data_out
-add wave              sim:/tb_processing_core_temp/dut/u_nl_block/relu_valid_q
-add wave -radix decimal sim:/tb_processing_core_temp/dut/u_nl_block/relu_out_q
+add wave -radix decimal sim:/tb_processing_core_temp/dut/u_nl_block/relu_out
 
 # GELU
-add wave              sim:/tb_processing_core_temp/dut/u_nl_block/gelu_valid_in
-add wave              sim:/tb_processing_core_temp/dut/u_nl_block/gelu_valid_out
-add wave -radix decimal sim:/tb_processing_core_temp/dut/u_nl_block/gelu_out_vec
+add wave              sim:/tb_processing_core_temp/dut/u_nl_block/gelu_path_active
+add wave              sim:/tb_processing_core_temp/dut/u_nl_block/gelu_raw_valid
+add wave -radix decimal sim:/tb_processing_core_temp/dut/u_nl_block/gelu_raw_out
+add wave              sim:/tb_processing_core_temp/dut/u_nl_block/gelu_valid
+add wave -radix decimal sim:/tb_processing_core_temp/dut/u_nl_block/gelu_out
 
 # LayerNorm
-add wave              sim:/tb_processing_core_temp/dut/u_nl_block/ln_valid_in
+add wave              sim:/tb_processing_core_temp/dut/u_nl_block/ln_chunk_valid
 add wave              sim:/tb_processing_core_temp/dut/u_nl_block/ln_ready
 add wave              sim:/tb_processing_core_temp/dut/u_nl_block/ln_valid_out
 add wave -radix decimal sim:/tb_processing_core_temp/dut/u_nl_block/ln_out
 
 # AttnMask -> SoftMax
-add wave              sim:/tb_processing_core_temp/dut/u_nl_block/am_valid_in
+add wave              sim:/tb_processing_core_temp/dut/u_nl_block/am_row_valid_in
 add wave              sim:/tb_processing_core_temp/dut/u_nl_block/am_unit_ready
 add wave              sim:/tb_processing_core_temp/dut/u_nl_block/am_row_valid_out
 add wave -radix decimal sim:/tb_processing_core_temp/dut/u_nl_block/am_data_out

@@ -3,32 +3,21 @@
 // Iteration 6: Integration of the Non-Linear Processing Block.
 //
 // Adds five non-linear units fed from the SA Output Buffer read port and
-// muxed onto a single non-linear (NL) output bus:
+// muxed onto a single non-linear (NL) output bus.  All output lanes are
+// INT8 (DATA_WIDTH); quantization happens INSIDE the NL block via a
+// shared INT32→INT8 requantizer driven by ctrl_requant_shift.
 //
 //   ctrl_nl_mode (3'b):
-//     3'd0 — passthrough  (ob_rd_data, ACC_WIDTH per lane)
-//     3'd1 — layer_norm   (8-bit chunks, sign-extended back to ACC_WIDTH)
-//     3'd2 — relu_vector  (ACC_WIDTH per lane, combinational)
-//     3'd3 — i_gelu_vector(ACC_WIDTH per lane, 3-cycle pipelined)
-//     3'd4 — softmax      (attnmask → softmax_top, 8-bit, sign-extended)
-//
-// Width-handling notes:
-//   • ReLU / GELU operate at ACC_WIDTH so the SA result enters them with
-//     no truncation (i_gelu uses DATA_W=32 natively).
-//   • LayerNorm and the AttnMask→SoftMax chain are INT8 designs.  The NL
-//     source bus is therefore truncated to DATA_WIDTH (the lower bits of
-//     ob_rd_data are taken as the activation byte, matching what a real
-//     requantizer would emit just upstream).  The 8-bit mux outputs are
-//     sign-extended to ACC_WIDTH on the way out.
+//     3'd0 — passthrough INT8 (requant->INT8, 1-cycle)
+//     3'd1 — layer_norm       (requant->INT8 -> LN -> INT8, multi-cycle)
+//     3'd2 — relu_vector      (requant->INT8 -> clamp -ve, 1-cycle)
+//     3'd3 — i_gelu_vector    (GELU INT32, 3-cyc + requant->INT8 = 4-cyc)
+//     3'd4 — softmax          (requant->INT8 -> AttnMask -> SoftMax, multi)
 //
 // Handshake:
 //   • ctrl_nl_valid pulses to inject one beat (SA_DIM lanes) into the
-//     selected NL unit.
+//     selected NL unit (also drives the always-on requantizer).
 //   • nl_out_valid asserts the cycle the chosen unit produces a result.
-//     – Passthrough / ReLU: 1-cycle registered for clean timing.
-//     – AttnMask: 1-cycle pipelined.
-//     – GELU: 3-cycle pipelined.
-//     – LayerNorm: streaming (LOAD_ACC → MATH_PIPE → STREAM_OUT).
 //   • nl_busy is high while LayerNorm / AttnMask are not ready to accept
 //     a new beat (controller back-pressure signal).
 //
@@ -118,6 +107,9 @@ module processing_core_temp #(
     input  logic [2:0]                       ctrl_nl_mode,
     input  logic                             ctrl_nl_valid,
 
+    // Quantization control (shared INT32->INT8 requantizer inside NL block)
+    input  logic [7:0]                       ctrl_requant_shift,
+
     // LayerNorm runtime config
     input  logic [LN_CHUNK_CNT_W-1:0]        ctrl_ln_num_chunks,
     input  logic [15:0]                      ctrl_ln_recip_c,
@@ -141,7 +133,7 @@ module processing_core_temp #(
     // ---- Non-Linear Block status / output ----
     output logic                             nl_busy,        // back-pressure to controller
     output logic                             nl_out_valid,
-    output logic signed [ACC_WIDTH-1:0]      nl_out_data      [SA_DIM]
+    output logic signed [DATA_WIDTH-1:0]     nl_out_data      [SA_DIM]
 );
 
     // ===================================================================
@@ -310,6 +302,7 @@ module processing_core_temp #(
         .nl_src_data             (ob_rd_data),
         .ctrl_nl_mode            (ctrl_nl_mode),
         .ctrl_nl_valid           (ctrl_nl_valid),
+        .ctrl_requant_shift      (ctrl_requant_shift),
         .ctrl_ln_num_chunks      (ctrl_ln_num_chunks),
         .ctrl_ln_recip_c         (ctrl_ln_recip_c),
         .ctrl_ln_param_base_addr (ctrl_ln_param_base_addr),
