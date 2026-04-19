@@ -51,7 +51,10 @@ module memory_read_unit #(
     // ── Buffer Write Port ──
     output logic                        buf_wr_en,
     output logic [BUF_ADDR_W-1:0]       buf_wr_addr,
-    output logic [AXI_DATA_W-1:0]       buf_wr_data
+    output logic [AXI_DATA_W-1:0]       buf_wr_data,
+
+    // ── Error status (sticky; cleared by rst_n or new start) ──
+    output logic [1:0]                  err_rresp
 );
 
     // =====================================================================
@@ -87,14 +90,40 @@ module memory_read_unit #(
 
     // =====================================================================
     // Burst length calculation
+    //   Three constraints (AXI4 spec + this DMA):
+    //     1. ARLEN field is 8 bits  → max 256 beats per burst.
+    //     2. Cannot exceed beats_remaining.
+    //     3. Burst MUST NOT cross a 4KB address boundary.
+    //   burst_len_next = min(255, beats_remaining-1, boundary_beats-1).
     // =====================================================================
+    localparam int BOUNDARY_BYTES = 4096;
+    localparam int BOUNDARY_BEATS_MAX = BOUNDARY_BYTES / BYTES_PER_BEAT;  // 256
+
     logic [BUF_ADDR_W-1:0] beats_remaining;
+    logic [9:0]            beats_to_boundary;  // 0..256
+    logic [7:0]            cap_remaining;
+    logic [7:0]            cap_boundary;
     logic [7:0]            burst_len_next;
 
     assign beats_remaining = beats_total - beats_done;
-    assign burst_len_next  = (beats_remaining >= BUF_ADDR_W'(256))
-                             ? 8'd255
-                             : beats_remaining[7:0] - 8'd1;
+
+    // Bytes left in the current 4KB page, divided by BYTES_PER_BEAT.
+    assign beats_to_boundary = 10'(BOUNDARY_BEATS_MAX) -
+                               10'(current_addr[11:$clog2(BYTES_PER_BEAT)]);
+
+    // Cap by 256 beats (ARLEN max) AND beats_remaining.
+    assign cap_remaining = (beats_remaining >= BUF_ADDR_W'(256))
+                           ? 8'd255
+                           : beats_remaining[7:0] - 8'd1;
+
+    // Cap by 4KB boundary (boundary_beats may be 1..256).
+    assign cap_boundary  = (beats_to_boundary >= 10'd256)
+                           ? 8'd255
+                           : beats_to_boundary[7:0] - 8'd1;
+
+    assign burst_len_next = (cap_remaining < cap_boundary)
+                            ? cap_remaining
+                            : cap_boundary;
 
     // =====================================================================
     // Buffer write — direct passthrough from AXI data channel
@@ -125,6 +154,7 @@ module memory_read_unit #(
             burst_len_reg <= '0;
             done          <= 1'b0;
             busy          <= 1'b0;
+            err_rresp     <= 2'b00;
         end else begin
             done <= 1'b0;  // default: done is a pulse
 
@@ -141,7 +171,12 @@ module memory_read_unit #(
                         beats_total   <= num_beats;
                         beats_done    <= '0;
                         busy          <= 1'b1;
-                        state         <= S_CALC;
+                        err_rresp     <= 2'b00;  // clear sticky error on new transfer
+                        // Zero-length guard: skip straight to DONE.
+                        if (num_beats == '0)
+                            state <= S_DONE;
+                        else
+                            state <= S_CALC;
                     end
                 end
 
@@ -173,6 +208,10 @@ module memory_read_unit #(
 
                         // Advance DRAM address for next burst
                         current_addr <= current_addr + AXI_ADDR_W'(BYTES_PER_BEAT);
+
+                        // Latch first non-OKAY response (sticky until next start).
+                        if (m_axi_rresp != 2'b00 && err_rresp == 2'b00)
+                            err_rresp <= m_axi_rresp;
 
                         // Check if this burst is finished
                         if (m_axi_rlast) begin
