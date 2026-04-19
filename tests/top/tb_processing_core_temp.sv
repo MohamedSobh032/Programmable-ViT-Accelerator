@@ -1,15 +1,17 @@
 `timescale 1ns/1ps
 
 // =============================================================================
-// tb_processing_core_temp — Iteration 5
+// tb_processing_core_temp — Iteration 6
 // -----------------------------------------------------------------------------
-// Adds sa_output_buffer validation:
-//   After every processing run, the TB reads back the full result matrix from
-//   the DUT's sa_output_buffer (u_sa_ob) using its combinational read port and
-//   compares against expected_mem.
+// Adds Non-Linear Block validation (ReLU specifically).
 //
-// The always_ff capture of twa_res_data is removed; all assertions now use
-// the authoritative data stored in the BRAM.
+// twa_res_data is no longer a top-level DUT port; debug visibility comes via
+// the dut.twa_res_data internal hierarchy.
+//
+// New stimulus: verify_relu(cur_m, cur_n) walks the OB read address space,
+// pulses ctrl_nl_valid with ctrl_nl_mode = 3'd2 (ReLU), samples nl_out_data
+// the next cycle (ReLU output is registered) and compares against software
+// ReLU applied to expected_mem.
 //
 // Two-way adder modes tested (unchanged):
 //   2'b00 — passthrough
@@ -83,13 +85,41 @@ module tb_processing_core_temp;
     logic                                sa_busy;
     logic                                sa_res_valid;
     logic                                sa_res_last;
-    logic signed [ACC_WIDTH-1:0]         twa_res_data [SA_DIM];
 
     // ---- SA Output Buffer read port (iter-5) ----
     logic [OB_ADDR_W-1:0]                ob_rd_base_addr;
     logic [OB_ADDR_W-1:0]                ob_rd_row_addr;
     logic [OB_ADDR_W-1:0]                ob_rd_col_addr;
     logic signed [ACC_WIDTH-1:0]         ob_rd_data [SA_DIM];
+
+    // ---- Non-Linear Block control / status (iter-6) ----
+    logic [2:0]                          ctrl_nl_mode;
+    logic                                ctrl_nl_valid;
+
+    // LayerNorm config (tied off — not exercised in this iteration)
+    localparam int LN_CHUNK_SZ    = SA_DIM;
+    localparam int LN_MAX_CHUNKS  = 96;
+    localparam int LN_CHUNK_CNT_W = $clog2(LN_MAX_CHUNKS + 1);
+    logic [LN_CHUNK_CNT_W-1:0]           ctrl_ln_num_chunks;
+    logic [15:0]                         ctrl_ln_recip_c;
+    logic [9:0]                          ctrl_ln_param_base_addr;
+    logic                                ln_cfg_wen;
+    logic [9:0]                          ln_cfg_addr;
+    logic signed [DATA_WIDTH-1:0]        ln_cfg_gamma [LN_CHUNK_SZ];
+    logic signed [DATA_WIDTH-1:0]        ln_cfg_beta  [LN_CHUNK_SZ];
+
+    // GELU / AttnMask config (tied off)
+    logic signed [15:0]                  ctrl_gelu_q_scale;
+    logic                                ctrl_am_config_valid;
+    logic [3:0]                          ctrl_am_window_M;
+    logic [3:0]                          ctrl_am_shift_s;
+    logic                                ctrl_am_start_mat;
+    logic                                ctrl_am_is_last_row_win;
+    logic                                ctrl_am_is_last_col_win;
+
+    logic                                nl_busy;
+    logic                                nl_out_valid;
+    logic signed [ACC_WIDTH-1:0]         nl_out_data [SA_DIM];
 
     // ---- TB reference data ----
     logic signed [DATA_WIDTH-1:0]        a_matrix    [M_MAX][K_MAX];
@@ -143,14 +173,32 @@ module tb_processing_core_temp;
         .wt_wr_data           (wt_wr_data),
         .activation_input     (activation_input),
         .bias_in              (bias_in),
-        .sa_busy              (sa_busy),
-        .sa_res_valid         (sa_res_valid),
-        .sa_res_last          (sa_res_last),
-        .twa_res_data         (twa_res_data),
-        .ob_rd_base_addr      (ob_rd_base_addr),
-        .ob_rd_row_addr       (ob_rd_row_addr),
-        .ob_rd_col_addr       (ob_rd_col_addr),
-        .ob_rd_data           (ob_rd_data)
+        .sa_busy                  (sa_busy),
+        .sa_res_valid             (sa_res_valid),
+        .sa_res_last              (sa_res_last),
+        .ob_rd_base_addr          (ob_rd_base_addr),
+        .ob_rd_row_addr           (ob_rd_row_addr),
+        .ob_rd_col_addr           (ob_rd_col_addr),
+        .ob_rd_data               (ob_rd_data),
+        .ctrl_nl_mode             (ctrl_nl_mode),
+        .ctrl_nl_valid            (ctrl_nl_valid),
+        .ctrl_ln_num_chunks       (ctrl_ln_num_chunks),
+        .ctrl_ln_recip_c          (ctrl_ln_recip_c),
+        .ctrl_ln_param_base_addr  (ctrl_ln_param_base_addr),
+        .ln_cfg_wen               (ln_cfg_wen),
+        .ln_cfg_addr              (ln_cfg_addr),
+        .ln_cfg_gamma             (ln_cfg_gamma),
+        .ln_cfg_beta              (ln_cfg_beta),
+        .ctrl_gelu_q_scale        (ctrl_gelu_q_scale),
+        .ctrl_am_config_valid     (ctrl_am_config_valid),
+        .ctrl_am_window_M         (ctrl_am_window_M),
+        .ctrl_am_shift_s          (ctrl_am_shift_s),
+        .ctrl_am_start_mat        (ctrl_am_start_mat),
+        .ctrl_am_is_last_row_win  (ctrl_am_is_last_row_win),
+        .ctrl_am_is_last_col_win  (ctrl_am_is_last_col_win),
+        .nl_busy                  (nl_busy),
+        .nl_out_valid             (nl_out_valid),
+        .nl_out_data              (nl_out_data)
     );
 
     // -----------------------------------------------------------------------
@@ -209,6 +257,64 @@ module tb_processing_core_temp;
         ob_rd_base_addr = '0;
         ob_rd_row_addr  = '0;
         ob_rd_col_addr  = '0;
+    endtask
+
+    // -----------------------------------------------------------------------
+    // verify_relu: pulse ctrl_nl_valid with ctrl_nl_mode=ReLU for every OB
+    // address covering the cur_m × cur_n result, sample nl_out_data on the
+    // following clock (ReLU output is registered) and compare against the
+    // software ReLU(expected_mem) reference.
+    //
+    // Pre-condition: u_sa_ob has been populated by a preceding run_test().
+    // -----------------------------------------------------------------------
+    task automatic verify_relu(input int cur_m, input int cur_n);
+        int errors;
+        logic signed [ACC_WIDTH-1:0] exp_relu;
+
+        errors = 0;
+        ctrl_nl_mode = 3'd2;
+
+        $display("--- ReLU verification (%0d x %0d) ---", cur_m, cur_n);
+        for (int r = 0; r < cur_m; r++) begin
+            for (int cb = 0; cb < cur_n; cb += SA_DIM) begin
+                // Drive the OB read address; ReLU consumes ob_rd_data combinationally.
+                ob_rd_base_addr = '0;
+                ob_rd_row_addr  = OB_ADDR_W'(r);
+                ob_rd_col_addr  = OB_ADDR_W'(cb);
+                ctrl_nl_valid   = 1'b1;
+                @(posedge clk);
+                ctrl_nl_valid   = 1'b0;
+                // ReLU output / nl_out_valid registered — sample after the edge.
+                #1;
+                if (!nl_out_valid) begin
+                    $display("  ReLU MISMATCH [%0d][%0d..]: nl_out_valid=0", r, cb);
+                    errors = errors + 1;
+                end
+                for (int c = 0; c < SA_DIM; c++) begin
+                    if ((cb + c) < cur_n) begin
+                        exp_relu = (expected_mem[r][cb + c] < 0)
+                                 ? '0 : expected_mem[r][cb + c];
+                        if (nl_out_data[c] !== exp_relu) begin
+                            $display("  ReLU MISMATCH [%0d][%0d]: got=%0d  exp=%0d",
+                                     r, cb + c, nl_out_data[c], exp_relu);
+                            errors = errors + 1;
+                        end
+                    end
+                end
+            end
+        end
+
+        ob_rd_base_addr = '0;
+        ob_rd_row_addr  = '0;
+        ob_rd_col_addr  = '0;
+        ctrl_nl_mode    = 3'd0;
+
+        if (errors == 0)
+            $display("*** PASS: ReLU on %0dx%0d ***\n", cur_m, cur_n);
+        else begin
+            $display("*** FAIL: ReLU %0d mismatches ***\n", errors);
+            $finish;
+        end
     endtask
 
     // -----------------------------------------------------------------------
@@ -469,6 +575,26 @@ module tb_processing_core_temp;
         ob_rd_base_addr   = '0;
         ob_rd_row_addr    = '0;
         ob_rd_col_addr    = '0;
+
+        // ---- NL block control: idle defaults ----
+        ctrl_nl_mode             = 3'd0;
+        ctrl_nl_valid            = 1'b0;
+        ctrl_ln_num_chunks       = '0;
+        ctrl_ln_recip_c          = '0;
+        ctrl_ln_param_base_addr  = '0;
+        ln_cfg_wen               = 1'b0;
+        ln_cfg_addr              = '0;
+        for (int i = 0; i < LN_CHUNK_SZ; i++) begin
+            ln_cfg_gamma[i] = '0;
+            ln_cfg_beta [i] = '0;
+        end
+        ctrl_gelu_q_scale        = '0;
+        ctrl_am_config_valid     = 1'b0;
+        ctrl_am_window_M         = '0;
+        ctrl_am_shift_s          = '0;
+        ctrl_am_start_mat        = 1'b0;
+        ctrl_am_is_last_row_win  = 1'b0;
+        ctrl_am_is_last_col_win  = 1'b0;
         for (int r = 0; r < SA_DIM; r++) begin
             fmib_wr_data[r] = '0;
             wt_wr_data[r]   = '0;
@@ -496,10 +622,15 @@ module tb_processing_core_temp;
 
         // Passthrough — sanity baseline.
         run_test(3, 3, 3, 2'b00);
+        // ReLU verification on the same OB contents.
+        verify_relu(3, 3);
         repeat (5) @(posedge clk);
 
         // +bias.
         run_test(6, 6, 4, 2'b01);
+        // ReLU verification — with bias_vec including negatives this exercises
+        // the saturating branch of the activation.
+        verify_relu(6, 4);
         repeat (5) @(posedge clk);
 
         // +residual_1 from FMIB Port B (same data as SA input, no extra write).
@@ -513,7 +644,7 @@ module tb_processing_core_temp;
         // Small residual_1 case (K=3, N=3, SA_DIM tiles = 1×1×1).
         run_test(3, 3, 3, 2'b10);
 
-        $display("All processing_core_temp iteration-5 tests passed.");
+        $display("All processing_core_temp iteration-6 tests passed.");
         $finish;
     end
 endmodule
