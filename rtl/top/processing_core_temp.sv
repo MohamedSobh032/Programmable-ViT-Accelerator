@@ -1,7 +1,10 @@
 // ============================================================================
 // processing_core_temp
 // ----------------------------------------------------------------------------
-// Iteration 4: integrate two_way_adder + dual-port FMIB.
+// Iteration 5: add SA output buffer (bram_sp_top) at the end of the
+// processing chain.  twa_res_data is written into the buffer on every valid
+// SA beat (synchronous BRAM write, driven by sa_res_valid).  The buffer is
+// exposed to the caller through a combinational read-port interface.
 //
 // FMIB (bram_dp_top):
 //   Port A  — SA-input path: preload writes + SA-driver reads.
@@ -31,13 +34,16 @@ module processing_core_temp #(
 
     parameter int FMIB_DEPTH,
     parameter int WT_DEPTH,
+    parameter int OB_DEPTH,
     parameter int FMIB_ADDR_W = $clog2(FMIB_DEPTH),
     parameter int WT_ADDR_W   = $clog2(WT_DEPTH),
+    parameter int OB_ADDR_W   = $clog2(OB_DEPTH),
 
     // Row stride for FMIB Port A (SA-input, column-major-per-M-tile layout).
     // Port B uses the same stride — it reads the same physical memory.
     parameter int FMIB_ROW_STRIDE = SA_DIM,
-    parameter int WT_ROW_STRIDE   = SA_DIM
+    parameter int WT_ROW_STRIDE   = SA_DIM,
+    parameter int OB_ROW_STRIDE = SA_DIM
 ) (
     input  logic                             clk,
     input  logic                             rst_n,
@@ -75,16 +81,20 @@ module processing_core_temp #(
     input  logic signed [DATA_WIDTH-1:0]     activation_input [SA_DIM*2],
     input  logic signed [DATA_WIDTH-1:0]     bias_in          [SA_DIM],
 
-    // ---- Raw SA result stream (kept for visibility / downstream capture) ----
+    // ---- Raw SA status (kept for scheduling / downstream synchronisation) ----
     output logic                             sa_busy,
     output logic                             sa_res_valid,
     output logic                             sa_res_last,
-    output logic [DIM_WIDTH-1:0]             sa_res_row_addr,
-    output logic [DIM_WIDTH-1:0]             sa_res_col_addr,
-    output logic signed [ACC_WIDTH-1:0]      sa_res_data      [SA_DIM],
 
-    // ---- Two-way adder result (final core output) ----
-    output logic signed [ACC_WIDTH-1:0]      twa_res_data     [SA_DIM]
+    // ---- Two-way adder result (kept for debug visibility) ----
+    output logic signed [ACC_WIDTH-1:0]      twa_res_data     [SA_DIM],
+
+    // ---- SA Output Buffer read port ----
+    // Combinational read: drive ob_rd_* and sample ob_rd_data the same cycle.
+    input  logic [OB_ADDR_W-1:0]             ob_rd_base_addr,
+    input  logic [OB_ADDR_W-1:0]             ob_rd_row_addr,
+    input  logic [OB_ADDR_W-1:0]             ob_rd_col_addr,
+    output logic signed [ACC_WIDTH-1:0]      ob_rd_data       [SA_DIM]
 );
 
     // ---- Internal signals ----
@@ -98,6 +108,10 @@ module processing_core_temp #(
     logic        [DIM_WIDTH-1:0]   sa_b_row_addr;
     logic        [DIM_WIDTH-1:0]   sa_b_col_addr;
     logic                          sa_a_rd_en;
+    // SA result coordinates — internal only (demoted from output ports in iter-5)
+    logic        [DIM_WIDTH-1:0]   sa_res_row_addr;
+    logic        [DIM_WIDTH-1:0]   sa_res_col_addr;
+    logic signed [ACC_WIDTH-1:0]   sa_res_data [SA_DIM];
     logic                          sa_b_rd_en;
 
     // Slice activation_input[0:SA_DIM-1] as residual_2.
@@ -208,6 +222,33 @@ module processing_core_temp #(
         .residual_1(fmib_resid_rd_data),
         .residual_2(residual_2),
         .result    (twa_res_data)
+    );
+
+    // ---- SA Output Buffer ----
+    // twa_res_data is combinational and stable whenever sa_res_valid is high
+    // (both derive from registered SA accumulator outputs).  The BRAM write
+    // captures twa_res_data on the rising edge gated by sa_res_valid, so no
+    // additional pipeline register is needed.
+    bram_sp_top #(
+        .DEPTH          (OB_DEPTH),
+        .WIDTH_ELEMENTS (SA_DIM),
+        .DATA_WIDTH     (ACC_WIDTH),
+        .ADDR_WIDTH     (OB_ADDR_W),
+        .ROW_STRIDE     (OB_ROW_STRIDE)
+    ) u_sa_ob (
+        .clk          (clk),
+        .rst_n        (rst_n),
+        // Write — one beat per valid result row
+        .wr_en        (sa_res_valid),
+        .base_wr_addr ('0),
+        .row_wr_addr  (OB_ADDR_W'(sa_res_row_addr)),
+        .col_wr_addr  (OB_ADDR_W'(sa_res_col_addr)),
+        .wr_data      (twa_res_data),
+        // Read — exposed combinationally to caller
+        .base_rd_addr (ob_rd_base_addr),
+        .row_rd_addr  (ob_rd_row_addr),
+        .col_rd_addr  (ob_rd_col_addr),
+        .rd_data      (ob_rd_data)
     );
 
 endmodule

@@ -45,9 +45,22 @@ add wave -radix decimal sim:/tb_processing_core_temp/dut/sa_b_mux_data
 add wave sim:/tb_processing_core_temp/sa_busy
 add wave sim:/tb_processing_core_temp/sa_res_valid
 add wave sim:/tb_processing_core_temp/sa_res_last
-add wave -radix decimal sim:/tb_processing_core_temp/sa_res_row_addr
-add wave -radix decimal sim:/tb_processing_core_temp/sa_res_col_addr
-add wave -radix decimal sim:/tb_processing_core_temp/sa_res_data
+add wave -radix decimal sim:/tb_processing_core_temp/dut/sa_res_row_addr
+add wave -radix decimal sim:/tb_processing_core_temp/dut/sa_res_col_addr
+add wave -radix decimal sim:/tb_processing_core_temp/dut/sa_res_data
+
+# SA Output Buffer write bus
+add wave sim:/tb_processing_core_temp/dut/u_sa_ob/u_bram_sp/wr_en
+add wave -radix decimal sim:/tb_processing_core_temp/dut/u_sa_ob/u_bram_sp/wr_addr
+add wave -radix decimal sim:/tb_processing_core_temp/dut/u_sa_ob/u_bram_sp/wr_data
+
+# SA Output Buffer read bus (TB-driven)
+add wave -radix decimal sim:/tb_processing_core_temp/ob_rd_row_addr
+add wave -radix decimal sim:/tb_processing_core_temp/ob_rd_col_addr
+add wave -radix decimal sim:/tb_processing_core_temp/ob_rd_data
+
+# SA Output Buffer internal memory array
+add wave -radix decimal sim:/tb_processing_core_temp/dut/u_sa_ob/u_bram_sp/mem
 
 # Two-way adder data path
 add wave -radix decimal sim:/tb_processing_core_temp/dut/fmib_resid_rd_data

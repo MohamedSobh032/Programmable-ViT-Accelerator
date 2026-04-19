@@ -1,31 +1,21 @@
 `timescale 1ns/1ps
 
 // =============================================================================
-// tb_processing_core_temp — Iteration 4b
+// tb_processing_core_temp — Iteration 5
 // -----------------------------------------------------------------------------
-// Mock controller / AGU exercising the simplified dual-port FMIB:
+// Adds sa_output_buffer validation:
+//   After every processing run, the TB reads back the full result matrix from
+//   the DUT's sa_output_buffer (u_sa_ob) using its combinational read port and
+//   compares against expected_mem.
 //
-//   FMIB has ONE write path (Port A preload) and TWO read paths:
-//     Port A — SA-input read  (ROW_STRIDE = FMIB_ROW_STRIDE = SA_DIM)
-//     Port B — residual-1 read at (sa_res_row_addr, sa_res_col_addr)
-//              NO separate write; residual-1 IS the A-matrix data.
+// The always_ff capture of twa_res_data is removed; all assertions now use
+// the authoritative data stored in the BRAM.
 //
-//   residual_2 = activation_input[0:SA_DIM-1], driven by this TB.
-//
-// two_way_adder modes tested:
+// Two-way adder modes tested (unchanged):
 //   2'b00 — passthrough
 //   2'b01 — SA + bias
 //   2'b10 — SA + residual_1  (FMIB Port B)
 //   2'b11 — SA + bias + residual_2 (activation_input[0:SA_DIM-1])
-//
-// Expected residual_1 for mode 10:
-//   FMIB Port B physical address  Q = sa_res_row_addr*SA_DIM + sa_res_col_addr
-//   (with agu_fmib_resid_base=0, ROW_STRIDE=SA_DIM)
-//   Preload writes phys = mo*SA_DIM + k  →  data[j] = a_matrix[mo+j][k]
-//   For these test params K_MAX = SA_DIM*SA_DIM = 9, so:
-//     tile = Q / (SA_DIM*SA_DIM),  mo = tile*SA_DIM,  k = Q % (SA_DIM*SA_DIM)
-//     fmib_resid_rd_data[j] = a_matrix[mo+j][k]   if k < cur_k && (mo+j) < cur_m
-//                           = 0                    otherwise
 // =============================================================================
 
 module tb_processing_core_temp;
@@ -51,6 +41,12 @@ module tb_processing_core_temp;
 
     localparam int FMIB_ADDR_W = (FMIB_DEPTH <= 1) ? 1 : $clog2(FMIB_DEPTH);
     localparam int WT_ADDR_W   = (WT_DEPTH   <= 1) ? 1 : $clog2(WT_DEPTH);
+
+    // SA Output Buffer — OB_ROW_STRIDE == N_MAX so each result row occupies
+    // N_MAX slots; OB_DEPTH covers the full M_MAX × N_MAX result matrix.
+    localparam int OB_ROW_STRIDE = N_MAX;                  // 9
+    localparam int OB_DEPTH      = M_MAX * OB_ROW_STRIDE;  // 81
+    localparam int OB_ADDR_W     = $clog2(OB_DEPTH);       // 7
 
     // ---- DUT I/O ----
     logic                                clk;
@@ -87,10 +83,13 @@ module tb_processing_core_temp;
     logic                                sa_busy;
     logic                                sa_res_valid;
     logic                                sa_res_last;
-    logic [DIM_WIDTH-1:0]                sa_res_row_addr;
-    logic [DIM_WIDTH-1:0]                sa_res_col_addr;
-    logic signed [ACC_WIDTH-1:0]         sa_res_data  [SA_DIM];
     logic signed [ACC_WIDTH-1:0]         twa_res_data [SA_DIM];
+
+    // ---- SA Output Buffer read port (iter-5) ----
+    logic [OB_ADDR_W-1:0]                ob_rd_base_addr;
+    logic [OB_ADDR_W-1:0]                ob_rd_row_addr;
+    logic [OB_ADDR_W-1:0]                ob_rd_col_addr;
+    logic signed [ACC_WIDTH-1:0]         ob_rd_data [SA_DIM];
 
     // ---- TB reference data ----
     logic signed [DATA_WIDTH-1:0]        a_matrix    [M_MAX][K_MAX];
@@ -113,10 +112,13 @@ module tb_processing_core_temp;
         .DIM_WIDTH       (DIM_WIDTH),
         .FMIB_DEPTH      (FMIB_DEPTH),
         .WT_DEPTH        (WT_DEPTH),
+        .OB_DEPTH        (OB_DEPTH),
         .FMIB_ADDR_W     (FMIB_ADDR_W),
         .WT_ADDR_W       (WT_ADDR_W),
+        .OB_ADDR_W       (OB_ADDR_W),
         .FMIB_ROW_STRIDE (FMIB_ROW_STRIDE),
-        .WT_ROW_STRIDE   (WT_ROW_STRIDE)
+        .WT_ROW_STRIDE   (WT_ROW_STRIDE),
+        .OB_ROW_STRIDE   (OB_ROW_STRIDE)
     ) dut (
         .clk                  (clk),
         .rst_n                (rst_n),
@@ -144,10 +146,11 @@ module tb_processing_core_temp;
         .sa_busy              (sa_busy),
         .sa_res_valid         (sa_res_valid),
         .sa_res_last          (sa_res_last),
-        .sa_res_row_addr      (sa_res_row_addr),
-        .sa_res_col_addr      (sa_res_col_addr),
-        .sa_res_data          (sa_res_data),
-        .twa_res_data         (twa_res_data)
+        .twa_res_data         (twa_res_data),
+        .ob_rd_base_addr      (ob_rd_base_addr),
+        .ob_rd_row_addr       (ob_rd_row_addr),
+        .ob_rd_col_addr       (ob_rd_col_addr),
+        .ob_rd_data           (ob_rd_data)
     );
 
     // -----------------------------------------------------------------------
@@ -163,16 +166,17 @@ module tb_processing_core_temp;
     // -----------------------------------------------------------------------
     // Mock AGU: drive bias_in and activation_input[0:SA_DIM-1] (= residual_2)
     // combinationally from SA result coordinates.
+    // sa_res_row/col_addr are now internal DUT signals; accessed via hierarchy.
     // activation_input[SA_DIM:SA_DIM*2-1] is unused (SI mode is always 00).
     // -----------------------------------------------------------------------
     always_comb begin
         for (int c = 0; c < SA_DIM; c++) begin
-            automatic int col_idx = int'(sa_res_col_addr) + c;
+            automatic int col_idx = int'(dut.sa_res_col_addr) + c;
             if (sa_res_valid &&
-                int'(sa_res_row_addr) < M_MAX &&
+                int'(dut.sa_res_row_addr) < M_MAX &&
                 col_idx < N_MAX) begin
                 bias_in[c]          = bias_vec[col_idx];
-                activation_input[c] = res2_matrix[sa_res_row_addr][col_idx];
+                activation_input[c] = res2_matrix[dut.sa_res_row_addr][col_idx];
             end else begin
                 bias_in[c]          = '0;
                 activation_input[c] = '0;
@@ -183,25 +187,29 @@ module tb_processing_core_temp;
     end
 
     // -----------------------------------------------------------------------
-    // Capture twa_res_data into result_mem on each valid SA beat.
+    // read_ob: read the sa_output_buffer back into result_mem.
+    // The BRAM read is combinational so no clock is required; a #1 step lets
+    // the combinational path settle before sampling ob_rd_data.
+    // Call this AFTER waiting one extra clock past sa_res_last so all BRAM
+    // writes from the last valid beat have committed.
     // -----------------------------------------------------------------------
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
-            for (int r = 0; r < M_MAX; r++)
-                for (int c = 0; c < N_MAX; c++)
-                    result_mem[r][c] <= '0;
-        end else if (ctrl_sa_start) begin
-            for (int r = 0; r < M_MAX; r++)
-                for (int c = 0; c < N_MAX; c++)
-                    result_mem[r][c] <= '0;
-        end else if (sa_res_valid) begin
-            for (int c = 0; c < SA_DIM; c++) begin
-                if ((int'(sa_res_col_addr) + c) < N_MAX &&
-                    int'(sa_res_row_addr) < M_MAX)
-                    result_mem[sa_res_row_addr][sa_res_col_addr + c] <= twa_res_data[c];
+    task automatic read_ob(input int cur_m, input int cur_n);
+        for (int r = 0; r < cur_m; r++) begin
+            for (int cb = 0; cb < cur_n; cb += SA_DIM) begin
+                ob_rd_base_addr = '0;
+                ob_rd_row_addr  = OB_ADDR_W'(r);
+                ob_rd_col_addr  = OB_ADDR_W'(cb);
+                #1;
+                for (int c = 0; c < SA_DIM; c++) begin
+                    if ((cb + c) < cur_n)
+                        result_mem[r][cb + c] = ob_rd_data[c];
+                end
             end
         end
-    end
+        ob_rd_base_addr = '0;
+        ob_rd_row_addr  = '0;
+        ob_rd_col_addr  = '0;
+    endtask
 
     // -----------------------------------------------------------------------
     // FMIB preload (Port A) — column-major per M-tile.
@@ -389,9 +397,14 @@ module tb_processing_core_temp;
             $finish;
         end
 
+        // One extra clock so the last BRAM write (clocked on the sa_res_last
+        // edge) completes before we attempt a combinational read-back.
         @(posedge clk);
         elapsed = cycle_count - start_cycle;
         $display("  Completed in %0d cycles", elapsed);
+
+        // ---- Read back results from sa_output_buffer ----
+        read_ob(cur_m, cur_n);
 
         // ---- Print DUT result ----
         $display("--- DUT Result (%0d x %0d) ---", cur_m, cur_n);
@@ -453,6 +466,9 @@ module tb_processing_core_temp;
         wt_wr_row_addr    = '0;
         wt_wr_col_addr    = '0;
 
+        ob_rd_base_addr   = '0;
+        ob_rd_row_addr    = '0;
+        ob_rd_col_addr    = '0;
         for (int r = 0; r < SA_DIM; r++) begin
             fmib_wr_data[r] = '0;
             wt_wr_data[r]   = '0;
@@ -497,7 +513,7 @@ module tb_processing_core_temp;
         // Small residual_1 case (K=3, N=3, SA_DIM tiles = 1×1×1).
         run_test(3, 3, 3, 2'b10);
 
-        $display("All processing_core_temp iteration-4 tests passed.");
+        $display("All processing_core_temp iteration-5 tests passed.");
         $finish;
     end
 endmodule
