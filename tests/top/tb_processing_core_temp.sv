@@ -11,7 +11,11 @@
 // New stimulus: verify_relu(cur_m, cur_n) walks the OB read address space,
 // pulses ctrl_nl_valid with ctrl_nl_mode = 3'd2 (ReLU), samples nl_out_data
 // the next cycle (ReLU output is registered) and compares against software
-// ReLU applied to expected_mem.
+// ReLU(requant(expected_mem, ctrl_requant_shift)) — i.e. the SAME INT32 →
+// INT8 right-shift + saturate the DUT applies internally before clamping.
+//
+// nl_out_data is now INT8 (DATA_WIDTH); quantization happens inside the NL
+// block via a shared requantizer driven by ctrl_requant_shift.
 //
 // Two-way adder modes tested (unchanged):
 //   2'b00 — passthrough
@@ -95,6 +99,7 @@ module tb_processing_core_temp;
     // ---- Non-Linear Block control / status (iter-6) ----
     logic [2:0]                          ctrl_nl_mode;
     logic                                ctrl_nl_valid;
+    logic [7:0]                          ctrl_requant_shift;
 
     // LayerNorm config (tied off — not exercised in this iteration)
     localparam int LN_CHUNK_SZ    = SA_DIM;
@@ -119,7 +124,7 @@ module tb_processing_core_temp;
 
     logic                                nl_busy;
     logic                                nl_out_valid;
-    logic signed [ACC_WIDTH-1:0]         nl_out_data [SA_DIM];
+    logic signed [DATA_WIDTH-1:0]        nl_out_data [SA_DIM];
 
     // ---- TB reference data ----
     logic signed [DATA_WIDTH-1:0]        a_matrix    [M_MAX][K_MAX];
@@ -182,6 +187,7 @@ module tb_processing_core_temp;
         .ob_rd_data               (ob_rd_data),
         .ctrl_nl_mode             (ctrl_nl_mode),
         .ctrl_nl_valid            (ctrl_nl_valid),
+        .ctrl_requant_shift       (ctrl_requant_shift),
         .ctrl_ln_num_chunks       (ctrl_ln_num_chunks),
         .ctrl_ln_recip_c          (ctrl_ln_recip_c),
         .ctrl_ln_param_base_addr  (ctrl_ln_param_base_addr),
@@ -263,18 +269,30 @@ module tb_processing_core_temp;
     // verify_relu: pulse ctrl_nl_valid with ctrl_nl_mode=ReLU for every OB
     // address covering the cur_m × cur_n result, sample nl_out_data on the
     // following clock (ReLU output is registered) and compare against the
-    // software ReLU(expected_mem) reference.
+    // software ReLU(requant(expected_mem)) reference.  The reference must
+    // mirror the DUT-side INT32→INT8 right-shift + saturate that occurs
+    // INSIDE the NL block before the ReLU clamp.
     //
     // Pre-condition: u_sa_ob has been populated by a preceding run_test().
     // -----------------------------------------------------------------------
     task automatic verify_relu(input int cur_m, input int cur_n);
         int errors;
-        logic signed [ACC_WIDTH-1:0] exp_relu;
+        logic signed [ACC_WIDTH-1:0] shifted;
+        logic signed [DATA_WIDTH-1:0] sat_int8;
+        logic signed [DATA_WIDTH-1:0] exp_relu;
+        logic signed [DATA_WIDTH-1:0] relu_result [M_MAX][N_MAX];
+        localparam logic signed [ACC_WIDTH-1:0] SAT_POS_8 =  ACC_WIDTH'(127);
+        localparam logic signed [ACC_WIDTH-1:0] SAT_NEG_8 = -ACC_WIDTH'(128);
 
         errors = 0;
         ctrl_nl_mode = 3'd2;
 
-        $display("--- ReLU verification (%0d x %0d) ---", cur_m, cur_n);
+        for (int r = 0; r < M_MAX; r++)
+            for (int c = 0; c < N_MAX; c++)
+                relu_result[r][c] = '0;
+
+        $display("--- ReLU verification (%0d x %0d, requant_shift=%0d) ---",
+                 cur_m, cur_n, ctrl_requant_shift);
         for (int r = 0; r < cur_m; r++) begin
             for (int cb = 0; cb < cur_n; cb += SA_DIM) begin
                 // Drive the OB read address; ReLU consumes ob_rd_data combinationally.
@@ -284,7 +302,7 @@ module tb_processing_core_temp;
                 ctrl_nl_valid   = 1'b1;
                 @(posedge clk);
                 ctrl_nl_valid   = 1'b0;
-                // ReLU output / nl_out_valid registered — sample after the edge.
+                // Output / nl_out_valid registered — sample after the edge.
                 #1;
                 if (!nl_out_valid) begin
                     $display("  ReLU MISMATCH [%0d][%0d..]: nl_out_valid=0", r, cb);
@@ -292,11 +310,17 @@ module tb_processing_core_temp;
                 end
                 for (int c = 0; c < SA_DIM; c++) begin
                     if ((cb + c) < cur_n) begin
-                        exp_relu = (expected_mem[r][cb + c] < 0)
-                                 ? '0 : expected_mem[r][cb + c];
+                        relu_result[r][cb + c] = nl_out_data[c];
+                        // Reproduce DUT path: arithmetic right-shift + sat INT8 + ReLU clamp.
+                        shifted = expected_mem[r][cb + c] >>> ctrl_requant_shift;
+                        if (shifted > SAT_POS_8)      sat_int8 = DATA_WIDTH'(SAT_POS_8);
+                        else if (shifted < SAT_NEG_8) sat_int8 = DATA_WIDTH'(SAT_NEG_8);
+                        else                          sat_int8 = shifted[DATA_WIDTH-1:0];
+                        exp_relu = (sat_int8 < 0) ? '0 : sat_int8;
                         if (nl_out_data[c] !== exp_relu) begin
-                            $display("  ReLU MISMATCH [%0d][%0d]: got=%0d  exp=%0d",
-                                     r, cb + c, nl_out_data[c], exp_relu);
+                            $display("  ReLU MISMATCH [%0d][%0d]: got=%0d  exp=%0d  (sat=%0d, raw=%0d)",
+                                     r, cb + c, nl_out_data[c], exp_relu,
+                                     sat_int8, expected_mem[r][cb + c]);
                             errors = errors + 1;
                         end
                     end
@@ -308,6 +332,17 @@ module tb_processing_core_temp;
         ob_rd_row_addr  = '0;
         ob_rd_col_addr  = '0;
         ctrl_nl_mode    = 3'd0;
+
+        // Print OB input (raw INT32) and ReLU output side-by-side
+        $display("--- OB input (INT32)  vs  ReLU output (INT8) ---");
+        for (int r = 0; r < cur_m; r++) begin
+            $write("  Row %0d OB: ", r);
+            for (int c = 0; c < cur_n; c++) $write("%6d ", expected_mem[r][c]);
+            $write("\n");
+            $write("  Row %0d RL: ", r);
+            for (int c = 0; c < cur_n; c++) $write("%6d ", relu_result[r][c]);
+            $write("\n");
+        end
 
         if (errors == 0)
             $display("*** PASS: ReLU on %0dx%0d ***\n", cur_m, cur_n);
@@ -579,6 +614,7 @@ module tb_processing_core_temp;
         // ---- NL block control: idle defaults ----
         ctrl_nl_mode             = 3'd0;
         ctrl_nl_valid            = 1'b0;
+        ctrl_requant_shift       = 8'd0;   // shift=0 → INT32 saturates to INT8 directly
         ctrl_ln_num_chunks       = '0;
         ctrl_ln_recip_c          = '0;
         ctrl_ln_param_base_addr  = '0;
@@ -643,6 +679,30 @@ module tb_processing_core_temp;
 
         // Small residual_1 case (K=3, N=3, SA_DIM tiles = 1×1×1).
         run_test(3, 3, 3, 2'b10);
+        repeat (5) @(posedge clk);
+
+        // ---- Negative-data ReLU demo ----
+        // Overwrite a_matrix[0..2][0..2] so that:
+        //   row 0 of C = A*B is entirely negative  → ReLU clamps to 0
+        //   row 1 of C is entirely positive         → ReLU passes through
+        //   row 2 of C is small mixed              → ReLU clamps negatives
+        //
+        //   b_matrix unchanged: b[r][c] = (r+1)*(c+2), all positive.
+        //
+        //   C[0][c] = (-2)*(c+2) + (-1)*2*(c+2) + 0 = -4*(c+2)  → neg
+        //   C[1][c] = 1*(c+2) + 2*2*(c+2) + 3*3*(c+2) = 14*(c+2) → pos
+        //   C[2][c] = (-1)*(c+2) + 0 + 1*3*(c+2) = 2*(c+2)       → pos
+        a_matrix[0][0] = -8'd2; a_matrix[0][1] = -8'd1; a_matrix[0][2] = 8'd0;
+        a_matrix[1][0] =  8'd1; a_matrix[1][1] =  8'd2; a_matrix[1][2] = 8'd3;
+        a_matrix[2][0] = -8'd1; a_matrix[2][1] =  8'd0; a_matrix[2][2] = 8'd1;
+
+        // requant_shift=0: INT32 saturates to INT8 as-is (values fit in INT8).
+        // ReLU on row 0 → all 0; rows 1,2 → unchanged.
+        ctrl_requant_shift = 8'd0;
+
+        run_test(3, 3, 3, 2'b00);
+        verify_relu(3, 3);
+        repeat (5) @(posedge clk);
 
         $display("All processing_core_temp iteration-6 tests passed.");
         $finish;
