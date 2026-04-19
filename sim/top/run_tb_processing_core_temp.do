@@ -98,6 +98,12 @@ add wave              sim:/tb_processing_core_temp/dut/u_nl_block/ln_ready
 add wave              sim:/tb_processing_core_temp/dut/u_nl_block/ln_valid_out
 add wave -radix decimal sim:/tb_processing_core_temp/dut/u_nl_block/ln_out
 
+# Softmax Vector Buffer (SVB)
+add wave -radix decimal  sim:/tb_processing_core_temp/dut/u_nl_block/svb_buf
+add wave -radix unsigned sim:/tb_processing_core_temp/dut/u_nl_block/svb_count
+add wave              sim:/tb_processing_core_temp/dut/u_nl_block/svb_row_ready
+add wave              sim:/tb_processing_core_temp/dut/u_nl_block/svb_dispatched
+
 # AttnMask -> SoftMax
 add wave              sim:/tb_processing_core_temp/dut/u_nl_block/am_row_valid_in
 add wave              sim:/tb_processing_core_temp/dut/u_nl_block/am_unit_ready

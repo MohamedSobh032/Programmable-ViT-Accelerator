@@ -12,7 +12,7 @@
 //     3'd1 — layer_norm       (requant->INT8 -> LN -> INT8, multi-cycle)
 //     3'd2 — relu_vector      (requant->INT8 -> clamp -ve, 1-cycle)
 //     3'd3 — i_gelu_vector    (GELU INT32, 3-cyc + requant->INT8 = 4-cyc)
-//     3'd4 — softmax          (requant->INT8 -> AttnMask -> SoftMax, multi)
+//     3'd4 — softmax          (requant->INT8 -> SVB[M²] -> AttnMask -> SoftMax, multi)
 //
 // Handshake:
 //   • ctrl_nl_valid pulses to inject one beat (SA_DIM lanes) into the
@@ -54,7 +54,8 @@ module processing_core_temp #(
     parameter int LN_PARAM_DEPTH = 1024,
     parameter int LN_CHUNK_CNT_W = $clog2(LN_MAX_CHUNKS + 1),
     // SoftMax / AttnMask vector dimension (== row-wise vector length).
-    parameter int SM_VECTOR_DIM  = SA_DIM
+    parameter int SM_VECTOR_DIM  = SA_DIM,
+    parameter int SM_ROW_LEN_W   = $clog2(SM_VECTOR_DIM + 1)
 ) (
     input  logic                             clk,
     input  logic                             rst_n,
@@ -129,6 +130,9 @@ module processing_core_temp #(
     input  logic                             ctrl_am_start_mat,
     input  logic                             ctrl_am_is_last_row_win,
     input  logic                             ctrl_am_is_last_col_win,
+
+    // Softmax row-length config (M² from control register file)
+    input  logic [SM_ROW_LEN_W-1:0]          ctrl_sm_row_len,
 
     // ---- Non-Linear Block status / output ----
     output logic                             nl_busy,        // back-pressure to controller
@@ -295,7 +299,8 @@ module processing_core_temp #(
         .LN_MAX_CHUNKS  (LN_MAX_CHUNKS),
         .LN_PARAM_DEPTH (LN_PARAM_DEPTH),
         .LN_CHUNK_CNT_W (LN_CHUNK_CNT_W),
-        .SM_VECTOR_DIM  (SM_VECTOR_DIM)
+        .SM_VECTOR_DIM  (SM_VECTOR_DIM),
+        .SM_ROW_LEN_W   (SM_ROW_LEN_W)
     ) u_nl_block (
         .clk                     (clk),
         .rst_n                   (rst_n),
@@ -317,6 +322,7 @@ module processing_core_temp #(
         .ctrl_am_start_mat       (ctrl_am_start_mat),
         .ctrl_am_is_last_row_win (ctrl_am_is_last_row_win),
         .ctrl_am_is_last_col_win (ctrl_am_is_last_col_win),
+        .ctrl_sm_row_len         (ctrl_sm_row_len),
         .nl_busy                 (nl_busy),
         .nl_out_valid            (nl_out_valid),
         .nl_out_data             (nl_out_data)

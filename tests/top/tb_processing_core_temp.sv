@@ -54,6 +54,10 @@ module tb_processing_core_temp;
     localparam int OB_DEPTH      = M_MAX * OB_ROW_STRIDE;  // 81
     localparam int OB_ADDR_W     = $clog2(OB_DEPTH);       // 7
 
+    // ---- Softmax buffer sizing ----
+    localparam int SM_VECTOR_DIM = 7;   // > SA_DIM so accumulation is exercised
+    localparam int SM_ROW_LEN_W  = $clog2(SM_VECTOR_DIM + 1);
+
     // ---- DUT I/O ----
     logic                                clk;
     logic                                rst_n;
@@ -122,6 +126,8 @@ module tb_processing_core_temp;
     logic                                ctrl_am_is_last_row_win;
     logic                                ctrl_am_is_last_col_win;
 
+    logic [SM_ROW_LEN_W-1:0]            ctrl_sm_row_len;
+
     logic                                nl_busy;
     logic                                nl_out_valid;
     logic signed [DATA_WIDTH-1:0]        nl_out_data [SA_DIM];
@@ -153,7 +159,8 @@ module tb_processing_core_temp;
         .OB_ADDR_W       (OB_ADDR_W),
         .FMIB_ROW_STRIDE (FMIB_ROW_STRIDE),
         .WT_ROW_STRIDE   (WT_ROW_STRIDE),
-        .OB_ROW_STRIDE   (OB_ROW_STRIDE)
+        .OB_ROW_STRIDE   (OB_ROW_STRIDE),
+        .SM_VECTOR_DIM   (SM_VECTOR_DIM)
     ) dut (
         .clk                  (clk),
         .rst_n                (rst_n),
@@ -202,6 +209,7 @@ module tb_processing_core_temp;
         .ctrl_am_start_mat        (ctrl_am_start_mat),
         .ctrl_am_is_last_row_win  (ctrl_am_is_last_row_win),
         .ctrl_am_is_last_col_win  (ctrl_am_is_last_col_win),
+        .ctrl_sm_row_len          (ctrl_sm_row_len),
         .nl_busy                  (nl_busy),
         .nl_out_valid             (nl_out_valid),
         .nl_out_data              (nl_out_data)
@@ -348,6 +356,134 @@ module tb_processing_core_temp;
             $display("*** PASS: ReLU on %0dx%0d ***\n", cur_m, cur_n);
         else begin
             $display("*** FAIL: ReLU %0d mismatches ***\n", errors);
+            $finish;
+        end
+    endtask
+
+    // -----------------------------------------------------------------------
+    // verify_softmax_buffer: feed SA_DIM-wide beats from the OB through the
+    // NL block in softmax mode (3'd4).  The Softmax Vector Buffer (SVB)
+    // accumulates SM_VECTOR_DIM elements before dispatching to AttnMask →
+    // SoftMax.  Verifies:
+    //   1. svb_row_ready stays low until the last beat is captured.
+    //   2. svb_row_ready goes high after the final (partial) beat.
+    //   3. SVB buffer contents match expected requant(expected_mem).
+    //   4. SVB clears after dispatch.
+    //
+    // Pre-condition: u_sa_ob populated by a preceding run_test().
+    // -----------------------------------------------------------------------
+    task automatic verify_softmax_buffer(input int cur_m, input int cur_n);
+        int errors;
+        int sm_row_len;
+        int num_beats;
+        logic signed [ACC_WIDTH-1:0] shifted;
+        logic signed [DATA_WIDTH-1:0] sat_int8;
+        logic signed [DATA_WIDTH-1:0] expected_svb [SM_VECTOR_DIM];
+        localparam logic signed [ACC_WIDTH-1:0] SAT_POS_8 =  ACC_WIDTH'(127);
+        localparam logic signed [ACC_WIDTH-1:0] SAT_NEG_8 = -ACC_WIDTH'(128);
+
+        errors     = 0;
+        sm_row_len = (cur_n > SM_VECTOR_DIM) ? SM_VECTOR_DIM : cur_n;
+        num_beats  = (sm_row_len + SA_DIM - 1) / SA_DIM;
+
+        ctrl_nl_mode    = 3'd4;
+        ctrl_sm_row_len = SM_ROW_LEN_W'(sm_row_len);
+
+        // -- Configure AttnMask so mask_unit_ready goes high. --
+        // (After reset it is 0; a config_valid pulse triggers the setup FSM
+        //  which takes M²+1 cycles, after which mask_unit_ready = 1.)
+        ctrl_am_config_valid    = 1'b1;
+        ctrl_am_window_M        = 4'd2;
+        ctrl_am_shift_s         = 4'd1;
+        ctrl_am_is_last_row_win = 1'b0;
+        ctrl_am_is_last_col_win = 1'b0;
+        @(posedge clk);
+        ctrl_am_config_valid = 1'b0;
+        // Wait for attnmask setup (M²=4 setup cycles + margin).
+        repeat (8) @(posedge clk);
+
+        // Signal start-of-matrix for attnmask query tracking.
+        ctrl_am_start_mat = 1'b1;
+        @(posedge clk);
+        ctrl_am_start_mat = 1'b0;
+        @(posedge clk);
+
+        $display("--- Softmax Buffer verification (%0d x %0d, sm_row_len=%0d, num_beats=%0d, shift=%0d) ---",
+                 cur_m, cur_n, sm_row_len, num_beats, ctrl_requant_shift);
+
+        for (int r = 0; r < cur_m; r++) begin
+            // Compute expected SVB contents for this row.
+            for (int i = 0; i < SM_VECTOR_DIM; i++) begin
+                if (i < sm_row_len && i < cur_n) begin
+                    shifted = expected_mem[r][i] >>> ctrl_requant_shift;
+                    if (shifted > SAT_POS_8)      sat_int8 = DATA_WIDTH'(SAT_POS_8);
+                    else if (shifted < SAT_NEG_8) sat_int8 = DATA_WIDTH'(SAT_NEG_8);
+                    else                          sat_int8 = shifted[DATA_WIDTH-1:0];
+                    expected_svb[i] = sat_int8;
+                end else begin
+                    expected_svb[i] = '0;
+                end
+            end
+
+            // Feed num_beats beats, one every 2 cycles (pulse + requant capture).
+            for (int beat = 0; beat < num_beats; beat++) begin
+                ob_rd_base_addr = '0;
+                ob_rd_row_addr  = OB_ADDR_W'(r);
+                ob_rd_col_addr  = OB_ADDR_W'(beat * SA_DIM);
+                ctrl_nl_valid   = 1'b1;
+                @(posedge clk);                 // requantizer latches
+                ctrl_nl_valid   = 1'b0;
+                @(posedge clk);                 // requant8_valid → SVB captures
+                #1;                             // combinational settle
+
+                if (beat < num_beats - 1) begin
+                    if (dut.u_nl_block.svb_row_ready !== 1'b0) begin
+                        $display("  FAIL row %0d: svb_row_ready=1 after beat %0d/%0d (expected 0)",
+                                 r, beat, num_beats);
+                        errors++;
+                    end
+                end else begin
+                    if (dut.u_nl_block.svb_row_ready !== 1'b1) begin
+                        $display("  FAIL row %0d: svb_row_ready=0 after beat %0d/%0d (expected 1)",
+                                 r, beat, num_beats);
+                        errors++;
+                    end
+                end
+            end
+
+            // Verify buffer contents before dispatch.
+            for (int i = 0; i < sm_row_len; i++) begin
+                if (dut.u_nl_block.svb_buf[i] !== expected_svb[i]) begin
+                    $display("  SVB DATA MISMATCH row %0d, idx %0d: got=%0d exp=%0d",
+                             r, i, dut.u_nl_block.svb_buf[i], expected_svb[i]);
+                    errors++;
+                end
+            end
+
+            // Wait for dispatch (svb_dispatched) + attnmask pipeline + margin.
+            @(posedge clk);  // SVB dispatches
+            @(posedge clk);  // attnmask pipeline
+            @(posedge clk);  // margin
+
+            // Check that SVB cleared after dispatch.
+            #1;
+            if (dut.u_nl_block.svb_count !== '0) begin
+                $display("  FAIL row %0d: svb_count=%0d after dispatch (expected 0)",
+                         r, dut.u_nl_block.svb_count);
+                errors++;
+            end
+        end
+
+        ob_rd_base_addr = '0;
+        ob_rd_row_addr  = '0;
+        ob_rd_col_addr  = '0;
+        ctrl_nl_mode    = 3'd0;
+
+        if (errors == 0)
+            $display("*** PASS: Softmax Buffer on %0dx%0d (sm_row_len=%0d) ***\n",
+                     cur_m, cur_n, sm_row_len);
+        else begin
+            $display("*** FAIL: Softmax Buffer %0d mismatches ***\n", errors);
             $finish;
         end
     endtask
@@ -631,6 +767,7 @@ module tb_processing_core_temp;
         ctrl_am_start_mat        = 1'b0;
         ctrl_am_is_last_row_win  = 1'b0;
         ctrl_am_is_last_col_win  = 1'b0;
+        ctrl_sm_row_len          = '0;
         for (int r = 0; r < SA_DIM; r++) begin
             fmib_wr_data[r] = '0;
             wt_wr_data[r]   = '0;
@@ -679,6 +816,15 @@ module tb_processing_core_temp;
 
         // Small residual_1 case (K=3, N=3, SA_DIM tiles = 1×1×1).
         run_test(3, 3, 3, 2'b10);
+        repeat (5) @(posedge clk);
+
+        // ---- Softmax Vector Buffer accumulation test ----
+        // M=3, K=3, N=9 populates OB with 3×9 result.
+        // SM_VECTOR_DIM=7 requires ceil(7/3)=3 beats: [0-2],[3-5],[6].
+        // Beat 3 writes only 1 element (partial last chunk).
+        ctrl_requant_shift = 8'd4;
+        run_test(3, 3, 9, 2'b00);
+        verify_softmax_buffer(3, 9);
         repeat (5) @(posedge clk);
 
         // ---- Negative-data ReLU demo ----
