@@ -52,6 +52,12 @@ module mem_controller #(
     output logic                        xfer_done,
     output logic                        xfer_busy,
 
+    // Sticky error status from the most recent MRU/MWU response.
+    // Cleared on the next start of the corresponding unit.
+    //   [1:0] = MRU RRESP latch
+    //   [3:2] = MWU BRESP latch
+    output logic [3:0]                  xfer_err,
+
     // ── MRU AXI4 Read Master (directly wired to AXI HP port) ────────────────
     output logic [AXI_ADDR_W-1:0]       mru_m_axi_araddr,
     output logic [7:0]                  mru_m_axi_arlen,
@@ -115,6 +121,7 @@ module mem_controller #(
     logic                       mru_buf_wr_en;
     logic [BUF_ADDR_W-1:0]     mru_buf_wr_addr;
     logic [AXI_DATA_W-1:0]     mru_buf_wr_data;
+    logic [1:0]                mru_err_rresp;
 
     // =========================================================================
     // MWU internal signals
@@ -127,6 +134,7 @@ module mem_controller #(
     logic                       mwu_busy;
 
     logic [BUF_ADDR_W-1:0]     mwu_buf_rd_addr;
+    logic [1:0]                mwu_err_bresp;
 
     // =========================================================================
     // Transfer type register (latched on xfer_start)
@@ -167,6 +175,7 @@ module mem_controller #(
 
     assign xfer_done = is_write_xfer ? mwu_done : mru_done;
     assign xfer_busy = mru_busy | mwu_busy;
+    assign xfer_err  = {mwu_err_bresp, mru_err_rresp};
 
     // =========================================================================
     // MRU buffer write port routing
@@ -241,7 +250,9 @@ module mem_controller #(
 
         .buf_wr_en      (mru_buf_wr_en),
         .buf_wr_addr    (mru_buf_wr_addr),
-        .buf_wr_data    (mru_buf_wr_data)
+        .buf_wr_data    (mru_buf_wr_data),
+
+        .err_rresp      (mru_err_rresp)
     );
 
     // =========================================================================
@@ -279,7 +290,9 @@ module mem_controller #(
         .m_axi_bready   (mwu_m_axi_bready),
 
         .buf_rd_addr    (mwu_buf_rd_addr),
-        .buf_rd_data    (buf_out_b_rd_data)
+        .buf_rd_data    (buf_out_b_rd_data),
+
+        .err_bresp      (mwu_err_bresp)
     );
 
 endmodule
