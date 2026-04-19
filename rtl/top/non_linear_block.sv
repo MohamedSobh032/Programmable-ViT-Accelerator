@@ -1,12 +1,11 @@
 // Modes (ctrl_nl_mode):
-//   3'd0 : Passthrough INT32  (raw accumulator, 0-cycle)
-//   3'd1 : Requant -> INT8    (sign-extended to ACC_WIDTH, 1-cycle)
-//   3'd2 : Requant -> INT16   (sign-extended to ACC_WIDTH, 1-cycle)
-//   3'd3 : LayerNorm          (requant->INT8 -> LN -> INT8, multi-cycle)
-//   3'd4 : ReLU               (requant->INT8 -> clamp -ve -> INT8, 1-cycle)
-//   3'd5 : GELU               (GELU on INT32 -> requant->INT8, 4-cycle)
-//   3'd6 : SoftMax            (requant->INT8 -> AttnMask -> SoftMax, multi)
-// Latency is mode-dependent; nl_out_valid tracks the active path.
+//   3'd0 : Passthrough INT8   (requant->INT8, 1-cycle)
+//   3'd1 : LayerNorm          (requant->INT8 -> LN -> INT8, multi-cycle)
+//   3'd2 : ReLU               (requant->INT8 -> clamp -ve -> INT8, 1-cycle)
+//   3'd3 : GELU               (GELU on INT32 -> requant->INT8, 4-cycle)
+//   3'd4 : SoftMax            (requant->INT8 -> AttnMask -> SoftMax, multi)
+// All outputs are INT8 (DATA_WIDTH). Latency is mode-dependent; nl_out_valid
+// tracks the active path.
 
 module non_linear_block #(
     // General type shii
@@ -57,7 +56,7 @@ module non_linear_block #(
     // ---- Status / output ----
     output logic                             nl_busy,
     output logic                             nl_out_valid,
-    output logic signed [ACC_WIDTH-1:0]      nl_out_data [SA_DIM]
+    output logic signed [DATA_WIDTH-1:0]     nl_out_data [SA_DIM]
 );
 
     // Shared requantizers: INT32 -> INT8
@@ -84,7 +83,7 @@ module non_linear_block #(
 
     relu_vector #(
         .VECTOR_SIZE (SA_DIM),
-        .DATA_W      (DATA_WIDTH)
+        .DATA_WIDTH  (DATA_WIDTH)
     ) u_relu (
         .data_in   (requant8_out),
         .data_out  (relu_out)
@@ -260,8 +259,8 @@ module non_linear_block #(
     // by ctrl_nl_mode cannot accept a fresh beat.
     always_comb begin
         case (ctrl_nl_mode)
-            3'd3:    nl_busy = ~ln_ready;
-            3'd6:    nl_busy = ~am_unit_ready;
+            3'd1:    nl_busy = ~ln_ready;
+            3'd4:    nl_busy = ~am_unit_ready;
             default: nl_busy = 1'b0;
         endcase
     end
