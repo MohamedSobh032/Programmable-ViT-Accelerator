@@ -28,6 +28,14 @@ add wave -radix decimal sim:/tb_processing_core_temp/wt_wr_base_addr
 add wave -radix decimal sim:/tb_processing_core_temp/wt_wr_row_addr
 add wave -radix decimal sim:/tb_processing_core_temp/wt_wr_col_addr
 add wave -radix decimal sim:/tb_processing_core_temp/wt_wr_data
+add wave sim:/tb_processing_core_temp/bias_wr_en
+add wave -radix decimal sim:/tb_processing_core_temp/bias_wr_col_addr
+add wave -radix decimal sim:/tb_processing_core_temp/bias_wr_data
+add wave -radix decimal sim:/tb_processing_core_temp/agu_ab_wr_base
+add wave -radix decimal sim:/tb_processing_core_temp/agu_ab_wr_row
+add wave -radix decimal sim:/tb_processing_core_temp/agu_ab_wr_col
+add wave -radix decimal sim:/tb_processing_core_temp/agu_ab_rd_a_row
+add wave -radix decimal sim:/tb_processing_core_temp/agu_ab_rd_a_col
 
 # SA memory request/response interface (DUT-internal)
 add wave sim:/tb_processing_core_temp/dut/sa_a_rd_en
@@ -62,11 +70,16 @@ add wave -radix decimal sim:/tb_processing_core_temp/ob_rd_data
 # SA Output Buffer internal memory array
 add wave -radix decimal sim:/tb_processing_core_temp/dut/u_sa_ob/u_bram_sp/mem
 
-# Two-way adder data path  (twa_res_data is now DUT-internal — iter-6)
+# Two-way adder data path  (twa_res_data is DUT-internal — iter-6)
 add wave -radix decimal sim:/tb_processing_core_temp/dut/fmib_resid_rd_data
-add wave -radix decimal sim:/tb_processing_core_temp/bias_in
+add wave -radix decimal sim:/tb_processing_core_temp/dut/bias_rd_data
 add wave -radix decimal sim:/tb_processing_core_temp/dut/residual_2
 add wave -radix decimal sim:/tb_processing_core_temp/dut/twa_res_data
+
+# Activation Buffer debug output (Read Port A tap)
+add wave -radix decimal sim:/tb_processing_core_temp/ab_out_data
+add wave -radix decimal sim:/tb_processing_core_temp/dut/ab_rd_a_data
+add wave -radix decimal sim:/tb_processing_core_temp/dut/ab_rd_b_data
 
 # Non-Linear Block control
 add wave -radix unsigned sim:/tb_processing_core_temp/ctrl_nl_mode
@@ -74,7 +87,7 @@ add wave              sim:/tb_processing_core_temp/ctrl_nl_valid
 add wave -radix unsigned sim:/tb_processing_core_temp/ctrl_requant_shift
 add wave              sim:/tb_processing_core_temp/nl_busy
 add wave              sim:/tb_processing_core_temp/nl_out_valid
-add wave -radix decimal sim:/tb_processing_core_temp/nl_out_data
+add wave -radix decimal sim:/tb_processing_core_temp/dut/nl_out_data
 
 # Requantizer INT32->INT8 (shared, inside NL block)
 add wave -radix decimal sim:/tb_processing_core_temp/dut/u_nl_block/requant8_out
@@ -97,6 +110,12 @@ add wave              sim:/tb_processing_core_temp/dut/u_nl_block/ln_chunk_valid
 add wave              sim:/tb_processing_core_temp/dut/u_nl_block/ln_ready
 add wave              sim:/tb_processing_core_temp/dut/u_nl_block/ln_valid_out
 add wave -radix decimal sim:/tb_processing_core_temp/dut/u_nl_block/ln_out
+
+# Softmax Vector Buffer (SVB)
+add wave -radix decimal  sim:/tb_processing_core_temp/dut/u_nl_block/svb_buf
+add wave -radix unsigned sim:/tb_processing_core_temp/dut/u_nl_block/svb_count
+add wave              sim:/tb_processing_core_temp/dut/u_nl_block/svb_row_ready
+add wave              sim:/tb_processing_core_temp/dut/u_nl_block/svb_dispatched
 
 # AttnMask -> SoftMax
 add wave              sim:/tb_processing_core_temp/dut/u_nl_block/am_row_valid_in

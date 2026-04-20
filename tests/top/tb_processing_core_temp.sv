@@ -1,27 +1,29 @@
 `timescale 1ns/1ps
 
 // =============================================================================
-// tb_processing_core_temp — Iteration 6
+// tb_processing_core_temp — Iteration 8
 // -----------------------------------------------------------------------------
-// Adds Non-Linear Block validation (ReLU specifically).
+// Bias and Activation buffers are internal BRAMs inside the DUT.
 //
-// twa_res_data is no longer a top-level DUT port; debug visibility comes via
-// the dut.twa_res_data internal hierarchy.
+// Changes from iteration 6:
+//   • bias_in and activation_input top-level ports REMOVED.
+//   • Bias Buffer (bram_sp) preloaded via bias_wr_* interface.
+//   • Activation Buffer (bram_dp) is now FULLY INTERNAL:
+//        - Write port driven by Non-Linear Block (nl_out_data /
+//          nl_out_valid), addressed by agu_ab_wr_*.
+//        - Read Port A driven by SA input A (sa_a_row/col_addr).
+//        - Read Port B driven by SA input B (sa_b_row/col_addr).
+//     There is NO external AB write port and NO external Port-B address
+//     interface.  Consequently the residual_2 (TWA mode 2'b11) path can no
+//     longer be exercised from the TB and that test has been removed.
+//   • nl_out_data port REMOVED; DUT-internal nl_out_data accessed via
+//     hierarchy (dut.nl_out_data).
+//   • ab_out_data output ADDED (taps Activation Buffer Read Port A).
 //
-// New stimulus: verify_relu(cur_m, cur_n) walks the OB read address space,
-// pulses ctrl_nl_valid with ctrl_nl_mode = 3'd2 (ReLU), samples nl_out_data
-// the next cycle (ReLU output is registered) and compares against software
-// ReLU(requant(expected_mem, ctrl_requant_shift)) — i.e. the SAME INT32 →
-// INT8 right-shift + saturate the DUT applies internally before clamping.
-//
-// nl_out_data is now INT8 (DATA_WIDTH); quantization happens inside the NL
-// block via a shared requantizer driven by ctrl_requant_shift.
-//
-// Two-way adder modes tested (unchanged):
+// Two-way adder modes still exercised:
 //   2'b00 — passthrough
-//   2'b01 — SA + bias
-//   2'b10 — SA + residual_1  (FMIB Port B)
-//   2'b11 — SA + bias + residual_2 (activation_input[0:SA_DIM-1])
+//   2'b01 — SA + bias              (read from internal Bias Buffer)
+//   2'b10 — SA + residual_1        (FMIB Port B)
 // =============================================================================
 
 module tb_processing_core_temp;
@@ -54,6 +56,19 @@ module tb_processing_core_temp;
     localparam int OB_DEPTH      = M_MAX * OB_ROW_STRIDE;  // 81
     localparam int OB_ADDR_W     = $clog2(OB_DEPTH);       // 7
 
+    // ---- Softmax buffer sizing ----
+    localparam int SM_VECTOR_DIM = 7;   // > SA_DIM so accumulation is exercised
+    localparam int SM_ROW_LEN_W  = $clog2(SM_VECTOR_DIM + 1);
+
+    // ---- Bias Buffer sizing ----
+    localparam int BIAS_DEPTH    = N_MAX;
+    localparam int BIAS_ADDR_W   = (BIAS_DEPTH <= 1) ? 1 : $clog2(BIAS_DEPTH);
+
+    // ---- Activation Buffer sizing ----
+    localparam int AB_ROW_STRIDE = N_MAX;
+    localparam int AB_DEPTH      = M_MAX * AB_ROW_STRIDE;  // 81
+    localparam int AB_ADDR_W     = (AB_DEPTH <= 1) ? 1 : $clog2(AB_DEPTH);
+
     // ---- DUT I/O ----
     logic                                clk;
     logic                                rst_n;
@@ -81,10 +96,24 @@ module tb_processing_core_temp;
     logic [WT_ADDR_W-1:0]                wt_wr_col_addr;
     logic signed [DATA_WIDTH-1:0]        wt_wr_data [SA_DIM];
 
-    // activation_input[0:SA_DIM-1]   → residual_2 inside the DUT
-    // activation_input[SA_DIM:SA_DIM*2-1] → systolic input selector
-    logic signed [DATA_WIDTH-1:0]        activation_input [SA_DIM*2];
-    logic signed [DATA_WIDTH-1:0]        bias_in          [SA_DIM];
+    // ---- Bias Buffer write port ----
+    logic                                bias_wr_en;
+    logic [BIAS_ADDR_W-1:0]              bias_wr_base_addr;
+    logic [BIAS_ADDR_W-1:0]              bias_wr_row_addr;
+    logic [BIAS_ADDR_W-1:0]              bias_wr_col_addr;
+    logic signed [DATA_WIDTH-1:0]        bias_wr_data [SA_DIM];
+
+    // ---- Activation Buffer write AGU (NL→AB write address) ----
+    logic [AB_ADDR_W-1:0]                agu_ab_wr_base;
+    logic [AB_ADDR_W-1:0]                agu_ab_wr_row;
+    logic [AB_ADDR_W-1:0]                agu_ab_wr_col;
+
+    // ---- AGU read addresses for internalized buffers ----
+    logic [BIAS_ADDR_W-1:0]              agu_bias_base;
+    logic [AB_ADDR_W-1:0]                agu_ab_rd_a_base;
+    logic [AB_ADDR_W-1:0]                agu_ab_rd_a_row;
+    logic [AB_ADDR_W-1:0]                agu_ab_rd_a_col;
+    logic [AB_ADDR_W-1:0]                agu_ab_rd_b_base;
 
     logic                                sa_busy;
     logic                                sa_res_valid;
@@ -122,17 +151,19 @@ module tb_processing_core_temp;
     logic                                ctrl_am_is_last_row_win;
     logic                                ctrl_am_is_last_col_win;
 
+    logic [SM_ROW_LEN_W-1:0]            ctrl_sm_row_len;
+
     logic                                nl_busy;
     logic                                nl_out_valid;
-    logic signed [DATA_WIDTH-1:0]        nl_out_data [SA_DIM];
+    logic signed [DATA_WIDTH-1:0]        ab_out_data [SA_DIM];
 
     // ---- TB reference data ----
     logic signed [DATA_WIDTH-1:0]        a_matrix    [M_MAX][K_MAX];
     logic signed [DATA_WIDTH-1:0]        b_matrix    [K_MAX][N_MAX];
     logic signed [DATA_WIDTH-1:0]        res2_matrix [M_MAX][N_MAX]; // for mode 11
     logic signed [DATA_WIDTH-1:0]        bias_vec    [N_MAX];
-    logic signed [ACC_WIDTH-1:0]         result_mem   [M_MAX][N_MAX];
     logic signed [ACC_WIDTH-1:0]         expected_mem [M_MAX][N_MAX];
+    logic signed [DATA_WIDTH-1:0]        result_mem   [M_MAX][N_MAX];
 
     int                                  cycle_count;
     int                                  start_cycle;
@@ -153,7 +184,13 @@ module tb_processing_core_temp;
         .OB_ADDR_W       (OB_ADDR_W),
         .FMIB_ROW_STRIDE (FMIB_ROW_STRIDE),
         .WT_ROW_STRIDE   (WT_ROW_STRIDE),
-        .OB_ROW_STRIDE   (OB_ROW_STRIDE)
+        .OB_ROW_STRIDE   (OB_ROW_STRIDE),
+        .BIAS_DEPTH      (BIAS_DEPTH),
+        .BIAS_ADDR_W     (BIAS_ADDR_W),
+        .AB_DEPTH        (AB_DEPTH),
+        .AB_ADDR_W       (AB_ADDR_W),
+        .AB_ROW_STRIDE   (AB_ROW_STRIDE),
+        .SM_VECTOR_DIM   (SM_VECTOR_DIM)
     ) dut (
         .clk                  (clk),
         .rst_n                (rst_n),
@@ -176,8 +213,19 @@ module tb_processing_core_temp;
         .wt_wr_row_addr       (wt_wr_row_addr),
         .wt_wr_col_addr       (wt_wr_col_addr),
         .wt_wr_data           (wt_wr_data),
-        .activation_input     (activation_input),
-        .bias_in              (bias_in),
+        .bias_wr_en           (bias_wr_en),
+        .bias_wr_base_addr    (bias_wr_base_addr),
+        .bias_wr_row_addr     (bias_wr_row_addr),
+        .bias_wr_col_addr     (bias_wr_col_addr),
+        .bias_wr_data         (bias_wr_data),
+        .agu_bias_base        (agu_bias_base),
+        .agu_ab_rd_a_base     (agu_ab_rd_a_base),
+        .agu_ab_rd_a_row      (agu_ab_rd_a_row),
+        .agu_ab_rd_a_col      (agu_ab_rd_a_col),
+        .agu_ab_rd_b_base     (agu_ab_rd_b_base),
+        .agu_ab_wr_base       (agu_ab_wr_base),
+        .agu_ab_wr_row        (agu_ab_wr_row),
+        .agu_ab_wr_col        (agu_ab_wr_col),
         .sa_busy                  (sa_busy),
         .sa_res_valid             (sa_res_valid),
         .sa_res_last              (sa_res_last),
@@ -202,9 +250,10 @@ module tb_processing_core_temp;
         .ctrl_am_start_mat        (ctrl_am_start_mat),
         .ctrl_am_is_last_row_win  (ctrl_am_is_last_row_win),
         .ctrl_am_is_last_col_win  (ctrl_am_is_last_col_win),
+        .ctrl_sm_row_len          (ctrl_sm_row_len),
         .nl_busy                  (nl_busy),
         .nl_out_valid             (nl_out_valid),
-        .nl_out_data              (nl_out_data)
+        .ab_out_data              (ab_out_data)
     );
 
     // -----------------------------------------------------------------------
@@ -216,54 +265,6 @@ module tb_processing_core_temp;
         if (!rst_n) cycle_count <= 0;
         else        cycle_count <= cycle_count + 1;
     end
-
-    // -----------------------------------------------------------------------
-    // Mock AGU: drive bias_in and activation_input[0:SA_DIM-1] (= residual_2)
-    // combinationally from SA result coordinates.
-    // sa_res_row/col_addr are now internal DUT signals; accessed via hierarchy.
-    // activation_input[SA_DIM:SA_DIM*2-1] is unused (SI mode is always 00).
-    // -----------------------------------------------------------------------
-    always_comb begin
-        for (int c = 0; c < SA_DIM; c++) begin
-            automatic int col_idx = int'(dut.sa_res_col_addr) + c;
-            if (sa_res_valid &&
-                int'(dut.sa_res_row_addr) < M_MAX &&
-                col_idx < N_MAX) begin
-                bias_in[c]          = bias_vec[col_idx];
-                activation_input[c] = res2_matrix[dut.sa_res_row_addr][col_idx];
-            end else begin
-                bias_in[c]          = '0;
-                activation_input[c] = '0;
-            end
-        end
-        for (int c = SA_DIM; c < SA_DIM*2; c++)
-            activation_input[c] = '0;
-    end
-
-    // -----------------------------------------------------------------------
-    // read_ob: read the sa_output_buffer back into result_mem.
-    // The BRAM read is combinational so no clock is required; a #1 step lets
-    // the combinational path settle before sampling ob_rd_data.
-    // Call this AFTER waiting one extra clock past sa_res_last so all BRAM
-    // writes from the last valid beat have committed.
-    // -----------------------------------------------------------------------
-    task automatic read_ob(input int cur_m, input int cur_n);
-        for (int r = 0; r < cur_m; r++) begin
-            for (int cb = 0; cb < cur_n; cb += SA_DIM) begin
-                ob_rd_base_addr = '0;
-                ob_rd_row_addr  = OB_ADDR_W'(r);
-                ob_rd_col_addr  = OB_ADDR_W'(cb);
-                #1;
-                for (int c = 0; c < SA_DIM; c++) begin
-                    if ((cb + c) < cur_n)
-                        result_mem[r][cb + c] = ob_rd_data[c];
-                end
-            end
-        end
-        ob_rd_base_addr = '0;
-        ob_rd_row_addr  = '0;
-        ob_rd_col_addr  = '0;
-    endtask
 
     // -----------------------------------------------------------------------
     // verify_relu: pulse ctrl_nl_valid with ctrl_nl_mode=ReLU for every OB
@@ -310,16 +311,16 @@ module tb_processing_core_temp;
                 end
                 for (int c = 0; c < SA_DIM; c++) begin
                     if ((cb + c) < cur_n) begin
-                        relu_result[r][cb + c] = nl_out_data[c];
+                        relu_result[r][cb + c] = dut.nl_out_data[c];
                         // Reproduce DUT path: arithmetic right-shift + sat INT8 + ReLU clamp.
                         shifted = expected_mem[r][cb + c] >>> ctrl_requant_shift;
                         if (shifted > SAT_POS_8)      sat_int8 = DATA_WIDTH'(SAT_POS_8);
                         else if (shifted < SAT_NEG_8) sat_int8 = DATA_WIDTH'(SAT_NEG_8);
                         else                          sat_int8 = shifted[DATA_WIDTH-1:0];
                         exp_relu = (sat_int8 < 0) ? '0 : sat_int8;
-                        if (nl_out_data[c] !== exp_relu) begin
+                        if (dut.nl_out_data[c] !== exp_relu) begin
                             $display("  ReLU MISMATCH [%0d][%0d]: got=%0d  exp=%0d  (sat=%0d, raw=%0d)",
-                                     r, cb + c, nl_out_data[c], exp_relu,
+                                     r, cb + c, dut.nl_out_data[c], exp_relu,
                                      sat_int8, expected_mem[r][cb + c]);
                             errors = errors + 1;
                         end
@@ -350,6 +351,241 @@ module tb_processing_core_temp;
             $display("*** FAIL: ReLU %0d mismatches ***\n", errors);
             $finish;
         end
+    endtask
+
+    // -----------------------------------------------------------------------
+    // verify_softmax_buffer: feed SA_DIM-wide beats from the OB through the
+    // NL block in softmax mode (3'd4).  The Softmax Vector Buffer (SVB)
+    // accumulates SM_VECTOR_DIM elements before dispatching to AttnMask →
+    // SoftMax.  Verifies:
+    //   1. svb_row_ready stays low until the last beat is captured.
+    //   2. svb_row_ready goes high after the final (partial) beat.
+    //   3. SVB buffer contents match expected requant(expected_mem).
+    //   4. SVB clears after dispatch.
+    //
+    // Pre-condition: u_sa_ob populated by a preceding run_test().
+    // -----------------------------------------------------------------------
+    task automatic verify_softmax_buffer(input int cur_m, input int cur_n);
+        int errors;
+        int sm_row_len;
+        int num_beats;
+        logic signed [ACC_WIDTH-1:0] shifted;
+        logic signed [DATA_WIDTH-1:0] sat_int8;
+        logic signed [DATA_WIDTH-1:0] expected_svb [SM_VECTOR_DIM];
+        localparam logic signed [ACC_WIDTH-1:0] SAT_POS_8 =  ACC_WIDTH'(127);
+        localparam logic signed [ACC_WIDTH-1:0] SAT_NEG_8 = -ACC_WIDTH'(128);
+
+        errors     = 0;
+        sm_row_len = (cur_n > SM_VECTOR_DIM) ? SM_VECTOR_DIM : cur_n;
+        num_beats  = (sm_row_len + SA_DIM - 1) / SA_DIM;
+
+        ctrl_nl_mode    = 3'd4;
+        ctrl_sm_row_len = SM_ROW_LEN_W'(sm_row_len);
+
+        // -- Configure AttnMask so mask_unit_ready goes high. --
+        // (After reset it is 0; a config_valid pulse triggers the setup FSM
+        //  which takes M²+1 cycles, after which mask_unit_ready = 1.)
+        ctrl_am_config_valid    = 1'b1;
+        ctrl_am_window_M        = 4'd2;
+        ctrl_am_shift_s         = 4'd1;
+        ctrl_am_is_last_row_win = 1'b0;
+        ctrl_am_is_last_col_win = 1'b0;
+        @(posedge clk);
+        ctrl_am_config_valid = 1'b0;
+        // Wait for attnmask setup (M²=4 setup cycles + margin).
+        repeat (8) @(posedge clk);
+
+        // Signal start-of-matrix for attnmask query tracking.
+        ctrl_am_start_mat = 1'b1;
+        @(posedge clk);
+        ctrl_am_start_mat = 1'b0;
+        @(posedge clk);
+
+        $display("--- Softmax Buffer verification (%0d x %0d, sm_row_len=%0d, num_beats=%0d, shift=%0d) ---",
+                 cur_m, cur_n, sm_row_len, num_beats, ctrl_requant_shift);
+
+        for (int r = 0; r < cur_m; r++) begin
+            // Compute expected SVB contents for this row.
+            for (int i = 0; i < SM_VECTOR_DIM; i++) begin
+                if (i < sm_row_len && i < cur_n) begin
+                    shifted = expected_mem[r][i] >>> ctrl_requant_shift;
+                    if (shifted > SAT_POS_8)      sat_int8 = DATA_WIDTH'(SAT_POS_8);
+                    else if (shifted < SAT_NEG_8) sat_int8 = DATA_WIDTH'(SAT_NEG_8);
+                    else                          sat_int8 = shifted[DATA_WIDTH-1:0];
+                    expected_svb[i] = sat_int8;
+                end else begin
+                    expected_svb[i] = '0;
+                end
+            end
+
+            // Feed num_beats beats, one every 2 cycles (pulse + requant capture).
+            for (int beat = 0; beat < num_beats; beat++) begin
+                ob_rd_base_addr = '0;
+                ob_rd_row_addr  = OB_ADDR_W'(r);
+                ob_rd_col_addr  = OB_ADDR_W'(beat * SA_DIM);
+                ctrl_nl_valid   = 1'b1;
+                @(posedge clk);                 // requantizer latches
+                ctrl_nl_valid   = 1'b0;
+                @(posedge clk);                 // requant8_valid → SVB captures
+                #1;                             // combinational settle
+
+                if (beat < num_beats - 1) begin
+                    if (dut.u_nl_block.svb_row_ready !== 1'b0) begin
+                        $display("  FAIL row %0d: svb_row_ready=1 after beat %0d/%0d (expected 0)",
+                                 r, beat, num_beats);
+                        errors++;
+                    end
+                end else begin
+                    if (dut.u_nl_block.svb_row_ready !== 1'b1) begin
+                        $display("  FAIL row %0d: svb_row_ready=0 after beat %0d/%0d (expected 1)",
+                                 r, beat, num_beats);
+                        errors++;
+                    end
+                end
+            end
+
+            // Verify buffer contents before dispatch.
+            for (int i = 0; i < sm_row_len; i++) begin
+                if (dut.u_nl_block.svb_buf[i] !== expected_svb[i]) begin
+                    $display("  SVB DATA MISMATCH row %0d, idx %0d: got=%0d exp=%0d",
+                             r, i, dut.u_nl_block.svb_buf[i], expected_svb[i]);
+                    errors++;
+                end
+            end
+
+            // Wait for dispatch (svb_dispatched) + attnmask pipeline + margin.
+            @(posedge clk);  // SVB dispatches
+            @(posedge clk);  // attnmask pipeline
+            @(posedge clk);  // margin
+
+            // Check that SVB cleared after dispatch.
+            #1;
+            if (dut.u_nl_block.svb_count !== '0) begin
+                $display("  FAIL row %0d: svb_count=%0d after dispatch (expected 0)",
+                         r, dut.u_nl_block.svb_count);
+                errors++;
+            end
+        end
+
+        ob_rd_base_addr = '0;
+        ob_rd_row_addr  = '0;
+        ob_rd_col_addr  = '0;
+        ctrl_nl_mode    = 3'd0;
+
+        if (errors == 0)
+            $display("*** PASS: Softmax Buffer on %0dx%0d (sm_row_len=%0d) ***\n",
+                     cur_m, cur_n, sm_row_len);
+        else begin
+            $display("*** FAIL: Softmax Buffer %0d mismatches ***\n", errors);
+            $finish;
+        end
+    endtask
+
+    // -----------------------------------------------------------------------
+    // preload_bias: write bias_vec into the internal Bias Buffer.
+    //   Layout: 1 row, ROW_STRIDE = SA_DIM.
+    //   phys = base + 0 * ROW_STRIDE + col = col
+    //   data[i] = bias_vec[col + i]
+    // -----------------------------------------------------------------------
+    task automatic preload_bias();
+        bias_wr_en        = 1'b0;
+        bias_wr_base_addr = '0;
+        bias_wr_row_addr  = '0;
+        bias_wr_col_addr  = '0;
+        for (int i = 0; i < SA_DIM; i++) bias_wr_data[i] = '0;
+        @(posedge clk);
+
+        for (int cb = 0; cb < N_MAX; cb += SA_DIM) begin
+            bias_wr_en        = 1'b1;
+            bias_wr_base_addr = '0;
+            bias_wr_row_addr  = '0;
+            bias_wr_col_addr  = BIAS_ADDR_W'(cb);
+            for (int i = 0; i < SA_DIM; i++)
+                bias_wr_data[i] = ((cb + i) < N_MAX) ? bias_vec[cb + i] : '0;
+            @(posedge clk);
+        end
+
+        bias_wr_en        = 1'b0;
+        bias_wr_base_addr = '0;
+        bias_wr_row_addr  = '0;
+        bias_wr_col_addr  = '0;
+        for (int i = 0; i < SA_DIM; i++) bias_wr_data[i] = '0;
+    endtask
+
+    // -----------------------------------------------------------------------
+    // preload_ab: REMOVED in iteration 8.  The Activation Buffer no longer has
+    // an external write port; it is written exclusively by the Non-Linear
+    // Block.  Tests that depended on externally-loaded residual_2 data
+    // (TWA mode 2'b11) are no longer supported from the TB.
+    // -----------------------------------------------------------------------
+
+    // -----------------------------------------------------------------------
+    // nl_feed_to_ab: feeds every OB beat through the NL block (passthrough
+    // INT8, mode 0) and writes the INT8 output into the Activation Buffer via
+    // nl_out_valid / agu_ab_wr_*.  The AB write address mirrors the OB read
+    // address (row=r, col=cb, base=0), so AB and OB share the same layout.
+    //
+    // Timing per beat (mode-0 NL has 1-cycle requantizer latency):
+    //   Cycle N  : ctrl_nl_valid=1, NL latches nl_src_data from OB.
+    //   Cycle N+1: nl_out_valid=1 → AB BRAM write occurs at posedge N+1.
+    //   (agu_ab_wr_row/col must be stable across both cycles.)
+    // -----------------------------------------------------------------------
+    task automatic nl_feed_to_ab(input int cur_m, input int cur_n);
+        logic [2:0] saved_mode;
+        saved_mode      = ctrl_nl_mode;
+        ctrl_nl_mode    = 3'd0;             // passthrough INT8 (requant only)
+        ob_rd_base_addr = '0;
+        agu_ab_wr_base  = '0;
+
+        for (int r = 0; r < cur_m; r++) begin
+            for (int cb = 0; cb < cur_n; cb += SA_DIM) begin
+                ob_rd_row_addr = OB_ADDR_W'(r);
+                ob_rd_col_addr = OB_ADDR_W'(cb);
+                agu_ab_wr_row  = AB_ADDR_W'(r);
+                agu_ab_wr_col  = AB_ADDR_W'(cb);
+                ctrl_nl_valid  = 1'b1;
+                @(posedge clk);             // NL requantizer latches input
+                ctrl_nl_valid  = 1'b0;
+                @(posedge clk);             // nl_out_valid=1 → AB BRAM write
+            end
+        end
+
+        @(posedge clk);                     // final write committed
+
+        ob_rd_base_addr = '0;
+        ob_rd_row_addr  = '0;
+        ob_rd_col_addr  = '0;
+        agu_ab_wr_base  = '0;
+        agu_ab_wr_row   = '0;
+        agu_ab_wr_col   = '0;
+        ctrl_nl_mode    = saved_mode;
+    endtask
+
+    // -----------------------------------------------------------------------
+    // read_ab: reads the Activation Buffer Port A back into result_mem.
+    // Valid only when SA is idle (sa_busy=0); the mux inside the DUT then
+    // routes agu_ab_rd_a_row/col to the AB Port A lineariser.
+    // The BRAM read is combinational — a #1 settle is sufficient.
+    // -----------------------------------------------------------------------
+    task automatic read_ab(input int cur_m, input int cur_n);
+        agu_ab_rd_a_base = '0;
+        agu_ab_rd_a_row  = '0;
+        agu_ab_rd_a_col  = '0;
+
+        for (int r = 0; r < cur_m; r++) begin
+            for (int cb = 0; cb < cur_n; cb += SA_DIM) begin
+                agu_ab_rd_a_row = AB_ADDR_W'(r);
+                agu_ab_rd_a_col = AB_ADDR_W'(cb);
+                #1;
+                for (int c = 0; c < SA_DIM; c++) begin
+                    if ((cb + c) < cur_n)
+                        result_mem[r][cb + c] = ab_out_data[c];
+                end
+            end
+        end
+
+        agu_ab_rd_a_row = '0;
+        agu_ab_rd_a_col = '0;
     endtask
 
     // -----------------------------------------------------------------------
@@ -442,6 +678,8 @@ module tb_processing_core_temp;
     );
         int    timeout, errors, elapsed;
         string mode_str;
+        logic signed [ACC_WIDTH-1:0]  shifted;
+        logic signed [DATA_WIDTH-1:0] exp_int8;
 
         ctrl_sa_m            = DIM_WIDTH'(cur_m);
         ctrl_sa_k            = DIM_WIDTH'(cur_k);
@@ -456,7 +694,7 @@ module tb_processing_core_temp;
             2'b00: mode_str = "PASSTHROUGH";
             2'b01: mode_str = "+BIAS";
             2'b10: mode_str = "+RESIDUAL_1 (FMIB Port B)";
-            2'b11: mode_str = "+BIAS+RESIDUAL_2 (activation_input[0:SA_DIM-1])";
+            2'b11: mode_str = "+BIAS+RESIDUAL_2 (UNSUPPORTED in iter-8 TB)";
         endcase
 
         // ---- Compute expected SA result ----
@@ -544,33 +782,43 @@ module tb_processing_core_temp;
         elapsed = cycle_count - start_cycle;
         $display("  Completed in %0d cycles", elapsed);
 
-        // ---- Read back results from sa_output_buffer ----
-        read_ob(cur_m, cur_n);
+        // ---- Feed OB → NL (passthrough INT8) → Activation Buffer ----
+        nl_feed_to_ab(cur_m, cur_n);
 
-        // ---- Print DUT result ----
-        $display("--- DUT Result (%0d x %0d) ---", cur_m, cur_n);
+        // ---- Read back INT8 results from Activation Buffer ----
+        read_ab(cur_m, cur_n);
+
+        // ---- Print DUT result (INT8 from AB) ----
+        $display("--- DUT Result (AB INT8, %0d x %0d, shift=%0d) ---",
+                 cur_m, cur_n, ctrl_requant_shift);
         for (int r = 0; r < cur_m; r++) begin
             $write("  Row %0d: ", r);
             for (int c = 0; c < cur_n; c++) $write("%6d ", result_mem[r][c]);
             $write("\n");
         end
 
-        $display("--- Expected (%0d x %0d) ---", cur_m, cur_n);
+        $display("--- Expected INT32 (%0d x %0d) ---", cur_m, cur_n);
         for (int r = 0; r < cur_m; r++) begin
             $write("  Row %0d: ", r);
             for (int c = 0; c < cur_n; c++) $write("%6d ", expected_mem[r][c]);
             $write("\n");
         end
 
-        // ---- Check ----
+        // ---- Check (INT8 result vs requantized INT32 expected) ----
         errors = 0;
-        for (int r = 0; r < cur_m; r++)
-            for (int c = 0; c < cur_n; c++)
-                if (result_mem[r][c] !== expected_mem[r][c]) begin
-                    $display("  MISMATCH [%0d][%0d]: got=%0d  exp=%0d",
-                             r, c, result_mem[r][c], expected_mem[r][c]);
+        for (int r = 0; r < cur_m; r++) begin
+            for (int c = 0; c < cur_n; c++) begin
+                shifted = expected_mem[r][c] >>> ctrl_requant_shift;
+                if      (shifted >  127) exp_int8 = DATA_WIDTH'(127);
+                else if (shifted < -128) exp_int8 = DATA_WIDTH'(-128);
+                else                     exp_int8 = shifted[DATA_WIDTH-1:0];
+                if (result_mem[r][c] !== exp_int8) begin
+                    $display("  MISMATCH [%0d][%0d]: got=%0d  exp_int8=%0d  (raw_int32=%0d)",
+                             r, c, result_mem[r][c], exp_int8, expected_mem[r][c]);
                     errors = errors + 1;
                 end
+            end
+        end
 
         if (errors == 0)
             $display("*** PASS: %s on %0dx%0dx%0d (%0d elements) ***\n",
@@ -607,6 +855,25 @@ module tb_processing_core_temp;
         wt_wr_row_addr    = '0;
         wt_wr_col_addr    = '0;
 
+        // ---- Bias Buffer write port defaults ----
+        bias_wr_en        = 1'b0;
+        bias_wr_base_addr = '0;
+        bias_wr_row_addr  = '0;
+        bias_wr_col_addr  = '0;
+        for (int i = 0; i < SA_DIM; i++) bias_wr_data[i] = '0;
+
+        // ---- Activation Buffer write-AGU defaults ----
+        agu_ab_wr_base    = '0;
+        agu_ab_wr_row     = '0;
+        agu_ab_wr_col     = '0;
+
+        // ---- AGU for internalized buffers ----
+        agu_bias_base     = '0;
+        agu_ab_rd_a_base  = '0;
+        agu_ab_rd_a_row   = '0;
+        agu_ab_rd_a_col   = '0;
+        agu_ab_rd_b_base  = '0;
+
         ob_rd_base_addr   = '0;
         ob_rd_row_addr    = '0;
         ob_rd_col_addr    = '0;
@@ -631,6 +898,7 @@ module tb_processing_core_temp;
         ctrl_am_start_mat        = 1'b0;
         ctrl_am_is_last_row_win  = 1'b0;
         ctrl_am_is_last_col_win  = 1'b0;
+        ctrl_sm_row_len          = '0;
         for (int r = 0; r < SA_DIM; r++) begin
             fmib_wr_data[r] = '0;
             wt_wr_data[r]   = '0;
@@ -656,6 +924,10 @@ module tb_processing_core_temp;
         rst_n <= 1'b1;
         @(posedge clk);
 
+        // ---- Preload Bias buffer (Activation Buffer is fully internal in
+        //      iter-8; written by NL block, not the TB). ----
+        preload_bias();
+
         // Passthrough — sanity baseline.
         run_test(3, 3, 3, 2'b00);
         // ReLU verification on the same OB contents.
@@ -673,12 +945,21 @@ module tb_processing_core_temp;
         run_test(9, 9, 9, 2'b10);
         repeat (5) @(posedge clk);
 
-        // +bias + residual_2 from activation_input[0:SA_DIM-1].
-        run_test(6, 6, 4, 2'b11);
-        repeat (5) @(posedge clk);
+        // (TWA mode 2'b11 / residual_2 test removed in iter-8: the activation
+        //  buffer can no longer be preloaded externally, and Port B reads now
+        //  track sa_b_row/col_addr rather than result-write addresses.)
 
         // Small residual_1 case (K=3, N=3, SA_DIM tiles = 1×1×1).
         run_test(3, 3, 3, 2'b10);
+        repeat (5) @(posedge clk);
+
+        // ---- Softmax Vector Buffer accumulation test ----
+        // M=3, K=3, N=9 populates OB with 3×9 result.
+        // SM_VECTOR_DIM=7 requires ceil(7/3)=3 beats: [0-2],[3-5],[6].
+        // Beat 3 writes only 1 element (partial last chunk).
+        ctrl_requant_shift = 8'd4;
+        run_test(3, 3, 9, 2'b00);
+        verify_softmax_buffer(3, 9);
         repeat (5) @(posedge clk);
 
         // ---- Negative-data ReLU demo ----
@@ -704,7 +985,7 @@ module tb_processing_core_temp;
         verify_relu(3, 3);
         repeat (5) @(posedge clk);
 
-        $display("All processing_core_temp iteration-6 tests passed.");
+        $display("All processing_core_temp iteration-8 tests passed.");
         $finish;
     end
 endmodule
