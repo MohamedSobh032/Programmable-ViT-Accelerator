@@ -1,4 +1,4 @@
-module attention_mask #(
+module attnmask #(
     parameter int VECTOR_SIZE, // Size of the incoming vector row (e.g., C)
     parameter int DATA_WIDTH,
     parameter logic signed [DATA_WIDTH-1:0] MIN_VAL = 32'h80000000 // Most negative value to zero out probabilities in SoftMax

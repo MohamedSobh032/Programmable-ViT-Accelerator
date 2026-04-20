@@ -1,7 +1,12 @@
+# Ignore generated data files
 data
 trace_data
+
+# Ignore Python bytecode files and cache directories
 __pycache__
 *.pt
+
+# Ignore ModelSim generated files
 work
 *.mpf
 *.mpf_new
@@ -10,4 +15,7 @@ work
 transcript
 vsim.wlf
 wlft*
+
+# Ignore log files and memory dumps
 *.mem
+*.txt
