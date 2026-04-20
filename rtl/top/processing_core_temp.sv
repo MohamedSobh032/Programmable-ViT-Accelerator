@@ -71,65 +71,64 @@ module processing_core_temp #(
     input  logic                             clk,
     input  logic                             rst_n,
 
-    // ---- Controller-style command interface ----
-    input  logic                             ctrl_sa_start,
-    input  logic [DIM_WIDTH-1:0]             ctrl_sa_m,
-    input  logic [DIM_WIDTH-1:0]             ctrl_sa_n,
-    input  logic [DIM_WIDTH-1:0]             ctrl_sa_k,
-    input  logic [1:0]                       ctrl_si_mode,
-    input  logic [1:0]                       ctrl_twa_mode,
-
-    // ---- AGU base addresses ----
-    input  logic [FMIB_ADDR_W-1:0]           agu_fmib_base,        // SA-input read (Port A)
-    input  logic [WT_ADDR_W-1:0]             agu_wt_base,
-    input  logic [FMIB_ADDR_W-1:0]           agu_fmib_resid_base,  // residual-1 read (Port B)
-
-    // ---- FMIB preload (Port A write) ----
+    // ---- Feature Map Input Buffer write interface -----
     input  logic                             fmib_wr_en,
     input  logic [FMIB_ADDR_W-1:0]           fmib_wr_base_addr,
     input  logic [FMIB_ADDR_W-1:0]           fmib_wr_row_addr,
     input  logic [FMIB_ADDR_W-1:0]           fmib_wr_col_addr,
     input  logic signed [DATA_WIDTH-1:0]     fmib_wr_data [SA_DIM],
 
-    // ---- Weights buffer preload ----
+    // ---- Weights Buffer write interface ----
     input  logic                             wt_wr_en,
     input  logic [WT_ADDR_W-1:0]             wt_wr_base_addr,
     input  logic [WT_ADDR_W-1:0]             wt_wr_row_addr,
     input  logic [WT_ADDR_W-1:0]             wt_wr_col_addr,
     input  logic signed [DATA_WIDTH-1:0]     wt_wr_data [SA_DIM],
 
-    // ---- Bias Buffer preload (write port) ----
+    // ---- Bias Buffer write interface ----
     input  logic                             bias_wr_en,
     input  logic [BIAS_ADDR_W-1:0]           bias_wr_base_addr,
     input  logic [BIAS_ADDR_W-1:0]           bias_wr_row_addr,
     input  logic [BIAS_ADDR_W-1:0]           bias_wr_col_addr,
-    input  logic signed [DATA_WIDTH-1:0]     bias_wr_data     [SA_DIM],
+    input  logic signed [DATA_WIDTH-1:0]     bias_wr_data [SA_DIM],
 
-    // ---- AGU addresses for internalized buffers ----
-    input  logic [BIAS_ADDR_W-1:0]           agu_bias_base,
-    input  logic [AB_ADDR_W-1:0]             agu_ab_rd_a_base,   // Port A base (SA input A)
-    input  logic [AB_ADDR_W-1:0]             agu_ab_rd_b_base,   // Port B base (SA input B)
-    input  logic [AB_ADDR_W-1:0]             agu_ab_rd_c_base,   // Port C base (external readback)
-    input  logic [AB_ADDR_W-1:0]             agu_ab_rd_c_row,    // Port C row  (external readback)
-    input  logic [AB_ADDR_W-1:0]             agu_ab_rd_c_col,    // Port C col  (external readback)
-    input  logic [AB_ADDR_W-1:0]             agu_ab_wr_base,     // NL→AB write base
-    input  logic [AB_ADDR_W-1:0]             agu_ab_wr_row,      // NL→AB write row
-    input  logic [AB_ADDR_W-1:0]             agu_ab_wr_col,      // NL→AB write col
+    // ---- AGU base addresses ----
+    input  logic [FMIB_ADDR_W-1:0]           agu_rd_fmib_base,          // SA Matrix A (FMIB read Port A)
+    input  logic [FMIB_ADDR_W-1:0]           agu_rd_fmib_resid_base,    // TWA residual_1 (FMIB read Port B) 
+    input  logic [WT_ADDR_W-1:0]             agu_rd_wt_base,            // SA Matrix B (Weights Buffer read)
+    input  logic [BIAS_ADDR_W-1:0]           agu_rd_bias_base,          // TWA bias (Bias Buffer read)
+    input  logic [OB_ADDR_W-1:0]             agu_wr_ob_base,            // SA Output Buffer (TWA result write)
+    input  logic [OB_ADDR_W-1:0]             agu_rd_ob_base_addr,       // NL input (SA Output Buffer read)
+    input  logic [OB_ADDR_W-1:0]             agu_rd_ob_row_addr,        // SA Output Buffer read row (NL input)
+    input  logic [OB_ADDR_W-1:0]             agu_rd_ob_col_addr,        // SA Output Buffer read column (NL input)
+    input  logic [AB_ADDR_W-1:0]             agu_wr_ab_base,            // Activation Buffer write (NL output)
+    input  logic [AB_ADDR_W-1:0]             agu_wr_ab_row,             // Activation Buffer write row (NL output)
+    input  logic [AB_ADDR_W-1:0]             agu_wr_ab_col,             // Activation Buffer write col (NL output)
+    input  logic [AB_ADDR_W-1:0]             agu_rd_ab_base_a,          // Activation Buffer read (SA input A)
+    input  logic [AB_ADDR_W-1:0]             agu_rd_ab_base_b,          // Activation Buffer read (SA input B)
+    input  logic [AB_ADDR_W-1:0]             agu_rd_ab_base_c,          // Activation Buffer read (external readback/residual_2)
+    input  logic [AB_ADDR_W-1:0]             agu_rd_ab_row_c,           // Activation Buffer read row (external readback/residual_2)
+    input  logic [AB_ADDR_W-1:0]             agu_rd_ab_col_c,           // Activation Buffer read col (external readback/residual_2)
+    output logic signed [DATA_WIDTH-1:0]     ab_out_data [SA_DIM],      // Activation Buffer read Port C
 
-    // ---- Raw SA status (kept for scheduling / downstream synchronisation) ----
+    // ---- Controller-style command interface ----
+    input  logic                             ctrl_sa_start,             // Start matrix multiplication
+    input  logic [DIM_WIDTH-1:0]             ctrl_sa_m,                 // SA M dimension (A rows)
+    input  logic [DIM_WIDTH-1:0]             ctrl_sa_n,                 // SA N dimension (A cols / B rows)
+    input  logic [DIM_WIDTH-1:0]             ctrl_sa_k,                 // SA K dimension (B cols)
+    input  logic [1:0]                       ctrl_si_mode,              // Systolic Input mode
+    input  logic [1:0]                       ctrl_twa_mode,             // Two-Way Adder mode
+    input  logic [2:0]                       ctrl_nl_mode,              // Non-Linear Block mode (selects sub-function)
+    input  logic                             ctrl_nl_valid,             // Handshake valid for NL
+
+    // ---- SA status (scheduling synchronisation) ----
     output logic                             sa_busy,
     output logic                             sa_res_valid,
     output logic                             sa_res_last,
 
-    // ---- SA Output Buffer read port (debug visibility) ----
-    input  logic [OB_ADDR_W-1:0]             ob_rd_base_addr,
-    input  logic [OB_ADDR_W-1:0]             ob_rd_row_addr,
-    input  logic [OB_ADDR_W-1:0]             ob_rd_col_addr,
-    output logic signed [ACC_WIDTH-1:0]      ob_rd_data       [SA_DIM],
-
-    // ---- Non-Linear Block control / config ----
-    input  logic [2:0]                       ctrl_nl_mode,
-    input  logic                             ctrl_nl_valid,
+    // ---- Non-Linear status (scheduling synchronisation) ----
+    output logic                             nl_busy,
+    output logic                             nl_out_valid,
 
     // Quantization control (shared INT32->INT8 requantizer inside NL block)
     input  logic [7:0]                       ctrl_requant_shift,
@@ -155,19 +154,10 @@ module processing_core_temp #(
     input  logic                             ctrl_am_is_last_col_win,
 
     // Softmax row-length config (M² from control register file)
-    input  logic [SM_ROW_LEN_W-1:0]          ctrl_sm_row_len,
-
-    // ---- Non-Linear Block status / output ----
-    output logic                             nl_busy,        // back-pressure to controller
-    output logic                             nl_out_valid,
-
-    // ---- Activation Buffer output (Read Port A tap) ----
-    output logic signed [DATA_WIDTH-1:0]     ab_out_data      [SA_DIM]
+    input  logic [SM_ROW_LEN_W-1:0]          ctrl_sm_row_len
 );
 
-    // ===================================================================
-    // Internal SA / TWA / OB signals
-    // ===================================================================
+    // Internal Signals
     logic signed [DATA_WIDTH-1:0]  fmib_row_rd_data   [SA_DIM];
     logic signed [DATA_WIDTH-1:0]  fmib_resid_rd_data [SA_DIM];
     logic signed [DATA_WIDTH-1:0]  wt_row_rd_data     [SA_DIM];
@@ -181,42 +171,14 @@ module processing_core_temp #(
     logic                          sa_b_rd_en;
     logic        [DIM_WIDTH-1:0]   sa_res_row_addr;
     logic        [DIM_WIDTH-1:0]   sa_res_col_addr;
-    logic signed [ACC_WIDTH-1:0]   sa_res_data [SA_DIM];
-
-    // twa_res_data is now internal (was a top-level port pre-iter-6).
-    logic signed [ACC_WIDTH-1:0]   twa_res_data [SA_DIM];
-
-    // ---- Internalized buffer read-data buses ----
+    logic signed [ACC_WIDTH-1:0]   sa_res_data       [SA_DIM];
+    logic signed [ACC_WIDTH-1:0]   twa_res_data      [SA_DIM];
+    logic signed [ACC_WIDTH-1:0]   ob_rd_data        [SA_DIM];
     logic signed [DATA_WIDTH-1:0]  bias_rd_data      [SA_DIM];
     logic signed [DATA_WIDTH-1:0]  ab_rd_a_data      [SA_DIM];  // Port A (SA input A)
-    logic signed [DATA_WIDTH-1:0]  ab_rd_b_data      [SA_DIM];  // Port B (residual_2 / SA input B)
-    logic signed [DATA_WIDTH-1:0]  ab_rd_c_data      [SA_DIM];  // Port C (external readback)
-
-    // NL block data output (internal only; nl_out_data port removed iter-8).
-    logic signed [DATA_WIDTH-1:0]  nl_out_data        [SA_DIM];
-
-    // Reconstruct the SA_DIM*2-wide activation bus from the two BRAM read
-    // ports so the existing systolic_input_selector can be re-used as-is.
-    logic signed [DATA_WIDTH-1:0]  activation_internal [SA_DIM*2];
-    always_comb begin
-        for (int i = 0; i < SA_DIM; i++) begin
-            activation_internal[i]          = ab_rd_a_data[i]; // Port A
-            activation_internal[SA_DIM + i] = ab_rd_b_data[i]; // Port B
-        end
-    end
-
-    // residual_2 = Activation Buffer Read Port B (now also routed as SA
-    // input B; the TWA still taps the Port-B read bus when ctrl_twa_mode==11,
-    // but be aware its address timing tracks the SA driver, not a separate
-    // AGU stream).
-    logic signed [DATA_WIDTH-1:0]  residual_2 [SA_DIM];
-    always_comb begin
-        for (int i = 0; i < SA_DIM; i++)
-            residual_2[i] = ab_rd_b_data[i];
-    end
-
-    // ab_out_data taps Activation Buffer Read Port C — dedicated external
-    // readback port with no address contention against the SA driver.
+    logic signed [DATA_WIDTH-1:0]  ab_rd_b_data      [SA_DIM];  // Port B (SA input B)
+    logic signed [DATA_WIDTH-1:0]  ab_rd_c_data      [SA_DIM];  // Port C (external readback / residual_2)
+    logic signed [DATA_WIDTH-1:0]  nl_out_data       [SA_DIM];
     assign ab_out_data = ab_rd_c_data;
 
 
@@ -233,11 +195,11 @@ module processing_core_temp #(
         .row_wr_addr     (fmib_wr_row_addr),
         .col_wr_addr     (fmib_wr_col_addr),
         .wr_data         (fmib_wr_data),
-        .base_rd_a_addr  (FMIB_ADDR_W'(agu_fmib_base)),
+        .base_rd_a_addr  (agu_rd_fmib_base),
         .row_rd_a_addr   (FMIB_ADDR_W'(sa_a_row_addr)),
         .col_rd_a_addr   (FMIB_ADDR_W'(sa_a_col_addr)),
         .rd_a_data       (fmib_row_rd_data),
-        .base_rd_b_addr  (agu_fmib_resid_base),
+        .base_rd_b_addr  (agu_rd_fmib_resid_base),
         .row_rd_b_addr   (FMIB_ADDR_W'(sa_res_row_addr)),
         .col_rd_b_addr   (FMIB_ADDR_W'(sa_res_col_addr)),
         .rd_b_data       (fmib_resid_rd_data)
@@ -256,7 +218,7 @@ module processing_core_temp #(
         .row_wr_addr  (wt_wr_row_addr),
         .col_wr_addr  (wt_wr_col_addr),
         .wr_data      (wt_wr_data),
-        .base_rd_addr (WT_ADDR_W'(agu_wt_base)),
+        .base_rd_addr (agu_rd_wt_base),
         .row_rd_addr  (WT_ADDR_W'(sa_b_row_addr)),
         .col_rd_addr  (WT_ADDR_W'(sa_b_col_addr)),
         .rd_data      (wt_row_rd_data)
@@ -276,8 +238,8 @@ module processing_core_temp #(
         .row_wr_addr  (bias_wr_row_addr),
         .col_wr_addr  (bias_wr_col_addr),
         .wr_data      (bias_wr_data),
-        .base_rd_addr (agu_bias_base),
-        .row_rd_addr  (BIAS_ADDR_W'('0)),
+        .base_rd_addr (agu_rd_bias_base),
+        .row_rd_addr  (BIAS_ADDR_W'(sa_res_row_addr)),
         .col_rd_addr  (BIAS_ADDR_W'(sa_res_col_addr)),
         .rd_data      (bias_rd_data)
     );
@@ -285,17 +247,21 @@ module processing_core_temp #(
     systolic_input_selector #(
         .SA_DIM(SA_DIM), .DATA_WIDTH(DATA_WIDTH)
     ) u_si_sel (
-        .mode             (ctrl_si_mode),
-        .fmib_input       (fmib_row_rd_data),
-        .weights_input    (wt_row_rd_data),
-        .activation_input (activation_internal),
-        .a_out            (sa_a_mux_data),
-        .b_out            (sa_b_mux_data)
+        .mode               (ctrl_si_mode),
+        .fmib_input         (fmib_row_rd_data),
+        .weights_input      (wt_row_rd_data),
+        .activation_input_1 (ab_rd_a_data),
+        .activation_input_2 (ab_rd_b_data),
+        .a_out              (sa_a_mux_data),
+        .b_out              (sa_b_mux_data)
     );
 
     systolic_array_driver #(
-        .ROW(SA_DIM), .COL(SA_DIM), .DATA_WIDTH(DATA_WIDTH),
-        .ACC_WIDTH(ACC_WIDTH), .DIM_WIDTH(DIM_WIDTH)
+        .ROW(SA_DIM),
+        .COL(SA_DIM),
+        .DATA_WIDTH(DATA_WIDTH),
+        .ACC_WIDTH(ACC_WIDTH),
+        .DIM_WIDTH(DIM_WIDTH)
     ) u_sa_driver (
         .clk          (clk),
         .rst_n        (rst_n),
@@ -329,7 +295,7 @@ module processing_core_temp #(
         .sa_output (sa_res_data),
         .bias      (bias_rd_data),
         .residual_1(fmib_resid_rd_data),
-        .residual_2(residual_2),
+        .residual_2(ab_rd_b_data),
         .result    (twa_res_data)
     );
 
@@ -343,13 +309,13 @@ module processing_core_temp #(
         .clk          (clk),
         .rst_n        (rst_n),
         .wr_en        (sa_res_valid),
-        .base_wr_addr ('0),
+        .base_wr_addr (agu_wr_ob_base),
         .row_wr_addr  (OB_ADDR_W'(sa_res_row_addr)),
         .col_wr_addr  (OB_ADDR_W'(sa_res_col_addr)),
         .wr_data      (twa_res_data),
-        .base_rd_addr (ob_rd_base_addr),
-        .row_rd_addr  (ob_rd_row_addr),
-        .col_rd_addr  (ob_rd_col_addr),
+        .base_rd_addr (agu_rd_ob_base_addr),
+        .row_rd_addr  (agu_rd_ob_row_addr),
+        .col_rd_addr  (agu_rd_ob_col_addr),
         .rd_data      (ob_rd_data)
     );
 
@@ -401,24 +367,24 @@ module processing_core_temp #(
         .rst_n           (rst_n),
         // Write port: NL block output → AB.
         .wr_en           (nl_out_valid),
-        .base_wr_addr    (agu_ab_wr_base),
-        .row_wr_addr     (agu_ab_wr_row),
-        .col_wr_addr     (agu_ab_wr_col),
+        .base_wr_addr    (agu_wr_ab_base),
+        .row_wr_addr     (agu_wr_ab_row),
+        .col_wr_addr     (agu_wr_ab_col),
         .wr_data         (nl_out_data),
-        // Read Port A: SA input A (always SA-driven).
-        .base_rd_a_addr  (agu_ab_rd_a_base),
+        // Read Port A: SA input A.
+        .base_rd_a_addr  (agu_rd_ab_base_a),
         .row_rd_a_addr   (AB_ADDR_W'(sa_a_row_addr)),
         .col_rd_a_addr   (AB_ADDR_W'(sa_a_col_addr)),
         .rd_a_data       (ab_rd_a_data),
-        // Read Port B: SA input B / residual_2.
-        .base_rd_b_addr  (agu_ab_rd_b_base),
+        // Read Port B: SA input B.
+        .base_rd_b_addr  (agu_rd_ab_base_b),
         .row_rd_b_addr   (AB_ADDR_W'(sa_b_row_addr)),
         .col_rd_b_addr   (AB_ADDR_W'(sa_b_col_addr)),
         .rd_b_data       (ab_rd_b_data),
         // Read Port C: external readback → ab_out_data.
-        .base_rd_c_addr  (agu_ab_rd_c_base),
-        .row_rd_c_addr   (agu_ab_rd_c_row),
-        .col_rd_c_addr   (agu_ab_rd_c_col),
+        .base_rd_c_addr  (agu_rd_ab_base_c),
+        .row_rd_c_addr   (agu_rd_ab_row_c),
+        .col_rd_c_addr   (agu_rd_ab_col_c),
         .rd_c_data       (ab_rd_c_data)
     );
 

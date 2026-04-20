@@ -98,7 +98,7 @@ module non_linear_block #(
     logic signed [ACC_WIDTH-1:0]  gelu_raw_out [SA_DIM];
     logic                         gelu_raw_valid;
 
-    assign gelu_path_active = ctrl_nl_valid && (ctrl_nl_mode == 3'd5);
+    assign gelu_path_active = ctrl_nl_valid && (ctrl_nl_mode == 3'd3);
 
     i_gelu_vector #(
         .VECTOR_SIZE (SA_DIM),
@@ -139,7 +139,7 @@ module non_linear_block #(
     logic                         ln_valid_out;
     logic signed [DATA_WIDTH-1:0] ln_out [LN_CHUNK_SZ];
 
-    assign ln_chunk_valid = requant8_valid && (ctrl_nl_mode == 3'd3);
+    assign ln_chunk_valid = requant8_valid && (ctrl_nl_mode == 3'd1);
 
     layer_norm #(
         .DATA_W      (DATA_WIDTH),
