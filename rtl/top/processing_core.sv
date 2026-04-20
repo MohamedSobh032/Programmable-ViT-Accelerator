@@ -1,306 +1,377 @@
-// ============================================================================
-// Processing Core — ViA Attention Datapath + Memories
-// ============================================================================
-// Contains all compute/datapath/memory logic. Control units are intentionally
-// excluded and provided at the via_top level.
-// ============================================================================
-
 module processing_core #(
-    parameter int SA_ROW       = 49,
-    parameter int SA_COL       = 96,
-    parameter int DATA_WIDTH   = 8,
-    parameter int ACC_WIDTH    = 32,
-    parameter int DIM_WIDTH    = 16,
-    parameter int LN_CHUNK_SZ  = 16,
-    parameter int ROW_CNT_W    = (SA_ROW <= 1) ? 1 : $clog2(SA_ROW),
-    parameter int COL_CNT_W    = (SA_COL <= 1) ? 1 : $clog2(SA_COL),
-    parameter int WT_BANKS     = 3,
-    parameter int ACT_BANKS    = 4,
-    parameter int WT_DEPTH     = WT_BANKS * SA_COL,
-    parameter int ACT_DEPTH    = ACT_BANKS * SA_ROW,
-    parameter int WT_ADDR_W    = $clog2(WT_DEPTH),
-    parameter int ACT_ADDR_W   = $clog2(ACT_DEPTH),
-    parameter int LN_MAX_CHUNKS  = (SA_COL + LN_CHUNK_SZ - 1) / LN_CHUNK_SZ,
-    parameter int LN_CHUNK_CNT_W = (LN_MAX_CHUNKS <= 1) ? 1 : $clog2(LN_MAX_CHUNKS)
+    // ---- Global parameters ----
+    parameter int DATA_WIDTH,
+    parameter int ACC_WIDTH,
+    parameter int DIM_WIDTH,
+
+    // ---- Systolic Array parameters ----
+    parameter int SA_DIM,
+
+    // ---- Layer Normalization parameters ----
+    parameter int LN_CHUNK_SZ    = SA_DIM,
+    parameter int LN_MAX_CHUNKS  = 96,
+    parameter int LN_PARAM_DEPTH = 1024,
+    parameter int LN_CHUNK_CNT_W = $clog2(LN_MAX_CHUNKS + 1),
+
+    // ---- SoftMax / AttnMask parameters ----
+    parameter int SM_VECTOR_DIM,
+    parameter int SM_ROW_LEN_W = $clog2(SM_VECTOR_DIM + 1),
+
+    // ---- Feature Map Input Buffer parameters ----
+    parameter int FMIB_DEPTH,
+    parameter int FMIB_ADDR_W     = $clog2(FMIB_DEPTH),
+    parameter int FMIB_ROW_STRIDE = SA_DIM,
+
+    // ---- Weights Buffer parameters ----
+    parameter int WT_DEPTH,
+    parameter int WT_ADDR_W     = $clog2(WT_DEPTH),
+    parameter int WT_ROW_STRIDE = SA_DIM,
+
+    // ---- Bias Buffer parameters ----
+    parameter int BIAS_DEPTH,
+    parameter int BIAS_ADDR_W     = $clog2(BIAS_DEPTH),
+    parameter int BIAS_ROW_STRIDE = SA_DIM,
+
+    // ---- SA Output Buffer parameters ----
+    parameter int OB_DEPTH,
+    parameter int OB_ADDR_W     = $clog2(OB_DEPTH),
+    parameter int OB_ROW_STRIDE = SA_DIM,
+
+    // ---- Activation Buffer parameters ----
+    parameter int AB_DEPTH,
+    parameter int AB_ADDR_W     = $clog2(AB_DEPTH),
+    parameter int AB_ROW_STRIDE = SA_DIM
 ) (
     input  logic                             clk,
     input  logic                             rst_n,
-    input  logic                             run_start,
 
-    // Runtime configuration (from control register file)
-    input  logic [DIM_WIDTH-1:0]             cfg_c_dim,
-
-    // ==== External pre-load/config ports ====
+    // ---- Feature Map Input Buffer write interface -----
     input  logic                             fmib_wr_en,
-    input  logic signed [DATA_WIDTH-1:0]     fmib_wr_data [SA_COL],
+    input  logic [FMIB_ADDR_W-1:0]           fmib_wr_base_addr,
+    input  logic [FMIB_ADDR_W-1:0]           fmib_wr_row_addr,
+    input  logic [FMIB_ADDR_W-1:0]           fmib_wr_col_addr,
+    input  logic signed [DATA_WIDTH-1:0]     fmib_wr_data [SA_DIM],
 
+    // ---- Weights Buffer write interface ----
     input  logic                             wt_wr_en,
-    input  logic signed [DATA_WIDTH-1:0]     wt_wr_data [SA_COL],
+    input  logic [WT_ADDR_W-1:0]             wt_wr_base_addr,
+    input  logic [WT_ADDR_W-1:0]             wt_wr_row_addr,
+    input  logic [WT_ADDR_W-1:0]             wt_wr_col_addr,
+    input  logic signed [DATA_WIDTH-1:0]     wt_wr_data [SA_DIM],
 
+    // ---- Bias Buffer write interface ----
     input  logic                             bias_wr_en,
-    input  logic signed [DATA_WIDTH-1:0]     bias_wr_data [SA_ROW],
+    input  logic [BIAS_ADDR_W-1:0]           bias_wr_base_addr,
+    input  logic [BIAS_ADDR_W-1:0]           bias_wr_row_addr,
+    input  logic [BIAS_ADDR_W-1:0]           bias_wr_col_addr,
+    input  logic signed [DATA_WIDTH-1:0]     bias_wr_data [SA_DIM],
 
+    // ---- AGU base addresses ----
+    input  logic [FMIB_ADDR_W-1:0]           agu_rd_fmib_base,          // SA Matrix A (FMIB read Port A)
+    input  logic [FMIB_ADDR_W-1:0]           agu_rd_fmib_resid_base,    // TWA residual_1 (FMIB read Port B) 
+    input  logic [WT_ADDR_W-1:0]             agu_rd_wt_base,            // SA Matrix B (Weights Buffer read)
+    input  logic [BIAS_ADDR_W-1:0]           agu_rd_bias_base,          // TWA bias (Bias Buffer read)
+    input  logic [OB_ADDR_W-1:0]             agu_wr_ob_base,            // SA Output Buffer (TWA result write)
+    input  logic [OB_ADDR_W-1:0]             agu_rd_ob_base_addr,       // NL input (SA Output Buffer read)
+    input  logic [OB_ADDR_W-1:0]             agu_rd_ob_row_addr,        // SA Output Buffer read row (NL input)
+    input  logic [OB_ADDR_W-1:0]             agu_rd_ob_col_addr,        // SA Output Buffer read column (NL input)
+    input  logic [AB_ADDR_W-1:0]             agu_wr_ab_base,            // Activation Buffer write (NL output)
+    input  logic [AB_ADDR_W-1:0]             agu_wr_ab_row,             // Activation Buffer write row (NL output)
+    input  logic [AB_ADDR_W-1:0]             agu_wr_ab_col,             // Activation Buffer write col (NL output)
+    input  logic [AB_ADDR_W-1:0]             agu_rd_ab_base_a,          // Activation Buffer read (SA input A)
+    input  logic [AB_ADDR_W-1:0]             agu_rd_ab_base_b,          // Activation Buffer read (SA input B)
+    input  logic [AB_ADDR_W-1:0]             agu_rd_ab_base_c,          // Activation Buffer read (external readback/residual_2)
+    input  logic [AB_ADDR_W-1:0]             agu_rd_ab_row_c,           // Activation Buffer read row (external readback/residual_2)
+    input  logic [AB_ADDR_W-1:0]             agu_rd_ab_col_c,           // Activation Buffer read col (external readback/residual_2)
+    output logic signed [DATA_WIDTH-1:0]     ab_out_data [SA_DIM],      // Activation Buffer read Port C
+
+    // ---- Controller-style command interface ----
+    input  logic                             ctrl_sa_start,             // Start matrix multiplication
+    input  logic [DIM_WIDTH-1:0]             ctrl_sa_m,                 // SA M dimension (A rows)
+    input  logic [DIM_WIDTH-1:0]             ctrl_sa_n,                 // SA N dimension (A cols / B rows)
+    input  logic [DIM_WIDTH-1:0]             ctrl_sa_k,                 // SA K dimension (B cols)
+    input  logic [1:0]                       ctrl_si_mode,              // Systolic Input mode
+    input  logic [1:0]                       ctrl_twa_mode,             // Two-Way Adder mode
+    input  logic                             ctrl_ob_skip_fmib,         // 1: write FMIB skip data to OB, 0: write TWA result
+    input  logic [2:0]                       ctrl_nl_mode,              // Non-Linear Block mode (selects sub-function)
+    input  logic                             ctrl_nl_valid,             // Handshake valid for NL
+
+    // ---- SA status (scheduling synchronisation) ----
+    output logic                             sa_busy,
+    output logic                             sa_res_valid,
+    output logic                             sa_res_last,
+
+    // ---- Non-Linear status (scheduling synchronisation) ----
+    output logic                             nl_busy,
+    output logic                             nl_out_valid,
+
+    // Quantization control (shared INT32->INT8 requantizer inside NL block)
+    input  logic [7:0]                       ctrl_requant_shift,
+
+    // LayerNorm runtime config
+    input  logic [LN_CHUNK_CNT_W-1:0]        ctrl_ln_num_chunks,
+    input  logic [15:0]                      ctrl_ln_recip_c,
+    input  logic [9:0]                       ctrl_ln_param_base_addr,
     input  logic                             ln_cfg_wen,
     input  logic [9:0]                       ln_cfg_addr,
     input  logic signed [DATA_WIDTH-1:0]     ln_cfg_gamma [LN_CHUNK_SZ],
     input  logic signed [DATA_WIDTH-1:0]     ln_cfg_beta  [LN_CHUNK_SZ],
 
-    // ==== AGU-owned addressing/enables ====
-    input  logic [ROW_CNT_W-1:0]             fmib_wr_addr,
-    input  logic [WT_ADDR_W-1:0]             wt_wr_addr,
-    input  logic [ROW_CNT_W-1:0]             bias_wr_addr,
+    // GELU runtime config
+    input  logic signed [15:0]               ctrl_gelu_q_scale,
 
-    input  logic [ROW_CNT_W-1:0]             fmib_rd_addr,
-    input  logic                             fmib_rd_en,
-    input  logic [WT_ADDR_W-1:0]             wt_rd_addr,
-    input  logic                             wt_rd_en,
-    input  logic [ROW_CNT_W-1:0]             bias_rd_addr,
-    input  logic                             bias_rd_en,
+    // AttnMask runtime config
+    input  logic                             ctrl_am_config_valid,
+    input  logic [3:0]                       ctrl_am_window_M,
+    input  logic [3:0]                       ctrl_am_shift_s,
+    input  logic                             ctrl_am_start_mat,
+    input  logic                             ctrl_am_is_last_row_win,
+    input  logic                             ctrl_am_is_last_col_win,
 
-    input  logic [ROW_CNT_W-1:0]             saob_wr_addr,
-    input  logic                             saob_wr_en,
-    input  logic [ROW_CNT_W-1:0]             saob_rd_addr,
-    input  logic                             saob_rd_en,
-
-    input  logic [ACT_ADDR_W-1:0]            act_wr_addr,
-    input  logic                             act_wr_en,
-    input  logic [ACT_ADDR_W-1:0]            act_rd_addr,
-    input  logic                             act_rd_en,
-    input  logic [COL_CNT_W-1:0]             act_col_rd_addr,
-    input  logic                             act_col_rd_en,
-
-    // ==== Controller -> Processing Core ====
-    input  logic                             ctrl_sa_start,
-    input  logic [DIM_WIDTH-1:0]             ctrl_sa_m,
-    input  logic [DIM_WIDTH-1:0]             ctrl_sa_n,
-    input  logic [DIM_WIDTH-1:0]             ctrl_sa_k,
-
-    input  logic                             ctrl_ln_chunk_valid,
-    input  logic                             ctrl_attn_start_mat,
-    input  logic                             ctrl_attn_row_valid_in,
-    input  logic [3:0]                       ctrl_attn_window_size,
-    input  logic [3:0]                       ctrl_attn_shift_size,
-    input  logic                             ctrl_attn_is_last_row_win,
-    input  logic                             ctrl_attn_is_last_col_win,
-
-    input  logic signed [DATA_WIDTH-1:0]     sa_a_row_data [SA_ROW],
-    input  logic signed [DATA_WIDTH-1:0]     sa_b_col_data [SA_COL],
-    input  logic signed [DATA_WIDTH-1:0]     saob_wr_data [SA_COL],
-    input  logic signed [DATA_WIDTH-1:0]     act_wr_data [4][SA_COL],
-    input  logic signed [DATA_WIDTH-1:0]     ln_chunk_in [LN_CHUNK_SZ],
-    input  logic signed [DATA_WIDTH-1:0]     attn_data_in [SA_ROW],
-    input  logic signed [DATA_WIDTH-1:0]     sm_in_data [SA_ROW],
-    input  logic                             sm_mask [SA_ROW],
-
-    // ==== Processing Core -> Controller/AGU status ====
-    output logic                             sa_busy,
-    output logic                             sa_res_valid,
-    output logic                             sa_res_last,
-    output logic                             ln_ready,
-    output logic                             ln_valid_out,
-    output logic                             attn_mask_ready,
-    output logic                             attn_row_valid_out,
-
-    // SA-generated request coordinates (to AGU)
-    output logic [DIM_WIDTH-1:0]             sa_a_row_addr,
-    output logic [DIM_WIDTH-1:0]             sa_a_col_addr,
-    output logic [DIM_WIDTH-1:0]             sa_b_row_addr,
-    output logic [DIM_WIDTH-1:0]             sa_b_col_addr,
-    output logic [DIM_WIDTH-1:0]             sa_res_row_addr,
-    output logic [DIM_WIDTH-1:0]             sa_res_col_addr,
-
-    // ==== Processing Core -> Controller data ====
-    output logic signed [DATA_WIDTH-1:0]     fmib_rd_data [SA_COL],
-    output logic signed [DATA_WIDTH-1:0]     wt_rd_data [3][SA_COL],
-    output logic signed [DATA_WIDTH-1:0]     bias_rd_data [SA_ROW],
-    output logic signed [DATA_WIDTH-1:0]     saob_rd_data [SA_COL],
-    output logic signed [DATA_WIDTH-1:0]     act_row_rd_data [4][SA_COL],
-    output logic signed [DATA_WIDTH-1:0]     act_col_rd_data [3][SA_ROW],
-    output logic signed [ACC_WIDTH-1:0]      sa_res_data [SA_COL],
-    output logic signed [DATA_WIDTH-1:0]     ln_data_out [LN_CHUNK_SZ],
-    output logic signed [DATA_WIDTH-1:0]     attn_data_out [SA_ROW],
-    output logic [DATA_WIDTH-1:0]            sm_out_data [SA_ROW],
-    output logic [SA_ROW-1:0]                attn_gating_mask,
-
-    // ==== Top-level result readout ====
-    output logic signed [DATA_WIDTH-1:0]     result_rd_data [SA_COL]
+    // Softmax row-length config (M² from control register file)
+    input  logic [SM_ROW_LEN_W-1:0]          ctrl_sm_row_len
 );
 
-    logic                                     sa_a_rd_en;
-    logic                                     sa_b_rd_en;
+    // Internal Signals
+    logic signed [DATA_WIDTH-1:0]  fmib_row_rd_data   [SA_DIM];
+    logic signed [DATA_WIDTH-1:0]  fmib_resid_rd_data [SA_DIM];
+    logic signed [DATA_WIDTH-1:0]  wt_row_rd_data     [SA_DIM];
+    logic signed [DATA_WIDTH-1:0]  sa_a_mux_data      [SA_DIM];
+    logic signed [DATA_WIDTH-1:0]  sa_b_mux_data      [SA_DIM];
+    logic        [DIM_WIDTH-1:0]   sa_a_row_addr;
+    logic        [DIM_WIDTH-1:0]   sa_a_col_addr;
+    logic        [DIM_WIDTH-1:0]   sa_b_row_addr;
+    logic        [DIM_WIDTH-1:0]   sa_b_col_addr;
+    logic                          sa_a_rd_en;
+    logic                          sa_b_rd_en;
+    logic        [DIM_WIDTH-1:0]   sa_res_row_addr;
+    logic        [DIM_WIDTH-1:0]   sa_res_col_addr;
+    logic signed [ACC_WIDTH-1:0]   sa_res_data       [SA_DIM];
+    logic signed [ACC_WIDTH-1:0]   twa_res_data      [SA_DIM];
+    logic signed [ACC_WIDTH-1:0]   ob_wr_data        [SA_DIM];
+    logic signed [ACC_WIDTH-1:0]   ob_rd_data        [SA_DIM];
+    logic signed [DATA_WIDTH-1:0]  bias_rd_data      [SA_DIM];
+    logic signed [DATA_WIDTH-1:0]  ab_rd_a_data      [SA_DIM];  // Port A (SA input A)
+    logic signed [DATA_WIDTH-1:0]  ab_rd_b_data      [SA_DIM];  // Port B (SA input B)
+    logic signed [DATA_WIDTH-1:0]  ab_rd_c_data      [SA_DIM];  // Port C (external readback / residual_2)
+    logic signed [DATA_WIDTH-1:0]  nl_out_data       [SA_DIM];
+    assign ab_out_data = ab_rd_c_data;
 
-    logic signed [DATA_WIDTH-1:0]             wt_unified_rd_data [SA_COL];
-    logic signed [DATA_WIDTH-1:0]             act_row_unified_rd_data [SA_COL];
-    logic signed [DATA_WIDTH-1:0]             act_col_unified_rd_data [ACT_DEPTH];
-    logic signed [DATA_WIDTH-1:0]             act_unified_wr_data [SA_COL];
 
-    logic [DIM_WIDTH-1:0]                     c_dim_eff;
-    logic [LN_CHUNK_CNT_W-1:0]                ln_num_chunks;
-    logic [15:0]                              ln_recip_c;
-
-    // Runtime config helpers
-    always_comb begin
-        c_dim_eff = cfg_c_dim;
-        if (c_dim_eff == '0 || c_dim_eff > DIM_WIDTH'(SA_COL))
-            c_dim_eff = DIM_WIDTH'(SA_COL);
-
-        ln_num_chunks = LN_CHUNK_CNT_W'((c_dim_eff + DIM_WIDTH'(LN_CHUNK_SZ - 1)) / DIM_WIDTH'(LN_CHUNK_SZ));
-        if (ln_num_chunks == '0)
-            ln_num_chunks = LN_CHUNK_CNT_W'(1);
-
-        ln_recip_c = 16'(65536 / c_dim_eff);
-    end
-
-    // Map unified weight readback into logical Q/K/V lanes expected by controller.
-    always_comb begin
-        for (int w = 0; w < 3; w++)
-            for (int c = 0; c < SA_COL; c++)
-                wt_rd_data[w][c] = '0;
-
-        if (wt_rd_en) begin
-            if (wt_rd_addr < WT_ADDR_W'(SA_COL))
-                wt_rd_data[0] = wt_unified_rd_data;
-            else if (wt_rd_addr < WT_ADDR_W'(2 * SA_COL))
-                wt_rd_data[1] = wt_unified_rd_data;
-            else
-                wt_rd_data[2] = wt_unified_rd_data;
-        end
-    end
-
-    // Map unified activation writes/reads into logical slots [0..3].
-    always_comb begin
-        for (int c = 0; c < SA_COL; c++)
-            act_unified_wr_data[c] = '0;
-
-        if (act_wr_addr < ACT_ADDR_W'(SA_ROW))
-            act_unified_wr_data = act_wr_data[0];
-        else if (act_wr_addr < ACT_ADDR_W'(2 * SA_ROW))
-            act_unified_wr_data = act_wr_data[1];
-        else if (act_wr_addr < ACT_ADDR_W'(3 * SA_ROW))
-            act_unified_wr_data = act_wr_data[2];
-        else
-            act_unified_wr_data = act_wr_data[3];
-    end
-
-    always_comb begin
-        for (int s = 0; s < 4; s++)
-            for (int c = 0; c < SA_COL; c++)
-                act_row_rd_data[s][c] = '0;
-
-        if (act_rd_en) begin
-            if (act_rd_addr < ACT_ADDR_W'(SA_ROW))
-                act_row_rd_data[0] = act_row_unified_rd_data;
-            else if (act_rd_addr < ACT_ADDR_W'(2 * SA_ROW))
-                act_row_rd_data[1] = act_row_unified_rd_data;
-            else if (act_rd_addr < ACT_ADDR_W'(3 * SA_ROW))
-                act_row_rd_data[2] = act_row_unified_rd_data;
-            else
-                act_row_rd_data[3] = act_row_unified_rd_data;
-        end
-
-        for (int s = 0; s < 3; s++)
-            for (int r = 0; r < SA_ROW; r++)
-                act_col_rd_data[s][r] = act_col_unified_rd_data[s * SA_ROW + r];
-    end
-
-    assign result_rd_data = saob_rd_data;
-
-    // ---- Systolic Array ----
-    systolic_array_driver #(
-        .ROW(SA_ROW), .COL(SA_COL), .DATA_WIDTH(DATA_WIDTH), .ACC_WIDTH(ACC_WIDTH), .DIM_WIDTH(DIM_WIDTH)
-    ) u_sa_driver (
-        .clk(clk), .rst_n(rst_n),
-        .start_mul(ctrl_sa_start),
-        .M_size(ctrl_sa_m), .N_size(ctrl_sa_n), .K_size(ctrl_sa_k),
-        .a_row_addr(sa_a_row_addr), .a_col_addr(sa_a_col_addr), .a_rd_en(sa_a_rd_en), .a_row_data(sa_a_row_data),
-        .b_row_addr(sa_b_row_addr), .b_col_addr(sa_b_col_addr), .b_rd_en(sa_b_rd_en), .b_col_data(sa_b_col_data),
-        .res_row_addr(sa_res_row_addr), .res_col_addr(sa_res_col_addr), .res_data(sa_res_data),
-        .res_valid(sa_res_valid), .res_last(sa_res_last), .busy(sa_busy)
-    );
-
-    // ---- LayerNorm ----
-    layer_norm #(
-        .DATA_W(DATA_WIDTH), .CHUNK_SIZE(LN_CHUNK_SZ), .MAX_CHUNKS(LN_MAX_CHUNKS), .PARAM_DEPTH(1024)
-    ) u_layer_norm (
-        .clk(clk), .rst_n(rst_n),
-        .num_chunks(ln_num_chunks), .recip_c(ln_recip_c), .param_base_addr(10'd0),
-        .chunk_valid(ctrl_ln_chunk_valid), .ready(ln_ready), .chunk_in(ln_chunk_in),
-        .valid_out(ln_valid_out), .data_out(ln_data_out),
-        .cfg_wen(ln_cfg_wen), .cfg_addr(ln_cfg_addr), .cfg_gamma(ln_cfg_gamma), .cfg_beta(ln_cfg_beta)
-    );
-
-    // ---- Attention Mask ----
-    attnmask #(
-        .VECTOR_SIZE(SA_ROW), .DATA_WIDTH(DATA_WIDTH), .MIN_VAL({1'b1, {(DATA_WIDTH-1){1'b0}}})
-    ) u_attn_mask (
-        .clk(clk), .rst_n(rst_n), .config_valid(run_start),
-        .window_size_M(ctrl_attn_window_size), .shift_size_s(ctrl_attn_shift_size),
-        .mask_unit_ready(attn_mask_ready), .start_mat(ctrl_attn_start_mat),
-        .is_last_row_win(ctrl_attn_is_last_row_win), .is_last_col_win(ctrl_attn_is_last_col_win),
-        .row_valid_in(ctrl_attn_row_valid_in), .data_in(attn_data_in), .data_out(attn_data_out),
-        .gating_mask(attn_gating_mask), .row_valid_out(attn_row_valid_out)
-    );
-
-    // ---- Softmax ----
-    softmax_top #(
-        .VECTOR_DIM(SA_ROW), .DATA_WIDTH(DATA_WIDTH)
-    ) u_softmax (
-        .in_data(sm_in_data), .mask(sm_mask), .out_data(sm_out_data)
-    );
-
-    // ---- FMIB ----
-    bram_dp #(
-        .DEPTH(SA_ROW), .WIDTH_ELEMENTS(SA_COL), .DATA_WIDTH(DATA_WIDTH), .HAS_COL_RD(0)
+    bram_dp_top #(
+        .DEPTH          (FMIB_DEPTH),
+        .WIDTH_ELEMENTS (SA_DIM),
+        .DATA_WIDTH     (DATA_WIDTH),
+        .ROW_STRIDE     (FMIB_ROW_STRIDE)
     ) u_fmib (
-        .clk(clk),
-        .a_wr_en(1'b0), .a_addr(fmib_rd_addr), .a_wr_data('{default: '0}), .a_rd_data(fmib_rd_data),
-        .b_wr_en(fmib_wr_en), .b_addr(fmib_wr_addr), .b_wr_data(fmib_wr_data), .b_rd_data(),
-        .col_rd_addr('0), .col_rd_data()
+        .clk             (clk),
+        .rst_n           (rst_n),
+        .wr_en           (fmib_wr_en),
+        .base_wr_addr    (fmib_wr_base_addr),
+        .row_wr_addr     (fmib_wr_row_addr),
+        .col_wr_addr     (fmib_wr_col_addr),
+        .wr_data         (fmib_wr_data),
+        .base_rd_a_addr  (agu_rd_fmib_base),
+        .row_rd_a_addr   (FMIB_ADDR_W'(sa_a_row_addr)),
+        .col_rd_a_addr   (FMIB_ADDR_W'(sa_a_col_addr)),
+        .rd_a_data       (fmib_row_rd_data),
+        .base_rd_b_addr  (agu_rd_fmib_resid_base),
+        .row_rd_b_addr   (FMIB_ADDR_W'(sa_res_row_addr)),
+        .col_rd_b_addr   (FMIB_ADDR_W'(sa_res_col_addr)),
+        .rd_b_data       (fmib_resid_rd_data)
     );
 
-    // ---- Unified Weights Buffer (Q/K/V in one space) ----
-    bram_dp #(
-        .DEPTH(WT_DEPTH), .WIDTH_ELEMENTS(SA_COL), .DATA_WIDTH(DATA_WIDTH), .HAS_COL_RD(0)
+    bram_sp_top #(
+        .DEPTH          (WT_DEPTH),
+        .WIDTH_ELEMENTS (SA_DIM),
+        .ROW_STRIDE     (WT_ROW_STRIDE),
+        .DATA_WIDTH     (DATA_WIDTH)
     ) u_wt (
-        .clk(clk),
-        .a_wr_en(1'b0), .a_addr(wt_rd_addr), .a_wr_data('{default: '0}), .a_rd_data(wt_unified_rd_data),
-        .b_wr_en(wt_wr_en), .b_addr(wt_wr_addr), .b_wr_data(wt_wr_data), .b_rd_data(),
-        .col_rd_addr('0), .col_rd_data()
+        .clk          (clk),
+        .rst_n        (rst_n),
+        .wr_en        (wt_wr_en),
+        .base_wr_addr (wt_wr_base_addr),
+        .row_wr_addr  (wt_wr_row_addr),
+        .col_wr_addr  (wt_wr_col_addr),
+        .wr_data      (wt_wr_data),
+        .base_rd_addr (agu_rd_wt_base),
+        .row_rd_addr  (WT_ADDR_W'(sa_b_row_addr)),
+        .col_rd_addr  (WT_ADDR_W'(sa_b_col_addr)),
+        .rd_data      (wt_row_rd_data)
     );
 
-    // ---- Position Bias ----
-    bram_dp #(
-        .DEPTH(SA_ROW), .WIDTH_ELEMENTS(SA_ROW), .DATA_WIDTH(DATA_WIDTH), .HAS_COL_RD(0)
-    ) u_bias (
-        .clk(clk),
-        .a_wr_en(1'b0), .a_addr(bias_rd_addr), .a_wr_data('{default: '0}), .a_rd_data(bias_rd_data),
-        .b_wr_en(bias_wr_en), .b_addr(bias_wr_addr), .b_wr_data(bias_wr_data), .b_rd_data(),
-        .col_rd_addr('0), .col_rd_data()
+    bram_sp_top #(
+        .DEPTH          (BIAS_DEPTH),
+        .WIDTH_ELEMENTS (SA_DIM),
+        .DATA_WIDTH     (DATA_WIDTH),
+        .ADDR_WIDTH     (BIAS_ADDR_W),
+        .ROW_STRIDE     (BIAS_ROW_STRIDE)
+    ) u_bias_buf (
+        .clk          (clk),
+        .rst_n        (rst_n),
+        .wr_en        (bias_wr_en),
+        .base_wr_addr (bias_wr_base_addr),
+        .row_wr_addr  (bias_wr_row_addr),
+        .col_wr_addr  (bias_wr_col_addr),
+        .wr_data      (bias_wr_data),
+        .base_rd_addr (agu_rd_bias_base),
+        .row_rd_addr  (BIAS_ADDR_W'(sa_res_row_addr)),
+        .col_rd_addr  (BIAS_ADDR_W'(sa_res_col_addr)),
+        .rd_data      (bias_rd_data)
     );
 
-    // ---- SA Output Buffer ----
-    bram_dp #(
-        .DEPTH(SA_ROW), .WIDTH_ELEMENTS(SA_COL), .DATA_WIDTH(DATA_WIDTH), .HAS_COL_RD(0)
-    ) u_sa_out_buf (
-        .clk(clk),
-        .a_wr_en(saob_wr_en), .a_addr(saob_wr_addr), .a_wr_data(saob_wr_data), .a_rd_data(),
-        .b_wr_en(1'b0), .b_addr(saob_rd_addr), .b_wr_data('{default: '0}), .b_rd_data(saob_rd_data),
-        .col_rd_addr('0), .col_rd_data()
+    systolic_input_selector #(
+        .SA_DIM(SA_DIM), .DATA_WIDTH(DATA_WIDTH)
+    ) u_si_sel (
+        .mode               (ctrl_si_mode),
+        .fmib_input         (fmib_row_rd_data),
+        .weights_input      (wt_row_rd_data),
+        .activation_input_1 (ab_rd_a_data),
+        .activation_input_2 (ab_rd_b_data),
+        .a_out              (sa_a_mux_data),
+        .b_out              (sa_b_mux_data)
     );
 
-    // ---- Unified Activations Buffer (slots 0..3 stacked by row offset) ----
-    bram_dp #(
-        .DEPTH(ACT_DEPTH), .WIDTH_ELEMENTS(SA_COL), .DATA_WIDTH(DATA_WIDTH), .HAS_COL_RD(1)
-    ) u_act (
-        .clk(clk),
-        .a_wr_en(act_wr_en), .a_addr(act_wr_addr), .a_wr_data(act_unified_wr_data), .a_rd_data(),
-        .b_wr_en(1'b0), .b_addr(act_rd_addr), .b_wr_data('{default: '0}), .b_rd_data(act_row_unified_rd_data),
-        .col_rd_addr(act_col_rd_en ? act_col_rd_addr : '0), .col_rd_data(act_col_unified_rd_data)
+    systolic_array_driver #(
+        .ROW(SA_DIM),
+        .COL(SA_DIM),
+        .DATA_WIDTH(DATA_WIDTH),
+        .ACC_WIDTH(ACC_WIDTH),
+        .DIM_WIDTH(DIM_WIDTH)
+    ) u_sa_driver (
+        .clk          (clk),
+        .rst_n        (rst_n),
+        .start_mul    (ctrl_sa_start),
+        .M_size       (ctrl_sa_m),
+        .N_size       (ctrl_sa_n),
+        .K_size       (ctrl_sa_k),
+        .a_row_addr   (sa_a_row_addr),
+        .a_col_addr   (sa_a_col_addr),
+        .a_rd_en      (sa_a_rd_en),
+        .a_row_data   (sa_a_mux_data),
+        .b_row_addr   (sa_b_row_addr),
+        .b_col_addr   (sa_b_col_addr),
+        .b_rd_en      (sa_b_rd_en),
+        .b_col_data   (sa_b_mux_data),
+        .res_row_addr (sa_res_row_addr),
+        .res_col_addr (sa_res_col_addr),
+        .res_data     (sa_res_data),
+        .res_valid    (sa_res_valid),
+        .res_last     (sa_res_last),
+        .busy         (sa_busy)
     );
 
-    logic unused_read_enables;
+    two_way_adder #(
+        .SA_DIM    (SA_DIM),
+        .ACC_WIDTH (ACC_WIDTH),
+        .BIAS_WIDTH(DATA_WIDTH),
+        .RES_WIDTH (DATA_WIDTH)
+    ) u_two_way_adder (
+        .mode      (ctrl_twa_mode),
+        .sa_output (sa_res_data),
+        .bias      (bias_rd_data),
+        .residual_1(fmib_resid_rd_data),
+        .residual_2(ab_rd_b_data),
+        .result    (twa_res_data)
+    );
+
     always_comb begin
-        unused_read_enables = fmib_rd_en ^ bias_rd_en ^ saob_rd_en;
+        if (ctrl_ob_skip_fmib) begin
+            for (int i = 0; i < SA_DIM; i++)
+                ob_wr_data[i] = ACC_WIDTH'(fmib_resid_rd_data[i]);
+        end else begin
+            for (int i = 0; i < SA_DIM; i++)
+                ob_wr_data[i] = twa_res_data[i];
+        end
     end
+
+    bram_sp_top #(
+        .DEPTH          (OB_DEPTH),
+        .WIDTH_ELEMENTS (SA_DIM),
+        .DATA_WIDTH     (ACC_WIDTH),
+        .ADDR_WIDTH     (OB_ADDR_W),
+        .ROW_STRIDE     (OB_ROW_STRIDE)
+    ) u_sa_ob (
+        .clk          (clk),
+        .rst_n        (rst_n),
+        .wr_en        (sa_res_valid),
+        .base_wr_addr (agu_wr_ob_base),
+        .row_wr_addr  (OB_ADDR_W'(sa_res_row_addr)),
+        .col_wr_addr  (OB_ADDR_W'(sa_res_col_addr)),
+        .wr_data      (ob_wr_data),
+        .base_rd_addr (agu_rd_ob_base_addr),
+        .row_rd_addr  (agu_rd_ob_row_addr),
+        .col_rd_addr  (agu_rd_ob_col_addr),
+        .rd_data      (ob_rd_data)
+    );
+
+    non_linear_block #(
+        .DATA_WIDTH     (DATA_WIDTH),
+        .ACC_WIDTH      (ACC_WIDTH),
+        .SA_DIM         (SA_DIM),
+        .LN_CHUNK_SZ    (LN_CHUNK_SZ),
+        .LN_MAX_CHUNKS  (LN_MAX_CHUNKS),
+        .LN_PARAM_DEPTH (LN_PARAM_DEPTH),
+        .LN_CHUNK_CNT_W (LN_CHUNK_CNT_W),
+        .SM_VECTOR_DIM  (SM_VECTOR_DIM),
+        .SM_ROW_LEN_W   (SM_ROW_LEN_W)
+    ) u_nl_block (
+        .clk                     (clk),
+        .rst_n                   (rst_n),
+        .nl_src_data             (ob_rd_data),
+        .ctrl_nl_mode            (ctrl_nl_mode),
+        .ctrl_nl_valid           (ctrl_nl_valid),
+        .ctrl_requant_shift      (ctrl_requant_shift),
+        .ctrl_ln_num_chunks      (ctrl_ln_num_chunks),
+        .ctrl_ln_recip_c         (ctrl_ln_recip_c),
+        .ctrl_ln_param_base_addr (ctrl_ln_param_base_addr),
+        .ln_cfg_wen              (ln_cfg_wen),
+        .ln_cfg_addr             (ln_cfg_addr),
+        .ln_cfg_gamma            (ln_cfg_gamma),
+        .ln_cfg_beta             (ln_cfg_beta),
+        .ctrl_gelu_q_scale       (ctrl_gelu_q_scale),
+        .ctrl_am_config_valid    (ctrl_am_config_valid),
+        .ctrl_am_window_M        (ctrl_am_window_M),
+        .ctrl_am_shift_s         (ctrl_am_shift_s),
+        .ctrl_am_start_mat       (ctrl_am_start_mat),
+        .ctrl_am_is_last_row_win (ctrl_am_is_last_row_win),
+        .ctrl_am_is_last_col_win (ctrl_am_is_last_col_win),
+        .ctrl_sm_row_len         (ctrl_sm_row_len),
+        .nl_busy                 (nl_busy),
+        .nl_out_valid            (nl_out_valid),
+        .nl_out_data             (nl_out_data)
+    );
+
+    bram_tp_top #(
+        .DEPTH          (AB_DEPTH),
+        .WIDTH_ELEMENTS (SA_DIM),
+        .DATA_WIDTH     (DATA_WIDTH),
+        .ADDR_WIDTH     (AB_ADDR_W),
+        .ROW_STRIDE     (AB_ROW_STRIDE)
+    ) u_act_buf (
+        .clk             (clk),
+        .rst_n           (rst_n),
+        // Write port: NL block output → AB.
+        .wr_en           (nl_out_valid),
+        .base_wr_addr    (agu_wr_ab_base),
+        .row_wr_addr     (agu_wr_ab_row),
+        .col_wr_addr     (agu_wr_ab_col),
+        .wr_data         (nl_out_data),
+        // Read Port A: SA input A.
+        .base_rd_a_addr  (agu_rd_ab_base_a),
+        .row_rd_a_addr   (AB_ADDR_W'(sa_a_row_addr)),
+        .col_rd_a_addr   (AB_ADDR_W'(sa_a_col_addr)),
+        .rd_a_data       (ab_rd_a_data),
+        // Read Port B: SA input B.
+        .base_rd_b_addr  (agu_rd_ab_base_b),
+        .row_rd_b_addr   (AB_ADDR_W'(sa_b_row_addr)),
+        .col_rd_b_addr   (AB_ADDR_W'(sa_b_col_addr)),
+        .rd_b_data       (ab_rd_b_data),
+        // Read Port C: external readback → ab_out_data.
+        .base_rd_c_addr  (agu_rd_ab_base_c),
+        .row_rd_c_addr   (agu_rd_ab_row_c),
+        .col_rd_c_addr   (agu_rd_ab_col_c),
+        .rd_c_data       (ab_rd_c_data)
+    );
 
 endmodule
