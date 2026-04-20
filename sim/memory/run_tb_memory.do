@@ -3,12 +3,12 @@ vlib work
 vmap work work
 
 # Compile RTL
-vlog -sv ./membanks/bram_dp.sv
-vlog -sv ./memory/memory_read_unit.sv
-vlog -sv ./memory/memory_write_unit.sv
+vlog -sv ./rtl/membanks/bram_dp.sv
+vlog -sv ./rtl/memory/memory_read_unit.sv
+vlog -sv ./rtl/memory/memory_write_unit.sv
 
 # Compile testbench
-vlog -sv ../tests/memory/tb_memory.sv
+vlog -sv ./tests/memory/tb_memory.sv
 
 # Run simulation
 vsim -voptargs=+acc=npr work.tb_memory
