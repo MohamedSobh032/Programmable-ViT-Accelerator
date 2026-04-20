@@ -1,29 +1,3 @@
-// processing_core_temp
-// ----------------------------------------------------------------------------
-// Iteration 8b: Activation Buffer upgraded to triple-port (bram_tp_top).
-//
-// Replaces the legacy streaming ports `bias_in` and `activation_input` with
-// dedicated on-chip BRAM interfaces:
-//
-//   • Bias Buffer      (bram_sp_top) — single-port, preloaded via external
-//     write interface, read internally by the Two-Way Adder.
-//   • Activation Buffer (bram_tp_top) — triple-read-port, fully internal:
-//       Write Port  → driven by Non-Linear Block output (nl_out_data /
-//                     nl_out_valid).  Address comes from the AGU.
-//       Read Port A → Systolic Array input A (sa_a_row/col_addr).
-//       Read Port B → Residual / Systolic Array input B (sa_b_row/col_addr).
-//       Read Port C → External readback (agu_ab_rd_c_base/row/col → ab_out_data).
-//
-// Interface cleanup:
-//   • `bias_in` and `activation_input` ports REMOVED.
-//   • `nl_out_data` port REMOVED (NL block output is internal only).
-//   • `agu_ab_rd_a_row`/`col` ports REMOVED (Port A is always SA-driven).
-//   • `ab_out_data` output ADDED — taps Activation Buffer Read Port C
-//     (dedicated external readback, no address contention with SA).
-//
-// ctrl_nl_mode, handshake, NL sub-units unchanged from Iteration 6/6b.
-// ============================================================================
-
 module processing_core_temp #(
     // ---- Global parameters ----
     parameter int DATA_WIDTH,
