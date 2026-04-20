@@ -118,6 +118,7 @@ module processing_core_temp #(
     input  logic [DIM_WIDTH-1:0]             ctrl_sa_k,                 // SA K dimension (B cols)
     input  logic [1:0]                       ctrl_si_mode,              // Systolic Input mode
     input  logic [1:0]                       ctrl_twa_mode,             // Two-Way Adder mode
+    input  logic                             ctrl_ob_skip_fmib,         // 1: write FMIB skip data to OB, 0: write TWA result
     input  logic [2:0]                       ctrl_nl_mode,              // Non-Linear Block mode (selects sub-function)
     input  logic                             ctrl_nl_valid,             // Handshake valid for NL
 
@@ -173,6 +174,7 @@ module processing_core_temp #(
     logic        [DIM_WIDTH-1:0]   sa_res_col_addr;
     logic signed [ACC_WIDTH-1:0]   sa_res_data       [SA_DIM];
     logic signed [ACC_WIDTH-1:0]   twa_res_data      [SA_DIM];
+    logic signed [ACC_WIDTH-1:0]   ob_wr_data        [SA_DIM];
     logic signed [ACC_WIDTH-1:0]   ob_rd_data        [SA_DIM];
     logic signed [DATA_WIDTH-1:0]  bias_rd_data      [SA_DIM];
     logic signed [DATA_WIDTH-1:0]  ab_rd_a_data      [SA_DIM];  // Port A (SA input A)
@@ -299,6 +301,16 @@ module processing_core_temp #(
         .result    (twa_res_data)
     );
 
+    always_comb begin
+        if (ctrl_ob_skip_fmib) begin
+            for (int i = 0; i < SA_DIM; i++)
+                ob_wr_data[i] = ACC_WIDTH'(fmib_resid_rd_data[i]);
+        end else begin
+            for (int i = 0; i < SA_DIM; i++)
+                ob_wr_data[i] = twa_res_data[i];
+        end
+    end
+
     bram_sp_top #(
         .DEPTH          (OB_DEPTH),
         .WIDTH_ELEMENTS (SA_DIM),
@@ -312,7 +324,7 @@ module processing_core_temp #(
         .base_wr_addr (agu_wr_ob_base),
         .row_wr_addr  (OB_ADDR_W'(sa_res_row_addr)),
         .col_wr_addr  (OB_ADDR_W'(sa_res_col_addr)),
-        .wr_data      (twa_res_data),
+        .wr_data      (ob_wr_data),
         .base_rd_addr (agu_rd_ob_base_addr),
         .row_rd_addr  (agu_rd_ob_row_addr),
         .col_rd_addr  (agu_rd_ob_col_addr),
