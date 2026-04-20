@@ -73,19 +73,23 @@ module bram_dp_top #(
         .DEPTH          (DEPTH),
         .WIDTH_ELEMENTS (WIDTH_ELEMENTS),
         .DATA_WIDTH     (DATA_WIDTH),
+        .HAS_COL_RD     (0),
         .ADDR_W         (ADDR_WIDTH)
     ) u_bram_dp (
         .clk         (clk),
-        .rst_n       (rst_n),
-        // Port A: write or read-A
-        .wr_en       (wr_en),
-        .wr_addr     (wr_phys),
-        .wr_data     (wr_data),
-        .a_rd_addr   (rd_a_phys),
+        // Port A: write + read-A
+        .a_wr_en     (wr_en),
+        .a_addr      (wr_en ? wr_phys : rd_a_phys),
+        .a_wr_data   (wr_data),
         .a_rd_data   (rd_a_data),
-        // Port B: read-B only
-        .b_rd_addr   (rd_b_phys),
-        .b_rd_data   (rd_b_data)
+        // Port B: read-B only (no writes from this wrapper)
+        .b_wr_en     (1'b0),
+        .b_addr      (rd_b_phys),
+        .b_wr_data   ('{default: '0}),
+        .b_rd_data   (rd_b_data),
+        // Unused column read
+        .col_rd_addr ('0),
+        .col_rd_data ()
     );
 
 endmodule
