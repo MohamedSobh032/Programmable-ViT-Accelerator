@@ -17,12 +17,16 @@
 //   The control unit issues simple commands:
 //     xfer_start  = 1-cycle pulse
 //     xfer_type   = 00: MRU → buf_act
-//                   01: MRU → buf_wt
-//                   10: MRU → buf_sa_out (e.g., load bias)
+//                   01: MRU → buf_wt (includes biases; caller sets xfer_buf_base)
+//                   10: MRU → buf_sa_out (debug/test preload)
 //                   11: MWU ← buf_out
 //     xfer_addr   = DRAM byte address
 //     xfer_len    = number of 128-bit beats
 //     xfer_buf_base = starting BRAM address in the target buffer
+//
+//   Biases: Per architecture, biases are stored in buf_wt (Weights Buffer) and
+//   feed the post-SA Two-Input Adder. Load via xfer_type=01 at a caller-supplied
+//   offset within buf_wt (e.g., after Q/K/V weights).
 //
 //   The mem_controller translates this into the specific MRU/MWU interface.
 //
@@ -44,7 +48,7 @@ module mem_controller #(
 
     // ── From Control Unit ───────────────────────────────────────────────────
     input  logic                        xfer_start,
-    input  logic [1:0]                  xfer_type,      // 00=act, 01=wt, 10=sa, 11=write
+    input  logic [1:0]                  xfer_type,      // 00=act, 01=wt(+bias), 10=sa(test), 11=write
     input  logic [AXI_ADDR_W-1:0]       xfer_addr,      // DRAM address
     input  logic [BUF_ADDR_W-1:0]       xfer_len,       // num beats
     input  logic [BUF_ADDR_W-1:0]       xfer_buf_base,  // BRAM base address
