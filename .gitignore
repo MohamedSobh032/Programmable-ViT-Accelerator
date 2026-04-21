@@ -13,6 +13,7 @@ work
 *.mti
 *.bak
 transcript
+modelsim.ini
 vsim.wlf
 wlft*
 
