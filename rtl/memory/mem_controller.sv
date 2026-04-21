@@ -105,7 +105,12 @@ module mem_controller #(
 
     // ── Buffer Port B: MWU reads from buf_out ───────────────────────────────
     output logic [BUF_ADDR_W-1:0]       buf_out_b_rd_addr,
-    input  logic [AXI_DATA_W-1:0]       buf_out_b_rd_data
+    input  logic [AXI_DATA_W-1:0]       buf_out_b_rd_data,
+
+    // ── Strap signals to buffer_subsystem (TB / wide-buffer adapter) ────────
+    output logic                        pack_start,    // 1-cycle pulse: MRU xfer beginning
+    output logic                        unpack_start,  // 1-cycle pulse: MWU xfer beginning
+    output logic [1:0]                  pack_type      // current xfer_type (combinational)
 );
 
     // =========================================================================
@@ -176,6 +181,15 @@ module mem_controller #(
     assign xfer_done = is_write_xfer ? mwu_done : mru_done;
     assign xfer_busy = mru_busy | mwu_busy;
     assign xfer_err  = {mwu_err_bresp, mru_err_rresp};
+
+    // ── Strap pulses to buffer_subsystem ────────────────────────────────────
+    // pack_start fires when an MRU xfer launches; unpack_start fires when an
+    // MWU xfer launches. pack_type exposes the live transfer type so the
+    // buffer_subsystem packer can route the assembled rows to the right
+    // processing_core BRAM.
+    assign pack_start   = xfer_start & (xfer_type != 2'b11);
+    assign unpack_start = xfer_start & (xfer_type == 2'b11);
+    assign pack_type    = xfer_type;
 
     // =========================================================================
     // MRU buffer write port routing

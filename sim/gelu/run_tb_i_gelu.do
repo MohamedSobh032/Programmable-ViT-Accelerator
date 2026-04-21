@@ -3,8 +3,8 @@ transcript on
 vlib work
 vmap work work
 
-vlog -sv ./gelu/i_gelu.sv
-vlog -sv ../tests/gelu/tb_i_gelu.sv
+vlog -sv ./rtl/gelu/i_gelu.sv
+vlog -sv ./tests/gelu/tb_i_gelu.sv
 
 vsim -voptargs=+acc=npr work.tb_i_gelu
 view wave

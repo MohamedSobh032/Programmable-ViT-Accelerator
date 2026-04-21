@@ -3,10 +3,10 @@ transcript on
 vlib work
 vmap work work
 
-vlog -sv ./layer_norm/isqrt_lut.sv
-vlog -sv ./layer_norm/ln_param_store.sv
-vlog -sv ./layer_norm/layer_norm.sv
-vlog -sv ../tests/layer_norm/tb_layer_norm.sv
+vlog -sv ./rtl/layer_norm/isqrt_lut.sv
+vlog -sv ./rtl/layer_norm/ln_param_store.sv
+vlog -sv ./rtl/layer_norm/layer_norm.sv
+vlog -sv ./tests/layer_norm/tb_layer_norm.sv
 
 vsim -voptargs=+acc=npr work.tb_layer_norm
 view wave
