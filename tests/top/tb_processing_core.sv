@@ -171,7 +171,7 @@ module tb_processing_core_temp;
     // ------------------------------------------------------------------------
     // DUT instance
     // ------------------------------------------------------------------------
-    processing_core_temp #(
+    processing_core #(
         .DATA_WIDTH      (DATA_WIDTH),
         .ACC_WIDTH       (ACC_WIDTH),
         .DIM_WIDTH       (DIM_WIDTH),
