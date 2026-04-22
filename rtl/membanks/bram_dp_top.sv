@@ -3,7 +3,8 @@ module bram_dp_top #(
     parameter int WIDTH_ELEMENTS,
     parameter int DATA_WIDTH,
     parameter int ADDR_WIDTH = $clog2(DEPTH),
-    parameter int ROW_STRIDE = WIDTH_ELEMENTS
+    parameter int ROW_STRIDE = WIDTH_ELEMENTS,
+    parameter string ACCESS_PATTERN = "ROW_MAJOR"
 ) (
     input  logic                            clk,
     input  logic                            rst_n,
@@ -37,7 +38,8 @@ module bram_dp_top #(
     linearizer #(
         .WIDTH_ELEMENTS (WIDTH_ELEMENTS),
         .ADDR_WIDTH     (ADDR_WIDTH),
-        .ROW_STRIDE     (ROW_STRIDE)
+        .ROW_STRIDE     (ROW_STRIDE),
+        .ACCESS_PATTERN (ACCESS_PATTERN)
     ) u_wr_lin (
         .base_addr   (base_wr_addr),
         .row         (row_wr_addr),
@@ -49,7 +51,8 @@ module bram_dp_top #(
     linearizer #(
         .WIDTH_ELEMENTS (WIDTH_ELEMENTS),
         .ADDR_WIDTH     (ADDR_WIDTH),
-        .ROW_STRIDE     (ROW_STRIDE)
+        .ROW_STRIDE     (ROW_STRIDE),
+        .ACCESS_PATTERN (ACCESS_PATTERN)
     ) u_rd_a_lin (
         .base_addr   (base_rd_a_addr),
         .row         (row_rd_a_addr),
@@ -61,7 +64,8 @@ module bram_dp_top #(
     linearizer #(
         .WIDTH_ELEMENTS (WIDTH_ELEMENTS),
         .ADDR_WIDTH     (ADDR_WIDTH),
-        .ROW_STRIDE     (ROW_STRIDE)
+        .ROW_STRIDE     (ROW_STRIDE),
+        .ACCESS_PATTERN (ACCESS_PATTERN)
     ) u_rd_b_lin (
         .base_addr   (base_rd_b_addr),
         .row         (row_rd_b_addr),

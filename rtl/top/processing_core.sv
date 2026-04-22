@@ -162,7 +162,8 @@ module processing_core #(
         .DEPTH          (FMIB_DEPTH),
         .WIDTH_ELEMENTS (SA_DIM),
         .DATA_WIDTH     (DATA_WIDTH),
-        .ROW_STRIDE     (FMIB_ROW_STRIDE)
+        .ROW_STRIDE     (FMIB_ROW_STRIDE),
+        .ACCESS_PATTERN ("COLUMN_MAJOR")
     ) u_fmib (
         .clk             (clk),
         .rst_n           (rst_n),
@@ -185,6 +186,7 @@ module processing_core #(
         .DEPTH          (WT_DEPTH),
         .WIDTH_ELEMENTS (SA_DIM),
         .ROW_STRIDE     (WT_ROW_STRIDE),
+        .ACCESS_PATTERN ("ROW_MAJOR"),
         .DATA_WIDTH     (DATA_WIDTH)
     ) u_wt (
         .clk          (clk),
@@ -205,7 +207,8 @@ module processing_core #(
         .WIDTH_ELEMENTS (SA_DIM),
         .DATA_WIDTH     (DATA_WIDTH),
         .ADDR_WIDTH     (BIAS_ADDR_W),
-        .ROW_STRIDE     (BIAS_ROW_STRIDE)
+        .ROW_STRIDE     (BIAS_ROW_STRIDE),
+        .ACCESS_PATTERN ("ROW_MAJOR")
     ) u_bias_buf (
         .clk          (clk),
         .rst_n        (rst_n),
@@ -290,7 +293,8 @@ module processing_core #(
         .WIDTH_ELEMENTS (SA_DIM),
         .DATA_WIDTH     (ACC_WIDTH),
         .ADDR_WIDTH     (OB_ADDR_W),
-        .ROW_STRIDE     (OB_ROW_STRIDE)
+        .ROW_STRIDE     (OB_ROW_STRIDE),
+        .ACCESS_PATTERN ("ROW_MAJOR")
     ) u_sa_ob (
         .clk          (clk),
         .rst_n        (rst_n),
@@ -347,7 +351,8 @@ module processing_core #(
         .WIDTH_ELEMENTS (SA_DIM),
         .DATA_WIDTH     (DATA_WIDTH),
         .ADDR_WIDTH     (AB_ADDR_W),
-        .ROW_STRIDE     (AB_ROW_STRIDE)
+        .ROW_STRIDE     (AB_ROW_STRIDE),
+        .ACCESS_PATTERN ("ROW_MAJOR")
     ) u_act_buf (
         .clk             (clk),
         .rst_n           (rst_n),

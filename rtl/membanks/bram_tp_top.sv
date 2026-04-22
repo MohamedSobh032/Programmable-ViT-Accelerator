@@ -4,8 +4,10 @@
 // four ports (write + three reads).  Interface mirrors bram_dp_top but adds
 // a third read port (C) for the dedicated external readback path.
 //
-// Physical address = base + row * ROW_STRIDE + col  (element units → word index
-// after dividing by WIDTH_ELEMENTS inside the linearizer).
+// Physical address is computed in element-space then converted to packed
+// BRAM-word index inside linearizer:
+//   ROW_MAJOR    : base + ((row * ROW_STRIDE) + col) / WIDTH_ELEMENTS
+//   COLUMN_MAJOR : base + ((col * ROW_STRIDE) + row) / WIDTH_ELEMENTS
 // ============================================================================
 
 module bram_tp_top #(
@@ -13,7 +15,8 @@ module bram_tp_top #(
     parameter int WIDTH_ELEMENTS,
     parameter int DATA_WIDTH,
     parameter int ADDR_WIDTH = $clog2(DEPTH),
-    parameter int ROW_STRIDE = WIDTH_ELEMENTS
+    parameter int ROW_STRIDE = WIDTH_ELEMENTS,
+    parameter string ACCESS_PATTERN = "ROW_MAJOR"
 ) (
     input  logic                            clk,
     input  logic                            rst_n,
@@ -53,7 +56,8 @@ module bram_tp_top #(
     linearizer #(
         .WIDTH_ELEMENTS (WIDTH_ELEMENTS),
         .ADDR_WIDTH     (ADDR_WIDTH),
-        .ROW_STRIDE     (ROW_STRIDE)
+        .ROW_STRIDE     (ROW_STRIDE),
+        .ACCESS_PATTERN (ACCESS_PATTERN)
     ) u_wr_lin (
         .base_addr   (base_wr_addr),
         .row         (row_wr_addr),
@@ -65,7 +69,8 @@ module bram_tp_top #(
     linearizer #(
         .WIDTH_ELEMENTS (WIDTH_ELEMENTS),
         .ADDR_WIDTH     (ADDR_WIDTH),
-        .ROW_STRIDE     (ROW_STRIDE)
+        .ROW_STRIDE     (ROW_STRIDE),
+        .ACCESS_PATTERN (ACCESS_PATTERN)
     ) u_rd_a_lin (
         .base_addr   (base_rd_a_addr),
         .row         (row_rd_a_addr),
@@ -77,7 +82,8 @@ module bram_tp_top #(
     linearizer #(
         .WIDTH_ELEMENTS (WIDTH_ELEMENTS),
         .ADDR_WIDTH     (ADDR_WIDTH),
-        .ROW_STRIDE     (ROW_STRIDE)
+        .ROW_STRIDE     (ROW_STRIDE),
+        .ACCESS_PATTERN (ACCESS_PATTERN)
     ) u_rd_b_lin (
         .base_addr   (base_rd_b_addr),
         .row         (row_rd_b_addr),
@@ -89,7 +95,8 @@ module bram_tp_top #(
     linearizer #(
         .WIDTH_ELEMENTS (WIDTH_ELEMENTS),
         .ADDR_WIDTH     (ADDR_WIDTH),
-        .ROW_STRIDE     (ROW_STRIDE)
+        .ROW_STRIDE     (ROW_STRIDE),
+        .ACCESS_PATTERN (ACCESS_PATTERN)
     ) u_rd_c_lin (
         .base_addr   (base_rd_c_addr),
         .row         (row_rd_c_addr),

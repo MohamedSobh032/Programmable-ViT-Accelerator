@@ -7,7 +7,8 @@ module bram_sp_top #(
     // Defaults to WIDTH_ELEMENTS for the legacy block-only layout. Set to the
     // full row width (e.g. N_MAX) when the buffer holds more than one
     // SA_DIM-wide tile per logical row.
-    parameter int ROW_STRIDE = WIDTH_ELEMENTS
+    parameter int ROW_STRIDE = WIDTH_ELEMENTS,
+    parameter string ACCESS_PATTERN = "ROW_MAJOR"
 ) (
     input  logic                            clk,
     input  logic                            rst_n,
@@ -31,7 +32,8 @@ module bram_sp_top #(
     linearizer #(
         .WIDTH_ELEMENTS (WIDTH_ELEMENTS),
         .ADDR_WIDTH     (ADDR_WIDTH),
-        .ROW_STRIDE     (ROW_STRIDE)
+        .ROW_STRIDE     (ROW_STRIDE),
+        .ACCESS_PATTERN (ACCESS_PATTERN)
     ) u_wr_linearizer (
         .base_addr   (base_wr_addr),
         .row         (row_wr_addr),
@@ -43,7 +45,8 @@ module bram_sp_top #(
     linearizer #(
         .WIDTH_ELEMENTS (WIDTH_ELEMENTS),
         .ADDR_WIDTH     (ADDR_WIDTH),
-        .ROW_STRIDE     (ROW_STRIDE)
+        .ROW_STRIDE     (ROW_STRIDE),
+        .ACCESS_PATTERN (ACCESS_PATTERN)
     ) u_rd_linearizer (
         .base_addr   (base_rd_addr),
         .row         (row_rd_addr),
