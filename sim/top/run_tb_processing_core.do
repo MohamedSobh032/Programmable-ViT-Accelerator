@@ -37,7 +37,7 @@ vlog -sv ./rtl/relu/relu_vector.sv
 vlog -sv ./rtl/gelu/i_gelu.sv
 vlog -sv ./rtl/gelu/i_gelu_vector.sv
 vlog -sv ./rtl/layer_norm/isqrt_lut.sv
-vlog -sv ./rtl/layer_norm/ln_param_store.sv
+vlog -sv ./rtl/layer_norm/ln_param_buf.sv
 vlog -sv ./rtl/layer_norm/layer_norm.sv
 vlog -sv ./rtl/attnmask/attnmask.sv
 vlog -sv ./rtl/softmax/lut_based/exp_lut.sv

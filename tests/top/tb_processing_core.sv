@@ -10,8 +10,7 @@ module tb_processing_core;
     localparam int N_DIM         = 96;
     localparam int K_DIM         = 96;
 
-    localparam int LN_CHUNK_SZ   = SA_DIM;
-    localparam int LN_NUM_CHUNKS = K_DIM / LN_CHUNK_SZ;       // 6
+    localparam int LN_NUM_CHUNKS = K_DIM / SA_DIM;       // 6
     localparam int LN_RECIP_C    = (1 << 16) / K_DIM;         // 682
     localparam int LN_PARAM_DEPTH = 1024;
     localparam int LN_MAX_CHUNKS  = 96;
@@ -38,6 +37,9 @@ module tb_processing_core;
     localparam int BIAS_ADDR_W = $clog2(BIAS_DEPTH);
     localparam int OB_ADDR_W   = $clog2(OB_DEPTH);
     localparam int AB_ADDR_W   = $clog2(AB_DEPTH);
+
+    localparam int LN_PARAM_ROW_W  = 2 * SA_DIM * DATA_WIDTH;
+    localparam int LN_PARAM_ADDR_W = $clog2(LN_MAX_CHUNKS);
 
     localparam int LN_REQ_SH   = 0;
     localparam int RELU_REQ_SH = 6;
@@ -115,9 +117,8 @@ module tb_processing_core;
     logic [15:0]                   ctrl_ln_recip_c;
     logic [9:0]                    ctrl_ln_param_base_addr;
     logic                          ln_cfg_wen;
-    logic [9:0]                    ln_cfg_addr;
-    logic signed [DATA_WIDTH-1:0]  ln_cfg_gamma [LN_CHUNK_SZ];
-    logic signed [DATA_WIDTH-1:0]  ln_cfg_beta  [LN_CHUNK_SZ];
+    logic [LN_PARAM_ADDR_W-1:0]    ln_cfg_addr;
+    logic signed [LN_PARAM_ROW_W-1:0] ln_data;
 
     // GELU / AttnMask / Softmax (unused — tied off)
     logic signed [15:0]            ctrl_gelu_q_scale;
@@ -137,7 +138,6 @@ module tb_processing_core;
         .ACC_WIDTH       (ACC_WIDTH),
         .DIM_WIDTH       (DIM_WIDTH),
         .SA_DIM          (SA_DIM),
-        .LN_CHUNK_SZ     (LN_CHUNK_SZ),
         .LN_MAX_CHUNKS   (LN_MAX_CHUNKS),
         .LN_PARAM_DEPTH  (LN_PARAM_DEPTH),
         .LN_CHUNK_CNT_W  (LN_CHUNK_CNT_W),
@@ -205,11 +205,9 @@ module tb_processing_core;
         .ctrl_requant_shift     (ctrl_requant_shift),
         .ctrl_ln_num_chunks     (ctrl_ln_num_chunks),
         .ctrl_ln_recip_c        (ctrl_ln_recip_c),
-        .ctrl_ln_param_base_addr(ctrl_ln_param_base_addr),
-        .ln_cfg_wen             (ln_cfg_wen),
-        .ln_cfg_addr            (ln_cfg_addr),
-        .ln_cfg_gamma           (ln_cfg_gamma),
-        .ln_cfg_beta            (ln_cfg_beta),
+        .ln_param_wr_en         (ln_cfg_wen),
+        .ln_param_wr_addr       (ln_cfg_addr),
+        .ln_param_wr_data       (ln_data),
         .ctrl_gelu_q_scale      (ctrl_gelu_q_scale),
         .ctrl_am_config_valid   (ctrl_am_config_valid),
         .ctrl_am_window_M       (ctrl_am_window_M),
@@ -292,8 +290,7 @@ module tb_processing_core;
             fmib_wr_data[i] = '0;
             wt_wr_data[i]   = '0;
             bias_wr_data[i] = '0;
-            ln_cfg_gamma[i] = '0;
-            ln_cfg_beta[i]  = '0;
+            ln_data[i] = '0;
         end
         agu_rd_fmib_base        = 0;
         agu_rd_fmib_resid_base  = 0;

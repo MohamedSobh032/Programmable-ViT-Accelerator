@@ -8,7 +8,6 @@ module processing_core #(
     parameter int SA_DIM,
 
     // ---- Layer Normalization parameters ----
-    parameter int LN_CHUNK_SZ    = SA_DIM,
     parameter int LN_MAX_CHUNKS  = 96,
     parameter int LN_PARAM_DEPTH = 1024,
     parameter int LN_CHUNK_CNT_W = $clog2(LN_MAX_CHUNKS + 1),
@@ -40,7 +39,10 @@ module processing_core #(
     // ---- Activation Buffer parameters ----
     parameter int AB_DEPTH,
     parameter int AB_ADDR_W     = $clog2(AB_DEPTH),
-    parameter int AB_ROW_STRIDE = SA_DIM
+    parameter int AB_ROW_STRIDE = SA_DIM,
+
+    parameter int LN_PARAM_ADDR_W = $clog2(LN_MAX_CHUNKS),
+    parameter int LN_PARAM_ROW_W  = 2 * SA_DIM * DATA_WIDTH
 ) (
     input  logic                             clk,
     input  logic                             rst_n,
@@ -111,11 +113,11 @@ module processing_core #(
     // LayerNorm runtime config
     input  logic [LN_CHUNK_CNT_W-1:0]        ctrl_ln_num_chunks,
     input  logic [15:0]                      ctrl_ln_recip_c,
-    input  logic [9:0]                       ctrl_ln_param_base_addr,
-    input  logic                             ln_cfg_wen,
-    input  logic [9:0]                       ln_cfg_addr,
-    input  logic signed [DATA_WIDTH-1:0]     ln_cfg_gamma [LN_CHUNK_SZ],
-    input  logic signed [DATA_WIDTH-1:0]     ln_cfg_beta  [LN_CHUNK_SZ],
+
+    // LayerNorm buffer config
+    input  logic                             ln_param_wr_en,
+    input  logic [LN_PARAM_ADDR_W-1:0]       ln_param_wr_addr,
+    input  logic [LN_PARAM_ROW_W-1:0]        ln_param_wr_data,
 
     // GELU runtime config
     input  logic signed [15:0]               ctrl_gelu_q_scale,
@@ -155,8 +157,26 @@ module processing_core #(
     logic signed [DATA_WIDTH-1:0]  ab_rd_b_data      [SA_DIM];  // Port B (SA input B)
     logic signed [DATA_WIDTH-1:0]  ab_rd_c_data      [SA_DIM];  // Port C (external readback / residual_2)
     logic signed [DATA_WIDTH-1:0]  nl_out_data       [SA_DIM];
+    logic [LN_CHUNK_CNT_W-1:0]     ln_param_rd_addr;
+    logic signed [DATA_WIDTH-1:0]  ln_param_gamma    [SA_DIM];
+    logic signed [DATA_WIDTH-1:0]  ln_param_beta     [SA_DIM];
     assign ab_out_data = ab_rd_c_data;
 
+    ln_param_buf #(
+        .DATA_W     (DATA_WIDTH),
+        .CHUNK_SIZE (SA_DIM),
+        .MAX_CHUNKS (LN_MAX_CHUNKS),
+        .ADDR_W     (LN_PARAM_ADDR_W),
+        .ROW_W      (LN_PARAM_ROW_W)
+    ) u_ln_param_buf (
+        .clk       (clk),
+        .wr_en     (ln_param_wr_en),
+        .wr_addr   (ln_param_wr_addr),
+        .wr_data   (ln_param_wr_data),
+        .rd_addr   (LN_PARAM_ADDR_W'(ln_param_rd_addr)),
+        .gamma_out (ln_param_gamma),
+        .beta_out  (ln_param_beta)
+    );
 
     bram_dp_top #(
         .DEPTH          (FMIB_DEPTH),
@@ -313,9 +333,7 @@ module processing_core #(
         .DATA_WIDTH     (DATA_WIDTH),
         .ACC_WIDTH      (ACC_WIDTH),
         .SA_DIM         (SA_DIM),
-        .LN_CHUNK_SZ    (LN_CHUNK_SZ),
         .LN_MAX_CHUNKS  (LN_MAX_CHUNKS),
-        .LN_PARAM_DEPTH (LN_PARAM_DEPTH),
         .LN_CHUNK_CNT_W (LN_CHUNK_CNT_W),
         .SM_VECTOR_DIM  (SM_VECTOR_DIM),
         .SM_ROW_LEN_W   (SM_ROW_LEN_W)
@@ -328,11 +346,9 @@ module processing_core #(
         .ctrl_requant_shift      (ctrl_requant_shift),
         .ctrl_ln_num_chunks      (ctrl_ln_num_chunks),
         .ctrl_ln_recip_c         (ctrl_ln_recip_c),
-        .ctrl_ln_param_base_addr (ctrl_ln_param_base_addr),
-        .ln_cfg_wen              (ln_cfg_wen),
-        .ln_cfg_addr             (ln_cfg_addr),
-        .ln_cfg_gamma            (ln_cfg_gamma),
-        .ln_cfg_beta             (ln_cfg_beta),
+        .ln_param_rd_addr        (ln_param_rd_addr),
+        .ln_param_gamma          (ln_param_gamma),
+        .ln_param_beta           (ln_param_beta),
         .ctrl_gelu_q_scale       (ctrl_gelu_q_scale),
         .ctrl_am_config_valid    (ctrl_am_config_valid),
         .ctrl_am_window_M        (ctrl_am_window_M),

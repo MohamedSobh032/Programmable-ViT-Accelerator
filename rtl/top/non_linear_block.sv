@@ -14,7 +14,6 @@ module non_linear_block #(
     parameter int SA_DIM          = 16,
 
     // layer norm type shii
-    parameter int LN_CHUNK_SZ     = SA_DIM,
     parameter int LN_MAX_CHUNKS   = 96,
     parameter int LN_CHUNK_CNT_W  = $clog2(LN_MAX_CHUNKS + 1),
 
@@ -36,11 +35,9 @@ module non_linear_block #(
     // ---- LayerNorm runtime config ----
     input  logic [LN_CHUNK_CNT_W-1:0]        ctrl_ln_num_chunks,
     input  logic [15:0]                      ctrl_ln_recip_c,
-
-    // ---- LayerNorm gamma/beta buffer interface (buffer lives in processing_core) ----
     output logic [LN_CHUNK_CNT_W-1:0]        ln_param_rd_addr,
-    input  logic signed [DATA_WIDTH-1:0]     ln_param_gamma [LN_CHUNK_SZ],
-    input  logic signed [DATA_WIDTH-1:0]     ln_param_beta  [LN_CHUNK_SZ],
+    input  logic signed [DATA_WIDTH-1:0]     ln_param_gamma [SA_DIM],
+    input  logic signed [DATA_WIDTH-1:0]     ln_param_beta  [SA_DIM],
 
     // ---- GELU runtime config ----
     input  logic signed [15:0]               ctrl_gelu_q_scale,
@@ -136,13 +133,13 @@ module non_linear_block #(
     logic                         ln_chunk_valid;
     logic                         ln_ready;
     logic                         ln_valid_out;
-    logic signed [DATA_WIDTH-1:0] ln_out [LN_CHUNK_SZ];
+    logic signed [DATA_WIDTH-1:0] ln_out [SA_DIM];
 
     assign ln_chunk_valid = requant8_valid && (ctrl_nl_mode == 3'd1);
 
     layer_norm #(
         .DATA_W      (DATA_WIDTH),
-        .CHUNK_SIZE  (LN_CHUNK_SZ),
+        .CHUNK_SIZE  (SA_DIM),
         .MAX_CHUNKS  (LN_MAX_CHUNKS),
         .CHUNK_CNT_W (LN_CHUNK_CNT_W)
     ) u_ln (
