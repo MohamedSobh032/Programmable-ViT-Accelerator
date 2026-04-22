@@ -16,7 +16,6 @@ module non_linear_block #(
     // layer norm type shii
     parameter int LN_CHUNK_SZ     = SA_DIM,
     parameter int LN_MAX_CHUNKS   = 96,
-    parameter int LN_PARAM_DEPTH  = 1024,
     parameter int LN_CHUNK_CNT_W  = $clog2(LN_MAX_CHUNKS + 1),
 
     // softmax/attnmask type shii
@@ -37,11 +36,11 @@ module non_linear_block #(
     // ---- LayerNorm runtime config ----
     input  logic [LN_CHUNK_CNT_W-1:0]        ctrl_ln_num_chunks,
     input  logic [15:0]                      ctrl_ln_recip_c,
-    input  logic [9:0]                       ctrl_ln_param_base_addr,
-    input  logic                             ln_cfg_wen,
-    input  logic [9:0]                       ln_cfg_addr,
-    input  logic signed [DATA_WIDTH-1:0]     ln_cfg_gamma [LN_CHUNK_SZ],
-    input  logic signed [DATA_WIDTH-1:0]     ln_cfg_beta  [LN_CHUNK_SZ],
+
+    // ---- LayerNorm gamma/beta buffer interface (buffer lives in processing_core) ----
+    output logic [LN_CHUNK_CNT_W-1:0]        ln_param_rd_addr,
+    input  logic signed [DATA_WIDTH-1:0]     ln_param_gamma [LN_CHUNK_SZ],
+    input  logic signed [DATA_WIDTH-1:0]     ln_param_beta  [LN_CHUNK_SZ],
 
     // ---- GELU runtime config ----
     input  logic signed [15:0]               ctrl_gelu_q_scale,
@@ -145,23 +144,20 @@ module non_linear_block #(
         .DATA_W      (DATA_WIDTH),
         .CHUNK_SIZE  (LN_CHUNK_SZ),
         .MAX_CHUNKS  (LN_MAX_CHUNKS),
-        .CHUNK_CNT_W (LN_CHUNK_CNT_W),
-        .PARAM_DEPTH (LN_PARAM_DEPTH)
+        .CHUNK_CNT_W (LN_CHUNK_CNT_W)
     ) u_ln (
         .clk             (clk),
         .rst_n           (rst_n),
         .num_chunks      (ctrl_ln_num_chunks),
         .recip_c         (ctrl_ln_recip_c),
-        .param_base_addr (ctrl_ln_param_base_addr),
         .chunk_valid     (ln_chunk_valid),
         .ready           (ln_ready),
         .chunk_in        (requant8_out),
         .valid_out       (ln_valid_out),
         .data_out        (ln_out),
-        .cfg_wen         (ln_cfg_wen),
-        .cfg_addr        (ln_cfg_addr),
-        .cfg_gamma       (ln_cfg_gamma),
-        .cfg_beta        (ln_cfg_beta)
+        .param_rd_addr   (ln_param_rd_addr),
+        .param_gamma     (ln_param_gamma),
+        .param_beta      (ln_param_beta)
     );
 
     // =========================================================================
