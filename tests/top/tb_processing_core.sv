@@ -1,7 +1,7 @@
 // ============================================================================
-// tb_processing_core_temp.sv
+// tb_processing_core.sv
 // ----------------------------------------------------------------------------
-// End-to-end mock-controller testbench for processing_core_temp implementing
+// End-to-end mock-controller testbench for processing_core implementing
 // the Swin-T Block-1 verification flow:
 //
 //   Phase 1 : preload  FMIB(A 49x96), WT(B 96x96), Bias(96), Gamma/Beta(96)
@@ -21,7 +21,7 @@
 
 `timescale 1ns/1ps
 
-module tb_processing_core_temp;
+module tb_processing_core;
 
     // ------------------------------------------------------------------------
     // Workload geometry — must match gen_golden_model.py
@@ -643,8 +643,8 @@ module tb_processing_core_temp;
     initial begin
         // Dump waves only if requested
         if ($test$plusargs("DUMP")) begin
-            $dumpfile("tb_processing_core_temp.vcd");
-            $dumpvars(0, tb_processing_core_temp);
+            $dumpfile("tb_processing_core.vcd");
+            $dumpvars(0, tb_processing_core);
         end
 
         // Default tracker control — cleared from reset until the first NL pass.

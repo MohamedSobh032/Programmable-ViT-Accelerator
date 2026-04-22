@@ -47,38 +47,38 @@ vlog -sv ./rtl/softmax/lut_based/softmax_top.sv
 
 # ---- Top-level processing core (under test) ----
 vlog -sv ./rtl/top/non_linear_block.sv
-vlog -sv ./rtl/top/processing_core_temp.sv
+vlog -sv ./rtl/top/processing_core.sv
 
 # ---- Testbench ----
-vlog -sv ./tests/top/tb_processing_core_temp.sv
+vlog -sv ./tests/top/tb_processing_core.sv
 
-vsim -wlf vsim.wlf -voptargs=+acc work.tb_processing_core_temp
+vsim -wlf vsim.wlf -voptargs=+acc work.tb_processing_core
 
 view wave
 
 # Top-level handshake / status
-add wave -group TB sim:/tb_processing_core_temp/clk
-add wave -group TB sim:/tb_processing_core_temp/rst_n
-add wave -group TB sim:/tb_processing_core_temp/ctrl_sa_start
-add wave -group TB sim:/tb_processing_core_temp/sa_busy
-add wave -group TB sim:/tb_processing_core_temp/sa_res_valid
-add wave -group TB sim:/tb_processing_core_temp/sa_res_last
-add wave -group TB sim:/tb_processing_core_temp/ctrl_nl_mode
-add wave -group TB sim:/tb_processing_core_temp/ctrl_nl_valid
-add wave -group TB sim:/tb_processing_core_temp/nl_busy
-add wave -group TB sim:/tb_processing_core_temp/nl_out_valid
-add wave -group TB sim:/tb_processing_core_temp/err_cnt
-add wave -group TB sim:/tb_processing_core_temp/chk_cnt
+add wave -group TB sim:/tb_processing_core/clk
+add wave -group TB sim:/tb_processing_core/rst_n
+add wave -group TB sim:/tb_processing_core/ctrl_sa_start
+add wave -group TB sim:/tb_processing_core/sa_busy
+add wave -group TB sim:/tb_processing_core/sa_res_valid
+add wave -group TB sim:/tb_processing_core/sa_res_last
+add wave -group TB sim:/tb_processing_core/ctrl_nl_mode
+add wave -group TB sim:/tb_processing_core/ctrl_nl_valid
+add wave -group TB sim:/tb_processing_core/nl_busy
+add wave -group TB sim:/tb_processing_core/nl_out_valid
+add wave -group TB sim:/tb_processing_core/err_cnt
+add wave -group TB sim:/tb_processing_core/chk_cnt
 
 # DUT internals
-add wave -group SA  -radix decimal sim:/tb_processing_core_temp/dut/sa_res_data
-add wave -group SA  -radix decimal sim:/tb_processing_core_temp/dut/twa_res_data
-add wave -group SA  -radix decimal sim:/tb_processing_core_temp/dut/ob_wr_data
-add wave -group SA  -radix decimal sim:/tb_processing_core_temp/dut/ob_rd_data
-add wave -group AB  -radix decimal sim:/tb_processing_core_temp/dut/ab_rd_a_data
-add wave -group AB  -radix decimal sim:/tb_processing_core_temp/dut/ab_rd_b_data
-add wave -group AB  -radix decimal sim:/tb_processing_core_temp/dut/ab_rd_c_data
-add wave -group NL  -radix decimal sim:/tb_processing_core_temp/dut/nl_out_data
+add wave -group SA  -radix decimal sim:/tb_processing_core/dut/sa_res_data
+add wave -group SA  -radix decimal sim:/tb_processing_core/dut/twa_res_data
+add wave -group SA  -radix decimal sim:/tb_processing_core/dut/ob_wr_data
+add wave -group SA  -radix decimal sim:/tb_processing_core/dut/ob_rd_data
+add wave -group AB  -radix decimal sim:/tb_processing_core/dut/ab_rd_a_data
+add wave -group AB  -radix decimal sim:/tb_processing_core/dut/ab_rd_b_data
+add wave -group AB  -radix decimal sim:/tb_processing_core/dut/ab_rd_c_data
+add wave -group NL  -radix decimal sim:/tb_processing_core/dut/nl_out_data
 
 run -all
 wave zoom full
