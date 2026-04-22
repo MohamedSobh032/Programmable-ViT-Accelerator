@@ -15,8 +15,7 @@ module layer_norm #(
     parameter int DATA_W     = 8,
     parameter int CHUNK_SIZE = 16,
     parameter int MAX_CHUNKS = 96,     // 1536 / 16
-    parameter int CHUNK_CNT_W = $clog2(MAX_CHUNKS + 1),  // 7 bits for up to 96 chunks
-    parameter int PARAM_DEPTH = 1024
+    parameter int CHUNK_CNT_W = $clog2(MAX_CHUNKS + 1)  // 7 bits for up to 96 chunks
 )(
     input  logic                            clk,
     input  logic                            rst_n,
@@ -24,7 +23,6 @@ module layer_norm #(
     // --- Normalization configuration (latch on first chunk) ---
     input  logic [CHUNK_CNT_W-1:0]          num_chunks,       // C / 16 (e.g. 6 for C=96)
     input  logic [15:0]                     recip_c,          // ⌊65536 / C⌋ (e.g. 683 for C=96)
-    input  logic [9:0]                      param_base_addr,  // base address in param BRAM
 
     // --- Streaming input (valid/ready handshake) ---
     input  logic                            chunk_valid,
@@ -35,11 +33,10 @@ module layer_norm #(
     output logic                            valid_out,
     output logic signed [DATA_W-1:0]        data_out [CHUNK_SIZE],
 
-    // --- Parameter BRAM config port (directly from top-level) ---
-    input  logic                            cfg_wen,
-    input  logic [9:0]                      cfg_addr,
-    input  logic signed [DATA_W-1:0]        cfg_gamma [CHUNK_SIZE],
-    input  logic signed [DATA_W-1:0]        cfg_beta  [CHUNK_SIZE]
+    // --- Gamma/Beta parameter buffer interface (lives in processing_core) ---
+    output logic [CHUNK_CNT_W-1:0]          param_rd_addr,
+    input  logic signed [DATA_W-1:0]        param_gamma [CHUNK_SIZE],
+    input  logic signed [DATA_W-1:0]        param_beta  [CHUNK_SIZE]
 );
 
     // (CHUNK_CNT_W is now a parameter — see module header)
@@ -61,7 +58,6 @@ module layer_norm #(
     // =====================================================================
     logic [CHUNK_CNT_W-1:0]  max_chunks_reg;
     logic [15:0]              recip_c_reg;
-    logic [9:0]               base_addr_reg;
 
     // =====================================================================
     // Row FIFO: 48 entries × 128 bits (packed 16 × INT8)
@@ -128,35 +124,16 @@ module layer_norm #(
     );
 
     // =====================================================================
-    // Gamma/Beta parameter store
+    // Gamma/Beta parameter buffer address generation
     // =====================================================================
-    logic [9:0]               param_rd_addr;
-    logic signed [DATA_W-1:0] param_gamma [CHUNK_SIZE];
-    logic signed [DATA_W-1:0] param_beta  [CHUNK_SIZE];
-
-    ln_param_store #(
-        .DEPTH     (PARAM_DEPTH),
-        .DATA_W    (DATA_W),
-        .CHUNK_SIZE(CHUNK_SIZE)
-    ) u_param_store (
-        .clk       (clk),
-        .cfg_wen   (cfg_wen),
-        .cfg_addr  (cfg_addr),
-        .cfg_gamma (cfg_gamma),
-        .cfg_beta  (cfg_beta),
-        .rd_addr   (param_rd_addr),
-        .rd_gamma  (param_gamma),
-        .rd_beta   (param_beta)
-    );
-
-    // Pre-fetch: address set 1 cycle before data is needed
+    // Pre-fetch: address set 1 cycle before data is needed (registered read).
     // During MATH_PIPE cycle 3 → fetch chunk 0
     // During STREAM_OUT       → fetch chunk rd_ptr+1
     always_comb begin
         if (current_state == MATH_PIPE && math_cnt == 2'd3)
-            param_rd_addr = base_addr_reg;                        // pre-fetch chunk 0
+            param_rd_addr = '0;                                   // pre-fetch chunk 0
         else
-            param_rd_addr = base_addr_reg + 10'(rd_ptr) + 10'd1;  // pre-fetch next
+            param_rd_addr = rd_ptr + CHUNK_CNT_W'(1);             // pre-fetch next
     end
 
     // =====================================================================
@@ -230,7 +207,6 @@ module layer_norm #(
             math_cnt        <= '0;
             max_chunks_reg  <= 6'd6;
             recip_c_reg     <= 10'd683;
-            base_addr_reg   <= '0;
             reg_mean_q8     <= '0;
             reg_e_xsq       <= '0;
             reg_mean_sq     <= '0;
@@ -251,7 +227,6 @@ module layer_norm #(
                         // Latch config from inputs
                         max_chunks_reg <= num_chunks;
                         recip_c_reg    <= recip_c;
-                        base_addr_reg  <= param_base_addr;
 
                         // Store first chunk in FIFO
                         for (int i = 0; i < CHUNK_SIZE; i++)
