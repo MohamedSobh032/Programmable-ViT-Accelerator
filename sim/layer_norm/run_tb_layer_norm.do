@@ -4,7 +4,7 @@ vlib work
 vmap work work
 
 vlog -sv ./rtl/layer_norm/isqrt_lut.sv
-vlog -sv ./rtl/layer_norm/ln_param_store.sv
+vlog -sv ./rtl/layer_norm/ln_param_buf.sv
 vlog -sv ./rtl/layer_norm/layer_norm.sv
 vlog -sv ./tests/layer_norm/tb_layer_norm.sv
 
@@ -20,7 +20,6 @@ add wave sim:/tb_layer_norm/valid_out
 add wave -divider "Config"
 add wave -radix unsigned sim:/tb_layer_norm/num_chunks
 add wave -radix unsigned sim:/tb_layer_norm/recip_c
-add wave -radix unsigned sim:/tb_layer_norm/param_base_addr
 
 add wave -divider "FSM"
 add wave sim:/tb_layer_norm/dut/current_state
