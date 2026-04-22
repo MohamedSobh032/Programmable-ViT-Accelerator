@@ -1,31 +1,6 @@
-// ============================================================================
-// tb_processing_core.sv
-// ----------------------------------------------------------------------------
-// End-to-end mock-controller testbench for processing_core implementing
-// the Swin-T Block-1 verification flow:
-//
-//   Phase 1 : preload  FMIB(A 49x96), WT(B 96x96), Bias(96), Gamma/Beta(96)
-//   Phase 2 : SKIP     A -> OB                       (ctrl_ob_skip_fmib=1)
-//   Phase 3 : NL=LN    OB -> AB                      (ctrl_nl_mode=1)
-//   Phase 4 : MATMUL   AB x WT + bias -> OB          (ctrl_si_mode=1, twa=1)
-//   Phase 5 : NL=ReLU  OB -> AB (overwrite)          (ctrl_nl_mode=2)
-//   Phase 6 : READBACK AB Port-C  vs  expected_out.mem
-//
-// The vectors are produced by software_verifications/top/gen_golden_model.py.
-// .mem files live under software_verifications/top/vectors/.
-//
-// NOTE — per task spec, $readmemh is used ONLY to pull vectors into TB-local
-// arrays; the actual BRAMs are populated by walking the write ports cycle by
-// cycle (mock-controller behaviour).
-// ============================================================================
-
 `timescale 1ns/1ps
 
 module tb_processing_core;
-
-    // ------------------------------------------------------------------------
-    // Workload geometry — must match gen_golden_model.py
-    // ------------------------------------------------------------------------
     localparam int DATA_WIDTH    = 8;
     localparam int ACC_WIDTH     = 32;
     localparam int DIM_WIDTH     = 16;
@@ -34,8 +9,6 @@ module tb_processing_core;
     localparam int M_DIM         = 49;
     localparam int N_DIM         = 96;
     localparam int K_DIM         = 96;
-
-    localparam int SKIP_K        = 16;             // smallest K -> drives SA addr gen quickly
 
     localparam int LN_CHUNK_SZ   = SA_DIM;
     localparam int LN_NUM_CHUNKS = K_DIM / LN_CHUNK_SZ;       // 6
@@ -47,24 +20,18 @@ module tb_processing_core;
     localparam int SM_VECTOR_DIM  = 49;
     localparam int SM_ROW_LEN_W   = $clog2(SM_VECTOR_DIM + 1);
 
-    // ROW_STRIDE = full N -> (row, col) addresses uniquely; depths sized to
-    // accommodate the wasted addr space (col jumps by SA_DIM, but linearizer
-    // treats addr as flat element index).
-    localparam int FMIB_ROW_STRIDE = N_DIM;
+    localparam int M_TILES = (M_DIM + SA_DIM - 1) / SA_DIM;
+    localparam int FMIB_ROW_STRIDE = M_TILES * SA_DIM;
     localparam int WT_ROW_STRIDE   = N_DIM;
-    // Bias is a per-N-column vector that lives at "row 0" only, but the SA
-    // drives the bias read with sa_res_row_addr (the M-row of the produced
-    // output).  Setting ROW_STRIDE=0 makes the bias linearizer ignore the
-    // row component so every M-row reads the same N-indexed bias chunk.
     localparam int BIAS_ROW_STRIDE = 0;
     localparam int OB_ROW_STRIDE   = N_DIM;
     localparam int AB_ROW_STRIDE   = N_DIM;
 
-    localparam int FMIB_DEPTH = 1 << $clog2(M_DIM*N_DIM + 16);
-    localparam int WT_DEPTH   = 1 << $clog2(K_DIM*N_DIM + 16);
-    localparam int BIAS_DEPTH = 256;
-    localparam int OB_DEPTH   = FMIB_DEPTH;
-    localparam int AB_DEPTH   = FMIB_DEPTH;
+    localparam int FMIB_DEPTH = M_TILES * K_DIM;                // 384
+    localparam int WT_DEPTH   = K_DIM   * (N_DIM / SA_DIM);     // 576
+    localparam int BIAS_DEPTH = N_DIM;                          // 96  (ADDR_W ≥ 7b)
+    localparam int OB_DEPTH   = M_DIM   * (N_DIM / SA_DIM);     // 294
+    localparam int AB_DEPTH   = M_DIM   * (N_DIM / SA_DIM);     // 882 (Q + K + V)
 
     localparam int FMIB_ADDR_W = $clog2(FMIB_DEPTH);
     localparam int WT_ADDR_W   = $clog2(WT_DEPTH);
@@ -78,18 +45,11 @@ module tb_processing_core;
     // Path is relative to the simulator CWD (== repo root, matching other .do files).
     localparam string VEC_DIR = "software_verifications/top/vectors";
 
-    // ------------------------------------------------------------------------
-    // Clock / reset
-    // ------------------------------------------------------------------------
     logic clk;
     logic rst_n;
-
     initial clk = 0;
     always  #5 clk = ~clk;             // 100 MHz
 
-    // ------------------------------------------------------------------------
-    // DUT ports
-    // ------------------------------------------------------------------------
     // FMIB write
     logic                          fmib_wr_en;
     logic [FMIB_ADDR_W-1:0]        fmib_wr_base_addr;
@@ -121,6 +81,7 @@ module tb_processing_core;
     logic [OB_ADDR_W-1:0]          agu_rd_ob_row_addr;
     logic [OB_ADDR_W-1:0]          agu_rd_ob_col_addr;
     logic [AB_ADDR_W-1:0]          agu_wr_ab_base;
+
     // AB write-address tracker — see always_ff block after DUT instantiation.
     logic                          ab_trk_clear;
     logic [AB_ADDR_W-1:0]          ab_trk_row;
@@ -268,7 +229,6 @@ module tb_processing_core;
     // A at one K-column — the layout the systolic array's A-port expects.
     // Layout (matches gen_golden_model.transpose_by_tile):
     //     mem_a_t[(m_tile_idx*K_DIM + k)*SA_DIM + r] = A[m_tile_idx*SA_DIM+r][k]
-    localparam int M_TILES = (M_DIM + SA_DIM - 1) / SA_DIM;
     logic [7:0] mem_a_t     [0:M_TILES*K_DIM*SA_DIM-1];
     logic [7:0] mem_b       [0:K_DIM*N_DIM-1];
     logic [7:0] mem_bias    [0:N_DIM-1];
@@ -374,15 +334,7 @@ module tb_processing_core;
         ctrl_sm_row_len         = 0;
     endtask
 
-    // ------------------------------------------------------------------------
-    // Preload tasks — drive write-ports, one SA_DIM-wide word per cycle.
-    // ------------------------------------------------------------------------
     task automatic preload_fmib();
-        // Walk the transposed FMIB image: for every M-tile and every K-column
-        // write one SA_DIM-wide BRAM word at (row = m_tile*SA_DIM, col = k).
-        // With the linearizer's row*ROW_STRIDE + col convention and
-        // FMIB_ROW_STRIDE = N_DIM (= K_DIM here), distinct (m_tile, k) pairs
-        // map to distinct physical word slots, so no aliasing occurs.
         $display("[%0t] preload_fmib: writing %0d M-tiles x %0d K-cols transposed into FMIB",
                  $time, M_TILES, K_DIM);
         @(posedge clk);
@@ -434,109 +386,6 @@ module tb_processing_core;
         bias_wr_en <= 1'b0;
     endtask
 
-    task automatic preload_ln_params();
-        // Load LN_NUM_CHUNKS chunks of gamma/beta into the param store.
-        $display("[%0t] preload_ln_params: %0d chunks of gamma/beta", $time, LN_NUM_CHUNKS);
-        @(posedge clk);
-        for (int c = 0; c < LN_NUM_CHUNKS; c++) begin
-            ln_cfg_wen  <= 1'b1;
-            ln_cfg_addr <= 10'(c);
-            for (int i = 0; i < SA_DIM; i++) begin
-                ln_cfg_gamma[i] <= signed'(mem_gamma[c*SA_DIM + i]);
-                ln_cfg_beta [i] <= signed'(mem_beta [c*SA_DIM + i]);
-            end
-            @(posedge clk);
-        end
-        ln_cfg_wen <= 1'b0;
-    endtask
-
-    // ------------------------------------------------------------------------
-    // Phase 2 — SKIP pass: stream A from FMIB Port-B straight into OB.
-    // The SA is still cycled (its data is don't-care), only the address
-    // generator and res_valid pulses are needed to drive OB writes.
-    // ------------------------------------------------------------------------
-    task automatic run_skip_pass();
-        $display("[%0t] === Phase 2: SKIP A -> OB ===", $time);
-        @(posedge clk);
-        ctrl_si_mode           <= 2'b00;     // FMIB * Weights (don't care)
-        ctrl_twa_mode          <= 2'b00;
-        ctrl_ob_skip_fmib      <= 1'b1;       // <- OB takes FMIB Port B
-        agu_rd_fmib_base       <= '0;
-        agu_rd_fmib_resid_base <= '0;
-        agu_rd_wt_base         <= '0;
-        agu_wr_ob_base         <= '0;
-        ctrl_sa_m              <= DIM_WIDTH'(M_DIM);
-        ctrl_sa_n              <= DIM_WIDTH'(N_DIM);
-        ctrl_sa_k              <= DIM_WIDTH'(SKIP_K);
-        @(posedge clk);
-        ctrl_sa_start <= 1'b1;
-        @(posedge clk);
-        ctrl_sa_start <= 1'b0;
-        // Wait for completion
-        wait (sa_res_last == 1'b1);
-        @(posedge clk);
-        ctrl_ob_skip_fmib <= 1'b0;
-        $display("[%0t] SKIP done", $time);
-    endtask
-
-    // ------------------------------------------------------------------------
-    // Phase 3 — LayerNorm: stream OB row-by-row through NL block; capture
-    // 6 output beats per row into the Activation Buffer.
-    // ------------------------------------------------------------------------
-    task automatic run_ln_pass();
-        $display("[%0t] === Phase 3: LayerNorm OB -> AB ===", $time);
-        @(posedge clk);
-        ctrl_nl_mode            <= 3'd1;
-        ctrl_requant_shift      <= 8'(LN_REQ_SH);
-        ctrl_ln_num_chunks      <= LN_CHUNK_CNT_W'(LN_NUM_CHUNKS);
-        ctrl_ln_recip_c         <= 16'(LN_RECIP_C);
-        ctrl_ln_param_base_addr <= 10'd0;
-        agu_wr_ab_base          <= '0;
-        // Reset AB write tracker to (row=0, col=0) for this pass.
-        ab_trk_clear            <= 1'b1;
-        @(posedge clk);
-        ab_trk_clear            <= 1'b0;
-
-        for (int row = 0; row < M_DIM; row++) begin
-            int feed_idx;
-            int captured;
-            feed_idx       = 0;
-            captured       = 0;
-
-            // Wait until LN is idle (ready)
-            while (nl_busy) @(posedge clk);
-
-            // Stream LN_NUM_CHUNKS chunks back-to-back, then collect
-            // LN_NUM_CHUNKS output beats.  AB write address is owned by the
-            // tracker — do NOT touch agu_wr_ab_row/col here.
-            while (captured < LN_NUM_CHUNKS) begin
-                if (feed_idx < LN_NUM_CHUNKS) begin
-                    ctrl_nl_valid       <= 1'b1;
-                    agu_rd_ob_base_addr <= '0;
-                    agu_rd_ob_row_addr  <= OB_ADDR_W'(row);
-                    agu_rd_ob_col_addr  <= OB_ADDR_W'(feed_idx * SA_DIM);
-                    feed_idx++;
-                end else begin
-                    ctrl_nl_valid <= 1'b0;
-                end
-                @(posedge clk);
-                if (nl_out_valid)
-                    captured++;
-            end
-            ctrl_nl_valid <= 1'b0;
-        end
-        @(posedge clk);
-        $display("[%0t] LayerNorm done", $time);
-    endtask
-
-    // ------------------------------------------------------------------------
-    // Phase 4 — MATMUL: FMIB(A, transposed-by-tile) x WT + bias -> OB
-    //
-    // Uses ctrl_si_mode=2'b00 (FMIB × Weights). The AB-sourced matmul mode
-    // (ctrl_si_mode=2'b01) is intentionally NOT used here — see header comment
-    // in gen_golden_model.py for why (LN row-major writes vs. SA column-major-
-    // by-tile reads require an AB-side transpose unit not yet implemented).
-    // ------------------------------------------------------------------------
     task automatic run_matmul_pass();
         $display("[%0t] === Phase 4: FMIB x WT + bias -> OB ===", $time);
         @(posedge clk);
@@ -561,9 +410,6 @@ module tb_processing_core;
         $display("[%0t] MATMUL done", $time);
     endtask
 
-    // ------------------------------------------------------------------------
-    // Phase 5 — ReLU: stream OB through NL block (mode=2), write to AB.
-    // ------------------------------------------------------------------------
     task automatic run_relu_pass();
         $display("[%0t] === Phase 5: ReLU OB -> AB ===", $time);
         @(posedge clk);
@@ -603,9 +449,6 @@ module tb_processing_core;
         $display("[%0t] ReLU done", $time);
     endtask
 
-    // ------------------------------------------------------------------------
-    // Phase 6 — Readback through AB Port C and compare against expected_out.
-    // ------------------------------------------------------------------------
     int err_cnt;
     int chk_cnt;
 
@@ -637,9 +480,6 @@ module tb_processing_core;
         $display("[%0t] Readback complete: %0d / %0d checks failed", $time, err_cnt, chk_cnt);
     endtask
 
-    // ------------------------------------------------------------------------
-    // Top-level test sequence
-    // ------------------------------------------------------------------------
     initial begin
         // Dump waves only if requested
         if ($test$plusargs("DUMP")) begin

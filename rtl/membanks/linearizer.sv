@@ -1,11 +1,7 @@
 module linearizer #(
     parameter int WIDTH_ELEMENTS,
     parameter int ADDR_WIDTH,
-    // Stride in element units of the major dimension:
-    // - ROW_MAJOR    : elements per row
-    // - COLUMN_MAJOR : elements per column
-    parameter int ROW_STRIDE = WIDTH_ELEMENTS,
-    // ACCESS_PATTERN = "ROW_MAJOR" or "COLUMN_MAJOR"
+    parameter int ROW_STRIDE = 0,
     parameter string ACCESS_PATTERN = "ROW_MAJOR"
 ) (
     input  logic [ADDR_WIDTH-1:0] base_addr,
