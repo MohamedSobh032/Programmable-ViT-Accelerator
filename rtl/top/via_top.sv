@@ -78,11 +78,10 @@ module via_top #(
     input  logic [BIAS_ADDR_W-1:0]            bias_wr_col_addr,
     input  logic signed [DATA_WIDTH-1:0]      bias_wr_data [SA_DIM],
 
-    // ==== LN parameter pre-load ====
-    input  logic                              ln_cfg_wen,
-    input  logic [9:0]                        ln_cfg_addr,
-    input  logic signed [DATA_WIDTH-1:0]      ln_cfg_gamma [LN_CHUNK_SZ],
-    input  logic signed [DATA_WIDTH-1:0]      ln_cfg_beta  [LN_CHUNK_SZ],
+    // ==== LayerNorm parameter pre-load (loaded via weight DMA + dma_ln_dest) ====
+    input  logic                                                              ln_param_wr_en,
+    input  logic [$clog2((SA_COL + LN_CHUNK_SZ - 1)/LN_CHUNK_SZ)-1:0]         ln_param_wr_addr,
+    input  logic [2*LN_CHUNK_SZ*DATA_WIDTH-1:0]                               ln_param_wr_data,
 
     // ==== Activation Buffer host readback (Port C) ====
     input  logic [AB_ADDR_W-1:0]              ab_rd_base,
@@ -315,10 +314,9 @@ module via_top #(
         .ctrl_ln_num_chunks      (ctrl_ln_num_chunks),
         .ctrl_ln_recip_c         (ctrl_ln_recip_c),
         .ctrl_ln_param_base_addr (ctrl_ln_param_base_addr),
-        .ln_cfg_wen              (ln_cfg_wen),
-        .ln_cfg_addr             (ln_cfg_addr),
-        .ln_cfg_gamma            (ln_cfg_gamma),
-        .ln_cfg_beta             (ln_cfg_beta),
+        .ctrl_ln_param_wr_en     (ln_param_wr_en),
+        .ctrl_ln_param_wr_addr   (ln_param_wr_addr),
+        .ctrl_ln_param_wr_data   (ln_param_wr_data),
         .ctrl_gelu_q_scale       (ctrl_gelu_q_scale),
         .ctrl_am_config_valid    (ctrl_am_config_valid),
         .ctrl_am_window_M        (ctrl_am_window_M),
