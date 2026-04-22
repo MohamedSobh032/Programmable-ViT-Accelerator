@@ -42,6 +42,8 @@
 //   0x50    STEP_SEL         R/W   [3:0]=pipeline step selector (which matmul
 //                                        in the transformer block to execute)
 //   0x54    XFER_LEN         R/W   DMA transfer length (number of 128-bit beats)
+//   0x58    DMA_LN_DEST      R/W   [0]=route weight-DMA (xfer_type=01) to LN
+//                                        parameter buffer instead of WT buffer
 //
 // ── AXI-Lite Protocol ───────────────────────────────────────────────────────
 //
@@ -125,7 +127,10 @@ module axilite_regs #(
 
     // Pipeline step
     output logic [3:0]                  step_sel,
-    output logic [15:0]                 xfer_len
+    output logic [15:0]                 xfer_len,
+
+    // DMA destination qualifier for weight transfers (1 = LN param buffer)
+    output logic                        dma_ln_dest
 );
 
     // =========================================================================
@@ -190,7 +195,7 @@ module axilite_regs #(
     logic [31:0] num_heads_full, act_mode_full, requant_shift_full;
     logic [31:0] gelu_q_scale_full;
     logic [31:0] ln_num_chunks_full, ln_recip_c_full, ln_param_base_full;
-    logic [31:0] step_sel_full, xfer_len_full;
+    logic [31:0] step_sel_full, xfer_len_full, dma_ln_dest_full;
     assign dim_m_full          = {16'd0, dim_m};
     assign dim_n_full          = {16'd0, dim_n};
     assign dim_k_full          = {16'd0, dim_k};
@@ -204,6 +209,7 @@ module axilite_regs #(
     assign ln_param_base_full  = {22'd0, ln_param_base};
     assign step_sel_full       = {28'd0, step_sel};
     assign xfer_len_full       = {16'd0, xfer_len};
+    assign dma_ln_dest_full    = {31'd0, dma_ln_dest};
 
     always_ff @(posedge s_axi_aclk or negedge s_axi_aresetn) begin
         if (!s_axi_aresetn) begin
@@ -228,6 +234,7 @@ module axilite_regs #(
             ln_param_base   <= '0;
             step_sel        <= '0;
             xfer_len        <= '0;
+            dma_ln_dest     <= 1'b0;
         end else begin
             // Self-clearing pulses
             start_raw  <= 1'b0;
@@ -266,6 +273,7 @@ module axilite_regs #(
                     6'd19: ln_param_base <= wstrb_merge(ln_param_base_full, s_axi_wdata, s_axi_wstrb)[9:0];
                     6'd20: step_sel      <= wstrb_merge(step_sel_full,      s_axi_wdata, s_axi_wstrb)[3:0];
                     6'd21: xfer_len      <= wstrb_merge(xfer_len_full,      s_axi_wdata, s_axi_wstrb)[15:0];
+                    6'd22: dma_ln_dest   <= wstrb_merge(dma_ln_dest_full,   s_axi_wdata, s_axi_wstrb)[0];
                     default: ;  // ignore writes to undefined registers
                 endcase
             end
@@ -351,6 +359,7 @@ module axilite_regs #(
                     6'd19: s_axi_rdata <= {22'd0, ln_param_base};
                     6'd20: s_axi_rdata <= {28'd0, step_sel};
                     6'd21: s_axi_rdata <= {16'd0, xfer_len};
+                    6'd22: s_axi_rdata <= {31'd0, dma_ln_dest};
                     default: s_axi_rdata <= 32'hDEADBEEF;
                 endcase
             end

@@ -38,11 +38,10 @@ module via_top #(
     input  logic                             bias_wr_en,
     input  logic signed [DATA_WIDTH-1:0]     bias_wr_data [SA_ROW],
 
-    // ==== LayerNorm parameter pre-load ====
-    input  logic                             ln_cfg_wen,
-    input  logic [9:0]                       ln_cfg_addr,
-    input  logic signed [DATA_WIDTH-1:0]     ln_cfg_gamma [LN_CHUNK_SZ],
-    input  logic signed [DATA_WIDTH-1:0]     ln_cfg_beta  [LN_CHUNK_SZ],
+    // ==== LayerNorm parameter pre-load (loaded via weight DMA + dma_ln_dest) ====
+    input  logic                                                              ln_param_wr_en,
+    input  logic [$clog2((SA_COL + LN_CHUNK_SZ - 1)/LN_CHUNK_SZ)-1:0]         ln_param_wr_addr,
+    input  logic [2*LN_CHUNK_SZ*DATA_WIDTH-1:0]                               ln_param_wr_data,
 
     // ==== Result readout (AGU-sequenced pointer) ====
     input  logic                             result_rd_next,
@@ -256,8 +255,8 @@ module via_top #(
         .wt_wr_en(wt_wr_en), .wt_wr_data(wt_wr_data),
         .bias_wr_en(bias_wr_en), .bias_wr_data(bias_wr_data),
 
-        .ln_cfg_wen(ln_cfg_wen), .ln_cfg_addr(ln_cfg_addr),
-        .ln_cfg_gamma(ln_cfg_gamma), .ln_cfg_beta(ln_cfg_beta),
+        .ln_param_wr_en(ln_param_wr_en), .ln_param_wr_addr(ln_param_wr_addr),
+        .ln_param_wr_data(ln_param_wr_data),
 
         .fmib_wr_addr(fmib_wr_addr), .wt_wr_addr(wt_wr_addr), .bias_wr_addr(bias_wr_addr),
         .fmib_rd_addr(fmib_rd_addr), .fmib_rd_en(fmib_rd_en),
