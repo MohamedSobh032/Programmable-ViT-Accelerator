@@ -12,7 +12,6 @@ module via_top #(
     parameter int DIM_WIDTH  = 16,
 
     parameter int SA_DIM         = 16,
-    parameter int LN_CHUNK_SZ    = SA_DIM,
     parameter int LN_MAX_CHUNKS  = 96,
     parameter int LN_PARAM_DEPTH = 1024,
     parameter int LN_CHUNK_CNT_W = $clog2(LN_MAX_CHUNKS + 1),
@@ -30,7 +29,10 @@ module via_top #(
     parameter int WT_ADDR_W   = $clog2(WT_DEPTH),
     parameter int BIAS_ADDR_W = $clog2(BIAS_DEPTH),
     parameter int OB_ADDR_W   = $clog2(OB_DEPTH),
-    parameter int AB_ADDR_W   = $clog2(AB_DEPTH)
+    parameter int AB_ADDR_W   = $clog2(AB_DEPTH),
+
+    parameter int LN_PARAM_ADDR_W = $clog2(LN_MAX_CHUNKS),
+    parameter int LN_PARAM_ROW_W  = 2 * SA_DIM * DATA_WIDTH
 ) (
     input  logic                              clk,
     input  logic                              rst_n,
@@ -79,9 +81,9 @@ module via_top #(
     input  logic signed [DATA_WIDTH-1:0]      bias_wr_data [SA_DIM],
 
     // ==== LayerNorm parameter pre-load (loaded via weight DMA + dma_ln_dest) ====
-    input  logic                                                              ln_param_wr_en,
-    input  logic [$clog2((SA_COL + LN_CHUNK_SZ - 1)/LN_CHUNK_SZ)-1:0]         ln_param_wr_addr,
-    input  logic [2*LN_CHUNK_SZ*DATA_WIDTH-1:0]                               ln_param_wr_data,
+    input  logic                             ln_param_wr_en,
+    input  logic [LN_PARAM_ADDR_W-1:0]       ln_param_wr_addr,
+    input  logic [LN_PARAM_ROW_W-1:0]        ln_param_wr_data,
 
     // ==== Activation Buffer host readback (Port C) ====
     input  logic [AB_ADDR_W-1:0]              ab_rd_base,
@@ -240,7 +242,6 @@ module via_top #(
         .ACC_WIDTH      (ACC_WIDTH),
         .DIM_WIDTH      (DIM_WIDTH),
         .SA_DIM         (SA_DIM),
-        .LN_CHUNK_SZ    (LN_CHUNK_SZ),
         .LN_MAX_CHUNKS  (LN_MAX_CHUNKS),
         .LN_PARAM_DEPTH (LN_PARAM_DEPTH),
         .LN_CHUNK_CNT_W (LN_CHUNK_CNT_W),
@@ -313,10 +314,9 @@ module via_top #(
         .ctrl_requant_shift      (ctrl_requant_shift),
         .ctrl_ln_num_chunks      (ctrl_ln_num_chunks),
         .ctrl_ln_recip_c         (ctrl_ln_recip_c),
-        .ctrl_ln_param_base_addr (ctrl_ln_param_base_addr),
-        .ctrl_ln_param_wr_en     (ln_param_wr_en),
-        .ctrl_ln_param_wr_addr   (ln_param_wr_addr),
-        .ctrl_ln_param_wr_data   (ln_param_wr_data),
+        .ln_param_wr_en     (ln_param_wr_en),
+        .ln_param_wr_addr   (ln_param_wr_addr),
+        .ln_param_wr_data   (ln_param_wr_data),
         .ctrl_gelu_q_scale       (ctrl_gelu_q_scale),
         .ctrl_am_config_valid    (ctrl_am_config_valid),
         .ctrl_am_window_M        (ctrl_am_window_M),
