@@ -1,72 +1,87 @@
 // ============================================================================
 // buffer_subsystem
 // ============================================================================
-// Width-reshape bridge between mem_controller (128-bit AXI words) and
-// processing_core (SA_COL-wide INT8 row arrays).
+// Width-reshape bridge between the DMA domain (128-bit AXI words from
+// mem_controller) and the compute domain (SA_DIM-wide INT8 row arrays in
+// processing_core's linearised BRAMs).
 //
-//   DMA side  : 128-bit beats from mem_controller's
-//                 buf_act_a_*  (xfer_type=00)
-//                 buf_wt_a_*   (xfer_type=01)
-//                 buf_sa_a_*   (xfer_type=10)
-//                 buf_out_b_*  (xfer_type=11, MWU read-back)
+// ── MRU Unpacker (DMA → Compute) ───────────────────────────────────────────
 //
-//   Compute side : SA_COL-wide preload/read ports of processing_core
-//                    act_wr_*, wt_wr_*, saob_wr_*, saob_rd_*
+//   The MRU delivers 128-bit beats sequentially. Each processing_core BRAM
+//   row is SA_DIM × 8 bits wide. When SA_DIM > 16, a single row spans
+//   multiple AXI beats:  BEATS_PER_ROW = (SA_DIM * 8) / 128.
 //
-// Packing convention
-//   One processing_core row = SA_COL * 8 b = 768 b = 6 * 128 b beats.
-//   Beat 0 → elements [0..15], beat 1 → [16..31], ... beat 5 → [80..95].
-//   Element ordering inside a beat: beat[7:0]=elem 0, beat[15:8]=elem 1, etc.
+//   The unpacker accumulates BEATS_PER_ROW beats in a shift buffer, then
+//   commits the assembled row to the correct processing_core BRAM via the
+//   (base, row, col) write interface. If BEATS_PER_ROW = 1 (e.g. SA_DIM=16),
+//   each beat is committed immediately with no buffering.
 //
-// MWU path
-//   processing_core.bram_dp now has SYNCHRONOUS reads (1-cycle latency from
-//   saob_rd_addr to saob_rd_data). The MWU's S_PF state was written to
-//   absorb exactly that 1-cycle latency, so no extra register is needed
-//   here -- we just have to pipeline `bir` alongside the BRAM read so the
-//   beat-slice mux uses the same buf_out_b_rd_addr that produced the
-//   currently-valid saob_rd_data.
+//   Routing by xfer_type:
+//     000 → FMIB  (fmib_wr_*)
+//     001 → WT    (wt_wr_*)
+//     010 → BIAS  (bias_wr_*)
+//     011 → LN param buffer (2-beat assembly into γ+β chunks)
 //
-// AGU/controller coexistence
-//   This block ALSO drives the same preload pins the AGU/controller
-//   normally drives. For the integration test, the AGU/controller is
-//   held idle, so there is no contention. A future production wiring
-//   should add a mux/arbiter between AGU writes and DMA writes.
+// ── MWU Packer (Compute → DMA) ─────────────────────────────────────────────
+//
+//   The MWU reads 128-bit beats from the chip. The packer reads a full
+//   SA_DIM-wide row from the Activation Buffer (AB Port C via ab_out_data),
+//   then slices it into the specific 128-bit beat the MWU is requesting.
+//   A 1-cycle pipeline register (bir_q) aligns the beat-slice MUX with the
+//   synchronous BRAM read latency inside processing_core.
+//
+// ── LN Param Assembly ──────────────────────────────────────────────────────
+//
+//   When xfer_type=011, consecutive pairs of 128-bit beats are assembled
+//   into 256-bit LN parameter rows (γ chunk + β chunk). On the second beat,
+//   ln_param_wr_en pulses with the concatenated data.
+//
+// ── AGU/controller coexistence ─────────────────────────────────────────────
+//
+//   This block drives the same preload pins the AGU/controller normally
+//   drives. For integration testing, the AGU/controller is held idle so
+//   there is no contention. A future production wiring should add a
+//   mux/arbiter between AGU writes and DMA writes.
 // ============================================================================
 
 module buffer_subsystem #(
-    parameter int SA_ROW      = 49,
-    parameter int SA_COL      = 96,
-    parameter int DATA_WIDTH  = 8,
-    parameter int AXI_DATA_W  = 128,
-    parameter int BUF_ADDR_W  = 12,
+    parameter int SA_DIM       = 16,
+    parameter int DATA_WIDTH   = 8,
+    parameter int AXI_DATA_W   = 128,
+    parameter int BUF_ADDR_W   = 12,
 
-    parameter int WT_BANKS    = 3,
-    parameter int ACT_BANKS   = 4,
-    parameter int WT_DEPTH    = WT_BANKS * SA_COL,
-    parameter int ACT_DEPTH   = ACT_BANKS * SA_ROW,
+    // Buffer depths & address widths (must match processing_core params)
+    parameter int FMIB_DEPTH   = 4096,
+    parameter int WT_DEPTH     = 4096,
+    parameter int BIAS_DEPTH   = 64,
+    parameter int AB_DEPTH     = 8192,
+    parameter int FMIB_ADDR_W  = $clog2(FMIB_DEPTH),
+    parameter int WT_ADDR_W    = $clog2(WT_DEPTH),
+    parameter int BIAS_ADDR_W  = $clog2(BIAS_DEPTH),
+    parameter int AB_ADDR_W    = $clog2(AB_DEPTH),
 
-    parameter int ROW_CNT_W   = (SA_ROW <= 1) ? 1 : $clog2(SA_ROW),
-    parameter int WT_ADDR_W   = $clog2(WT_DEPTH),
-    parameter int ACT_ADDR_W  = $clog2(ACT_DEPTH),
+    // Derived packing constants
+    parameter int ELEMS_PER_BEAT  = AXI_DATA_W / DATA_WIDTH,              // 16
+    parameter int BEATS_PER_ROW   = (SA_DIM * DATA_WIDTH) / AXI_DATA_W,   // e.g. 1 for SA_DIM=16
 
-    parameter int ELEMS_PER_BEAT  = AXI_DATA_W / DATA_WIDTH,           // 16
-    parameter int BEATS_PER_ROW   = (SA_COL * DATA_WIDTH) / AXI_DATA_W // 6
+    // LN parameter buffer
+    parameter int LN_MAX_CHUNKS   = 96,
+    parameter int LN_PARAM_ADDR_W = $clog2(LN_MAX_CHUNKS)
 ) (
     input  logic                              clk,
     input  logic                              rst_n,
 
     // ── Strap from mem_controller ────────────────────────────────────────
-    input  logic                              pack_start,    // MRU xfer begins
-    input  logic                              unpack_start,  // MWU xfer begins
-    input  logic [1:0]                        pack_type,     // 00/01/10 sel
+    input  logic                              unpack_start,  // MRU xfer begins (DMA→compute)
+    input  logic                              pack_start,    // MWU xfer begins (compute→DMA)
+    input  logic [2:0]                        unpack_type,   // 000/001/010/011 selector
 
-    // Logical row offset inside processing_core's BRAM (caller supplies).
-    // Decoupled from mem_controller's xfer_buf_base (which is in 128-b
-    // word units). Caller sets these on the same cycle as the strap.
-    input  logic [ACT_ADDR_W-1:0]             pack_act_row_base,
-    input  logic [WT_ADDR_W-1:0]              pack_wt_row_base,
-    input  logic [ROW_CNT_W-1:0]              pack_saob_row_base,
-    input  logic [ROW_CNT_W-1:0]              unpack_saob_row_base,
+    // Logical row base addresses inside processing_core's BRAMs.
+    // Caller sets these on the same cycle as the strap pulse.
+    input  logic [FMIB_ADDR_W-1:0]            pack_fmib_base,
+    input  logic [WT_ADDR_W-1:0]              pack_wt_base,
+    input  logic [BIAS_ADDR_W-1:0]            pack_bias_base,
+    input  logic [AB_ADDR_W-1:0]              pack_ab_base,
 
     // ── DMA side: from mem_controller ────────────────────────────────────
     input  logic                              buf_act_a_wr_en,
@@ -77,88 +92,110 @@ module buffer_subsystem #(
     input  logic [BUF_ADDR_W-1:0]             buf_wt_a_addr,
     input  logic [AXI_DATA_W-1:0]             buf_wt_a_wr_data,
 
-    input  logic                              buf_sa_a_wr_en,
-    input  logic [BUF_ADDR_W-1:0]             buf_sa_a_addr,
-    input  logic [AXI_DATA_W-1:0]             buf_sa_a_wr_data,
+    input  logic                              buf_bias_a_wr_en,
+    input  logic [BUF_ADDR_W-1:0]             buf_bias_a_addr,
+    input  logic [AXI_DATA_W-1:0]             buf_bias_a_wr_data,
 
+    // MWU read-back interface (128-bit beat address from MWU)
     input  logic [BUF_ADDR_W-1:0]             buf_out_b_rd_addr,
     output logic [AXI_DATA_W-1:0]             buf_out_b_rd_data,
 
-    // ── Compute side: to processing_core preload/read pins ───────────────
-    output logic                              act_wr_en,
-    output logic [ACT_ADDR_W-1:0]             act_wr_addr,
-    output logic signed [DATA_WIDTH-1:0]      act_wr_data [4][SA_COL],
+    // ── Compute side: to processing_core preload write ports ─────────────
 
+    // FMIB preload (xfer_type=000)
+    output logic                              fmib_wr_en,
+    output logic [FMIB_ADDR_W-1:0]            fmib_wr_base_addr,
+    output logic [FMIB_ADDR_W-1:0]            fmib_wr_row_addr,
+    output logic [FMIB_ADDR_W-1:0]            fmib_wr_col_addr,
+    output logic signed [DATA_WIDTH-1:0]      fmib_wr_data [SA_DIM],
+
+    // WT preload (xfer_type=001)
     output logic                              wt_wr_en,
-    output logic [WT_ADDR_W-1:0]              wt_wr_addr,
-    output logic signed [DATA_WIDTH-1:0]      wt_wr_data [SA_COL],
+    output logic [WT_ADDR_W-1:0]              wt_wr_base_addr,
+    output logic [WT_ADDR_W-1:0]              wt_wr_row_addr,
+    output logic [WT_ADDR_W-1:0]              wt_wr_col_addr,
+    output logic signed [DATA_WIDTH-1:0]      wt_wr_data [SA_DIM],
 
-    output logic                              saob_wr_en,
-    output logic [ROW_CNT_W-1:0]              saob_wr_addr,
-    output logic signed [DATA_WIDTH-1:0]      saob_wr_data [SA_COL],
+    // BIAS preload (xfer_type=010)
+    output logic                              bias_wr_en,
+    output logic [BIAS_ADDR_W-1:0]            bias_wr_base_addr,
+    output logic [BIAS_ADDR_W-1:0]            bias_wr_row_addr,
+    output logic [BIAS_ADDR_W-1:0]            bias_wr_col_addr,
+    output logic signed [DATA_WIDTH-1:0]      bias_wr_data [SA_DIM],
 
-    output logic [ROW_CNT_W-1:0]              saob_rd_addr,
-    input  logic signed [DATA_WIDTH-1:0]      saob_rd_data [SA_COL],
+    // AB readback (MWU packer source — xfer_type=100)
+    output logic [AB_ADDR_W-1:0]              ab_rd_base_c,
+    output logic [AB_ADDR_W-1:0]              ab_rd_row_c,
+    output logic [AB_ADDR_W-1:0]              ab_rd_col_c,
+    input  logic signed [DATA_WIDTH-1:0]      ab_out_data [SA_DIM],
+
+    // ── LN parameter buffer write port (assembled from 2 beats per row) ──
+    output logic                              ln_param_wr_en,
+    output logic [LN_PARAM_ADDR_W-1:0]        ln_param_wr_addr,
+    output logic [2*AXI_DATA_W-1:0]           ln_param_wr_data,
 
     // Status (informational)
-    output logic                              pack_busy,
-    output logic                              unpack_busy
+    output logic                              unpack_busy,
+    output logic                              pack_busy
 );
 
     // =====================================================================
-    // ───────────────────────────  MRU PACKER  ────────────────────────────
-    // Accumulates BEATS_PER_ROW (=6) 128-b beats into one SA_COL row, then
+    // ──────────────────────  MRU UNPACKER  ───────────────────────────────
+    // Accumulates BEATS_PER_ROW 128-b beats into one SA_DIM-wide row, then
     // pulses the corresponding processing_core preload write enable.
     // =====================================================================
 
-    logic [1:0]                  pack_type_r;       // latched destination
-    logic [$clog2(BEATS_PER_ROW)-1:0] beat_in_row;  // 0..5
-    logic [ACT_ADDR_W-1:0]       row_count;         // rows committed so far
-    logic [AXI_DATA_W-1:0]       beat_buf [BEATS_PER_ROW];
+    logic [2:0]                        unpack_type_r;    // latched destination
+    logic [$clog2(BEATS_PER_ROW > 1 ? BEATS_PER_ROW : 2)-1:0] beat_in_row;  // 0..BEATS_PER_ROW-1
+    logic [FMIB_ADDR_W-1:0]           row_count;        // rows committed so far (widest addr)
+    logic [AXI_DATA_W-1:0]            beat_buf [BEATS_PER_ROW];
 
     // Active DMA-side beat for the latched channel (only one fires at a time).
-    logic                        dma_beat_valid;
-    logic [AXI_DATA_W-1:0]       dma_beat_data;
+    logic                              dma_beat_valid;
+    logic [AXI_DATA_W-1:0]            dma_beat_data;
 
     always_comb begin
         dma_beat_valid = 1'b0;
         dma_beat_data  = '0;
-        unique case (pack_type_r)
-            2'b00: begin dma_beat_valid = buf_act_a_wr_en; dma_beat_data = buf_act_a_wr_data; end
-            2'b01: begin dma_beat_valid = buf_wt_a_wr_en;  dma_beat_data = buf_wt_a_wr_data;  end
-            2'b10: begin dma_beat_valid = buf_sa_a_wr_en;  dma_beat_data = buf_sa_a_wr_data;  end
-            default: begin dma_beat_valid = 1'b0;           dma_beat_data = '0; end
+        unique case (unpack_type_r)
+            3'b000:  begin dma_beat_valid = buf_act_a_wr_en;  dma_beat_data = buf_act_a_wr_data;  end
+            3'b001:  begin dma_beat_valid = buf_wt_a_wr_en;   dma_beat_data = buf_wt_a_wr_data;   end
+            3'b010:  begin dma_beat_valid = buf_bias_a_wr_en;  dma_beat_data = buf_bias_a_wr_data;  end
+            3'b011:  begin dma_beat_valid = buf_wt_a_wr_en;   dma_beat_data = buf_wt_a_wr_data;   end // LN uses WT channel
+            default: begin dma_beat_valid = 1'b0;              dma_beat_data = '0; end
         endcase
     end
 
     // Row-commit registered signals (one-cycle pulse with assembled row).
-    logic                        commit_row;
-    logic [ACT_ADDR_W-1:0]       commit_row_idx;  // widest of the three
-    logic [AXI_DATA_W-1:0]       commit_beats [BEATS_PER_ROW];
-    logic [1:0]                  commit_type;
+    logic                              commit_row;
+    logic [FMIB_ADDR_W-1:0]           commit_row_idx;  // widest of the address types
+    logic [AXI_DATA_W-1:0]            commit_beats [BEATS_PER_ROW];
+    logic [2:0]                        commit_type;
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            pack_type_r  <= 2'b00;
-            beat_in_row  <= '0;
-            row_count    <= '0;
-            pack_busy    <= 1'b0;
-            commit_row   <= 1'b0;
-            commit_type  <= 2'b00;
+            unpack_type_r  <= 3'b000;
+            beat_in_row    <= '0;
+            row_count      <= '0;
+            unpack_busy    <= 1'b0;
+            commit_row     <= 1'b0;
+            commit_type    <= 3'b000;
             commit_row_idx <= '0;
             for (int b = 0; b < BEATS_PER_ROW; b++) begin
-                beat_buf[b]    <= '0;
+                beat_buf[b]     <= '0;
                 commit_beats[b] <= '0;
             end
         end else begin
             commit_row <= 1'b0;  // default
 
-            if (pack_start) begin
-                pack_type_r <= pack_type;
-                beat_in_row <= '0;
-                row_count   <= '0;
-                pack_busy   <= 1'b1;
-            end else if (dma_beat_valid && pack_busy) begin
+            if (unpack_start) begin
+                unpack_type_r <= unpack_type;
+                beat_in_row   <= '0;
+                row_count     <= '0;
+                unpack_busy   <= 1'b1;
+            end else if (dma_beat_valid && unpack_busy && unpack_type_r != 3'b011) begin
+                // Normal buffer unpack path (FMIB / WT / BIAS).
+                // LN param path (011) is handled separately below.
                 beat_buf[beat_in_row] <= dma_beat_data;
 
                 if (beat_in_row == BEATS_PER_ROW - 1) begin
@@ -167,7 +204,7 @@ module buffer_subsystem #(
                         commit_beats[b] <= beat_buf[b];
                     commit_beats[BEATS_PER_ROW - 1] <= dma_beat_data;
                     commit_row     <= 1'b1;
-                    commit_type    <= pack_type_r;
+                    commit_type    <= unpack_type_r;
                     commit_row_idx <= row_count;
                     row_count      <= row_count + 1'b1;
                     beat_in_row    <= '0;
@@ -178,63 +215,92 @@ module buffer_subsystem #(
         end
     end
 
-    // pack_busy clearing: drop after some idle cycles past final commit.
-    // Simple heuristic: clear on next pack_start. (TB driven; no harm if it
-    // stays high until next start.)
+    // unpack_busy clearing: drop on next unpack_start (simple heuristic;
+    // TB-driven so no harm if it stays high until next transfer).
 
-    // ─── Drive processing_core preload pins from commit ──────────────────
-    // Convert 6×128-b row → SA_COL×8 b row.
-    function automatic void unpack_row(
+    // ─── Convert assembled beats → SA_DIM-wide INT8 row ─────────────────
+    function automatic void assemble_row(
         input  logic [AXI_DATA_W-1:0] beats [BEATS_PER_ROW],
-        output logic signed [DATA_WIDTH-1:0] row_out [SA_COL]
+        output logic signed [DATA_WIDTH-1:0] row_out [SA_DIM]
     );
         for (int b = 0; b < BEATS_PER_ROW; b++)
             for (int e = 0; e < ELEMS_PER_BEAT; e++)
-                row_out[b * ELEMS_PER_BEAT + e] =
-                    beats[b][e * DATA_WIDTH +: DATA_WIDTH];
+                if (b * ELEMS_PER_BEAT + e < SA_DIM)
+                    row_out[b * ELEMS_PER_BEAT + e] =
+                        beats[b][e * DATA_WIDTH +: DATA_WIDTH];
     endfunction
 
-    logic signed [DATA_WIDTH-1:0] commit_row_elems [SA_COL];
+    logic signed [DATA_WIDTH-1:0] commit_row_elems [SA_DIM];
     always_comb begin
-        unpack_row(commit_beats, commit_row_elems);
+        assemble_row(commit_beats, commit_row_elems);
     end
 
-    // act_wr_data is 4-slot. Drive all 4 slots with the same row; processing_core
-    // selects one based on act_wr_addr. Rest of channels are single-row.
-    always_comb begin
-        act_wr_en   = 1'b0;
-        act_wr_addr = '0;
-        for (int s = 0; s < 4; s++)
-            for (int c = 0; c < SA_COL; c++)
-                act_wr_data[s][c] = '0;
+    // ─── Drive processing_core preload pins from commit ─────────────────
+    // Each commit writes one full SA_DIM-wide row. The linearizer inside
+    // bram_*_top computes the physical address from (base, row, col=0).
 
-        wt_wr_en   = 1'b0;
-        wt_wr_addr = '0;
-        for (int c = 0; c < SA_COL; c++)
+    // Latched base addresses (captured on unpack_start)
+    logic [FMIB_ADDR_W-1:0]  fmib_base_r;
+    logic [WT_ADDR_W-1:0]    wt_base_r;
+    logic [BIAS_ADDR_W-1:0]  bias_base_r;
+
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            fmib_base_r <= '0;
+            wt_base_r   <= '0;
+            bias_base_r <= '0;
+        end else if (unpack_start) begin
+            fmib_base_r <= pack_fmib_base;
+            wt_base_r   <= pack_wt_base;
+            bias_base_r <= pack_bias_base;
+        end
+    end
+
+    always_comb begin
+        // Default: all writes disabled
+        fmib_wr_en        = 1'b0;
+        fmib_wr_base_addr = '0;
+        fmib_wr_row_addr  = '0;
+        fmib_wr_col_addr  = '0;
+        for (int c = 0; c < SA_DIM; c++)
+            fmib_wr_data[c] = '0;
+
+        wt_wr_en        = 1'b0;
+        wt_wr_base_addr = '0;
+        wt_wr_row_addr  = '0;
+        wt_wr_col_addr  = '0;
+        for (int c = 0; c < SA_DIM; c++)
             wt_wr_data[c] = '0;
 
-        saob_wr_en   = 1'b0;
-        saob_wr_addr = '0;
-        for (int c = 0; c < SA_COL; c++)
-            saob_wr_data[c] = '0;
+        bias_wr_en        = 1'b0;
+        bias_wr_base_addr = '0;
+        bias_wr_row_addr  = '0;
+        bias_wr_col_addr  = '0;
+        for (int c = 0; c < SA_DIM; c++)
+            bias_wr_data[c] = '0;
 
         if (commit_row) begin
             unique case (commit_type)
-                2'b00: begin
-                    act_wr_en   = 1'b1;
-                    act_wr_addr = pack_act_row_base + ACT_ADDR_W'(commit_row_idx);
-                    for (int s = 0; s < 4; s++)
-                        act_wr_data[s] = commit_row_elems;
+                3'b000: begin  // → FMIB
+                    fmib_wr_en        = 1'b1;
+                    fmib_wr_base_addr = fmib_base_r;
+                    fmib_wr_row_addr  = FMIB_ADDR_W'(commit_row_idx);
+                    fmib_wr_col_addr  = '0;
+                    fmib_wr_data      = commit_row_elems;
                 end
-                2'b01: begin
-                    wt_wr_en   = 1'b1;
-                    wt_wr_addr = pack_wt_row_base + WT_ADDR_W'(commit_row_idx);
-                    wt_wr_data = commit_row_elems;
+                3'b001: begin  // → WT
+                    wt_wr_en        = 1'b1;
+                    wt_wr_base_addr = wt_base_r;
+                    wt_wr_row_addr  = WT_ADDR_W'(commit_row_idx);
+                    wt_wr_col_addr  = '0;
+                    wt_wr_data      = commit_row_elems;
                 end
-                2'b10: begin
-                    saob_wr_en   = 1'b1;
-                    saob_wr_addr = pack_saob_row_base + ROW_CNT_W'(commit_row_idx);
-                    saob_wr_data = commit_row_elems;
+                3'b010: begin  // → BIAS
+                    bias_wr_en        = 1'b1;
+                    bias_wr_base_addr = bias_base_r;
+                    bias_wr_row_addr  = BIAS_ADDR_W'(commit_row_idx);
+                    bias_wr_col_addr  = '0;
+                    bias_wr_data      = commit_row_elems;
                 end
                 default: ;
             endcase
@@ -242,63 +308,121 @@ module buffer_subsystem #(
     end
 
     // =====================================================================
-    // ──────────────────────────  MWU UNPACKER  ───────────────────────────
-    // mem_controller's MWU walks buf_out_b_rd_addr in 128-b word units.
-    // We translate to (saob_row, beat_in_row), drive saob_rd_addr (combo
-    // BRAM read), and slice the returned 768-b row to the right 128-b beat.
+    // ─────────────────────  LN PARAM 2-BEAT ASSEMBLER  ──────────────────
+    // When unpack_type_r=011, DMA beats target the LN parameter buffer
+    // (LN_MAX_CHUNKS × 32 B). Each row is delivered as 2 consecutive 16 B
+    // beats: beat 0 = γ chunk (16 B), beat 1 = β chunk (16 B). On beat 1
+    // we pulse ln_param_wr_en with the assembled 32 B and the current
+    // chunk index as the row address.
     // =====================================================================
 
-    logic [BUF_ADDR_W-1:0]          unpack_base_beat;
-    logic                            unpack_base_loaded;
+    logic                            ln_beat_phase;     // 0 = expect γ, 1 = expect β
+    logic [LN_PARAM_ADDR_W-1:0]      ln_chunk_idx;
+    logic [AXI_DATA_W-1:0]           ln_gamma_buf;
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            unpack_busy        <= 1'b0;
-            unpack_base_beat   <= '0;
-            unpack_base_loaded <= 1'b0;
+            ln_param_wr_en   <= 1'b0;
+            ln_param_wr_addr <= '0;
+            ln_param_wr_data <= '0;
+            ln_beat_phase    <= 1'b0;
+            ln_chunk_idx     <= '0;
+            ln_gamma_buf     <= '0;
         end else begin
+            ln_param_wr_en <= 1'b0;  // default
+
             if (unpack_start) begin
-                unpack_busy        <= 1'b1;
-                unpack_base_loaded <= 1'b0;
-            end else if (unpack_busy && !unpack_base_loaded) begin
+                ln_beat_phase <= 1'b0;
+                ln_chunk_idx  <= '0;
+                ln_gamma_buf  <= '0;
+            end else if (dma_beat_valid && unpack_busy &&
+                         unpack_type_r == 3'b011) begin
+                if (ln_beat_phase == 1'b0) begin
+                    // First beat: capture γ chunk.
+                    ln_gamma_buf  <= dma_beat_data;
+                    ln_beat_phase <= 1'b1;
+                end else begin
+                    // Second beat: combine with γ and emit a 32 B row write.
+                    ln_param_wr_en   <= 1'b1;
+                    ln_param_wr_addr <= ln_chunk_idx;
+                    ln_param_wr_data <= {dma_beat_data, ln_gamma_buf};
+                    ln_chunk_idx     <= ln_chunk_idx + 1'b1;
+                    ln_beat_phase    <= 1'b0;
+                end
+            end
+        end
+    end
+
+    // =====================================================================
+    // ──────────────────────────  MWU PACKER  ────────────────────────────
+    // mem_controller's MWU walks buf_out_b_rd_addr in 128-b word units.
+    // We translate to (ab_row, beat_in_row), drive the AB's Port C read
+    // address, and slice the returned SA_DIM-byte row to the right 128-b
+    // beat.
+    //
+    // processing_core's bram_tp has SYNCHRONOUS reads (1-cycle latency from
+    // address to data). The MWU's S_PF state absorbs exactly that 1-cycle
+    // latency, so no extra register is needed here -- we just pipeline `bir`
+    // alongside the BRAM read so the beat-slice mux uses the correct index.
+    // =====================================================================
+
+    logic [BUF_ADDR_W-1:0]          pack_base_beat;
+    logic                            pack_base_loaded;
+    logic [AB_ADDR_W-1:0]           ab_base_r;
+
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            pack_busy        <= 1'b0;
+            pack_base_beat   <= '0;
+            pack_base_loaded <= 1'b0;
+            ab_base_r        <= '0;
+        end else begin
+            if (pack_start) begin
+                pack_busy        <= 1'b1;
+                pack_base_loaded <= 1'b0;
+                ab_base_r        <= pack_ab_base;
+            end else if (pack_busy && !pack_base_loaded) begin
                 // First cycle MWU drives buf_out_b_rd_addr after start: latch it.
-                unpack_base_beat   <= buf_out_b_rd_addr;
-                unpack_base_loaded <= 1'b1;
+                pack_base_beat   <= buf_out_b_rd_addr;
+                pack_base_loaded <= 1'b1;
             end
         end
     end
 
     logic [BUF_ADDR_W-1:0]              beat_offset;
-    logic [ACT_ADDR_W-1:0]              row_off;
-    logic [$clog2(BEATS_PER_ROW)-1:0]   bir;
-    logic [$clog2(BEATS_PER_ROW)-1:0]   bir_q;     // aligned with saob_rd_data
-    logic [ROW_CNT_W-1:0]               target_row;
+    logic [AB_ADDR_W-1:0]               row_off;
+    logic [$clog2(BEATS_PER_ROW > 1 ? BEATS_PER_ROW : 2)-1:0]   bir;
+    logic [$clog2(BEATS_PER_ROW > 1 ? BEATS_PER_ROW : 2)-1:0]   bir_q;     // aligned with ab_out_data
+    logic [AB_ADDR_W-1:0]               target_row;
     logic [AXI_DATA_W-1:0]              comb_beat_slice;
 
     always_comb begin
         // Use latched base when loaded, otherwise track the live address.
-        beat_offset = unpack_base_loaded
-                        ? (buf_out_b_rd_addr - unpack_base_beat)
+        beat_offset = pack_base_loaded
+                        ? (buf_out_b_rd_addr - pack_base_beat)
                         : '0;
-        row_off     = ACT_ADDR_W'(beat_offset / BEATS_PER_ROW);
-        bir         = $clog2(BEATS_PER_ROW)'(beat_offset % BEATS_PER_ROW);
-        target_row  = unpack_saob_row_base + ROW_CNT_W'(row_off);
+        row_off     = AB_ADDR_W'(beat_offset / BEATS_PER_ROW);
+        bir         = $clog2(BEATS_PER_ROW > 1 ? BEATS_PER_ROW : 2)'(beat_offset % BEATS_PER_ROW);
+        target_row  = ab_base_r + row_off;
 
-        // Drive the BRAM's synchronous read port.
-        saob_rd_addr = target_row;
+        // Drive processing_core's AB Port C read address.
+        // The linearizer inside bram_tp_top computes the physical address.
+        ab_rd_base_c = '0;
+        ab_rd_row_c  = target_row;
+        ab_rd_col_c  = '0;
 
-        // Slice the SA_COL byte row into the bir_q-th 128-b beat. bir_q is
-        // the registered version that aligns with saob_rd_data.
+        // Slice the SA_DIM-byte row into the bir_q-th 128-b beat. bir_q is
+        // the registered version that aligns with ab_out_data.
         comb_beat_slice = '0;
         for (int e = 0; e < ELEMS_PER_BEAT; e++) begin
             automatic int elem_idx = bir_q * ELEMS_PER_BEAT + e;
-            if (elem_idx < SA_COL)
+            if (elem_idx < SA_DIM)
                 comb_beat_slice[e * DATA_WIDTH +: DATA_WIDTH] =
-                    saob_rd_data[elem_idx];
+                    ab_out_data[elem_idx];
         end
     end
 
-    // Pipeline `bir` by 1 cycle to match the BRAM read latency. saob_rd_data
+    // Pipeline `bir` by 1 cycle to match the BRAM read latency. ab_out_data
     // arriving on cycle N+1 corresponds to the addr/bir driven on cycle N.
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n)
@@ -307,7 +431,7 @@ module buffer_subsystem #(
             bir_q <= bir;
     end
 
-    // BRAM is synchronous-read now, so the beat slice already reflects a
+    // BRAM is synchronous-read, so the beat slice already reflects a
     // 1-cycle latency from buf_out_b_rd_addr. Drive buf_out_b_rd_data
     // combinationally from the slice -- MWU's S_PF state expects exactly
     // 1 cycle total.
