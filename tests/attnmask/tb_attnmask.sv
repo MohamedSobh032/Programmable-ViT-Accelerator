@@ -17,11 +17,6 @@ module tb_attnmask;
     logic                                clk;
     logic                                rst_n;
 
-    logic                                config_valid;
-    logic [3:0]                          window_size_M;
-    logic [3:0]                          shift_size_s;
-    logic                                mask_unit_ready;
-
     logic                                start_mat;
     logic                                is_last_row_win;
     logic                                is_last_col_win;
@@ -37,14 +32,12 @@ module tb_attnmask;
 
     attnmask #(
         .VECTOR_SIZE(VECTOR_SIZE),
-        .DATA_WIDTH(DATA_WIDTH)
+        .DATA_WIDTH(DATA_WIDTH),
+        .WINDOW_SIZE_M(WINDOW_SIZE),
+        .SHIFT_SIZE_S(SHIFT_SIZE)
     ) dut (
         .clk(clk),
         .rst_n(rst_n),
-        .config_valid(config_valid),
-        .window_size_M(window_size_M),
-        .shift_size_s(shift_size_s),
-        .mask_unit_ready(mask_unit_ready),
         .start_mat(start_mat),
         .is_last_row_win(is_last_row_win),
         .is_last_col_win(is_last_col_win),
@@ -74,9 +67,6 @@ module tb_attnmask;
 
         // Global reset
         rst_n = 0;
-        config_valid = 0;
-        window_size_M = 0;
-        shift_size_s = 0;
         start_mat = 0;
         is_last_row_win = 0;
         is_last_col_win = 0;
@@ -87,18 +77,7 @@ module tb_attnmask;
 
         #20;
         rst_n = 1;
-        #10;
-
-    // Configure with same inputs as compute_attention_mask.py defaults
-        config_valid = 1;
-    window_size_M = WINDOW_SIZE[3:0];
-    shift_size_s = SHIFT_SIZE[3:0];
-        #10;
-        config_valid = 0;
-
-        wait(mask_unit_ready);
-    $display("[%0t] Configuration complete. M=%0d s=%0d", $time, WINDOW_SIZE, SHIFT_SIZE);
-        #10;
+        #20;
 
     // Test 1: top-left window (window index 0)
     $display("[%0t] Test 1: Top-left window (idx=0, is_last_row=0, is_last_col=0)", $time);
