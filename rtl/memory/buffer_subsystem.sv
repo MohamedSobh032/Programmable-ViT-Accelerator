@@ -143,6 +143,10 @@ module buffer_subsystem #(
     // ──────────────────────  MRU UNPACKER  ───────────────────────────────
     // Accumulates BEATS_PER_ROW 128-b beats into one SA_DIM-wide row, then
     // pulses the corresponding processing_core preload write enable.
+    //
+    // Zero-latency commit: when the last beat of a row arrives, the write
+    // enable fires on the SAME cycle. Previous beats are sourced from
+    // beat_buf; the last beat is taken directly from dma_beat_data.
     // =====================================================================
 
     logic [2:0]                        unpack_type_r;    // latched destination
@@ -166,11 +170,18 @@ module buffer_subsystem #(
         endcase
     end
 
-    // Row-commit registered signals (one-cycle pulse with assembled row).
+    // ─── Combinational commit detection ─────────────────────────────────
+    // commit_row fires on the SAME cycle as the last beat arrives: no
+    // registered delay. Row count and beat index are still registered.
     logic                              commit_row;
-    logic [FMIB_ADDR_W-1:0]           commit_row_idx;  // widest of the address types
-    logic [AXI_DATA_W-1:0]            commit_beats [BEATS_PER_ROW];
+    logic [FMIB_ADDR_W-1:0]           commit_row_idx;
     logic [2:0]                        commit_type;
+
+    assign commit_row     = dma_beat_valid && unpack_busy
+                            && (unpack_type_r != 3'b011)
+                            && (beat_in_row == BEATS_PER_ROW - 1);
+    assign commit_type    = unpack_type_r;
+    assign commit_row_idx = row_count;
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -178,36 +189,20 @@ module buffer_subsystem #(
             beat_in_row    <= '0;
             row_count      <= '0;
             unpack_busy    <= 1'b0;
-            commit_row     <= 1'b0;
-            commit_type    <= 3'b000;
-            commit_row_idx <= '0;
-            for (int b = 0; b < BEATS_PER_ROW; b++) begin
-                beat_buf[b]     <= '0;
-                commit_beats[b] <= '0;
-            end
+            for (int b = 0; b < BEATS_PER_ROW; b++)
+                beat_buf[b] <= '0;
         end else begin
-            commit_row <= 1'b0;  // default
-
             if (unpack_start) begin
                 unpack_type_r <= unpack_type;
                 beat_in_row   <= '0;
                 row_count     <= '0;
                 unpack_busy   <= 1'b1;
             end else if (dma_beat_valid && unpack_busy && unpack_type_r != 3'b011) begin
-                // Normal buffer unpack path (FMIB / WT / BIAS).
-                // LN param path (011) is handled separately below.
                 beat_buf[beat_in_row] <= dma_beat_data;
 
                 if (beat_in_row == BEATS_PER_ROW - 1) begin
-                    // Assemble & emit the row this cycle (committed next cycle).
-                    for (int b = 0; b < BEATS_PER_ROW - 1; b++)
-                        commit_beats[b] <= beat_buf[b];
-                    commit_beats[BEATS_PER_ROW - 1] <= dma_beat_data;
-                    commit_row     <= 1'b1;
-                    commit_type    <= unpack_type_r;
-                    commit_row_idx <= row_count;
-                    row_count      <= row_count + 1'b1;
-                    beat_in_row    <= '0;
+                    beat_in_row <= '0;
+                    row_count   <= row_count + 1'b1;
                 end else begin
                     beat_in_row <= beat_in_row + 1'b1;
                 end
@@ -218,7 +213,10 @@ module buffer_subsystem #(
     // unpack_busy clearing: drop on next unpack_start (simple heuristic;
     // TB-driven so no harm if it stays high until next transfer).
 
-    // ─── Convert assembled beats → SA_DIM-wide INT8 row ─────────────────
+    // ─── Convert active beats → SA_DIM-wide INT8 row ────────────────────
+    // For the commit cycle: beats 0..N-2 come from beat_buf (already stored
+    // on previous cycles), beat N-1 (the last) comes directly from
+    // dma_beat_data to avoid the 1-cycle register delay.
     function automatic void assemble_row(
         input  logic [AXI_DATA_W-1:0] beats [BEATS_PER_ROW],
         output logic signed [DATA_WIDTH-1:0] row_out [SA_DIM]
@@ -232,7 +230,15 @@ module buffer_subsystem #(
 
     logic signed [DATA_WIDTH-1:0] commit_row_elems [SA_DIM];
     always_comb begin
-        assemble_row(commit_beats, commit_row_elems);
+        // Build the beat array: stored beats + live last beat
+        automatic logic [AXI_DATA_W-1:0] merged [BEATS_PER_ROW];
+        for (int b = 0; b < BEATS_PER_ROW; b++) begin
+            if (b == BEATS_PER_ROW - 1)
+                merged[b] = dma_beat_data;    // last beat: bypass accumulator
+            else
+                merged[b] = beat_buf[b];      // previous beats: from accumulator
+        end
+        assemble_row(merged, commit_row_elems);
     end
 
     // ─── Drive processing_core preload pins from commit ─────────────────
@@ -281,11 +287,11 @@ module buffer_subsystem #(
 
         if (commit_row) begin
             unique case (commit_type)
-                3'b000: begin  // → FMIB
+                3'b000: begin  // → FMIB  (COLUMN_MAJOR: sweep col for unique words)
                     fmib_wr_en        = 1'b1;
                     fmib_wr_base_addr = fmib_base_r;
-                    fmib_wr_row_addr  = FMIB_ADDR_W'(commit_row_idx);
-                    fmib_wr_col_addr  = '0;
+                    fmib_wr_row_addr  = '0;
+                    fmib_wr_col_addr  = FMIB_ADDR_W'(commit_row_idx);
                     fmib_wr_data      = commit_row_elems;
                 end
                 3'b001: begin  // → WT
@@ -412,7 +418,8 @@ module buffer_subsystem #(
         ab_rd_col_c  = '0;
 
         // Slice the SA_DIM-byte row into the bir_q-th 128-b beat. bir_q is
-        // the registered version that aligns with ab_out_data.
+        // the registered version that aligns with ab_out_data (1-cycle BRAM
+        // read latency).
         comb_beat_slice = '0;
         for (int e = 0; e < ELEMS_PER_BEAT; e++) begin
             automatic int elem_idx = bir_q * ELEMS_PER_BEAT + e;
@@ -431,10 +438,9 @@ module buffer_subsystem #(
             bir_q <= bir;
     end
 
-    // BRAM is synchronous-read, so the beat slice already reflects a
-    // 1-cycle latency from buf_out_b_rd_addr. Drive buf_out_b_rd_data
-    // combinationally from the slice -- MWU's S_PF state expects exactly
-    // 1 cycle total.
+    // BRAM has synchronous reads (1-cycle latency), so the beat slice
+    // already reflects 1-cycle delay. Drive buf_out_b_rd_data
+    // combinationally — MWU's S_PF state expects exactly 1 cycle total.
     assign buf_out_b_rd_data = comb_beat_slice;
 
 endmodule
