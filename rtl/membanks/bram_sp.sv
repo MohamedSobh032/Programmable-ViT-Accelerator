@@ -26,7 +26,8 @@ module bram_sp #(
         end else if (wr_en) begin
             mem[wr_addr] <= wr_data;
         end
+        // Synchronous read (matches FPGA Block RAM behaviour)
+        rd_data <= mem[rd_addr];
     end
-    assign rd_data = mem[rd_addr];
 
 endmodule
