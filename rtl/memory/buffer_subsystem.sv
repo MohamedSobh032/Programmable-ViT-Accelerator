@@ -412,7 +412,8 @@ module buffer_subsystem #(
         ab_rd_col_c  = '0;
 
         // Slice the SA_DIM-byte row into the bir_q-th 128-b beat. bir_q is
-        // the registered version that aligns with ab_out_data.
+        // the registered version that aligns with ab_out_data (1-cycle BRAM
+        // read latency).
         comb_beat_slice = '0;
         for (int e = 0; e < ELEMS_PER_BEAT; e++) begin
             automatic int elem_idx = bir_q * ELEMS_PER_BEAT + e;
@@ -431,10 +432,9 @@ module buffer_subsystem #(
             bir_q <= bir;
     end
 
-    // BRAM is synchronous-read, so the beat slice already reflects a
-    // 1-cycle latency from buf_out_b_rd_addr. Drive buf_out_b_rd_data
-    // combinationally from the slice -- MWU's S_PF state expects exactly
-    // 1 cycle total.
+    // BRAM has synchronous reads (1-cycle latency), so the beat slice
+    // already reflects 1-cycle delay. Drive buf_out_b_rd_data
+    // combinationally — MWU's S_PF state expects exactly 1 cycle total.
     assign buf_out_b_rd_data = comb_beat_slice;
 
 endmodule
