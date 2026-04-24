@@ -343,7 +343,6 @@ module non_linear_block #(
     always_comb begin
         case (ctrl_nl_mode)
             3'd1:    nl_busy = ~ln_ready;
-            3'd4:    nl_busy = 1'b0;
             default: nl_busy = 1'b0;
         endcase
     end

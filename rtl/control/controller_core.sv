@@ -40,14 +40,6 @@ module controller_core #(
     input  logic [DIM_WIDTH-1:0]          cfg_C_mlp,         // MLP hidden dim
     input  logic                          cfg_use_relu,      // 1 = ReLU, 0 = GELU
 
-    // Quantization / NL configuration (forwarded to processing_core)
-    input  logic [7:0]                    cfg_requant_shift,
-    input  logic [LN_CHUNK_CNT_W-1:0]     cfg_ln_num_chunks,
-    input  logic [15:0]                   cfg_ln_recip_c,
-    input  logic signed [15:0]            cfg_gelu_q_scale,
-    input  logic                          cfg_am_is_last_row_win,
-    input  logic                          cfg_am_is_last_col_win,
-
     // ---- Status from processing_core ----
     input  logic                          sa_busy,
     input  logic                          sa_res_valid,
@@ -74,14 +66,7 @@ module controller_core #(
     output logic                          ctrl_ob_skip_fmib,
     output logic [2:0]                    ctrl_nl_mode,
     output logic                          ctrl_nl_valid,
-    output logic [7:0]                    ctrl_requant_shift,
-    output logic [LN_CHUNK_CNT_W-1:0]     ctrl_ln_num_chunks,
-    output logic [15:0]                   ctrl_ln_recip_c,
-    output logic [9:0]                    ctrl_ln_param_base_addr,
-    output logic signed [15:0]            ctrl_gelu_q_scale,
-    output logic                          ctrl_am_start_mat,
-    output logic                          ctrl_am_is_last_row_win,
-    output logic                          ctrl_am_is_last_col_win
+    output logic                          ctrl_am_start_mat
 );
 
     // ------------------------------- phases ------------------------------- 
@@ -275,14 +260,6 @@ module controller_core #(
             default: ;
         endcase
     end
-
-    // ------------------------------- static config pass-through -------------------------------
-    assign ctrl_requant_shift      = cfg_requant_shift;
-    assign ctrl_ln_num_chunks      = cfg_ln_num_chunks;
-    assign ctrl_ln_recip_c         = cfg_ln_recip_c;
-    assign ctrl_gelu_q_scale       = cfg_gelu_q_scale;
-    assign ctrl_am_is_last_row_win = cfg_am_is_last_row_win;
-    assign ctrl_am_is_last_col_win = cfg_am_is_last_col_win;
 
     // ------------------------------- run handshake -------------------------------
     assign busy = (state != P_IDLE) && (state != P_DONE);

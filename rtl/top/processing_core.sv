@@ -68,6 +68,11 @@ module processing_core #(
     input  logic [BIAS_ADDR_W-1:0]           bias_wr_col_addr,
     input  logic signed [DATA_WIDTH-1:0]     bias_wr_data [SA_DIM],
 
+    // ---- Layer Norm Buffer write interface ----
+    input  logic                             ln_param_wr_en,
+    input  logic [LN_PARAM_ADDR_W-1:0]       ln_param_wr_addr,
+    input  logic [LN_PARAM_ROW_W-1:0]        ln_param_wr_data,
+
     // ---- AGU base addresses ----
     input  logic [FMIB_ADDR_W-1:0]           agu_rd_fmib_base,          // SA Matrix A (FMIB read Port A)
     input  logic [FMIB_ADDR_W-1:0]           agu_rd_fmib_resid_base,    // TWA residual_1 (FMIB read Port B) 
@@ -113,11 +118,6 @@ module processing_core #(
     // LayerNorm runtime config
     input  logic [LN_CHUNK_CNT_W-1:0]        ctrl_ln_num_chunks,
     input  logic [15:0]                      ctrl_ln_recip_c,
-
-    // LayerNorm buffer config
-    input  logic                             ln_param_wr_en,
-    input  logic [LN_PARAM_ADDR_W-1:0]       ln_param_wr_addr,
-    input  logic [LN_PARAM_ROW_W-1:0]        ln_param_wr_data,
 
     // GELU runtime config
     input  logic signed [15:0]               ctrl_gelu_q_scale,
