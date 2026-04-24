@@ -51,13 +51,9 @@ module via_top #(
     input  logic [7:0]                        cfg_requant_shift,
     input  logic [LN_CHUNK_CNT_W-1:0]         cfg_ln_num_chunks,
     input  logic [15:0]                       cfg_ln_recip_c,
-    input  logic [9:0]                        cfg_ln_param_base,
     input  logic signed [15:0]                cfg_gelu_q_scale,
-    input  logic [3:0]                        cfg_am_window_M,
-    input  logic [3:0]                        cfg_am_shift_s,
     input  logic                              cfg_am_is_last_row_win,
     input  logic                              cfg_am_is_last_col_win,
-    input  logic [SM_ROW_LEN_W-1:0]           cfg_sm_row_len,
 
     // ==== FMIB pre-load (X) ====
     input  logic                              fmib_wr_en,
@@ -109,13 +105,9 @@ module via_top #(
     logic [15:0]                      ctrl_ln_recip_c;
     logic [9:0]                       ctrl_ln_param_base_addr;
     logic signed [15:0]               ctrl_gelu_q_scale;
-    logic                             ctrl_am_config_valid;
-    logic [3:0]                       ctrl_am_window_M;
-    logic [3:0]                       ctrl_am_shift_s;
     logic                             ctrl_am_start_mat;
     logic                             ctrl_am_is_last_row_win;
     logic                             ctrl_am_is_last_col_win;
-    logic [SM_ROW_LEN_W-1:0]          ctrl_sm_row_len;
 
     logic                             sa_busy;
     logic                             sa_res_valid;
@@ -160,7 +152,6 @@ module via_top #(
         .cfg_requant_shift       (cfg_requant_shift),
         .cfg_ln_num_chunks       (cfg_ln_num_chunks),
         .cfg_ln_recip_c          (cfg_ln_recip_c),
-        .cfg_ln_param_base       (cfg_ln_param_base),
         .cfg_gelu_q_scale        (cfg_gelu_q_scale),
         .cfg_am_window_M         (cfg_am_window_M),
         .cfg_am_shift_s          (cfg_am_shift_s),
@@ -188,13 +179,9 @@ module via_top #(
         .ctrl_ln_recip_c         (ctrl_ln_recip_c),
         .ctrl_ln_param_base_addr (ctrl_ln_param_base_addr),
         .ctrl_gelu_q_scale       (ctrl_gelu_q_scale),
-        .ctrl_am_config_valid    (ctrl_am_config_valid),
-        .ctrl_am_window_M        (ctrl_am_window_M),
-        .ctrl_am_shift_s         (ctrl_am_shift_s),
         .ctrl_am_start_mat       (ctrl_am_start_mat),
         .ctrl_am_is_last_row_win (ctrl_am_is_last_row_win),
-        .ctrl_am_is_last_col_win (ctrl_am_is_last_col_win),
-        .ctrl_sm_row_len         (ctrl_sm_row_len)
+        .ctrl_am_is_last_col_win (ctrl_am_is_last_col_win)
     );
 
     // ------------------------------- AGU -------------------------------
@@ -318,13 +305,9 @@ module via_top #(
         .ln_param_wr_addr   (ln_param_wr_addr),
         .ln_param_wr_data   (ln_param_wr_data),
         .ctrl_gelu_q_scale       (ctrl_gelu_q_scale),
-        .ctrl_am_config_valid    (ctrl_am_config_valid),
-        .ctrl_am_window_M        (ctrl_am_window_M),
-        .ctrl_am_shift_s         (ctrl_am_shift_s),
         .ctrl_am_start_mat       (ctrl_am_start_mat),
         .ctrl_am_is_last_row_win (ctrl_am_is_last_row_win),
-        .ctrl_am_is_last_col_win (ctrl_am_is_last_col_win),
-        .ctrl_sm_row_len         (ctrl_sm_row_len)
+        .ctrl_am_is_last_col_win (ctrl_am_is_last_col_win)
     );
 
 endmodule

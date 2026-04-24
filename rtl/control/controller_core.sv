@@ -35,22 +35,18 @@ module controller_core #(
     output logic                          done,
 
     // ---- Runtime configuration (programmed from via_top) ----
-    input  logic [DIM_WIDTH-1:0]          cfg_M,             // tokens / window  (= window_M^2)
+    input  logic [DIM_WIDTH-1:0]          cfg_M,             // tokens / window (= window_M^2)
     input  logic [DIM_WIDTH-1:0]          cfg_C,             // embedding dim
     input  logic [DIM_WIDTH-1:0]          cfg_C_mlp,         // MLP hidden dim
-    input  logic                          cfg_use_relu,      // 1 = ReLU, 0 = GELU in MLP_ACT
+    input  logic                          cfg_use_relu,      // 1 = ReLU, 0 = GELU
 
     // Quantization / NL configuration (forwarded to processing_core)
     input  logic [7:0]                    cfg_requant_shift,
     input  logic [LN_CHUNK_CNT_W-1:0]     cfg_ln_num_chunks,
     input  logic [15:0]                   cfg_ln_recip_c,
-    input  logic [9:0]                    cfg_ln_param_base,
     input  logic signed [15:0]            cfg_gelu_q_scale,
-    input  logic [3:0]                    cfg_am_window_M,
-    input  logic [3:0]                    cfg_am_shift_s,
     input  logic                          cfg_am_is_last_row_win,
     input  logic                          cfg_am_is_last_col_win,
-    input  logic [SM_ROW_LEN_W-1:0]       cfg_sm_row_len,
 
     // ---- Status from processing_core ----
     input  logic                          sa_busy,
@@ -83,13 +79,9 @@ module controller_core #(
     output logic [15:0]                   ctrl_ln_recip_c,
     output logic [9:0]                    ctrl_ln_param_base_addr,
     output logic signed [15:0]            ctrl_gelu_q_scale,
-    output logic                          ctrl_am_config_valid,
-    output logic [3:0]                    ctrl_am_window_M,
-    output logic [3:0]                    ctrl_am_shift_s,
     output logic                          ctrl_am_start_mat,
     output logic                          ctrl_am_is_last_row_win,
-    output logic                          ctrl_am_is_last_col_win,
-    output logic [SM_ROW_LEN_W-1:0]       ctrl_sm_row_len
+    output logic                          ctrl_am_is_last_col_win
 );
 
     // ------------------------------- phases ------------------------------- 
@@ -176,10 +168,8 @@ module controller_core #(
     // AttnMask config_valid + start_mat : pulse on entry to ATTN_SM
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            ctrl_am_config_valid <= 1'b0;
             ctrl_am_start_mat    <= 1'b0;
         end else begin
-            ctrl_am_config_valid <= phase_change && (next_state == P_ATTN_SM);
             ctrl_am_start_mat    <= phase_change && (next_state == P_ATTN_SM);
         end
     end
@@ -290,13 +280,9 @@ module controller_core #(
     assign ctrl_requant_shift      = cfg_requant_shift;
     assign ctrl_ln_num_chunks      = cfg_ln_num_chunks;
     assign ctrl_ln_recip_c         = cfg_ln_recip_c;
-    assign ctrl_ln_param_base_addr = cfg_ln_param_base;
     assign ctrl_gelu_q_scale       = cfg_gelu_q_scale;
-    assign ctrl_am_window_M        = cfg_am_window_M;
-    assign ctrl_am_shift_s         = cfg_am_shift_s;
     assign ctrl_am_is_last_row_win = cfg_am_is_last_row_win;
     assign ctrl_am_is_last_col_win = cfg_am_is_last_col_win;
-    assign ctrl_sm_row_len         = cfg_sm_row_len;
 
     // ------------------------------- run handshake -------------------------------
     assign busy = (state != P_IDLE) && (state != P_DONE);

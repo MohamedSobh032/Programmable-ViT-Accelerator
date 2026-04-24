@@ -43,15 +43,9 @@ module non_linear_block #(
     input  logic signed [15:0]               ctrl_gelu_q_scale,
 
     // ---- AttnMask runtime config ----
-    input  logic                             ctrl_am_config_valid,
-    input  logic [3:0]                       ctrl_am_window_M,
-    input  logic [3:0]                       ctrl_am_shift_s,
     input  logic                             ctrl_am_start_mat,
     input  logic                             ctrl_am_is_last_row_win,
     input  logic                             ctrl_am_is_last_col_win,
-
-    // ---- Softmax row-length config (M² from control register file) ----
-    input  logic [SM_ROW_LEN_W-1:0]          ctrl_sm_row_len,
 
     // ---- Status / output ----
     output logic                             nl_busy,
@@ -63,6 +57,15 @@ module non_linear_block #(
     // Always-on (combinational valid_in feeds), output mux selects per mode.
     logic signed [DATA_WIDTH-1:0]    requant8_out  [SA_DIM];
     logic                            requant8_valid;
+
+
+
+
+
+
+
+
+
 
     requantizer #(
         .NUM_ELEMENTS (SA_DIM),
@@ -78,6 +81,15 @@ module non_linear_block #(
         .valid_out   (requant8_valid)
     );
 
+
+
+
+
+
+
+
+
+
     // --------------------------------------- RELU ---------------------------------------
     logic signed [DATA_WIDTH-1:0] relu_out [SA_DIM];
 
@@ -88,6 +100,14 @@ module non_linear_block #(
         .data_in   (requant8_out),
         .data_out  (relu_out)
     );
+    // ------------------------------------------------------------------------------------
+
+
+
+
+
+
+
 
     // --------------------------------------- GELU ---------------------------------------
     logic                         gelu_path_active;
@@ -125,11 +145,16 @@ module non_linear_block #(
         .data_out    (gelu_out),
         .valid_out   (gelu_valid)
     );
+    // ------------------------------------------------------------------------------------
 
-    // =========================================================================
-    // Path: LayerNorm = requant->INT8 -> LN -> INT8 chunk stream
-    // Driven by requant8 outputs; ready handshake feeds nl_busy.
-    // =========================================================================
+
+
+
+
+
+
+
+    // ------------------------------------ Layer Norm ------------------------------------
     logic                         ln_chunk_valid;
     logic                         ln_ready;
     logic                         ln_valid_out;
@@ -156,30 +181,23 @@ module non_linear_block #(
         .param_gamma     (ln_param_gamma),
         .param_beta      (ln_param_beta)
     );
+    // ------------------------------------------------------------------------------------
 
-    // =========================================================================
-    // Softmax Vector Buffer (SVB)
-    // =========================================================================
-    // Accumulates SA_DIM-wide INT8 chunks from the requantizer into a full
-    // SM_VECTOR_DIM-wide row before dispatching to AttnMask → SoftMax.
-    //
-    // With SA_DIM=16 and SM_VECTOR_DIM=49:  49/16 = 3 remainder 1, so
-    // 4 beats are needed.  The 4th beat writes only element [48] — the SVB
-    // handles partial last chunks by clamping writes to ctrl_sm_row_len.
-    //
-    // Handshake:
-    //   • requant8_valid && ctrl_nl_mode==4 → write SA_DIM elements into SVB
-    //   • svb_row_ready (registered count == ctrl_sm_row_len) → dispatch
-    //   • nl_busy held while SVB is full but attnmask cannot accept
-    // =========================================================================
+
+
+
+
+
+
+
+    // -------------------------------- Attnmask & Softmax --------------------------------
     logic signed [DATA_WIDTH-1:0] svb_buf [SM_VECTOR_DIM];
-    logic [SM_ROW_LEN_W-1:0]     svb_count;
+    logic [SM_ROW_LEN_W-1:0]      svb_count;
     logic                         svb_row_ready;
     logic                         svb_dispatched;
 
     assign svb_row_ready  = (ctrl_nl_mode == 3'd4)
-                          && (svb_count == ctrl_sm_row_len)
-                          && (ctrl_sm_row_len != '0);
+                          && (svb_count == SM_VECTOR_DIM);
 
     // SVB accumulation: collect SA_DIM-wide beats into SM_VECTOR_DIM-wide row.
     always_ff @(posedge clk or negedge rst_n) begin
@@ -195,11 +213,11 @@ module non_linear_block #(
                     svb_buf[i] <= '0;
                 if (requant8_valid) begin
                     for (int i = 0; i < SA_DIM; i++) begin
-                        if (i < SM_VECTOR_DIM && i < int'(ctrl_sm_row_len))
+                        if (i < SM_VECTOR_DIM)
                             svb_buf[i] <= requant8_out[i];
                     end
-                    if (int'(SA_DIM) >= int'(ctrl_sm_row_len))
-                        svb_count <= ctrl_sm_row_len;
+                    if (SA_DIM >= SM_VECTOR_DIM)
+                        svb_count <= SM_ROW_LEN_W'(SM_VECTOR_DIM);
                     else
                         svb_count <= SM_ROW_LEN_W'(SA_DIM);
                 end else begin
@@ -209,12 +227,11 @@ module non_linear_block #(
                 // Accumulate: write up to SA_DIM elements starting at svb_count.
                 // Partial last chunk handled by the (< ctrl_sm_row_len) guard.
                 for (int i = 0; i < SA_DIM; i++) begin
-                    if ((int'(svb_count) + i) < SM_VECTOR_DIM &&
-                        (int'(svb_count) + i) < int'(ctrl_sm_row_len))
+                    if ((int'(svb_count) + i) < SM_VECTOR_DIM)
                         svb_buf[int'(svb_count) + i] <= requant8_out[i];
                 end
-                if ((int'(svb_count) + SA_DIM) >= int'(ctrl_sm_row_len))
-                    svb_count <= ctrl_sm_row_len;
+                if ((int'(svb_count) + SA_DIM) >= SM_VECTOR_DIM)
+                    svb_count <= SM_ROW_LEN_W'(SM_VECTOR_DIM);
                 else
                     svb_count <= svb_count + SM_ROW_LEN_W'(SA_DIM);
             end
@@ -224,20 +241,15 @@ module non_linear_block #(
         end
     end
 
-    // =========================================================================
-    // Path: SoftMax = requant->INT8 -> SVB -> AttnMask -> SoftMax
-    // AttnMask DATA_WIDTH must match SoftMax DATA_WIDTH (= INT8 here).
-    // SoftMax LUT mems are sized for 8-bit, so DATA_WIDTH path is used.
-    // =========================================================================
     logic                         am_row_valid_in;
-    logic                         am_unit_ready;
     logic signed [DATA_WIDTH-1:0] am_data_in   [SM_VECTOR_DIM];
     logic signed [DATA_WIDTH-1:0] am_data_out  [SM_VECTOR_DIM];
     logic [SM_VECTOR_DIM-1:0]     am_gating_mask;
     logic                         am_row_valid_out;
 
-    // SVB feeds attnmask when a full row is ready and downstream can accept.
-    assign svb_dispatched = svb_row_ready && am_unit_ready;
+    // SVB feeds attnmask when a full row is ready. Attnmask is always ready
+    // (no setup phase) since M and s are compile-time parameters.
+    assign svb_dispatched  = svb_row_ready;
     assign am_row_valid_in = svb_dispatched;
 
     always_comb begin
@@ -246,15 +258,13 @@ module non_linear_block #(
     end
 
     attnmask #(
-        .VECTOR_SIZE (SM_VECTOR_DIM),
-        .DATA_WIDTH  (DATA_WIDTH)
+        .VECTOR_SIZE   (SM_VECTOR_DIM),
+        .DATA_WIDTH    (DATA_WIDTH),
+        .WINDOW_SIZE_M (7),    // compile-time config for 7x7 windows
+        .SHIFT_SIZE_S  (3)     // compile-time config for 3x3 shift
     ) u_attnmask (
         .clk              (clk),
         .rst_n            (rst_n),
-        .config_valid     (ctrl_am_config_valid),
-        .window_size_M    (ctrl_am_window_M),
-        .shift_size_s     (ctrl_am_shift_s),
-        .mask_unit_ready  (am_unit_ready),
         .start_mat        (ctrl_am_start_mat),
         .is_last_row_win  (ctrl_am_is_last_row_win),
         .is_last_col_win  (ctrl_am_is_last_col_win),
@@ -265,7 +275,6 @@ module non_linear_block #(
         .row_valid_out    (am_row_valid_out)
     );
 
-    // SoftMax — purely combinational on AttnMask output.
     logic [DATA_WIDTH-1:0]        sm_out_unsigned [SM_VECTOR_DIM-1:0];
     logic                         sm_mask_in      [SM_VECTOR_DIM-1:0];
     logic signed [DATA_WIDTH-1:0] sm_in_signed    [SM_VECTOR_DIM-1:0];
@@ -286,8 +295,16 @@ module non_linear_block #(
         .mask     (sm_mask_in),
         .out_data (sm_out_unsigned)
     );
+    // ------------------------------------------------------------------------------------
 
-    // Output mux & valid generator
+
+
+
+
+
+
+
+    // ------------------------------------- Final MUX ------------------------------------
     always_comb begin
         // Defaults
         for (int i = 0; i < SA_DIM; i++) nl_out_data[i] = '0;
@@ -326,9 +343,10 @@ module non_linear_block #(
     always_comb begin
         case (ctrl_nl_mode)
             3'd1:    nl_busy = ~ln_ready;
-            3'd4:    nl_busy = svb_row_ready & ~am_unit_ready;
+            3'd4:    nl_busy = 1'b0;
             default: nl_busy = 1'b0;
         endcase
     end
+    // ------------------------------------------------------------------------------------
 
 endmodule

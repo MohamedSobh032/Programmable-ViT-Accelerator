@@ -15,12 +15,12 @@ module softmax_top #(
 	output logic [DATA_WIDTH-1:0]        out_data [VECTOR_DIM-1:0]
 );
 
-	logic signed [DATA_WIDTH-1:0] softmax_in_vec [VECTOR_DIM-1:0];
+	logic signed [DATA_WIDTH-1:0] softmax_in_vec   [VECTOR_DIM-1:0];
 	logic [DATA_WIDTH-1:0]        softmax_in_vec_u [VECTOR_DIM-1:0];
-	logic [DATA_WIDTH-1:0]        exp_vec        [VECTOR_DIM-1:0];
-	logic signed [DATA_WIDTH:0]   exp_vec_sum_in [VECTOR_DIM-1:0];
+	logic [DATA_WIDTH-1:0]        exp_vec          [VECTOR_DIM-1:0];
+	logic signed [DATA_WIDTH:0]   exp_vec_sum_in   [VECTOR_DIM-1:0];
 	logic signed [SUM_WIDTH-1:0]  exp_sum;
-	logic [DATA_WIDTH-1:0]        sigma_vec      [VECTOR_DIM-1:0];
+	logic [DATA_WIDTH-1:0]        sigma_vec        [VECTOR_DIM-1:0];
 
 	// 1) Normalize inputs by subtracting max over unmasked elements.
 	softmax_input_vectors #(

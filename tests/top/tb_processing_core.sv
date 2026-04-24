@@ -122,13 +122,9 @@ module tb_processing_core;
 
     // GELU / AttnMask / Softmax (unused — tied off)
     logic signed [15:0]            ctrl_gelu_q_scale;
-    logic                          ctrl_am_config_valid;
-    logic [3:0]                    ctrl_am_window_M;
-    logic [3:0]                    ctrl_am_shift_s;
     logic                          ctrl_am_start_mat;
     logic                          ctrl_am_is_last_row_win;
     logic                          ctrl_am_is_last_col_win;
-    logic [SM_ROW_LEN_W-1:0]       ctrl_sm_row_len;
 
     // ------------------------------------------------------------------------
     // DUT instance
@@ -209,13 +205,9 @@ module tb_processing_core;
         .ln_param_wr_addr       (ln_cfg_addr),
         .ln_param_wr_data       (ln_data),
         .ctrl_gelu_q_scale      (ctrl_gelu_q_scale),
-        .ctrl_am_config_valid   (ctrl_am_config_valid),
-        .ctrl_am_window_M       (ctrl_am_window_M),
-        .ctrl_am_shift_s        (ctrl_am_shift_s),
         .ctrl_am_start_mat      (ctrl_am_start_mat),
         .ctrl_am_is_last_row_win(ctrl_am_is_last_row_win),
-        .ctrl_am_is_last_col_win(ctrl_am_is_last_col_win),
-        .ctrl_sm_row_len        (ctrl_sm_row_len)
+        .ctrl_am_is_last_col_win(ctrl_am_is_last_col_win)
     );
 
     // ------------------------------------------------------------------------
@@ -322,13 +314,9 @@ module tb_processing_core;
         ln_cfg_wen              = 0;
         ln_cfg_addr             = 0;
         ctrl_gelu_q_scale       = 16'sd0;
-        ctrl_am_config_valid    = 0;
-        ctrl_am_window_M        = 0;
-        ctrl_am_shift_s         = 0;
         ctrl_am_start_mat       = 0;
         ctrl_am_is_last_row_win = 0;
         ctrl_am_is_last_col_win = 0;
-        ctrl_sm_row_len         = 0;
     endtask
 
     task automatic preload_fmib();

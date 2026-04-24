@@ -123,15 +123,9 @@ module processing_core #(
     input  logic signed [15:0]               ctrl_gelu_q_scale,
 
     // AttnMask runtime config
-    input  logic                             ctrl_am_config_valid,
-    input  logic [3:0]                       ctrl_am_window_M,
-    input  logic [3:0]                       ctrl_am_shift_s,
     input  logic                             ctrl_am_start_mat,
     input  logic                             ctrl_am_is_last_row_win,
-    input  logic                             ctrl_am_is_last_col_win,
-
-    // Softmax row-length config (M² from control register file)
-    input  logic [SM_ROW_LEN_W-1:0]          ctrl_sm_row_len
+    input  logic                             ctrl_am_is_last_col_win
 );
 
     // Internal Signals
@@ -350,13 +344,9 @@ module processing_core #(
         .ln_param_gamma          (ln_param_gamma),
         .ln_param_beta           (ln_param_beta),
         .ctrl_gelu_q_scale       (ctrl_gelu_q_scale),
-        .ctrl_am_config_valid    (ctrl_am_config_valid),
-        .ctrl_am_window_M        (ctrl_am_window_M),
-        .ctrl_am_shift_s         (ctrl_am_shift_s),
         .ctrl_am_start_mat       (ctrl_am_start_mat),
         .ctrl_am_is_last_row_win (ctrl_am_is_last_row_win),
         .ctrl_am_is_last_col_win (ctrl_am_is_last_col_win),
-        .ctrl_sm_row_len         (ctrl_sm_row_len),
         .nl_busy                 (nl_busy),
         .nl_out_valid            (nl_out_valid),
         .nl_out_data             (nl_out_data)
