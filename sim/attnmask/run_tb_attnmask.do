@@ -26,7 +26,9 @@ add wave sim:/tb_attnmask/dut/q_zone
 
 # Outputs
 add wave sim:/tb_attnmask/row_valid_out
-add wave sim:/tb_attnmask/gating_mask
+add wave -radix decimal sim:/tb_attnmask/data_in
+add wave -radix decimal sim:/tb_attnmask/data_out
+add wave -radix binary  sim:/tb_attnmask/gating_mask
 
 run -all
 wave zoom full
