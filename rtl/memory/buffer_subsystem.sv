@@ -398,7 +398,6 @@ module buffer_subsystem #(
     logic [BUF_ADDR_W-1:0]              beat_offset;
     logic [AB_ADDR_W-1:0]               row_off;
     logic [$clog2(BEATS_PER_ROW > 1 ? BEATS_PER_ROW : 2)-1:0]   bir;
-    logic [$clog2(BEATS_PER_ROW > 1 ? BEATS_PER_ROW : 2)-1:0]   bir_q;     // aligned with ab_out_data
     logic [AB_ADDR_W-1:0]               target_row;
     logic [AXI_DATA_W-1:0]              comb_beat_slice;
 
@@ -417,30 +416,33 @@ module buffer_subsystem #(
         ab_rd_row_c  = target_row;
         ab_rd_col_c  = '0;
 
-        // Slice the SA_DIM-byte row into the bir_q-th 128-b beat. bir_q is
-        // the registered version that aligns with ab_out_data (1-cycle BRAM
-        // read latency).
+        // BRAM reads are combinational, so ab_out_data is valid same-cycle.
+        // Use bir directly (no pipeline delay needed).
         comb_beat_slice = '0;
         for (int e = 0; e < ELEMS_PER_BEAT; e++) begin
-            automatic int elem_idx = bir_q * ELEMS_PER_BEAT + e;
+            automatic int elem_idx = bir * ELEMS_PER_BEAT + e;
             if (elem_idx < SA_DIM)
                 comb_beat_slice[e * DATA_WIDTH +: DATA_WIDTH] =
                     ab_out_data[elem_idx];
         end
     end
 
-    // Pipeline `bir` by 1 cycle to match the BRAM read latency. ab_out_data
-    // arriving on cycle N+1 corresponds to the addr/bir driven on cycle N.
+    // NOTE: bir_q pipeline removed — BRAM reads are assumed combinational.
+    // If switching to synchronous BRAMs in the future, re-add:
+    //     logic bir_q;
+    //     always_ff @(posedge clk or negedge rst_n)
+    //         bir_q <= (!rst_n) ? '0 : bir;
+    // and replace `bir` with `bir_q` in the beat-slice mux above,
+    // then change buf_out_b_rd_data to a combinational assign.
+
+    // Register the beat slice to provide the 1-cycle read latency that
+    // the MWU's S_PF prefetch stage expects (since the BRAM itself
+    // doesn't provide it with combinational reads).
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n)
-            bir_q <= '0;
+            buf_out_b_rd_data <= '0;
         else
-            bir_q <= bir;
+            buf_out_b_rd_data <= comb_beat_slice;
     end
-
-    // BRAM has synchronous reads (1-cycle latency), so the beat slice
-    // already reflects 1-cycle delay. Drive buf_out_b_rd_data
-    // combinationally — MWU's S_PF state expects exactly 1 cycle total.
-    assign buf_out_b_rd_data = comb_beat_slice;
 
 endmodule
