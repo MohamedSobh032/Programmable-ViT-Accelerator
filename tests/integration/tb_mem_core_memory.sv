@@ -637,11 +637,12 @@ module tb_mem_core_memory;
         repeat (3) @(posedge clk);
 
         // ─────────────────────────────────────────────────────────────────
-        // T1: MRU → FMIB (xfer_type=000) — verify DMA transport & write count
+        // T1: MRU → FMIB (xfer_type=000) — full element-by-element verify
         // ─────────────────────────────────────────────────────────────────
-        // FMIB uses COLUMN_MAJOR, so the linearizer maps multiple rows to
-        // the same physical word. We verify the DMA pipeline completed
-        // correctly by checking the write-enable pulse count and status.
+        // FMIB uses COLUMN_MAJOR: buffer_subsystem sweeps col_addr so each
+        // DMA row maps to a unique physical BRAM word.
+        //   linearizer: elem = col * SA_DIM + 0 = idx * 16
+        //               word = idx * 16 / 16 = idx  → BRAM[idx]
         test_errors = 0;
         clear_wr_counts = 1; #1; clear_wr_counts = 0;
         $display("\n=== T1: MRU -> FMIB (xfer_type=000) %0d beats / %0d rows ===",
@@ -665,23 +666,16 @@ module tb_mem_core_memory;
             test_errors++;
         end
 
-        // Verify the LAST row written to each physical BRAM word survived.
-        // With COLUMN_MAJOR: rows 0..15 → word 0 (row 15 survives),
-        //                    rows 16..31 → word 1 (row 31 survives).
-        begin
-            int surviving_row, phys_word;
-            for (int w = 0; w < T1_ROWS / SA_DIM; w++) begin
-                surviving_row = (w + 1) * SA_DIM - 1;  // last row in this word
-                phys_word = w;
-                for (int c = 0; c < SA_DIM; c++) begin
-                    automatic byte exp = expected_byte_from_beat(surviving_row, c, 8'hA1);
-                    automatic byte got = byte'(u_pc.u_fmib.u_bram_dp.mem[phys_word][c]);
-                    if (got !== exp) begin
-                        test_errors++;
-                        if (test_errors <= 16)
-                            $display("  [T1] BRAM MISMATCH word=%0d col=%0d got=0x%02h exp=0x%02h (surv_row=%0d)",
-                                     phys_word, c, got, exp, surviving_row);
-                    end
+        // Full element-by-element verify: BRAM[row] should match DMA beat row.
+        for (int r = 0; r < T1_ROWS; r++) begin
+            for (int c = 0; c < SA_DIM; c++) begin
+                automatic byte exp = expected_byte_from_beat(r, c, 8'hA1);
+                automatic byte got = byte'(u_pc.u_fmib.u_bram_dp.mem[r][c]);
+                if (got !== exp) begin
+                    test_errors++;
+                    if (test_errors <= 16)
+                        $display("  [T1] MISMATCH row=%0d col=%0d got=0x%02h exp=0x%02h",
+                                 r, c, got, exp);
                 end
             end
         end
