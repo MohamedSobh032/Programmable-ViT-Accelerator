@@ -46,10 +46,10 @@ module bram_tp #(
         end else if (wr_en) begin
             mem[wr_addr] <= wr_data;
         end
-        // Synchronous reads (matches FPGA Block RAM behaviour)
-        a_rd_data <= mem[a_rd_addr];
-        b_rd_data <= mem[b_rd_addr];
-        c_rd_data <= mem[c_rd_addr];
     end
+
+    assign a_rd_data = mem[a_rd_addr];
+    assign b_rd_data = mem[b_rd_addr];
+    assign c_rd_data = mem[c_rd_addr];
 
 endmodule
