@@ -563,13 +563,9 @@ module tb_mem_core_memory;
         .ln_param_wr_data(bs_ln_param_wr_data[LN_PARAM_ROW_W-1:0]),
 
         .ctrl_gelu_q_scale       ('0),
-        .ctrl_am_config_valid    (1'b0),
-        .ctrl_am_window_M        ('0),
-        .ctrl_am_shift_s         ('0),
         .ctrl_am_start_mat       (1'b0),
         .ctrl_am_is_last_row_win (1'b0),
-        .ctrl_am_is_last_col_win (1'b0),
-        .ctrl_sm_row_len         ('0)
+        .ctrl_am_is_last_col_win (1'b0)
     );
 
     // =====================================================================
