@@ -73,24 +73,36 @@ module processing_core #(
     input  logic [LN_PARAM_ADDR_W-1:0]       ln_param_wr_addr,
     input  logic [LN_PARAM_ROW_W-1:0]        ln_param_wr_data,
 
-    // ---- AGU base addresses ----
+    // ---- Feature Map Input Buffer read interface ----
     input  logic [FMIB_ADDR_W-1:0]           agu_rd_fmib_base,          // SA Matrix A (FMIB read Port A)
     input  logic [FMIB_ADDR_W-1:0]           agu_rd_fmib_resid_base,    // TWA residual_1 (FMIB read Port B) 
     input  logic                             agu_rd_fmib_mode,          // 0=ROW, 1=COL
     input  logic                             agu_rd_fmib_resid_mode,    // 0=ROW, 1=COL
+    
+    // ----- Weights Buffer read interface ----
     input  logic [WT_ADDR_W-1:0]             agu_rd_wt_base,            // SA Matrix B (Weights Buffer read)
     input  logic                             agu_rd_wt_mode,            // 0=ROW, 1=COL
+
+    // ---- Bias Buffer read interface ----
     input  logic [BIAS_ADDR_W-1:0]           agu_rd_bias_base,          // TWA bias (Bias Buffer read)
     input  logic [BIAS_ADDR_W-1:0]           agu_rd_bias_row_addr,      // Bias read row: 0 for 1-D GEMM bias, actual row for 2-D rel-pos bias
     input  logic                             agu_rd_bias_mode,          // 0=ROW, 1=COL
+
+    // ---- SA Output Buffer write interface ----
     input  logic [OB_ADDR_W-1:0]             agu_wr_ob_base,            // SA Output Buffer (TWA result write)
+
+    // --- SA Output Buffer read interface ----
     input  logic [OB_ADDR_W-1:0]             agu_rd_ob_base_addr,       // NL input (SA Output Buffer read)
     input  logic [OB_ADDR_W-1:0]             agu_rd_ob_row_addr,        // SA Output Buffer read row (NL input)
     input  logic [OB_ADDR_W-1:0]             agu_rd_ob_col_addr,        // SA Output Buffer read column (NL input)
     input  logic                             agu_rd_ob_mode,            // 0=ROW, 1=COL
+
+    // ---- Activation Buffer write interface ----
     input  logic [AB_ADDR_W-1:0]             agu_wr_ab_base,            // Activation Buffer write (NL output)
     input  logic [AB_ADDR_W-1:0]             agu_wr_ab_row,             // Activation Buffer write row (NL output)
     input  logic [AB_ADDR_W-1:0]             agu_wr_ab_col,             // Activation Buffer write col (NL output)
+
+    // ---- Activation Buffer read interface ----
     input  logic [AB_ADDR_W-1:0]             agu_rd_ab_base_a,          // Activation Buffer read (SA input A)
     input  logic [AB_ADDR_W-1:0]             agu_rd_ab_base_b,          // Activation Buffer read (SA input B)
     input  logic [AB_ADDR_W-1:0]             agu_rd_ab_base_c,          // Activation Buffer read (external readback/residual_2)
