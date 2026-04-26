@@ -1,55 +1,75 @@
-// bram_tp — Triple-Read-Port Block RAM
+// bram_tp — Triple-Read-Port Skewed-Banked BRAM
 // ----------------------------------------------------------------------------
 // One write port + three independent combinational read ports (A, B, C).
-// Derived from bram_dp; Port C is added for a dedicated output/readback path
-// so that the activation buffer can simultaneously serve:
-//   Port A → Systolic Array input A
-//   Port B → Residual / Systolic Array input B
-//   Port C → External readback (ab_out_data)
+// The wrapper supplies per-lane bank selects and bank-local addresses from the
+// diagonal mapping AGU.
 // ============================================================================
 
 module bram_tp #(
     parameter int DEPTH,
     parameter int WIDTH_ELEMENTS,
     parameter int DATA_WIDTH,
-    parameter int ADDR_W = $clog2(DEPTH)
+    parameter int ADDR_W = $clog2(DEPTH),
+    parameter int BANK_SEL_W = (WIDTH_ELEMENTS > 1) ? $clog2(WIDTH_ELEMENTS) : 1
 ) (
     input  logic                         clk,
     input  logic                         rst_n,
 
-    // ---- Write port ----
     input  logic                         wr_en,
-    input  logic        [ADDR_W-1:0]     wr_addr,
+    input  logic        [ADDR_W-1:0]     wr_addr [WIDTH_ELEMENTS],
+    input  logic        [BANK_SEL_W-1:0] wr_bank [WIDTH_ELEMENTS],
     input  logic signed [DATA_WIDTH-1:0] wr_data [WIDTH_ELEMENTS],
 
-    // ---- Read Port A (Systolic Array input A) ----
-    input  logic        [ADDR_W-1:0]     a_rd_addr,
+    input  logic        [ADDR_W-1:0]     a_rd_addr [WIDTH_ELEMENTS],
+    input  logic        [BANK_SEL_W-1:0] a_rd_bank [WIDTH_ELEMENTS],
     output logic signed [DATA_WIDTH-1:0] a_rd_data [WIDTH_ELEMENTS],
 
-    // ---- Read Port B (Residual / Systolic Array input B) ----
-    input  logic        [ADDR_W-1:0]     b_rd_addr,
+    input  logic        [ADDR_W-1:0]     b_rd_addr [WIDTH_ELEMENTS],
+    input  logic        [BANK_SEL_W-1:0] b_rd_bank [WIDTH_ELEMENTS],
     output logic signed [DATA_WIDTH-1:0] b_rd_data [WIDTH_ELEMENTS],
 
-    // ---- Read Port C (External readback / ab_out_data) ----
-    input  logic        [ADDR_W-1:0]     c_rd_addr,
+    input  logic        [ADDR_W-1:0]     c_rd_addr [WIDTH_ELEMENTS],
+    input  logic        [BANK_SEL_W-1:0] c_rd_bank [WIDTH_ELEMENTS],
     output logic signed [DATA_WIDTH-1:0] c_rd_data [WIDTH_ELEMENTS]
 );
 
-    // Memory array
-    (* ram_style = "block" *) logic signed [DATA_WIDTH-1:0] mem [DEPTH][WIDTH_ELEMENTS];
+    (* ram_style = "block" *) logic signed [DATA_WIDTH-1:0] mem [WIDTH_ELEMENTS][DEPTH];
 
-    always_ff @(posedge clk) begin
-        if (!rst_n) begin
-            for (int i = 0; i < DEPTH; i++)
-                for (int j = 0; j < WIDTH_ELEMENTS; j++)
-                    mem[i][j] <= '0;
-        end else if (wr_en) begin
-            mem[wr_addr] <= wr_data;
+    for (genvar bank = 0; bank < WIDTH_ELEMENTS; bank++) begin : g_bank
+        localparam logic [BANK_SEL_W-1:0] BANK_ID = BANK_SEL_W'(bank);
+        logic                         bank_wr_hit;
+        logic        [ADDR_W-1:0]     bank_wr_addr;
+        logic signed [DATA_WIDTH-1:0] bank_wr_data;
+
+        always_comb begin
+            bank_wr_hit  = 1'b0;
+            bank_wr_addr = '0;
+            bank_wr_data = '0;
+            for (int lane = 0; lane < WIDTH_ELEMENTS; lane++) begin
+                if (wr_bank[lane] == BANK_ID) begin
+                    bank_wr_hit  = 1'b1;
+                    bank_wr_addr = wr_addr[lane];
+                    bank_wr_data = wr_data[lane];
+                end
+            end
+        end
+
+        always_ff @(posedge clk) begin
+            if (!rst_n) begin
+                for (int addr = 0; addr < DEPTH; addr++)
+                    mem[bank][addr] <= '0;
+            end else if (wr_en && bank_wr_hit) begin
+                mem[bank][bank_wr_addr] <= bank_wr_data;
+            end
         end
     end
 
-    assign a_rd_data = mem[a_rd_addr];
-    assign b_rd_data = mem[b_rd_addr];
-    assign c_rd_data = mem[c_rd_addr];
+    always_comb begin
+        for (int lane = 0; lane < WIDTH_ELEMENTS; lane++) begin
+            a_rd_data[lane] = mem[a_rd_bank[lane]][a_rd_addr[lane]];
+            b_rd_data[lane] = mem[b_rd_bank[lane]][b_rd_addr[lane]];
+            c_rd_data[lane] = mem[c_rd_bank[lane]][c_rd_addr[lane]];
+        end
+    end
 
 endmodule
