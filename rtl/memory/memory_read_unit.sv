@@ -215,8 +215,12 @@ module memory_read_unit #(
 
                         // Check if this burst is finished
                         if (m_axi_rlast) begin
-                            if (beats_done + 1'b1 >= beats_total) begin
-                                // All beats transferred
+                            // Abort on error: finish this burst but don't
+                            // issue more if the slave reported a fault.
+                            if (beats_done + 1'b1 >= beats_total
+                                || m_axi_rresp != 2'b00
+                                || err_rresp   != 2'b00) begin
+                                // All beats transferred, or error — stop.
                                 state <= S_DONE;
                             end else begin
                                 // More bursts needed
