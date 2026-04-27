@@ -96,6 +96,10 @@ module tb_processing_core;
     logic [AB_ADDR_W-1:0]          ab_trk_col;
     logic [AB_ADDR_W-1:0]          agu_rd_ab_base_a;
     logic [AB_ADDR_W-1:0]          agu_rd_ab_base_b;
+    logic [AB_ADDR_W-1:0]          agu_rd_ab_a_col_offset;
+    logic [AB_ADDR_W-1:0]          agu_rd_ab_b_col_offset;
+    logic                          agu_rd_ab_b_transpose;
+    logic                          agu_rd_ab_b_use_res_addr;
     logic [AB_ADDR_W-1:0]          agu_rd_ab_base_c;
     logic [AB_ADDR_W-1:0]          agu_rd_ab_row_c;
     logic [AB_ADDR_W-1:0]          agu_rd_ab_col_c;
@@ -195,6 +199,10 @@ module tb_processing_core;
         .agu_wr_ab_col          (ab_trk_col),
         .agu_rd_ab_base_a       (agu_rd_ab_base_a),
         .agu_rd_ab_base_b       (agu_rd_ab_base_b),
+        .agu_rd_ab_a_col_offset (agu_rd_ab_a_col_offset),
+        .agu_rd_ab_b_col_offset (agu_rd_ab_b_col_offset),
+        .agu_rd_ab_b_transpose  (agu_rd_ab_b_transpose),
+        .agu_rd_ab_b_use_res_addr(agu_rd_ab_b_use_res_addr),
         .agu_rd_ab_base_c       (agu_rd_ab_base_c),
         .agu_rd_ab_row_c        (agu_rd_ab_row_c),
         .agu_rd_ab_col_c        (agu_rd_ab_col_c),
@@ -319,6 +327,10 @@ module tb_processing_core;
         agu_wr_ab_base          = 0;
         agu_rd_ab_base_a        = 0;
         agu_rd_ab_base_b        = 0;
+        agu_rd_ab_a_col_offset  = 0;
+        agu_rd_ab_b_col_offset  = 0;
+        agu_rd_ab_b_transpose   = 0;
+        agu_rd_ab_b_use_res_addr = 0;
         agu_rd_ab_base_c        = 0;
         agu_rd_ab_row_c         = 0;
         agu_rd_ab_col_c         = 0;

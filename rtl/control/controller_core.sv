@@ -1,29 +1,8 @@
-// ============================================================================
-// controller_core
-// ----------------------------------------------------------------------------
-// Swin Transformer V2 (Post-Norm) Finite-State Controller.
-//
-// Manages a single window-wise execution of the block:
-//   IDLE -> QKV_Q -> QKV_K -> QKV_V -> S -> ATTN_SM -> V -> PROJ ->
-//          NORM1 -> MLP_GEMM1 -> MLP_ACT -> MLP_GEMM2 -> NORM2 -> DONE
-//
-// All compute-mode controls (systolic-input mux, two-way-adder mode, OB skip,
-// non-linear-block mode, AttnMask start_mat / config_valid, SA MNK dimensions)
-// are PRODUCED here from the current phase. They are *not* taken as inputs
-// from via_top. The only items via_top supplies are runtime *configuration*
-// values that don't change per phase (LN reciprocal, GELU q-scale, requant
-// shift, dimensions M / C / C_mlp, etc.).
-//
-// The AGU reads `phase_id` to drive every base-address output to the
-// processing_core. Row/column inside SA / TWA paths are still issued by the
-// systolic_array_driver inside processing_core; row/column for OB-read and
-// AB-write (the NL pipe) are issued by agu_core.
-// ============================================================================
-
 module controller_core #(
     parameter int DIM_WIDTH      = 16,
     parameter int SA_DIM         = 16,
     parameter int LN_CHUNK_CNT_W = 8,
+    parameter int SM_VECTOR_DIM  = 49,
     parameter int SM_ROW_LEN_W   = 8
 ) (
     input  logic                          clk,
@@ -38,7 +17,10 @@ module controller_core #(
     input  logic [DIM_WIDTH-1:0]          cfg_M,             // tokens / window (= window_M^2)
     input  logic [DIM_WIDTH-1:0]          cfg_C,             // embedding dim
     input  logic [DIM_WIDTH-1:0]          cfg_C_mlp,         // MLP hidden dim
+    input  logic [DIM_WIDTH-1:0]          cfg_num_heads,     // number of attention heads
+    input  logic [DIM_WIDTH-1:0]          cfg_head_dim,      // per-head channel span
     input  logic                          cfg_use_relu,      // 1 = ReLU, 0 = GELU
+    input  logic [LN_CHUNK_CNT_W-1:0]     cfg_ln_num_chunks, // chunks/row for LN
 
     // ---- Status from processing_core ----
     input  logic                          sa_busy,
@@ -47,14 +29,18 @@ module controller_core #(
     input  logic                          nl_busy,
     input  logic                          nl_out_valid,
 
-    // ---- Status from AGU ----
-    // Asserted (level) by the AGU once it has issued the last OB-read /
-    // AB-write address for the current NL phase. Used together with !nl_busy
-    // to decide that the NL pipe has fully drained.
-    input  logic                          agu_nl_done,
-
     // ---- Phase id exposed to AGU ----
     output logic [3:0]                    phase_id,
+    output logic [DIM_WIDTH-1:0]          active_head_id,
+    output logic [DIM_WIDTH-1:0]          active_head_col,
+
+    // ---- NL row/col addresses to AGU ----
+    // Input-side (drive OB-read row/col); Output-side (drive AB-write row/col).
+    // All in element units (col is multiple of SA_DIM).
+    output logic [DIM_WIDTH-1:0]          ctrl_nl_in_row,
+    output logic [DIM_WIDTH-1:0]          ctrl_nl_in_col,
+    output logic [DIM_WIDTH-1:0]          ctrl_nl_out_row,
+    output logic [DIM_WIDTH-1:0]          ctrl_nl_out_col,
 
     // ---- Outputs to processing_core ----
     output logic                          ctrl_sa_start,
@@ -66,8 +52,12 @@ module controller_core #(
     output logic                          ctrl_ob_skip_fmib,
     output logic [2:0]                    ctrl_nl_mode,
     output logic                          ctrl_nl_valid,
-    output logic                          ctrl_am_start_mat
+    output logic                          ctrl_am_start_mat,
+    output logic                          nl_phase_done_dbg
 );
+
+    // SoftMax in-side fixed chunks/row (compile-time, since SM_VECTOR_DIM is a parameter).
+    localparam int SM_IN_CHUNKS_INT = (SM_VECTOR_DIM + SA_DIM - 1) / SA_DIM;
 
     // ------------------------------- phases ------------------------------- 
     localparam logic [3:0] P_IDLE      = 4'd0;
@@ -97,6 +87,22 @@ module controller_core #(
         is_nl_phase = (s==P_ATTN_SM) || (s==P_NORM1) || (s==P_MLP_ACT) || (s==P_NORM2);
     endfunction
 
+    function automatic logic is_sa_writeback_phase(input logic [3:0] s);
+        is_sa_writeback_phase = (s==P_QKV_Q) || (s==P_QKV_K) || (s==P_QKV_V) || (s==P_V);
+    endfunction
+
+    function automatic logic uses_nl_counters(input logic [3:0] s);
+        uses_nl_counters = is_nl_phase(s) || is_sa_writeback_phase(s);
+    endfunction
+
+    logic [DIM_WIDTH-1:0] cfg_num_heads_eff;
+    logic [DIM_WIDTH-1:0] cfg_head_dim_eff;
+    logic                 last_head;
+
+    assign cfg_num_heads_eff = (cfg_num_heads == '0) ? DIM_WIDTH'(1) : cfg_num_heads;
+    assign cfg_head_dim_eff  = (cfg_head_dim  == '0) ? cfg_C        : cfg_head_dim;
+    assign last_head         = ((active_head_id + DIM_WIDTH'(1)) >= cfg_num_heads_eff);
+
     // ------------------------------- phase-done trackers -------------------------------
     // SA done : sticky once sa_res_last seen, cleared on phase change
     logic sa_phase_done;
@@ -109,24 +115,152 @@ module controller_core #(
         else if (sa_res_last)  sa_phase_done <= 1'b1;
     end
 
-    // NL done : the AGU is the authority on "all inputs for this NL phase
-    // have been issued" (it walks the OB-read row/col counters and knows the
-    // last beat). The NL pipe is then drained once nl_busy deasserts.
-    // No multipliers / dividers needed in the controller.
+    // ------------------------------- NL counters -------------------------------
+    // The controller is the source of truth for NL progress. Two counter
+    // pairs (input-issue side, output-capture side) walk the (row, col) grid
+    // for the active NL phase. They drive the OB-read / AB-write addresses
+    // exposed to the AGU and produce nl_in_done / nl_out_done locally —
+    // no `agu_nl_done` dependency.
+    //
+    // Implicit sub-phases (no explicit FSM state):
+    //   ST_NL_ISSUE : !nl_in_done  (ctrl_nl_valid asserted while !nl_busy)
+    //   ST_NL_DRAIN :  nl_in_done && !nl_out_done  (waiting for pipe to flush)
+    //
+    // Per-phase wrap rule (input side):
+    //   P_NORM1, P_NORM2 : chunk-count compare against cfg_ln_num_chunks
+    //   P_MLP_ACT        : element-count compare against cfg_C_mlp
+    //   P_ATTN_SM        : element-count compare against SM_VECTOR_DIM
+    // Per-phase output cadence:
+    //   P_ATTN_SM        : 1 beat per row (col stays 0)
+    //   all others       : 1 beat per input chunk (mirrors input wrap rule)
+    logic [DIM_WIDTH-1:0]      nl_in_row,  nl_out_row;
+    logic [DIM_WIDTH-1:0]      nl_in_col,  nl_out_col;
+    logic [LN_CHUNK_CNT_W-1:0] nl_in_chunk_idx, nl_out_chunk_idx;
+    logic                      nl_in_done, nl_out_done;
+
+    // Combinational : "this beat is the last chunk of the current row"
+    logic nl_in_row_wrap;
+    logic nl_out_row_wrap;
+
+    always_comb begin
+        unique case (state)
+            P_NORM1, P_NORM2 :
+                nl_in_row_wrap = (nl_in_chunk_idx == (cfg_ln_num_chunks - 1));
+            P_MLP_ACT :
+                nl_in_row_wrap = ((nl_in_col + DIM_WIDTH'(SA_DIM)) >= cfg_C_mlp);
+            P_ATTN_SM :
+                nl_in_row_wrap = ((nl_in_col + DIM_WIDTH'(SA_DIM)) >= DIM_WIDTH'(SM_VECTOR_DIM));
+            P_QKV_Q, P_QKV_K, P_QKV_V :
+                nl_in_row_wrap = ((nl_in_col + DIM_WIDTH'(SA_DIM)) >= cfg_C);
+            P_V :
+                nl_in_row_wrap = ((nl_in_col + DIM_WIDTH'(SA_DIM)) >= cfg_head_dim_eff);
+            default :
+                nl_in_row_wrap = 1'b0;
+        endcase
+
+        unique case (state)
+            P_ATTN_SM :
+                // SoftMax emits exactly one beat per row.
+                nl_out_row_wrap = 1'b1;
+            P_NORM1, P_NORM2 :
+                nl_out_row_wrap = (nl_out_chunk_idx == (cfg_ln_num_chunks - 1));
+            P_MLP_ACT :
+                nl_out_row_wrap = ((nl_out_col + DIM_WIDTH'(SA_DIM)) >= cfg_C_mlp);
+            P_QKV_Q, P_QKV_K, P_QKV_V :
+                nl_out_row_wrap = ((nl_out_col + DIM_WIDTH'(SA_DIM)) >= cfg_C);
+            P_V :
+                nl_out_row_wrap = ((nl_out_col + DIM_WIDTH'(SA_DIM)) >= cfg_head_dim_eff);
+            default :
+                nl_out_row_wrap = 1'b0;
+        endcase
+    end
+
+    // Beat enables : input issued = ctrl_nl_valid handshake; output captured
+    // = nl_out_valid pulse from the NL block.
+    logic nl_in_beat;
+    logic nl_out_beat;
+    assign nl_in_beat  = ctrl_nl_valid;            // already gated by !nl_busy && !nl_in_done
+    assign nl_out_beat = nl_out_valid && uses_nl_counters(state);
+
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            nl_in_row        <= '0;
+            nl_in_col        <= '0;
+            nl_in_chunk_idx  <= '0;
+            nl_out_row       <= '0;
+            nl_out_col       <= '0;
+            nl_out_chunk_idx <= '0;
+            nl_in_done       <= 1'b0;
+            nl_out_done      <= 1'b0;
+        end else if (phase_change) begin
+            nl_in_row        <= '0;
+            nl_in_col        <= '0;
+            nl_in_chunk_idx  <= '0;
+            nl_out_row       <= '0;
+            nl_out_col       <= '0;
+            nl_out_chunk_idx <= '0;
+            nl_in_done       <= 1'b0;
+            nl_out_done      <= 1'b0;
+        end else begin
+            // ---- Input side ----
+            if (nl_in_beat && !nl_in_done) begin
+                if (nl_in_row_wrap) begin
+                    nl_in_col       <= '0;
+                    nl_in_chunk_idx <= '0;
+                    if (nl_in_row == (cfg_M - 1)) begin
+                        nl_in_done <= 1'b1;
+                    end else begin
+                        nl_in_row <= nl_in_row + 1'b1;
+                    end
+                end else begin
+                    nl_in_col       <= nl_in_col + DIM_WIDTH'(SA_DIM);
+                    nl_in_chunk_idx <= nl_in_chunk_idx + 1'b1;
+                end
+            end
+
+            // ---- Output side ----
+            if (nl_out_beat && !nl_out_done) begin
+                if (nl_out_row_wrap) begin
+                    nl_out_col       <= '0;
+                    nl_out_chunk_idx <= '0;
+                    if (nl_out_row == (cfg_M - 1)) begin
+                        nl_out_done <= 1'b1;
+                    end else begin
+                        nl_out_row <= nl_out_row + 1'b1;
+                    end
+                end else begin
+                    nl_out_col       <= nl_out_col + DIM_WIDTH'(SA_DIM);
+                    nl_out_chunk_idx <= nl_out_chunk_idx + 1'b1;
+                end
+            end
+        end
+    end
+
+    // Expose row/col to AGU (drives OB-read in-side, AB-write out-side).
+    assign ctrl_nl_in_row  = nl_in_row;
+    assign ctrl_nl_in_col  = nl_in_col;
+    assign ctrl_nl_out_row = nl_out_row;
+    assign ctrl_nl_out_col = nl_out_col;
+
+    // NL phase fully complete : all expected output beats captured AND the
+    // NL block is no longer busy (drains stale work even after the last beat).
     logic nl_phase_done;
-    assign nl_phase_done = is_nl_phase(state) && agu_nl_done && !nl_busy;
+    logic sa_writeback_done;
+    assign nl_phase_done      = is_nl_phase(state) && nl_out_done && !nl_busy;
+    assign sa_writeback_done  = is_sa_writeback_phase(state) && nl_out_done && !nl_busy;
+    assign nl_phase_done_dbg  = uses_nl_counters(state) && nl_out_done && !nl_busy;
 
     // ------------------------------- next-state -------------------------------
     always_comb begin
         next_state = state;
         unique case (state)
             P_IDLE      : if (start)                              next_state = P_QKV_Q;
-            P_QKV_Q     : if (sa_phase_done && !sa_busy)          next_state = P_QKV_K;
-            P_QKV_K     : if (sa_phase_done && !sa_busy)          next_state = P_QKV_V;
-            P_QKV_V     : if (sa_phase_done && !sa_busy)          next_state = P_S;
+            P_QKV_Q     : if (sa_phase_done && !sa_busy && sa_writeback_done) next_state = P_QKV_K;
+            P_QKV_K     : if (sa_phase_done && !sa_busy && sa_writeback_done) next_state = P_QKV_V;
+            P_QKV_V     : if (sa_phase_done && !sa_busy && sa_writeback_done) next_state = P_S;
             P_S         : if (sa_phase_done && !sa_busy)          next_state = P_ATTN_SM;
             P_ATTN_SM   : if (nl_phase_done && !nl_busy)          next_state = P_V;
-            P_V         : if (sa_phase_done && !sa_busy)          next_state = P_PROJ;
+            P_V         : if (sa_phase_done && !sa_busy && sa_writeback_done) next_state = last_head ? P_PROJ : P_S;
             P_PROJ      : if (sa_phase_done && !sa_busy)          next_state = P_NORM1;
             P_NORM1     : if (nl_phase_done && !nl_busy)          next_state = P_MLP_GEMM1;
             P_MLP_GEMM1 : if (sa_phase_done && !sa_busy)          next_state = P_MLP_ACT;
@@ -141,6 +275,25 @@ module controller_core #(
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) state <= P_IDLE;
         else        state <= next_state;
+    end
+
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            active_head_id  <= '0;
+            active_head_col <= '0;
+        end else if (phase_change) begin
+            if ((state == P_IDLE && next_state == P_QKV_Q) ||
+                (state == P_QKV_V && next_state == P_S)) begin
+                active_head_id  <= '0;
+                active_head_col <= '0;
+            end else if (state == P_V && next_state == P_S) begin
+                active_head_id  <= active_head_id + DIM_WIDTH'(1);
+                active_head_col <= active_head_col + cfg_head_dim_eff;
+            end else if (next_state == P_IDLE) begin
+                active_head_id  <= '0;
+                active_head_col <= '0;
+            end
+        end
     end
 
     // ------------------------------- pulses on phase entry -------------------------------
@@ -161,9 +314,12 @@ module controller_core #(
 
     // ------------------------------- NL valid pacing -------------------------------
     // Drive nl_valid high while in an NL phase, throttled by nl_busy and by
-    // the AGU-supplied done flag (no more inputs to issue once agu_nl_done).
+    // the input-side completion flag (no more inputs to issue once nl_in_done).
+    logic sa_writeback_active;
+    assign sa_writeback_active = is_sa_writeback_phase(state) && sa_phase_done && !sa_busy;
+
     always_comb begin
-        ctrl_nl_valid = is_nl_phase(state) && !nl_busy && !agu_nl_done;
+        ctrl_nl_valid = (is_nl_phase(state) || sa_writeback_active) && !nl_busy && !nl_in_done;
     end
 
     // ------------------------------- per-phase SA dimensions -------------------------------
@@ -178,15 +334,15 @@ module controller_core #(
                 ctrl_sa_n = cfg_C;
                 ctrl_sa_k = cfg_C;
             end
-            P_S         : begin   // (M x C) * (C x M)
-                ctrl_sa_m = cfg_M;
-                ctrl_sa_n = cfg_C;
-                ctrl_sa_k = cfg_M;
-            end
-            P_V         : begin   // (M x M) * (M x C)
+            P_S         : begin   // (M x head_dim) * (head_dim x M)
                 ctrl_sa_m = cfg_M;
                 ctrl_sa_n = cfg_M;
-                ctrl_sa_k = cfg_C;
+                ctrl_sa_k = cfg_head_dim_eff;
+            end
+            P_V         : begin   // (M x M) * (M x head_dim)
+                ctrl_sa_m = cfg_M;
+                ctrl_sa_n = cfg_head_dim_eff;
+                ctrl_sa_k = cfg_M;
             end
             P_PROJ      : begin   // (M x C) * (C x C)
                 ctrl_sa_m = cfg_M;

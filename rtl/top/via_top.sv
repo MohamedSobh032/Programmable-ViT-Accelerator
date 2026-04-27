@@ -31,6 +31,12 @@ module via_top #(
     parameter int OB_ADDR_W   = $clog2(OB_DEPTH),
     parameter int AB_ADDR_W   = $clog2(AB_DEPTH),
 
+    parameter int FMIB_ROW_STRIDE = SA_DIM,
+    parameter int WT_ROW_STRIDE   = SA_DIM,
+    parameter int BIAS_ROW_STRIDE = SA_DIM,
+    parameter int OB_ROW_STRIDE   = SA_DIM,
+    parameter int AB_ROW_STRIDE   = SA_DIM,
+
     parameter int LN_PARAM_ADDR_W = $clog2(LN_MAX_CHUNKS),
     parameter int LN_PARAM_ROW_W  = 2 * SA_DIM * DATA_WIDTH,
 
@@ -101,7 +107,10 @@ module via_top #(
     logic [DIM_WIDTH-1:0]             cfg_M;
     logic [DIM_WIDTH-1:0]             cfg_C;
     logic [DIM_WIDTH-1:0]             cfg_C_mlp;
+    logic [DIM_WIDTH-1:0]             cfg_num_heads;
+    logic [DIM_WIDTH-1:0]             cfg_head_dim;
     logic                             cfg_use_relu;
+    logic [7:0]                       cfg_requant_shift;
     logic [LN_CHUNK_CNT_W-1:0]        cfg_ln_num_chunks;
     logic [15:0]                      cfg_ln_recip_c;
     logic signed [15:0]               cfg_gelu_q_scale;
@@ -116,21 +125,38 @@ module via_top #(
 
     logic [FMIB_ADDR_W-1:0]           agu_rd_fmib_base;
     logic [FMIB_ADDR_W-1:0]           agu_rd_fmib_resid_base;
+    logic                             agu_rd_fmib_mode;
+    logic                             agu_rd_fmib_resid_mode;
     logic [WT_ADDR_W-1:0]             agu_rd_wt_base;
+    logic                             agu_rd_wt_mode;
     logic [BIAS_ADDR_W-1:0]           agu_rd_bias_base;
+    logic [BIAS_ADDR_W-1:0]           agu_rd_bias_row_addr;
+    logic                             agu_rd_bias_mode;
     logic [OB_ADDR_W-1:0]             agu_wr_ob_base;
     logic [OB_ADDR_W-1:0]             agu_rd_ob_base_addr;
     logic [OB_ADDR_W-1:0]             agu_rd_ob_row_addr;
     logic [OB_ADDR_W-1:0]             agu_rd_ob_col_addr;
+    logic                             agu_rd_ob_mode;
     logic [AB_ADDR_W-1:0]             agu_wr_ab_base;
     logic [AB_ADDR_W-1:0]             agu_wr_ab_row;
     logic [AB_ADDR_W-1:0]             agu_wr_ab_col;
     logic [AB_ADDR_W-1:0]             agu_rd_ab_base_a;
     logic [AB_ADDR_W-1:0]             agu_rd_ab_base_b;
-    logic [AB_ADDR_W-1:0]             agu_rd_ab_base_c;
-    logic [AB_ADDR_W-1:0]             agu_rd_ab_row_c;
-    logic [AB_ADDR_W-1:0]             agu_rd_ab_col_c;
-    logic                             agu_nl_done;
+    logic [AB_ADDR_W-1:0]             agu_rd_ab_a_col_offset;
+    logic [AB_ADDR_W-1:0]             agu_rd_ab_b_col_offset;
+    logic                             agu_rd_ab_b_transpose;
+    logic                             agu_rd_ab_b_use_res_addr;
+    logic                             agu_rd_ab_mode_a;
+    logic                             agu_rd_ab_mode_b;
+
+    // ---- NL row/col addresses driven by controller_core, consumed by agu_core ----
+    logic [DIM_WIDTH-1:0]             ctrl_nl_in_row;
+    logic [DIM_WIDTH-1:0]             ctrl_nl_in_col;
+    logic [DIM_WIDTH-1:0]             ctrl_nl_out_row;
+    logic [DIM_WIDTH-1:0]             ctrl_nl_out_col;
+    logic [DIM_WIDTH-1:0]             active_head_id;
+    logic [DIM_WIDTH-1:0]             active_head_col;
+    logic                             nl_phase_done_dbg;
 
     // ------------------------------- controller -------------------------------
     control_register_file #(
@@ -146,7 +172,10 @@ module via_top #(
         .cfg_m_dim              (cfg_M),
         .cfg_c_dim              (cfg_C),
         .cfg_c_mlp_dim          (cfg_C_mlp),
+        .cfg_num_heads          (cfg_num_heads),
+        .cfg_head_dim           (cfg_head_dim),
         .cfg_use_relu           (cfg_use_relu),
+        .cfg_requant_shift      (cfg_requant_shift),
         .cfg_gelu_q_scale       (cfg_gelu_q_scale),
         .cfg_ln_num_chunks      (cfg_ln_num_chunks),
         .cfg_ln_recip_c         (cfg_ln_recip_c),
@@ -158,6 +187,7 @@ module via_top #(
         .DIM_WIDTH      (DIM_WIDTH),
         .SA_DIM         (SA_DIM),
         .LN_CHUNK_CNT_W (LN_CHUNK_CNT_W),
+        .SM_VECTOR_DIM  (SM_VECTOR_DIM),
         .SM_ROW_LEN_W   (SM_ROW_LEN_W)
     ) u_controller (
         .clk                     (clk),
@@ -168,14 +198,23 @@ module via_top #(
         .cfg_M                   (cfg_M),
         .cfg_C                   (cfg_C),
         .cfg_C_mlp               (cfg_C_mlp),
+        .cfg_num_heads           (cfg_num_heads),
+        .cfg_head_dim            (cfg_head_dim),
         .cfg_use_relu            (cfg_use_relu),
+        .cfg_ln_num_chunks       (cfg_ln_num_chunks),
         .sa_busy                 (sa_busy),
         .sa_res_valid            (sa_res_valid),
         .sa_res_last             (sa_res_last),
         .nl_busy                 (nl_busy),
         .nl_out_valid            (nl_out_valid),
-        .agu_nl_done             (agu_nl_done),
         .phase_id                (phase_id),
+        .active_head_id          (active_head_id),
+        .active_head_col         (active_head_col),
+        .ctrl_nl_in_row          (ctrl_nl_in_row),
+        .ctrl_nl_in_col          (ctrl_nl_in_col),
+        .ctrl_nl_out_row         (ctrl_nl_out_row),
+        .ctrl_nl_out_col         (ctrl_nl_out_col),
+        .nl_phase_done_dbg       (nl_phase_done_dbg),
         .ctrl_sa_start           (ctrl_sa_start),
         .ctrl_sa_m               (ctrl_sa_m),
         .ctrl_sa_n               (ctrl_sa_n),
@@ -201,30 +240,39 @@ module via_top #(
         .clk                    (clk),
         .rst_n                  (rst_n),
         .phase_id               (phase_id),
-        .nl_out_valid           (nl_out_valid),
+        .active_head_col        (active_head_col),
+        .nl_in_row              (ctrl_nl_in_row),
+        .nl_in_col              (ctrl_nl_in_col),
+        .nl_out_row             (ctrl_nl_out_row),
+        .nl_out_col             (ctrl_nl_out_col),
         .cfg_M                  (cfg_M),
         .cfg_C                  (cfg_C),
         .cfg_C_mlp              (cfg_C_mlp),
-        .ext_ab_rd_base         (ab_rd_base),
-        .ext_ab_rd_row          (ab_rd_row),
-        .ext_ab_rd_col          (ab_rd_col),
         .agu_rd_fmib_base       (agu_rd_fmib_base),
         .agu_rd_fmib_resid_base (agu_rd_fmib_resid_base),
+        .agu_rd_fmib_mode       (agu_rd_fmib_mode),
+        .agu_rd_fmib_resid_mode (agu_rd_fmib_resid_mode),
         .agu_rd_wt_base         (agu_rd_wt_base),
+        .agu_rd_wt_mode         (agu_rd_wt_mode),
         .agu_rd_bias_base       (agu_rd_bias_base),
+        .agu_rd_bias_row_addr   (agu_rd_bias_row_addr),
+        .agu_rd_bias_mode       (agu_rd_bias_mode),
         .agu_wr_ob_base         (agu_wr_ob_base),
         .agu_rd_ob_base_addr    (agu_rd_ob_base_addr),
         .agu_rd_ob_row_addr     (agu_rd_ob_row_addr),
         .agu_rd_ob_col_addr     (agu_rd_ob_col_addr),
+        .agu_rd_ob_mode         (agu_rd_ob_mode),
         .agu_wr_ab_base         (agu_wr_ab_base),
         .agu_wr_ab_row          (agu_wr_ab_row),
         .agu_wr_ab_col          (agu_wr_ab_col),
         .agu_rd_ab_base_a       (agu_rd_ab_base_a),
         .agu_rd_ab_base_b       (agu_rd_ab_base_b),
-        .agu_rd_ab_base_c       (agu_rd_ab_base_c),
-        .agu_rd_ab_row_c        (agu_rd_ab_row_c),
-        .agu_rd_ab_col_c        (agu_rd_ab_col_c),
-        .agu_nl_done            (agu_nl_done)
+        .agu_rd_ab_a_col_offset (agu_rd_ab_a_col_offset),
+        .agu_rd_ab_b_col_offset (agu_rd_ab_b_col_offset),
+        .agu_rd_ab_b_transpose  (agu_rd_ab_b_transpose),
+        .agu_rd_ab_b_use_res_addr(agu_rd_ab_b_use_res_addr),
+        .agu_rd_ab_mode_a       (agu_rd_ab_mode_a),
+        .agu_rd_ab_mode_b       (agu_rd_ab_mode_b)
     );
 
     // ------------------------------- Processing core -------------------------------
@@ -239,10 +287,15 @@ module via_top #(
         .SM_VECTOR_DIM  (SM_VECTOR_DIM),
         .SM_ROW_LEN_W   (SM_ROW_LEN_W),
         .FMIB_DEPTH     (FMIB_DEPTH),
+        .FMIB_ROW_STRIDE(FMIB_ROW_STRIDE),
         .WT_DEPTH       (WT_DEPTH),
+        .WT_ROW_STRIDE  (WT_ROW_STRIDE),
         .BIAS_DEPTH     (BIAS_DEPTH),
+        .BIAS_ROW_STRIDE(BIAS_ROW_STRIDE),
         .OB_DEPTH       (OB_DEPTH),
-        .AB_DEPTH       (AB_DEPTH)
+        .OB_ROW_STRIDE  (OB_ROW_STRIDE),
+        .AB_DEPTH       (AB_DEPTH),
+        .AB_ROW_STRIDE  (AB_ROW_STRIDE)
     ) u_processing_core (
         .clk                     (clk),
         .rst_n                   (rst_n),
@@ -273,20 +326,33 @@ module via_top #(
         // AGU base addresses
         .agu_rd_fmib_base        (agu_rd_fmib_base),
         .agu_rd_fmib_resid_base  (agu_rd_fmib_resid_base),
+        .agu_rd_fmib_mode        (agu_rd_fmib_mode),
+        .agu_rd_fmib_resid_mode  (agu_rd_fmib_resid_mode),
         .agu_rd_wt_base          (agu_rd_wt_base),
+        .agu_rd_wt_mode          (agu_rd_wt_mode),
         .agu_rd_bias_base        (agu_rd_bias_base),
+        .agu_rd_bias_row_addr    (agu_rd_bias_row_addr),
+        .agu_rd_bias_mode        (agu_rd_bias_mode),
         .agu_wr_ob_base          (agu_wr_ob_base),
         .agu_rd_ob_base_addr     (agu_rd_ob_base_addr),
         .agu_rd_ob_row_addr      (agu_rd_ob_row_addr),
         .agu_rd_ob_col_addr      (agu_rd_ob_col_addr),
+        .agu_rd_ob_mode          (agu_rd_ob_mode),
         .agu_wr_ab_base          (agu_wr_ab_base),
         .agu_wr_ab_row           (agu_wr_ab_row),
         .agu_wr_ab_col           (agu_wr_ab_col),
         .agu_rd_ab_base_a        (agu_rd_ab_base_a),
         .agu_rd_ab_base_b        (agu_rd_ab_base_b),
-        .agu_rd_ab_base_c        (agu_rd_ab_base_c),
-        .agu_rd_ab_row_c         (agu_rd_ab_row_c),
-        .agu_rd_ab_col_c         (agu_rd_ab_col_c),
+        .agu_rd_ab_a_col_offset  (agu_rd_ab_a_col_offset),
+        .agu_rd_ab_b_col_offset  (agu_rd_ab_b_col_offset),
+        .agu_rd_ab_b_transpose   (agu_rd_ab_b_transpose),
+        .agu_rd_ab_b_use_res_addr(agu_rd_ab_b_use_res_addr),
+        .agu_rd_ab_base_c        (ab_rd_base),
+        .agu_rd_ab_row_c         (ab_rd_row),
+        .agu_rd_ab_col_c         (ab_rd_col),
+        .agu_rd_ab_mode_a        (agu_rd_ab_mode_a),
+        .agu_rd_ab_mode_b        (agu_rd_ab_mode_b),
+        .agu_rd_ab_mode_c        (1'b0),
         .ab_out_data             (ab_rd_data),
 
         // Controller commands

@@ -105,6 +105,10 @@ module processing_core #(
     // ---- Activation Buffer read interface ----
     input  logic [AB_ADDR_W-1:0]             agu_rd_ab_base_a,          // Activation Buffer read (SA input A)
     input  logic [AB_ADDR_W-1:0]             agu_rd_ab_base_b,          // Activation Buffer read (SA input B)
+    input  logic [AB_ADDR_W-1:0]             agu_rd_ab_a_col_offset,    // Port A column offset for head-local slices
+    input  logic [AB_ADDR_W-1:0]             agu_rd_ab_b_col_offset,    // Port B column offset for head-local slices
+    input  logic                             agu_rd_ab_b_transpose,     // Port B: use SA-B col as row and SA-B row as col
+    input  logic                             agu_rd_ab_b_use_res_addr,  // Port B: use SA result row/col for residual_2
     input  logic [AB_ADDR_W-1:0]             agu_rd_ab_base_c,          // Activation Buffer read (external readback/residual_2)
     input  logic [AB_ADDR_W-1:0]             agu_rd_ab_row_c,           // Activation Buffer read row (external readback/residual_2)
     input  logic [AB_ADDR_W-1:0]             agu_rd_ab_col_c,           // Activation Buffer read col (external readback/residual_2)
@@ -174,11 +178,31 @@ module processing_core #(
     logic signed [DATA_WIDTH-1:0]  ab_rd_a_data      [SA_DIM];  // Port A (SA input A)
     logic signed [DATA_WIDTH-1:0]  ab_rd_b_data      [SA_DIM];  // Port B (SA input B)
     logic signed [DATA_WIDTH-1:0]  ab_rd_c_data      [SA_DIM];  // Port C (external readback / residual_2)
+    logic        [AB_ADDR_W-1:0]   ab_rd_a_row_addr;
+    logic        [AB_ADDR_W-1:0]   ab_rd_a_col_addr;
+    logic        [AB_ADDR_W-1:0]   ab_rd_b_row_addr;
+    logic        [AB_ADDR_W-1:0]   ab_rd_b_col_addr;
     logic signed [DATA_WIDTH-1:0]  nl_out_data       [SA_DIM];
     logic [LN_CHUNK_CNT_W-1:0]     ln_param_rd_addr;
     logic signed [DATA_WIDTH-1:0]  ln_param_gamma    [SA_DIM];
     logic signed [DATA_WIDTH-1:0]  ln_param_beta     [SA_DIM];
     assign ab_out_data = ab_rd_c_data;
+
+    assign ab_rd_a_row_addr = AB_ADDR_W'(sa_a_row_addr);
+    assign ab_rd_a_col_addr = AB_ADDR_W'(sa_a_col_addr) + agu_rd_ab_a_col_offset;
+
+    always_comb begin
+        if (agu_rd_ab_b_use_res_addr) begin
+            ab_rd_b_row_addr = AB_ADDR_W'(sa_res_row_addr);
+            ab_rd_b_col_addr = AB_ADDR_W'(sa_res_col_addr) + agu_rd_ab_b_col_offset;
+        end else if (agu_rd_ab_b_transpose) begin
+            ab_rd_b_row_addr = AB_ADDR_W'(sa_b_col_addr);
+            ab_rd_b_col_addr = AB_ADDR_W'(sa_b_row_addr) + agu_rd_ab_b_col_offset;
+        end else begin
+            ab_rd_b_row_addr = AB_ADDR_W'(sa_b_row_addr);
+            ab_rd_b_col_addr = AB_ADDR_W'(sa_b_col_addr) + agu_rd_ab_b_col_offset;
+        end
+    end
 
     ln_param_buf #(
         .DATA_W     (DATA_WIDTH),
@@ -400,14 +424,14 @@ module processing_core #(
         // Read Port A: SA input A.
         .rd_a_mode       (agu_rd_ab_mode_a),
         .base_rd_a_addr  (agu_rd_ab_base_a),
-        .row_rd_a_addr   (AB_ADDR_W'(sa_a_row_addr)),
-        .col_rd_a_addr   (AB_ADDR_W'(sa_a_col_addr)),
+        .row_rd_a_addr   (ab_rd_a_row_addr),
+        .col_rd_a_addr   (ab_rd_a_col_addr),
         .rd_a_data       (ab_rd_a_data),
         // Read Port B: SA input B.
         .rd_b_mode       (agu_rd_ab_mode_b),
         .base_rd_b_addr  (agu_rd_ab_base_b),
-        .row_rd_b_addr   (AB_ADDR_W'(sa_b_row_addr)),
-        .col_rd_b_addr   (AB_ADDR_W'(sa_b_col_addr)),
+        .row_rd_b_addr   (ab_rd_b_row_addr),
+        .col_rd_b_addr   (ab_rd_b_col_addr),
         .rd_b_data       (ab_rd_b_data),
         // Read Port C: external readback → ab_out_data.
         .rd_c_mode       (agu_rd_ab_mode_c),
