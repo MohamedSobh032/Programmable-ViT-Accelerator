@@ -20,7 +20,7 @@ module tb_processing_core;
     localparam int SM_ROW_LEN_W   = $clog2(SM_VECTOR_DIM + 1);
 
     localparam int M_TILES = (M_DIM + SA_DIM - 1) / SA_DIM;
-    localparam int FMIB_ROW_STRIDE = M_TILES * SA_DIM;
+    localparam int FMIB_ROW_STRIDE = N_DIM;
     localparam int WT_ROW_STRIDE   = N_DIM;
     localparam int BIAS_ROW_STRIDE = 0;
     localparam int OB_ROW_STRIDE   = N_DIM;
@@ -76,12 +76,18 @@ module tb_processing_core;
     // AGU bases / addresses
     logic [FMIB_ADDR_W-1:0]        agu_rd_fmib_base;
     logic [FMIB_ADDR_W-1:0]        agu_rd_fmib_resid_base;
+    logic                          agu_rd_fmib_mode;
+    logic                          agu_rd_fmib_resid_mode;
     logic [WT_ADDR_W-1:0]          agu_rd_wt_base;
+    logic                          agu_rd_wt_mode;
     logic [BIAS_ADDR_W-1:0]        agu_rd_bias_base;
+    logic [BIAS_ADDR_W-1:0]        agu_rd_bias_row_addr;
+    logic                          agu_rd_bias_mode;
     logic [OB_ADDR_W-1:0]          agu_wr_ob_base;
     logic [OB_ADDR_W-1:0]          agu_rd_ob_base_addr;
     logic [OB_ADDR_W-1:0]          agu_rd_ob_row_addr;
     logic [OB_ADDR_W-1:0]          agu_rd_ob_col_addr;
+    logic                          agu_rd_ob_mode;
     logic [AB_ADDR_W-1:0]          agu_wr_ab_base;
 
     // AB write-address tracker — see always_ff block after DUT instantiation.
@@ -90,9 +96,16 @@ module tb_processing_core;
     logic [AB_ADDR_W-1:0]          ab_trk_col;
     logic [AB_ADDR_W-1:0]          agu_rd_ab_base_a;
     logic [AB_ADDR_W-1:0]          agu_rd_ab_base_b;
+    logic [AB_ADDR_W-1:0]          agu_rd_ab_a_col_offset;
+    logic [AB_ADDR_W-1:0]          agu_rd_ab_b_col_offset;
+    logic                          agu_rd_ab_b_transpose;
+    logic                          agu_rd_ab_b_use_res_addr;
     logic [AB_ADDR_W-1:0]          agu_rd_ab_base_c;
     logic [AB_ADDR_W-1:0]          agu_rd_ab_row_c;
     logic [AB_ADDR_W-1:0]          agu_rd_ab_col_c;
+    logic                          agu_rd_ab_mode_a;
+    logic                          agu_rd_ab_mode_b;
+    logic                          agu_rd_ab_mode_c;
     logic signed [DATA_WIDTH-1:0]  ab_out_data [SA_DIM];
 
     // Control
@@ -169,20 +182,33 @@ module tb_processing_core;
         .bias_wr_data           (bias_wr_data),
         .agu_rd_fmib_base       (agu_rd_fmib_base),
         .agu_rd_fmib_resid_base (agu_rd_fmib_resid_base),
+        .agu_rd_fmib_mode       (agu_rd_fmib_mode),
+        .agu_rd_fmib_resid_mode (agu_rd_fmib_resid_mode),
         .agu_rd_wt_base         (agu_rd_wt_base),
+        .agu_rd_wt_mode         (agu_rd_wt_mode),
         .agu_rd_bias_base       (agu_rd_bias_base),
+        .agu_rd_bias_row_addr   (agu_rd_bias_row_addr),
+        .agu_rd_bias_mode       (agu_rd_bias_mode),
         .agu_wr_ob_base         (agu_wr_ob_base),
         .agu_rd_ob_base_addr    (agu_rd_ob_base_addr),
         .agu_rd_ob_row_addr     (agu_rd_ob_row_addr),
         .agu_rd_ob_col_addr     (agu_rd_ob_col_addr),
+        .agu_rd_ob_mode         (agu_rd_ob_mode),
         .agu_wr_ab_base         (agu_wr_ab_base),
         .agu_wr_ab_row          (ab_trk_row),
         .agu_wr_ab_col          (ab_trk_col),
         .agu_rd_ab_base_a       (agu_rd_ab_base_a),
         .agu_rd_ab_base_b       (agu_rd_ab_base_b),
+        .agu_rd_ab_a_col_offset (agu_rd_ab_a_col_offset),
+        .agu_rd_ab_b_col_offset (agu_rd_ab_b_col_offset),
+        .agu_rd_ab_b_transpose  (agu_rd_ab_b_transpose),
+        .agu_rd_ab_b_use_res_addr(agu_rd_ab_b_use_res_addr),
         .agu_rd_ab_base_c       (agu_rd_ab_base_c),
         .agu_rd_ab_row_c        (agu_rd_ab_row_c),
         .agu_rd_ab_col_c        (agu_rd_ab_col_c),
+        .agu_rd_ab_mode_a       (agu_rd_ab_mode_a),
+        .agu_rd_ab_mode_b       (agu_rd_ab_mode_b),
+        .agu_rd_ab_mode_c       (agu_rd_ab_mode_c),
         .ab_out_data            (ab_out_data),
         .ctrl_sa_start          (ctrl_sa_start),
         .ctrl_sa_m              (ctrl_sa_m),
@@ -214,10 +240,10 @@ module tb_processing_core;
     // TB-local stimulus & expected memories  (loaded via $readmemh, then
     // walked into the BRAMs through the DUT's write ports — see preload_*).
     // ------------------------------------------------------------------------
-    // FMIB image is preloaded *transposed-by-tile* so that one BRAM word read
-    // at (row=m_offset, col=k) directly delivers SA_DIM consecutive M-rows of
-    // A at one K-column — the layout the systolic array's A-port expects.
-    // Layout (matches gen_golden_model.transpose_by_tile):
+    // FMIB image is preloaded as SA_DIM-tall column vectors. The skewed-bank
+    // wrapper maps those column vectors into banks so both SA column reads and
+    // TWA row reads can be served without a register-file transpose.
+    // Source layout (matches gen_golden_model.transpose_by_tile):
     //     mem_a_t[(m_tile_idx*K_DIM + k)*SA_DIM + r] = A[m_tile_idx*SA_DIM+r][k]
     logic [7:0] mem_a_t     [0:M_TILES*K_DIM*SA_DIM-1];
     logic [7:0] mem_b       [0:K_DIM*N_DIM-1];
@@ -286,18 +312,31 @@ module tb_processing_core;
         end
         agu_rd_fmib_base        = 0;
         agu_rd_fmib_resid_base  = 0;
+        agu_rd_fmib_mode        = 1'b1;
+        agu_rd_fmib_resid_mode  = 1'b0;
         agu_rd_wt_base          = 0;
+        agu_rd_wt_mode          = 1'b0;
         agu_rd_bias_base        = 0;
+        agu_rd_bias_row_addr    = 0;   // 1-D bias: always row 0
+        agu_rd_bias_mode        = 1'b0;
         agu_wr_ob_base          = 0;
         agu_rd_ob_base_addr     = 0;
         agu_rd_ob_row_addr      = 0;
         agu_rd_ob_col_addr      = 0;
+        agu_rd_ob_mode          = 1'b0;
         agu_wr_ab_base          = 0;
         agu_rd_ab_base_a        = 0;
         agu_rd_ab_base_b        = 0;
+        agu_rd_ab_a_col_offset  = 0;
+        agu_rd_ab_b_col_offset  = 0;
+        agu_rd_ab_b_transpose   = 0;
+        agu_rd_ab_b_use_res_addr = 0;
         agu_rd_ab_base_c        = 0;
         agu_rd_ab_row_c         = 0;
         agu_rd_ab_col_c         = 0;
+        agu_rd_ab_mode_a        = 1'b1;
+        agu_rd_ab_mode_b        = 1'b0;
+        agu_rd_ab_mode_c        = 1'b0;
         ctrl_sa_start           = 0;
         ctrl_sa_m               = 0;
         ctrl_sa_n               = 0;
@@ -382,6 +421,7 @@ module tb_processing_core;
         agu_rd_fmib_base       <= '0;
         agu_rd_wt_base         <= '0;
         agu_rd_bias_base       <= '0;
+        agu_rd_bias_row_addr   <= '0;  // 1-D GEMM bias: always row 0
         agu_wr_ob_base         <= '0;
         ctrl_sa_m              <= DIM_WIDTH'(M_DIM);
         ctrl_sa_n              <= DIM_WIDTH'(N_DIM);

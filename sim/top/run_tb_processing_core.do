@@ -12,7 +12,7 @@ vlog -sv ./rtl/common/subtract_signed_vector.sv
 vlog -sv ./rtl/common/requantizer.sv
 
 # ---- Memory banks ----
-vlog -sv ./rtl/membanks/linearizer.sv
+vlog -sv ./rtl/membanks/skewed_bank_agu.sv
 vlog -sv ./rtl/membanks/bram_sp.sv
 vlog -sv ./rtl/membanks/bram_sp_top.sv
 vlog -sv ./rtl/membanks/bram_dp.sv
