@@ -227,7 +227,6 @@ module processing_core #(
         .ROW_STRIDE     (FMIB_ROW_STRIDE)
     ) u_fmib (
         .clk             (clk),
-        .rst_n           (rst_n),
         .wr_en           (fmib_wr_en),
         .wr_mode         (MODE_COL),
         .base_wr_addr    (fmib_wr_base_addr),
@@ -253,7 +252,6 @@ module processing_core #(
         .DATA_WIDTH     (DATA_WIDTH)
     ) u_wt (
         .clk          (clk),
-        .rst_n        (rst_n),
         .wr_en        (wt_wr_en),
         .wr_mode      (MODE_ROW),
         .base_wr_addr (wt_wr_base_addr),
@@ -275,7 +273,6 @@ module processing_core #(
         .ROW_STRIDE     (BIAS_ROW_STRIDE)
     ) u_bias_buf (
         .clk          (clk),
-        .rst_n        (rst_n),
         .wr_en        (bias_wr_en),
         .wr_mode      (MODE_ROW),
         .base_wr_addr (bias_wr_base_addr),
@@ -362,7 +359,6 @@ module processing_core #(
         .ROW_STRIDE     (OB_ROW_STRIDE)
     ) u_sa_ob (
         .clk          (clk),
-        .rst_n        (rst_n),
         .wr_en        (sa_res_valid),
         .wr_mode      (MODE_ROW),
         .base_wr_addr (agu_wr_ob_base),
@@ -413,7 +409,6 @@ module processing_core #(
         .ROW_STRIDE     (AB_ROW_STRIDE)
     ) u_act_buf (
         .clk             (clk),
-        .rst_n           (rst_n),
         // Write port: NL block output → AB.
         .wr_en           (nl_out_valid),
         .wr_mode         (MODE_ROW),

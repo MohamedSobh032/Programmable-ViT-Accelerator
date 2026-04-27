@@ -7,7 +7,6 @@ module bram_dp_top #(
     parameter int ROW_STRIDE = WIDTH_ELEMENTS
 ) (
     input  logic                            clk,
-    input  logic                            rst_n,
 
     // ---- Write port (preload) ----
     input  logic                            wr_en,
@@ -92,7 +91,6 @@ module bram_dp_top #(
         .BANK_SEL_W     (BANK_SEL_W)
     ) u_bram_dp (
         .clk         (clk),
-        .rst_n       (rst_n),
         .wr_en       (wr_en),
         .wr_addr     (wr_addr),
         .wr_bank     (wr_bank),

@@ -11,7 +11,6 @@ module bram_sp_top #(
     parameter int ROW_STRIDE = WIDTH_ELEMENTS
 ) (
     input  logic                            clk,
-    input  logic                            rst_n,
 
     input  logic                            wr_en,
     input  logic                            wr_mode,
@@ -68,7 +67,6 @@ module bram_sp_top #(
         .BANK_SEL_W     (BANK_SEL_W)
     ) u_bram_sp (
         .clk      (clk),
-        .rst_n    (rst_n),
         .wr_en    (wr_en),
         .wr_addr  (wr_addr),
         .wr_bank  (wr_bank),

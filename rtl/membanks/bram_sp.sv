@@ -6,7 +6,6 @@ module bram_sp #(
     parameter int BANK_SEL_W = $clog2(WIDTH_ELEMENTS)
 ) (
     input  logic                         clk,
-    input  logic                         rst_n,
 
     input  logic                         wr_en,
     input  logic        [ADDR_W-1:0]     wr_addr [WIDTH_ELEMENTS],
@@ -40,10 +39,7 @@ module bram_sp #(
         end
 
         always_ff @(posedge clk) begin
-            if (!rst_n) begin
-                for (int addr = 0; addr < DEPTH; addr++)
-                    mem[bank][addr] <= '0;
-            end else if (wr_en && bank_wr_hit) begin
+            if (wr_en && bank_wr_hit) begin
                 mem[bank][bank_wr_addr] <= bank_wr_data;
             end
         end
