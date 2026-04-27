@@ -95,6 +95,8 @@ module memory_write_unit #(
     logic [7:0]             burst_len_reg;
     logic [7:0]             beat_count;
     logic [AXI_DATA_W-1:0]  data_reg;
+    logic [AXI_DATA_W-1:0]  skid_data;
+    logic                   skid_valid;
 
     // =====================================================================
     // Burst length calculation
@@ -164,6 +166,8 @@ module memory_write_unit #(
             done           <= 1'b0;
             busy           <= 1'b0;
             err_bresp      <= 2'b00;
+            skid_data  <= '0;
+            skid_valid <= 1'b0;
         end else begin
             done <= 1'b0;
 
@@ -178,6 +182,7 @@ module memory_write_unit #(
                         beats_done   <= '0;
                         busy         <= 1'b1;
                         err_bresp    <= 2'b00;
+                        skid_valid <= 1'b0;
                         if (num_beats == '0)
                             state <= S_DONE;
                         else
@@ -216,23 +221,40 @@ module memory_write_unit #(
                 // BRAM (already prefetched), advance rd_ptr.
                 S_W_BEAT: begin
                     if (m_axi_wready) begin
+                        // Beat accepted
                         beats_done   <= beats_done + 1'b1;
                         beat_count   <= beat_count + 1'b1;
                         current_addr <= current_addr + AXI_ADDR_W'(BYTES_PER_BEAT);
-
+                
                         if (beat_count == burst_len_reg) begin
-                            // wlast just sent. Don't prefetch further.
-                            // The S_AW_SEND + S_PF priming bumped rd_ptr
-                            // twice ahead of the data; consumption only
-                            // matched once-per-beat. Rewind by one so
-                            // rd_ptr points exactly at the first beat of
-                            // the next burst.
-                            rd_ptr <= rd_ptr - 1'b1;
-                            state  <= S_B_RESP;
+                            // Last beat of burst - go to B_RESP.
+                            // rd_ptr is over-prefetched by 1; rewind. Discard skid if any.
+                            rd_ptr     <= rd_ptr - 1'b1;
+                            skid_valid <= 1'b0;
+                            state      <= S_B_RESP;
                         end else begin
-                            data_reg <= buf_rd_data;
-                            rd_ptr   <= rd_ptr + 1'b1;
+                            // Shift next beat into data_reg.
+                            // Prefer skid (captured during stall); else take live BRAM output.
+                            if (skid_valid) begin
+                                data_reg   <= skid_data;
+                                skid_valid <= 1'b0;
+                                rd_ptr     <= rd_ptr + 1'b1;
+                            end else begin
+                                data_reg <= buf_rd_data;
+                                rd_ptr   <= rd_ptr + 1'b1;
+                            end
                         end
+                    end else begin
+                        // Stall: wready=0. Capture the live BRAM output into skid the
+                        // first cycle we see the stall, then freeze rd_ptr so BRAM does
+                        // not race ahead and overwrite useful data.
+                        if (!skid_valid) begin
+                            skid_data  <= buf_rd_data;
+                            skid_valid <= 1'b1;
+                            // rd_ptr held - BRAM keeps producing the same beat which we
+                            // already have in skid; harmless.
+                        end
+                        // else: skid full, just hold.
                     end
                 end
 
@@ -241,7 +263,9 @@ module memory_write_unit #(
                         if (m_axi_bresp != 2'b00 && err_bresp == 2'b00)
                             err_bresp <= m_axi_bresp;
 
-                        if (beats_done >= beats_total) begin
+                        // Abort on error: don't issue more bursts if
+                        // this one failed (address fault, slave error).
+                        if (beats_done >= beats_total || m_axi_bresp != 2'b00) begin
                             state <= S_DONE;
                         end else begin
                             // rd_ptr already points at first beat of next
