@@ -1,23 +1,3 @@
-// ============================================================================
-// agu_core
-// ----------------------------------------------------------------------------
-// Phase-indexed Address Generation Unit for the Swin V2 processing_core.
-//
-// Receives the current phase id from controller_core and emits ALL of the
-// `agu_*_base / row / col` addresses that processing_core consumes:
-//   * SA-fed buffers (FMIB / WT / Bias / OB write / AB read A,B):
-//       only the BASE is provided here; row / col come from the systolic
-//       array driver inside processing_core.
-//   * NL-fed buffers (OB read for NL pipe, AB write from NL):
-//       BASE, ROW and COL are all provided here. Row/col are walked by an
-//       internal counter that advances on `nl_out_valid`.
-//   * AB read port C  (external readback): driven by the `ext_*` inputs
-//       so the host / via_top can scan the activation buffer.
-//
-// Memory map slot bases are parameterizable so the same RTL works across
-// configurations.  Defaults assume cfg_M = 49, cfg_C = 96, cfg_C_mlp = 384.
-// ============================================================================
-
 module agu_core #(
     parameter int FMIB_ADDR_W,
     parameter int WT_ADDR_W,
@@ -65,30 +45,38 @@ module agu_core #(
 
     // Phase id (mirrors controller_core encoding)
     input  logic [3:0]                 phase_id,
+    input  logic [DIM_WIDTH-1:0]       active_head_col,
 
-    // NL pacing : advance the (row, col) counter once per produced beat
-    input  logic                       nl_out_valid,
+    // NL row/col addresses sourced from controller_core. Element units;
+    // column counters are multiples of SA_DIM. The AGU is a pure
+    // base-address ROM and forwards these straight through to OB-read /
+    // AB-write outputs.
+    input  logic [DIM_WIDTH-1:0]       nl_in_row,
+    input  logic [DIM_WIDTH-1:0]       nl_in_col,
+    input  logic [DIM_WIDTH-1:0]       nl_out_row,
+    input  logic [DIM_WIDTH-1:0]       nl_out_col,
 
     // Configuration : matrix dimensions for the current execution
     input  logic [DIM_WIDTH-1:0]       cfg_M,
     input  logic [DIM_WIDTH-1:0]       cfg_C,
     input  logic [DIM_WIDTH-1:0]       cfg_C_mlp,
 
-    // External AB read port C address (for host readback)
-    input  logic [AB_ADDR_W-1:0]       ext_ab_rd_base,
-    input  logic [AB_ADDR_W-1:0]       ext_ab_rd_row,
-    input  logic [AB_ADDR_W-1:0]       ext_ab_rd_col,
-
     // ---- Outputs to processing_core ---- //
     output logic [FMIB_ADDR_W-1:0]     agu_rd_fmib_base,
     output logic [FMIB_ADDR_W-1:0]     agu_rd_fmib_resid_base,
+    output logic                       agu_rd_fmib_mode,
+    output logic                       agu_rd_fmib_resid_mode,
     output logic [WT_ADDR_W-1:0]       agu_rd_wt_base,
+    output logic                       agu_rd_wt_mode,
     output logic [BIAS_ADDR_W-1:0]     agu_rd_bias_base,
+    output logic [BIAS_ADDR_W-1:0]     agu_rd_bias_row_addr,
+    output logic                       agu_rd_bias_mode,
 
     output logic [OB_ADDR_W-1:0]       agu_wr_ob_base,
     output logic [OB_ADDR_W-1:0]       agu_rd_ob_base_addr,
     output logic [OB_ADDR_W-1:0]       agu_rd_ob_row_addr,
     output logic [OB_ADDR_W-1:0]       agu_rd_ob_col_addr,
+    output logic                       agu_rd_ob_mode,
 
     output logic [AB_ADDR_W-1:0]       agu_wr_ab_base,
     output logic [AB_ADDR_W-1:0]       agu_wr_ab_row,
@@ -96,14 +84,12 @@ module agu_core #(
 
     output logic [AB_ADDR_W-1:0]       agu_rd_ab_base_a,
     output logic [AB_ADDR_W-1:0]       agu_rd_ab_base_b,
-    output logic [AB_ADDR_W-1:0]       agu_rd_ab_base_c,
-    output logic [AB_ADDR_W-1:0]       agu_rd_ab_row_c,
-    output logic [AB_ADDR_W-1:0]       agu_rd_ab_col_c,
-
-    // ---- Phase-completion flag for the controller ----
-    // Asserted (level) once the AGU has issued the last OB-read / AB-write
-    // address pair for the current NL phase. Held high until phase_id changes.
-    output logic                       agu_nl_done
+    output logic [AB_ADDR_W-1:0]       agu_rd_ab_a_col_offset,
+    output logic [AB_ADDR_W-1:0]       agu_rd_ab_b_col_offset,
+    output logic                       agu_rd_ab_b_transpose,
+    output logic                       agu_rd_ab_b_use_res_addr,
+    output logic                       agu_rd_ab_mode_a,
+    output logic                       agu_rd_ab_mode_b
 );
 
     // Phase encoding (must mirror controller_core exactly)
@@ -122,54 +108,8 @@ module agu_core #(
     localparam logic [3:0] P_NORM2     = 4'd12;
     localparam logic [3:0] P_DONE      = 4'd13;
 
-    // ------------------------------------------------------------------
-    // NL row / col walker  (output stream of the NL block)
-    // ------------------------------------------------------------------
-    // Walk (row=0..M-1, col=0..ceil(N/SA_DIM)-1) in row-major order.
-    // For ATTN_SM the softmax unit emits one full row per beat -> col stays 0.
-    // ------------------------------------------------------------------
-    logic [DIM_WIDTH-1:0] nl_row;
-    logic [DIM_WIDTH-1:0] nl_col;       // element-units, multiples of SA_DIM
-    logic [DIM_WIDTH-1:0] phase_n;
-    logic                 phase_is_attn_sm;
-    logic [3:0]           phase_id_q;
-
-    always_comb begin
-        unique case (phase_id)
-            P_NORM1, P_NORM2     : phase_n = cfg_C;
-            P_MLP_ACT            : phase_n = cfg_C_mlp;
-            P_ATTN_SM            : phase_n = cfg_M;       // unused (single-beat per row)
-            default              : phase_n = cfg_C;
-        endcase
-        phase_is_attn_sm = (phase_id == P_ATTN_SM);
-    end
-
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
-            nl_row     <= '0;
-            nl_col     <= '0;
-            phase_id_q <= P_IDLE;
-        end else begin
-            phase_id_q <= phase_id;
-            if (phase_id != phase_id_q) begin
-                nl_row <= '0;
-                nl_col <= '0;
-            end else if (nl_out_valid) begin
-                if (phase_is_attn_sm) begin
-                    // 1 beat per row
-                    nl_col <= '0;
-                    nl_row <= (nl_row + 1'b1 < cfg_M) ? (nl_row + 1'b1) : '0;
-                end else begin
-                    if (nl_col + DIM_WIDTH'(SA_DIM) >= phase_n) begin
-                        nl_col <= '0;
-                        nl_row <= (nl_row + 1'b1 < cfg_M) ? (nl_row + 1'b1) : '0;
-                    end else begin
-                        nl_col <= nl_col + DIM_WIDTH'(SA_DIM);
-                    end
-                end
-            end
-        end
-    end
+    localparam logic MODE_ROW = 1'b0;
+    localparam logic MODE_COL = 1'b1;
 
     // ------------------------------------------------------------------
     // Per-phase base-address ROMs
@@ -231,41 +171,65 @@ module agu_core #(
         endcase
     endfunction
 
-    // ------------------------------------------------------------------
-    // Address output assignments
-    // ------------------------------------------------------------------
-    // FMIB read base : original X (used by SA matrix-A in QKV phases)
-    // FMIB residual base : original X (used by TWA residual_1 in PROJ)
-    assign agu_rd_fmib_base       = FMIB_ADDR_W'(FMIB_X_BASE);
-    assign agu_rd_fmib_resid_base = FMIB_ADDR_W'(FMIB_X_BASE);
+    function automatic logic ab_src_b_mode_f(input logic [3:0] p);
+        unique case (p)
+            P_S     : ab_src_b_mode_f = MODE_COL; // K is stored as K; SA B needs K^T rows.
+            default : ab_src_b_mode_f = MODE_ROW;
+        endcase
+    endfunction
 
-    assign agu_rd_wt_base   = wt_base_f(phase_id);
-    assign agu_rd_bias_base = bias_base_f(phase_id);
+    always_comb begin
+        // FMIB read base : original X (used by SA matrix-A in QKV phases)
+        // FMIB residual base : original X (used by TWA residual_1 in PROJ)
+        agu_rd_fmib_base       = FMIB_ADDR_W'(FMIB_X_BASE);
+        agu_rd_fmib_resid_base = FMIB_ADDR_W'(FMIB_X_BASE);
+        agu_rd_fmib_mode       = MODE_COL;
+        agu_rd_fmib_resid_mode = MODE_ROW;
 
-    // OB write/read : single scratchpad slot at OB_BASE
-    assign agu_wr_ob_base       = OB_ADDR_W'(OB_BASE);
-    assign agu_rd_ob_base_addr  = OB_ADDR_W'(OB_BASE);
-    assign agu_rd_ob_row_addr   = OB_ADDR_W'(nl_row);
-    assign agu_rd_ob_col_addr   = OB_ADDR_W'(nl_col);
+        agu_rd_wt_base          = wt_base_f(phase_id);
+        agu_rd_wt_mode          = MODE_ROW;
+        agu_rd_bias_base        = bias_base_f(phase_id);
+        agu_rd_bias_row_addr    = '0;
+        agu_rd_bias_mode        = MODE_ROW;
 
-    // AB write : destination base + walker row/col
-    assign agu_wr_ab_base = ab_dest_base_f(phase_id);
-    assign agu_wr_ab_row  = AB_ADDR_W'(nl_row);
-    assign agu_wr_ab_col  = AB_ADDR_W'(nl_col);
+        // OB write/read : single scratchpad slot at OB_BASE.
+        // Row/col on the read side come from controller_core's input-side counter.
+        agu_wr_ob_base       = OB_ADDR_W'(OB_BASE);
+        agu_rd_ob_base_addr  = OB_ADDR_W'(OB_BASE);
+        agu_rd_ob_row_addr   = OB_ADDR_W'(nl_in_row);
+        agu_rd_ob_col_addr   = OB_ADDR_W'(nl_in_col);
+        agu_rd_ob_mode       = MODE_ROW;
 
-    // AB read ports A/B : SA-fed (only base from AGU)
-    assign agu_rd_ab_base_a = ab_src_a_base_f(phase_id);
-    assign agu_rd_ab_base_b = ab_src_b_base_f(phase_id);
+        // AB write : destination base + controller's output-side row/col.
+        agu_wr_ab_base = ab_dest_base_f(phase_id);
+        agu_wr_ab_row  = AB_ADDR_W'(nl_out_row);
+        agu_wr_ab_col  = AB_ADDR_W'(nl_out_col);
 
-    // AB read port C : external readback
-    assign agu_rd_ab_base_c = ext_ab_rd_base;
-    assign agu_rd_ab_row_c  = ext_ab_rd_row;
-    assign agu_rd_ab_col_c  = ext_ab_rd_col;
+        // AB read ports A/B : SA-fed with narrow head/transpose modifiers.
+        agu_rd_ab_base_a          = ab_src_a_base_f(phase_id);
+        agu_rd_ab_base_b          = ab_src_b_base_f(phase_id);
+        agu_rd_ab_a_col_offset    = '0;
+        agu_rd_ab_b_col_offset    = '0;
+        agu_rd_ab_b_transpose     = 1'b0;
+        agu_rd_ab_b_use_res_addr  = 1'b0;
+        agu_rd_ab_mode_a          = MODE_COL;
+        agu_rd_ab_mode_b          = ab_src_b_mode_f(phase_id);
 
-    // TODO: drive from internal OB-read row/col walker once the NL-phase
-    // address sequencer is implemented. Tied low for now so the controller
-    // simply falls back on its SA-side handshakes (NL phases will block on
-    // this signal until the AGU asserts it).
-    assign agu_nl_done = 1'b0;
+        unique case (phase_id)
+            P_S: begin
+                agu_rd_ab_a_col_offset = AB_ADDR_W'(active_head_col);
+                agu_rd_ab_b_col_offset = AB_ADDR_W'(active_head_col);
+                agu_rd_ab_b_transpose  = 1'b1;
+            end
+            P_V: begin
+                agu_rd_ab_b_col_offset = AB_ADDR_W'(active_head_col);
+                agu_wr_ab_col          = AB_ADDR_W'(active_head_col + nl_out_col);
+            end
+            P_MLP_GEMM2: begin
+                agu_rd_ab_b_use_res_addr = 1'b1;
+            end
+            default: ;
+        endcase
+    end
 
 endmodule
