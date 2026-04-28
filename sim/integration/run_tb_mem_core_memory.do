@@ -17,6 +17,7 @@ vlog -sv ./rtl/membanks/bram_dp.sv
 vlog -sv ./rtl/membanks/bram_dp_top.sv
 vlog -sv ./rtl/membanks/bram_sp.sv
 vlog -sv ./rtl/membanks/bram_sp_top.sv
+vlog -sv ./rtl/membanks/skewed_bank_agu.sv
 vlog -sv ./rtl/membanks/bram_tp.sv
 vlog -sv ./rtl/membanks/bram_tp_top.sv
 vlog -sv ./rtl/membanks/linearizer.sv
@@ -88,7 +89,6 @@ add wave sim:/tb_mem_core_memory/xfer_start
 add wave -radix unsigned    sim:/tb_mem_core_memory/xfer_type
 add wave -radix hexadecimal sim:/tb_mem_core_memory/xfer_addr
 add wave -radix unsigned    sim:/tb_mem_core_memory/xfer_len
-add wave -radix unsigned    sim:/tb_mem_core_memory/xfer_buf_base
 add wave sim:/tb_mem_core_memory/xfer_done
 add wave sim:/tb_mem_core_memory/xfer_busy
 add wave -radix hexadecimal sim:/tb_mem_core_memory/xfer_err
@@ -156,7 +156,7 @@ add wave sim:/tb_mem_core_memory/buf_wt_a_wr_en
 add wave -radix unsigned    sim:/tb_mem_core_memory/buf_wt_a_addr
 add wave sim:/tb_mem_core_memory/buf_bias_a_wr_en
 add wave -radix unsigned    sim:/tb_mem_core_memory/buf_bias_a_addr
-add wave -radix unsigned    sim:/tb_mem_core_memory/buf_out_b_rd_addr
+add wave -radix unsigned    sim:/tb_mem_core_memory/mwu_beat_idx
 add wave -radix hexadecimal sim:/tb_mem_core_memory/buf_out_b_rd_data
 
 # ── buffer_subsystem internals ──
@@ -176,19 +176,15 @@ add wave -radix unsigned sim:/tb_mem_core_memory/u_bs/pack_base_beat
 add wave -radix unsigned sim:/tb_mem_core_memory/u_bs/beat_offset
 add wave -radix unsigned sim:/tb_mem_core_memory/u_bs/row_off
 add wave -radix unsigned sim:/tb_mem_core_memory/u_bs/bir
-add wave -radix unsigned sim:/tb_mem_core_memory/u_bs/target_row
 
 # ── processing_core write enables ──
 add wave -divider "processing_core write enables"
 add wave sim:/tb_mem_core_memory/bs_fmib_wr_en
-add wave -radix unsigned sim:/tb_mem_core_memory/bs_fmib_wr_base_addr
 add wave -radix unsigned sim:/tb_mem_core_memory/bs_fmib_wr_row_addr
 add wave -radix unsigned sim:/tb_mem_core_memory/bs_fmib_wr_col_addr
 add wave sim:/tb_mem_core_memory/bs_wt_wr_en
-add wave -radix unsigned sim:/tb_mem_core_memory/bs_wt_wr_base_addr
 add wave -radix unsigned sim:/tb_mem_core_memory/bs_wt_wr_row_addr
 add wave sim:/tb_mem_core_memory/bs_bias_wr_en
-add wave -radix unsigned sim:/tb_mem_core_memory/bs_bias_wr_base_addr
 add wave -radix unsigned sim:/tb_mem_core_memory/bs_bias_wr_row_addr
 
 # ── LN param buffer ──
@@ -199,7 +195,6 @@ add wave -radix hexadecimal sim:/tb_mem_core_memory/bs_ln_param_wr_data
 
 # ── AB readback ──
 add wave -divider "AB Readback (Port C)"
-add wave -radix unsigned sim:/tb_mem_core_memory/bs_ab_rd_base_c
 add wave -radix unsigned sim:/tb_mem_core_memory/bs_ab_rd_row_c
 add wave -radix unsigned sim:/tb_mem_core_memory/bs_ab_rd_col_c
 

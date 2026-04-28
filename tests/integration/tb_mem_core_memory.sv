@@ -82,7 +82,10 @@ module tb_mem_core_memory;
     localparam int BEATS_PER_ROW   = (SA_DIM * DATA_WIDTH) / AXI_DATA_W;  // 1 for SA_DIM=16
 
     // Test sizes
-    localparam int T1_ROWS  = 32;
+    // T1 (FMIB, MODE_COL): the skewed-bank AGU bijectively maps a single
+    // SA_DIM x SA_DIM tile when ROW_STRIDE=SA_DIM. Sending more than
+    // SA_DIM column-beats causes (bank, addr) collisions across tiles.
+    localparam int T1_ROWS  = 16;
     localparam int T1_BEATS = T1_ROWS * BEATS_PER_ROW;
     localparam int T2_ROWS  = 48;
     localparam int T2_BEATS = T2_ROWS * BEATS_PER_ROW;
@@ -167,7 +170,6 @@ module tb_mem_core_memory;
     logic [2:0]              xfer_type;
     logic [AXI_ADDR_W-1:0]   xfer_addr;
     logic [BUF_ADDR_W-1:0]   xfer_len;
-    logic [BUF_ADDR_W-1:0]   xfer_buf_base;
     logic                    xfer_done;
     logic                    xfer_busy;
     logic [3:0]              xfer_err;
@@ -182,7 +184,7 @@ module tb_mem_core_memory;
     logic                    buf_bias_a_wr_en;
     logic [BUF_ADDR_W-1:0]   buf_bias_a_addr;
     logic [AXI_DATA_W-1:0]   buf_bias_a_wr_data;
-    logic [BUF_ADDR_W-1:0]   buf_out_b_rd_addr;
+    logic [BUF_ADDR_W-1:0]   mwu_beat_idx;
     logic [AXI_DATA_W-1:0]   buf_out_b_rd_data;
 
     // straps
@@ -192,25 +194,21 @@ module tb_mem_core_memory;
 
     // buffer_subsystem -> processing_core (preload write ports)
     logic                              bs_fmib_wr_en;
-    logic [FMIB_ADDR_W-1:0]           bs_fmib_wr_base_addr;
     logic [FMIB_ADDR_W-1:0]           bs_fmib_wr_row_addr;
     logic [FMIB_ADDR_W-1:0]           bs_fmib_wr_col_addr;
     logic signed [DATA_WIDTH-1:0]     bs_fmib_wr_data [SA_DIM];
 
     logic                              bs_wt_wr_en;
-    logic [WT_ADDR_W-1:0]             bs_wt_wr_base_addr;
     logic [WT_ADDR_W-1:0]             bs_wt_wr_row_addr;
     logic [WT_ADDR_W-1:0]             bs_wt_wr_col_addr;
     logic signed [DATA_WIDTH-1:0]     bs_wt_wr_data [SA_DIM];
 
     logic                              bs_bias_wr_en;
-    logic [BIAS_ADDR_W-1:0]           bs_bias_wr_base_addr;
     logic [BIAS_ADDR_W-1:0]           bs_bias_wr_row_addr;
     logic [BIAS_ADDR_W-1:0]           bs_bias_wr_col_addr;
     logic signed [DATA_WIDTH-1:0]     bs_bias_wr_data [SA_DIM];
 
-    // AB readback (MWU packer source)
-    logic [AB_ADDR_W-1:0]             bs_ab_rd_base_c;
+    // AB readback (MWU packer source) — base supplied externally (AGU)
     logic [AB_ADDR_W-1:0]             bs_ab_rd_row_c;
     logic [AB_ADDR_W-1:0]             bs_ab_rd_col_c;
     logic signed [DATA_WIDTH-1:0]     pc_ab_out_data [SA_DIM];
@@ -222,12 +220,6 @@ module tb_mem_core_memory;
 
     logic                              bs_unpack_busy;
     logic                              bs_pack_busy;
-
-    // buffer_subsystem row-base inputs
-    logic [FMIB_ADDR_W-1:0]           pack_fmib_base;
-    logic [WT_ADDR_W-1:0]             pack_wt_base;
-    logic [BIAS_ADDR_W-1:0]           pack_bias_base;
-    logic [AB_ADDR_W-1:0]             pack_ab_base;
 
     // =====================================================================
     // Counters for write-enable pulses (used by T1 to verify DMA path)
@@ -361,7 +353,6 @@ module tb_mem_core_memory;
         .xfer_type    (xfer_type),
         .xfer_addr    (xfer_addr),
         .xfer_len     (xfer_len),
-        .xfer_buf_base(xfer_buf_base),
         .xfer_done    (xfer_done),
         .xfer_busy    (xfer_busy),
         .xfer_err     (xfer_err),
@@ -402,7 +393,7 @@ module tb_mem_core_memory;
         .buf_bias_a_wr_en (buf_bias_a_wr_en),
         .buf_bias_a_addr  (buf_bias_a_addr),
         .buf_bias_a_wr_data(buf_bias_a_wr_data),
-        .buf_out_b_rd_addr(buf_out_b_rd_addr),
+        .mwu_beat_idx     (mwu_beat_idx),
         .buf_out_b_rd_data(buf_out_b_rd_data),
 
         .unpack_start(unpack_start),
@@ -426,14 +417,11 @@ module tb_mem_core_memory;
     ) u_bs (
         .clk(clk), .rst_n(rst_n),
 
+        .cfg_m_dim     (16'(SA_DIM)),  // single-tile width for this TB
+
         .unpack_start  (unpack_start),
         .pack_start    (pack_start),
         .unpack_type   (unpack_type),
-
-        .pack_fmib_base(pack_fmib_base),
-        .pack_wt_base  (pack_wt_base),
-        .pack_bias_base(pack_bias_base),
-        .pack_ab_base  (pack_ab_base),
 
         .buf_act_a_wr_en  (buf_act_a_wr_en),
         .buf_act_a_addr   (buf_act_a_addr),
@@ -444,28 +432,24 @@ module tb_mem_core_memory;
         .buf_bias_a_wr_en (buf_bias_a_wr_en),
         .buf_bias_a_addr  (buf_bias_a_addr),
         .buf_bias_a_wr_data(buf_bias_a_wr_data),
-        .buf_out_b_rd_addr(buf_out_b_rd_addr),
+        .mwu_beat_idx     (mwu_beat_idx),
         .buf_out_b_rd_data(buf_out_b_rd_data),
 
         .fmib_wr_en       (bs_fmib_wr_en),
-        .fmib_wr_base_addr(bs_fmib_wr_base_addr),
         .fmib_wr_row_addr (bs_fmib_wr_row_addr),
         .fmib_wr_col_addr (bs_fmib_wr_col_addr),
         .fmib_wr_data     (bs_fmib_wr_data),
 
         .wt_wr_en       (bs_wt_wr_en),
-        .wt_wr_base_addr(bs_wt_wr_base_addr),
         .wt_wr_row_addr (bs_wt_wr_row_addr),
         .wt_wr_col_addr (bs_wt_wr_col_addr),
         .wt_wr_data     (bs_wt_wr_data),
 
         .bias_wr_en       (bs_bias_wr_en),
-        .bias_wr_base_addr(bs_bias_wr_base_addr),
         .bias_wr_row_addr (bs_bias_wr_row_addr),
         .bias_wr_col_addr (bs_bias_wr_col_addr),
         .bias_wr_data     (bs_bias_wr_data),
 
-        .ab_rd_base_c(bs_ab_rd_base_c),
         .ab_rd_row_c (bs_ab_rd_row_c),
         .ab_rd_col_c (bs_ab_rd_col_c),
         .ab_out_data (pc_ab_out_data),
@@ -499,40 +483,53 @@ module tb_mem_core_memory;
 
         // ---- FMIB write (from buffer_subsystem) ----
         .fmib_wr_en       (bs_fmib_wr_en),
-        .fmib_wr_base_addr(bs_fmib_wr_base_addr),
+        .fmib_wr_base_addr({FMIB_ADDR_W{1'b0}}),
         .fmib_wr_row_addr (bs_fmib_wr_row_addr),
         .fmib_wr_col_addr (bs_fmib_wr_col_addr),
         .fmib_wr_data     (bs_fmib_wr_data),
 
         // ---- WT write (from buffer_subsystem) ----
         .wt_wr_en       (bs_wt_wr_en),
-        .wt_wr_base_addr(bs_wt_wr_base_addr),
+        .wt_wr_base_addr({WT_ADDR_W{1'b0}}),
         .wt_wr_row_addr (bs_wt_wr_row_addr),
         .wt_wr_col_addr (bs_wt_wr_col_addr),
         .wt_wr_data     (bs_wt_wr_data),
 
         // ---- BIAS write (from buffer_subsystem) ----
         .bias_wr_en       (bs_bias_wr_en),
-        .bias_wr_base_addr(bs_bias_wr_base_addr),
+        .bias_wr_base_addr({BIAS_ADDR_W{1'b0}}),
         .bias_wr_row_addr (bs_bias_wr_row_addr),
         .bias_wr_col_addr (bs_bias_wr_col_addr),
         .bias_wr_data     (bs_bias_wr_data),
 
-        // ---- AGU base addresses (idle — compute not used) ----
+        // ---- AGU base addresses + modes (idle — compute not used) ----
         .agu_rd_fmib_base      ('0),
+        .agu_rd_fmib_mode      (1'b0),
         .agu_rd_fmib_resid_base('0),
+        .agu_rd_fmib_resid_mode(1'b0),
         .agu_rd_wt_base        ('0),
+        .agu_rd_wt_mode        (1'b0),
         .agu_rd_bias_base      ('0),
+        .agu_rd_bias_row_addr  ('0),
+        .agu_rd_bias_mode      (1'b0),
         .agu_wr_ob_base        ('0),
         .agu_rd_ob_base_addr   ('0),
         .agu_rd_ob_row_addr    ('0),
         .agu_rd_ob_col_addr    ('0),
+        .agu_rd_ob_mode        (1'b0),
         .agu_wr_ab_base        ('0),
         .agu_wr_ab_row         ('0),
         .agu_wr_ab_col         ('0),
         .agu_rd_ab_base_a      ('0),
+        .agu_rd_ab_mode_a      (1'b0),
         .agu_rd_ab_base_b      ('0),
-        .agu_rd_ab_base_c      (bs_ab_rd_base_c),
+        .agu_rd_ab_mode_b      (1'b0),
+        .agu_rd_ab_a_col_offset    ('0),
+        .agu_rd_ab_b_col_offset    ('0),
+        .agu_rd_ab_b_transpose     (1'b0),
+        .agu_rd_ab_b_use_res_addr  (1'b0),
+        .agu_rd_ab_base_c      ('0),
+        .agu_rd_ab_mode_c      (1'b0),  // ROW mode for MWU readback
         .agu_rd_ab_row_c       (bs_ab_rd_row_c),
         .agu_rd_ab_col_c       (bs_ab_rd_col_c),
         .ab_out_data           (pc_ab_out_data),
@@ -583,22 +580,12 @@ module tb_mem_core_memory;
     task automatic do_xfer(
         input logic [2:0]            xtype,
         input logic [AXI_ADDR_W-1:0] addr,
-        input logic [BUF_ADDR_W-1:0] beats,
-        input logic [BUF_ADDR_W-1:0] buf_base,
-        input logic [FMIB_ADDR_W-1:0] fmib_base,
-        input logic [WT_ADDR_W-1:0]   wt_base,
-        input logic [BIAS_ADDR_W-1:0] bias_base,
-        input logic [AB_ADDR_W-1:0]   ab_base
+        input logic [BUF_ADDR_W-1:0] beats
     );
         @(posedge clk);
         xfer_type       <= xtype;
         xfer_addr       <= addr;
         xfer_len        <= beats;
-        xfer_buf_base   <= buf_base;
-        pack_fmib_base  <= fmib_base;
-        pack_wt_base    <= wt_base;
-        pack_bias_base  <= bias_base;
-        pack_ab_base    <= ab_base;
         xfer_start      <= 1'b1;
         @(posedge clk);
         xfer_start <= 1'b0;
@@ -615,11 +602,6 @@ module tb_mem_core_memory;
         xfer_type       = '0;
         xfer_addr       = '0;
         xfer_len        = '0;
-        xfer_buf_base   = '0;
-        pack_fmib_base  = '0;
-        pack_wt_base    = '0;
-        pack_bias_base  = '0;
-        pack_ab_base    = '0;
         clear_wr_counts = 0;
 
         // Seed DRAM patterns
@@ -643,8 +625,7 @@ module tb_mem_core_memory;
         clear_wr_counts = 1; #1; clear_wr_counts = 0;
         $display("\n=== T1: MRU -> FMIB (xfer_type=000) %0d beats / %0d rows ===",
                  T1_BEATS, T1_ROWS);
-        do_xfer(3'b000, T1_SRC_ADDR, BUF_ADDR_W'(T1_BEATS), '0,
-                FMIB_ADDR_W'(0), WT_ADDR_W'(0), BIAS_ADDR_W'(0), AB_ADDR_W'(0));
+        do_xfer(3'b000, T1_SRC_ADDR, BUF_ADDR_W'(T1_BEATS));
         repeat(2) @(posedge clk);
 
         // Check: did we get the expected number of write-enable pulses?
@@ -662,11 +643,17 @@ module tb_mem_core_memory;
             test_errors++;
         end
 
-        // Full element-by-element verify: BRAM[row] should match DMA beat row.
+        // Full element-by-element verify with skewed-bank inverse mapping.
+        // FMIB writes mode=COL with cfg_m_dim=SA_DIM=16 → each beat r maps
+        // to (row=0, col=r). Lane c lands at:
+        //   bank = (0 + r + c) & (SA_DIM-1)
+        //   addr = 0 + c + (r >> WORD_SHIFT)   (ROW_WORDS=1, WORD_SHIFT=4)
         for (int r = 0; r < T1_ROWS; r++) begin
             for (int c = 0; c < SA_DIM; c++) begin
+                automatic int bank = (r + c) & (SA_DIM-1);
+                automatic int addr = c + (r >> 4);
                 automatic byte exp = expected_byte_from_beat(r, c, 8'hA1);
-                automatic byte got = byte'(u_pc.u_fmib.u_bram_dp.mem[r][c]);
+                automatic byte got = byte'(u_pc.u_fmib.u_bram_dp.mem[bank][addr]);
                 if (got !== exp) begin
                     test_errors++;
                     if (test_errors <= 16)
@@ -684,19 +671,19 @@ module tb_mem_core_memory;
         test_errors = 0;
         $display("\n=== T2: MRU -> WT (xfer_type=001) %0d beats / %0d rows ===",
                  T2_BEATS, T2_ROWS);
-        do_xfer(3'b001, T2_SRC_ADDR, BUF_ADDR_W'(T2_BEATS), '0,
-                FMIB_ADDR_W'(0), WT_ADDR_W'(0), BIAS_ADDR_W'(0), AB_ADDR_W'(0));
+        do_xfer(3'b001, T2_SRC_ADDR, BUF_ADDR_W'(T2_BEATS));
         repeat(2) @(posedge clk);
 
-        // WT uses ROW_MAJOR with ROW_STRIDE=SA_DIM=16, WIDTH_ELEMENTS=SA_DIM=16.
-        // Linearizer: elem = row * 16 + col = row * 16 + 0 = row * 16
-        //             word = (row * 16) >> 4 = row
-        //             addr = base + row = 0 + row = row
-        // So each committed row maps to a unique BRAM word. Perfect.
+        // WT writes mode=ROW with cfg_m_dim=SA_DIM=16 → each beat r maps
+        // to (row=r, col=0). Lane c lands at:
+        //   bank = (r + 0 + c) & (SA_DIM-1)
+        //   addr = r * ROW_WORDS + ((0 + c) >> WORD_SHIFT) = r   (for c < 16)
         for (int r = 0; r < T2_ROWS; r++) begin
             for (int c = 0; c < SA_DIM; c++) begin
+                automatic int bank = (r + c) & (SA_DIM-1);
+                automatic int addr = r;
                 automatic byte exp = expected_byte_from_beat(r, c, 8'hB2);
-                automatic byte got = byte'(u_pc.u_wt.u_bram_sp.mem[r][c]);
+                automatic byte got = byte'(u_pc.u_wt.u_bram_sp.mem[bank][addr]);
                 if (got !== exp) begin
                     test_errors++;
                     if (test_errors <= 16)
@@ -719,15 +706,16 @@ module tb_mem_core_memory;
         test_errors = 0;
         $display("\n=== T3: MRU -> BIAS (xfer_type=010) %0d beats / %0d rows ===",
                  T3_BEATS, T3_ROWS);
-        do_xfer(3'b010, T3_SRC_ADDR, BUF_ADDR_W'(T3_BEATS), '0,
-                FMIB_ADDR_W'(0), WT_ADDR_W'(0), BIAS_ADDR_W'(0), AB_ADDR_W'(0));
+        do_xfer(3'b010, T3_SRC_ADDR, BUF_ADDR_W'(T3_BEATS));
         repeat(2) @(posedge clk);
 
-        // BIAS uses ROW_MAJOR same as WT. Each row → unique word.
+        // BIAS writes mode=ROW with cfg_m_dim=SA_DIM=16 → same mapping as WT.
         for (int r = 0; r < T3_ROWS; r++) begin
             for (int c = 0; c < SA_DIM; c++) begin
+                automatic int bank = (r + c) & (SA_DIM-1);
+                automatic int addr = r;
                 automatic byte exp = expected_byte_from_beat(r, c, 8'hC3);
-                automatic byte got = byte'(u_pc.u_bias_buf.u_bram_sp.mem[r][c]);
+                automatic byte got = byte'(u_pc.u_bias_buf.u_bram_sp.mem[bank][addr]);
                 if (got !== exp) begin
                     test_errors++;
                     if (test_errors <= 16)
@@ -750,8 +738,7 @@ module tb_mem_core_memory;
         test_errors = 0;
         $display("\n=== T4: MRU -> LN param buf (xfer_type=011) %0d beats / %0d chunks ===",
                  T4_BEATS, T4_CHUNKS);
-        do_xfer(3'b011, T4_SRC_ADDR, BUF_ADDR_W'(T4_BEATS), '0,
-                FMIB_ADDR_W'(0), WT_ADDR_W'(0), BIAS_ADDR_W'(0), AB_ADDR_W'(0));
+        do_xfer(3'b011, T4_SRC_ADDR, BUF_ADDR_W'(T4_BEATS));
         repeat(2) @(posedge clk);
 
         // LN param buffer: u_pc.u_ln_param_buf.mem[chunk] is LN_PARAM_ROW_W bits.
@@ -799,12 +786,14 @@ module tb_mem_core_memory;
         $display("\n=== T5: MWU <- AB round-trip (xfer_type=100) %0d beats / %0d rows ===",
                  T5_BEATS, T5_ROWS);
 
-        // Seed the Activation Buffer BRAM directly.
-        // AB uses bram_tp_top -> bram_tp. Memory: u_pc.u_act_buf.u_bram_tp.mem[row][col]
-        // The MWU packer reads ab_out_data[] via Port C and packs into 128-bit beats.
+        // Seed the Activation Buffer BRAM directly using the skewed mapping.
+        // Port C reads at (row=R, col=0, mode=ROW): lane c → mem[(R+c)&15][R].
+        // To make logical (r,c) round-trip cleanly, store at that location.
         for (int r = 0; r < T5_ROWS; r++) begin
             for (int c = 0; c < SA_DIM; c++) begin
-                u_pc.u_act_buf.u_bram_tp.mem[r][c] = byte'((r * 16 + c) ^ 8'hE5);
+                automatic int bank = (r + c) & (SA_DIM-1);
+                automatic int addr = r;
+                u_pc.u_act_buf.u_bram_tp.mem[bank][addr] = byte'((r * 16 + c) ^ 8'hE5);
             end
         end
         repeat(2) @(posedge clk);
@@ -814,8 +803,7 @@ module tb_mem_core_memory;
             sim_dram[(T5_DST_ADDR >> 4) + i] = '0;
 
         // Trigger MWU transfer: xfer_type=100
-        do_xfer(3'b100, T5_DST_ADDR, BUF_ADDR_W'(T5_BEATS), '0,
-                FMIB_ADDR_W'(0), WT_ADDR_W'(0), BIAS_ADDR_W'(0), AB_ADDR_W'(0));
+        do_xfer(3'b100, T5_DST_ADDR, BUF_ADDR_W'(T5_BEATS));
         repeat(2) @(posedge clk);
 
         // Verify: compare destination DRAM against expected pattern

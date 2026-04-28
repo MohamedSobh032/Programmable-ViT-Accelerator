@@ -26,7 +26,10 @@
 //                   100: MWU ← AB       (Activation Buffer write-back to DRAM)
 //     xfer_addr   = DRAM byte address
 //     xfer_len    = number of 128-bit beats
-//     xfer_buf_base = starting BRAM address in the target buffer
+//
+//   The per-buffer base address is supplied externally by the AGU and is
+//   wired straight into the buffer_subsystem / processing_core ports; this
+//   block is base-address agnostic.
 //
 //   The mem_controller translates this into the specific MRU/MWU interface.
 //
@@ -51,7 +54,6 @@ module mem_controller #(
     input  logic [2:0]                  xfer_type,      // 000=FMIB, 001=WT, 010=BIAS, 011=LN, 100=write
     input  logic [AXI_ADDR_W-1:0]       xfer_addr,      // DRAM address
     input  logic [BUF_ADDR_W-1:0]       xfer_len,       // num beats
-    input  logic [BUF_ADDR_W-1:0]       xfer_buf_base,  // BRAM base address
 
     output logic                        xfer_done,
     output logic                        xfer_busy,
@@ -107,8 +109,11 @@ module mem_controller #(
     output logic [BUF_ADDR_W-1:0]       buf_bias_a_addr,
     output logic [AXI_DATA_W-1:0]       buf_bias_a_wr_data,
 
-    // ── Buffer Port B: MWU reads from AB (via buffer_subsystem) ─────────────
-    output logic [BUF_ADDR_W-1:0]       buf_out_b_rd_addr,
+    // ── MWU ↔ buffer_subsystem streaming handshake ─────────────────────────
+    // mwu_beat_idx is the MWU's beat counter (0,1,2,...) for the current
+    // write transfer. The buffer_subsystem packer uses it to derive
+    // (row_off, beat_in_row) into the AB BRAM. Not a buffer address.
+    output logic [BUF_ADDR_W-1:0]       mwu_beat_idx,
     input  logic [AXI_DATA_W-1:0]       buf_out_b_rd_data,
 
     // ── Strap signals to buffer_subsystem ───────────────────────────────────
@@ -123,7 +128,6 @@ module mem_controller #(
     logic                       mru_start;
     logic [AXI_ADDR_W-1:0]     mru_src_addr;
     logic [BUF_ADDR_W-1:0]     mru_num_beats;
-    logic [BUF_ADDR_W-1:0]     mru_buf_base;
     logic                       mru_done;
     logic                       mru_busy;
 
@@ -138,7 +142,6 @@ module mem_controller #(
     logic                       mwu_start;
     logic [AXI_ADDR_W-1:0]     mwu_dst_addr;
     logic [BUF_ADDR_W-1:0]     mwu_num_beats;
-    logic [BUF_ADDR_W-1:0]     mwu_buf_base;
     logic                       mwu_done;
     logic                       mwu_busy;
 
@@ -168,12 +171,10 @@ module mem_controller #(
         mru_start    = 1'b0;
         mru_src_addr = xfer_addr;
         mru_num_beats= xfer_len;
-        mru_buf_base = xfer_buf_base;
 
         mwu_start    = 1'b0;
         mwu_dst_addr = xfer_addr;
         mwu_num_beats= xfer_len;
-        mwu_buf_base = xfer_buf_base;
 
         if (xfer_start) begin
             if (xfer_type == 3'b100)
@@ -246,7 +247,7 @@ module mem_controller #(
     // MWU buffer read port routing
     // =========================================================================
     // MWU always reads from the AB readback path through buffer_subsystem.
-    assign buf_out_b_rd_addr = mwu_buf_rd_addr;
+    assign mwu_beat_idx = mwu_buf_rd_addr;
 
     // =========================================================================
     // MRU instantiation
@@ -261,7 +262,7 @@ module mem_controller #(
         .start          (mru_start),
         .src_addr       (mru_src_addr),
         .num_beats      (mru_num_beats),
-        .buf_base_addr  (mru_buf_base),
+        .buf_base_addr  ({BUF_ADDR_W{1'b0}}),
         .done           (mru_done),
         .busy           (mru_busy),
 
@@ -298,7 +299,7 @@ module mem_controller #(
         .start          (mwu_start),
         .dst_addr       (mwu_dst_addr),
         .num_beats      (mwu_num_beats),
-        .buf_base_addr  (mwu_buf_base),
+        .buf_base_addr  ({BUF_ADDR_W{1'b0}}),
         .done           (mwu_done),
         .busy           (mwu_busy),
 

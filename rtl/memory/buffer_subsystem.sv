@@ -98,7 +98,10 @@ module buffer_subsystem #(
     input  logic [AXI_DATA_W-1:0]             buf_bias_a_wr_data,
 
     // MWU read-back interface (128-bit beat address from MWU)
-    input  logic [BUF_ADDR_W-1:0]             buf_out_b_rd_addr,
+    // MWU beat counter (0,1,2,... for the current write transfer). Used
+    // here to derive (row_off, beat_in_row) into the AB BRAM. Not a
+    // buffer address — the AGU owns base addressing.
+    input  logic [BUF_ADDR_W-1:0]             mwu_beat_idx,
     output logic [AXI_DATA_W-1:0]             buf_out_b_rd_data,
 
     // ── Compute side: to processing_core preload write ports ─────────────
@@ -394,7 +397,7 @@ module buffer_subsystem #(
 
     // =====================================================================
     // ──────────────────────────  MWU PACKER  ────────────────────────────
-    // mem_controller's MWU walks buf_out_b_rd_addr in 128-b word units and
+    // mem_controller's MWU walks mwu_beat_idx in 128-b word units and
     // is designed for a SYNCHRONOUS BRAM (1-cycle latency from address to
     // data). The MWU's S_PF state already absorbs that 1-cycle latency.
     //
@@ -416,7 +419,7 @@ module buffer_subsystem #(
     //       (ab_rd_col_c stays '0).
     //    3. In the beat-slice always_comb, replace `bir_q` with `bir`.
     //  Resulting alignment with sync BRAM:
-    //    T   : MWU drives buf_out_b_rd_addr=base; packer drives row=0
+    //    T   : MWU drives mwu_beat_idx=base; packer drives row=0
     //          combinationally; sync BRAM samples it.
     //    T+1 : BRAM presents row 0; MWU's S_PF captures into data_reg
     //          and bumps rd_ptr; packer now drives row=1.
@@ -437,8 +440,8 @@ module buffer_subsystem #(
                 pack_busy        <= 1'b1;
                 pack_base_loaded <= 1'b0;
             end else if (pack_busy && !pack_base_loaded) begin
-                // First cycle MWU drives buf_out_b_rd_addr after start: latch it.
-                pack_base_beat   <= buf_out_b_rd_addr;
+                // First cycle MWU drives mwu_beat_idx after start: latch it.
+                pack_base_beat   <= mwu_beat_idx;
                 pack_base_loaded <= 1'b1;
             end
         end
@@ -458,7 +461,7 @@ module buffer_subsystem #(
     always_comb begin
         // Use latched base when loaded, otherwise track the live address.
         beat_offset = pack_base_loaded
-                        ? (buf_out_b_rd_addr - pack_base_beat)
+                        ? (mwu_beat_idx - pack_base_beat)
                         : '0;
         row_off     = AB_ADDR_W'(beat_offset / BEATS_PER_ROW);
         bir         = $clog2(BEATS_PER_ROW > 1 ? BEATS_PER_ROW : 2)'(beat_offset % BEATS_PER_ROW);
