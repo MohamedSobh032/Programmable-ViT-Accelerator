@@ -41,7 +41,39 @@ module via_top #(
     parameter int LN_PARAM_ROW_W  = 2 * SA_DIM * DATA_WIDTH,
 
     parameter int CFG_ADDR_W = 8,
-    parameter int CFG_DATA_W = 32
+    parameter int CFG_DATA_W = 32,
+
+    // ---- AGU memory map ---- //
+    // Feature Map Input Buffer
+    parameter int FMIB_X_BASE    = 0,
+
+    // Weights Buffer banks (single slot, all bases are 0)
+    parameter int WT_Q_BASE      = 0,
+    parameter int WT_K_BASE      = 0,
+    parameter int WT_V_BASE      = 0,
+    parameter int WT_O_BASE      = 0,
+    parameter int WT_M1_BASE     = 0,
+    parameter int WT_M2_BASE     = 0,
+
+    // Bias Buffer banks
+    parameter int BIAS_Q_BASE    = 0,
+    parameter int BIAS_K_BASE    = 1,
+    parameter int BIAS_V_BASE    = 2,
+    parameter int BIAS_M1_BASE   = 3,
+    parameter int BIAS_M2_BASE   = 7,
+
+    // Output Buffer
+    parameter int OB_BASE        = 0,
+
+    // Activation Buffer slots
+    parameter int AB_Q_BASE      = 0,
+    parameter int AB_K_BASE      = 49,
+    parameter int AB_V_BASE      = 98,
+    parameter int AB_S_BASE      = 147,
+    parameter int AB_Z_BASE      = 196,
+    parameter int AB_N1_BASE     = 245,
+    parameter int AB_H_BASE      = 294,
+    parameter int AB_OUT_BASE    = 678
 ) (
     input  logic                              clk,
     input  logic                              rst_n,
@@ -58,21 +90,18 @@ module via_top #(
 
     // ==== FMIB pre-load (X) ====
     input  logic                              fmib_wr_en,
-    input  logic [FMIB_ADDR_W-1:0]            fmib_wr_base_addr,
     input  logic [FMIB_ADDR_W-1:0]            fmib_wr_row_addr,
     input  logic [FMIB_ADDR_W-1:0]            fmib_wr_col_addr,
     input  logic signed [DATA_WIDTH-1:0]      fmib_wr_data [SA_DIM],
 
     // ==== Weights pre-load ====
     input  logic                              wt_wr_en,
-    input  logic [WT_ADDR_W-1:0]              wt_wr_base_addr,
     input  logic [WT_ADDR_W-1:0]              wt_wr_row_addr,
     input  logic [WT_ADDR_W-1:0]              wt_wr_col_addr,
     input  logic signed [DATA_WIDTH-1:0]      wt_wr_data [SA_DIM],
 
     // ==== Bias pre-load ====
     input  logic                              bias_wr_en,
-    input  logic [BIAS_ADDR_W-1:0]            bias_wr_base_addr,
     input  logic [BIAS_ADDR_W-1:0]            bias_wr_row_addr,
     input  logic [BIAS_ADDR_W-1:0]            bias_wr_col_addr,
     input  logic signed [DATA_WIDTH-1:0]      bias_wr_data [SA_DIM],
@@ -83,7 +112,6 @@ module via_top #(
     input  logic [LN_PARAM_ROW_W-1:0]        ln_param_wr_data,
 
     // ==== Activation Buffer host readback (Port C) ====
-    input  logic [AB_ADDR_W-1:0]              ab_rd_base,
     input  logic [AB_ADDR_W-1:0]              ab_rd_row,
     input  logic [AB_ADDR_W-1:0]              ab_rd_col,
     output logic signed [DATA_WIDTH-1:0]      ab_rd_data [SA_DIM]
@@ -148,6 +176,12 @@ module via_top #(
     logic                             agu_rd_ab_b_use_res_addr;
     logic                             agu_rd_ab_mode_a;
     logic                             agu_rd_ab_mode_b;
+
+    // ---- AGU-driven write base addresses for DMA destinations ----
+    logic [WT_ADDR_W-1:0]             agu_wr_wt_base;
+    logic [BIAS_ADDR_W-1:0]           agu_wr_bias_base;
+    logic [FMIB_ADDR_W-1:0]           agu_wr_fmib_base;
+    logic [AB_ADDR_W-1:0]             agu_rd_ab_out_base;
 
     // ---- NL row/col addresses driven by controller_core, consumed by agu_core ----
     logic [DIM_WIDTH-1:0]             ctrl_nl_in_row;
@@ -235,7 +269,28 @@ module via_top #(
         .OB_ADDR_W   (OB_ADDR_W),
         .AB_ADDR_W   (AB_ADDR_W),
         .DIM_WIDTH   (DIM_WIDTH),
-        .SA_DIM      (SA_DIM)
+        .SA_DIM      (SA_DIM),
+        .FMIB_X_BASE (FMIB_X_BASE),
+        .WT_Q_BASE   (WT_Q_BASE),
+        .WT_K_BASE   (WT_K_BASE),
+        .WT_V_BASE   (WT_V_BASE),
+        .WT_O_BASE   (WT_O_BASE),
+        .WT_M1_BASE  (WT_M1_BASE),
+        .WT_M2_BASE  (WT_M2_BASE),
+        .BIAS_Q_BASE (BIAS_Q_BASE),
+        .BIAS_K_BASE (BIAS_K_BASE),
+        .BIAS_V_BASE (BIAS_V_BASE),
+        .BIAS_M1_BASE(BIAS_M1_BASE),
+        .BIAS_M2_BASE(BIAS_M2_BASE),
+        .OB_BASE     (OB_BASE),
+        .AB_Q_BASE   (AB_Q_BASE),
+        .AB_K_BASE   (AB_K_BASE),
+        .AB_V_BASE   (AB_V_BASE),
+        .AB_S_BASE   (AB_S_BASE),
+        .AB_Z_BASE   (AB_Z_BASE),
+        .AB_N1_BASE  (AB_N1_BASE),
+        .AB_H_BASE   (AB_H_BASE),
+        .AB_OUT_BASE (AB_OUT_BASE)
     ) u_agu (
         .clk                    (clk),
         .rst_n                  (rst_n),
@@ -272,7 +327,11 @@ module via_top #(
         .agu_rd_ab_b_transpose  (agu_rd_ab_b_transpose),
         .agu_rd_ab_b_use_res_addr(agu_rd_ab_b_use_res_addr),
         .agu_rd_ab_mode_a       (agu_rd_ab_mode_a),
-        .agu_rd_ab_mode_b       (agu_rd_ab_mode_b)
+        .agu_rd_ab_mode_b       (agu_rd_ab_mode_b),
+        .agu_wr_wt_base         (agu_wr_wt_base),
+        .agu_wr_bias_base       (agu_wr_bias_base),
+        .agu_wr_fmib_base       (agu_wr_fmib_base),
+        .agu_rd_ab_out_base     (agu_rd_ab_out_base)
     );
 
     // ------------------------------- Processing core -------------------------------
@@ -302,19 +361,19 @@ module via_top #(
 
         // FMIB / WT / Bias preload
         .fmib_wr_en              (fmib_wr_en),
-        .fmib_wr_base_addr       (fmib_wr_base_addr),
+        .fmib_wr_base_addr       (agu_wr_fmib_base),
         .fmib_wr_row_addr        (fmib_wr_row_addr),
         .fmib_wr_col_addr        (fmib_wr_col_addr),
         .fmib_wr_data            (fmib_wr_data),
 
         .wt_wr_en                (wt_wr_en),
-        .wt_wr_base_addr         (wt_wr_base_addr),
+        .wt_wr_base_addr         (agu_wr_wt_base),
         .wt_wr_row_addr          (wt_wr_row_addr),
         .wt_wr_col_addr          (wt_wr_col_addr),
         .wt_wr_data              (wt_wr_data),
 
         .bias_wr_en              (bias_wr_en),
-        .bias_wr_base_addr       (bias_wr_base_addr),
+        .bias_wr_base_addr       (agu_wr_bias_base),
         .bias_wr_row_addr        (bias_wr_row_addr),
         .bias_wr_col_addr        (bias_wr_col_addr),
         .bias_wr_data            (bias_wr_data),
@@ -347,7 +406,7 @@ module via_top #(
         .agu_rd_ab_b_col_offset  (agu_rd_ab_b_col_offset),
         .agu_rd_ab_b_transpose   (agu_rd_ab_b_transpose),
         .agu_rd_ab_b_use_res_addr(agu_rd_ab_b_use_res_addr),
-        .agu_rd_ab_base_c        (ab_rd_base),
+        .agu_rd_ab_base_c        (agu_rd_ab_out_base),
         .agu_rd_ab_row_c         (ab_rd_row),
         .agu_rd_ab_col_c         (ab_rd_col),
         .agu_rd_ab_mode_a        (agu_rd_ab_mode_a),
