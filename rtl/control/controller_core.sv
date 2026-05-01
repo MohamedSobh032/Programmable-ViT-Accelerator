@@ -142,6 +142,10 @@ module controller_core #(
         needs_ln_load = (s == P_NORM1) || (s == P_NORM2);
     endfunction
 
+    logic       mem_load_done;     // 1-cycle pulse: load finished, SA may start
+    logic       ln_load_pending;
+    logic       is_ln_load;        // latched on mem_load_req; stable for the whole load sequence
+
     logic [DIM_WIDTH-1:0] cfg_num_heads_eff;
     logic [DIM_WIDTH-1:0] cfg_head_dim_eff;
     logic                 last_head;
@@ -503,7 +507,6 @@ module controller_core #(
     logic [2:0] mem_state;
     logic [3:0] mem_target_phase;  // latched SA phase that triggered this load
     logic       mem_load_req;      // combinational trigger from main FSM
-    logic       mem_load_done;     // 1-cycle pulse: load finished, SA may start
 
     // Fire whenever the main FSM is about to enter a phase that needs a DMA load
     // (either weights+bias for SA phases, or LN params for NORM phases).
@@ -527,7 +530,6 @@ module controller_core #(
     // sel_has_bias : true for WT-load phases that also need a bias DMA transfer.
     // is_ln_load   : true when the trigger came from a LN phase (not a WT phase).
     logic sel_has_bias;
-    logic is_ln_load;      // latched on mem_load_req; stable for the whole load sequence
 
     always_comb begin
         sel_has_bias = needs_bias_load(mem_target_phase);
@@ -586,7 +588,6 @@ module controller_core #(
 
     // ln_load_pending : set when entering a NORM phase (blocks ctrl_nl_valid),
     // cleared once mem_load_done fires (LN params are in the buffer).
-    logic ln_load_pending;
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n)                                              ln_load_pending <= 1'b0;
         else if (phase_change && needs_ln_load(next_state))      ln_load_pending <= 1'b1;
