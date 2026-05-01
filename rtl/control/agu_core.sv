@@ -89,7 +89,16 @@ module agu_core #(
     output logic                       agu_rd_ab_b_transpose,
     output logic                       agu_rd_ab_b_use_res_addr,
     output logic                       agu_rd_ab_mode_a,
-    output logic                       agu_rd_ab_mode_b
+    output logic                       agu_rd_ab_mode_b,
+
+    // ---- Write base addresses (DMA destination) ----
+    // Driven by phase_id so the DMA engine writes into the correct buffer slot.
+    output logic [WT_ADDR_W-1:0]       agu_wr_wt_base,
+    output logic [BIAS_ADDR_W-1:0]     agu_wr_bias_base,
+    // FMIB write base : always the single X slot.
+    output logic [FMIB_ADDR_W-1:0]     agu_wr_fmib_base,
+    // AB read base for host readback : always the final output slot.
+    output logic [AB_ADDR_W-1:0]       agu_rd_ab_out_base
 );
 
     // Phase encoding (must mirror controller_core exactly)
@@ -199,6 +208,15 @@ module agu_core #(
         agu_rd_ob_row_addr   = OB_ADDR_W'(nl_in_row);
         agu_rd_ob_col_addr   = OB_ADDR_W'(nl_in_col);
         agu_rd_ob_mode       = MODE_ROW;
+
+        // WT / BIAS write bases : mirror read bases so the DMA engine
+        // writes the incoming matrix into the same slot the SA will read from.
+        agu_wr_wt_base   = wt_base_f(phase_id);
+        agu_wr_bias_base = bias_base_f(phase_id);
+        // FMIB write base : X is always stored at the single FMIB_X_BASE slot.
+        agu_wr_fmib_base = FMIB_ADDR_W'(FMIB_X_BASE);
+        // AB host-readback base : final block output always lives at AB_OUT_BASE.
+        agu_rd_ab_out_base = AB_ADDR_W'(AB_OUT_BASE);
 
         // AB write : destination base + controller's output-side row/col.
         agu_wr_ab_base = ab_dest_base_f(phase_id);

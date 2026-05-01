@@ -86,15 +86,12 @@ module buffer_subsystem #(
 
     // ── DMA side: from mem_controller ────────────────────────────────────
     input  logic                              buf_act_a_wr_en,
-    input  logic [BUF_ADDR_W-1:0]             buf_act_a_addr,
     input  logic [AXI_DATA_W-1:0]             buf_act_a_wr_data,
 
     input  logic                              buf_wt_a_wr_en,
-    input  logic [BUF_ADDR_W-1:0]             buf_wt_a_addr,
     input  logic [AXI_DATA_W-1:0]             buf_wt_a_wr_data,
 
     input  logic                              buf_bias_a_wr_en,
-    input  logic [BUF_ADDR_W-1:0]             buf_bias_a_addr,
     input  logic [AXI_DATA_W-1:0]             buf_bias_a_wr_data,
 
     // MWU read-back interface (128-bit beat address from MWU)
@@ -229,7 +226,16 @@ module buffer_subsystem #(
                         beats[b][e * DATA_WIDTH +: DATA_WIDTH];
     endfunction
 
-    logic signed [DATA_WIDTH-1:0] commit_row_elems [SA_DIM];
+    logic signed [DATA_WIDTH-1:0] commit_row_elems_raw [SA_DIM];
+    logic signed [DATA_WIDTH-1:0] commit_row_elems     [SA_DIM];
+
+    // Per-channel element-space row/col counters (declared early; updated
+    // in the always_ff below). Needed up here so the tail-lane mask can
+    // read the current axis offset for the active commit_type.
+    logic [FMIB_ADDR_W-1:0] fmib_row_q, fmib_col_q;
+    logic [WT_ADDR_W-1:0]   wt_row_q,   wt_col_q;
+    logic [BIAS_ADDR_W-1:0] bias_row_q, bias_col_q;
+
     always_comb begin
         // Build the beat array: stored beats + live last beat
         automatic logic [AXI_DATA_W-1:0] merged [BEATS_PER_ROW];
@@ -239,7 +245,41 @@ module buffer_subsystem #(
             else
                 merged[b] = beat_buf[b];      // previous beats: from accumulator
         end
-        assemble_row(merged, commit_row_elems);
+        assemble_row(merged, commit_row_elems_raw);
+    end
+
+    // ─── Tail-lane masking ──────────────────────────────────────────────
+    // When cfg_m_dim is not a multiple of SA_DIM, the final beat along the
+    // vector axis carries fewer than SA_DIM valid elements. The DMA
+    // producer pads each beat to a full AXI word but the upper lanes are
+    // garbage. Zero those lanes here so downstream BRAMs (and ultimately
+    // the systolic array via row_active/col_active masking) see clean
+    // input. The vector axis depends on commit_type:
+    //   FMIB  (MODE_COL): vector spans rows  → use fmib_row_q
+    //   WT    (MODE_ROW): vector spans cols  → use wt_col_q
+    //   BIAS  (MODE_ROW): vector spans cols  → use bias_col_q
+    logic [DIM_W-1:0] commit_axis_off;
+    logic [DIM_W:0]   commit_valid_lanes;
+    always_comb begin
+        unique case (commit_type)
+            3'b000:  commit_axis_off = DIM_W'(fmib_row_q);
+            3'b001:  commit_axis_off = DIM_W'(wt_col_q);
+            3'b010:  commit_axis_off = DIM_W'(bias_col_q);
+            default: commit_axis_off = '0;
+        endcase
+
+        // valid_lanes = clamp(cfg_m_dim - axis_off, 0, SA_DIM)
+        if (commit_axis_off >= cfg_m_dim)
+            commit_valid_lanes = '0;
+        else if ((cfg_m_dim - commit_axis_off) >= DIM_W'(SA_DIM))
+            commit_valid_lanes = (DIM_W+1)'(SA_DIM);
+        else
+            commit_valid_lanes = (DIM_W+1)'(cfg_m_dim - commit_axis_off);
+
+        for (int e = 0; e < SA_DIM; e++)
+            commit_row_elems[e] = (e < commit_valid_lanes)
+                                    ? commit_row_elems_raw[e]
+                                    : '0;
     end
 
     // ─── Drive processing_core preload pins from commit ─────────────────
@@ -253,11 +293,6 @@ module buffer_subsystem #(
     //                       After each beat, row += SA_DIM.
     //                       When row reaches cfg_m_dim, wrap to 0 and col++.
     // The base address is wired externally by the AGU.
-
-    // Per-channel element-space row/col counters.
-    logic [FMIB_ADDR_W-1:0] fmib_row_q, fmib_col_q;
-    logic [WT_ADDR_W-1:0]   wt_row_q,   wt_col_q;
-    logic [BIAS_ADDR_W-1:0] bias_row_q, bias_col_q;
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -273,9 +308,16 @@ module buffer_subsystem #(
                     default: ;
                 endcase
             end else if (commit_row) begin
+                // The wrap conditions use `>=` so non-multiple cfg_m_dim
+                // still wraps cleanly. The LHS comparison is left at full
+                // width (no narrow cast) so the `+ SA_DIM` carry never
+                // gets truncated to the address-width modulus — that
+                // truncation would make the wrap silently miss when
+                // (col_q + SA_DIM) overflows the address width (e.g.
+                // BIAS_ADDR_W=6 with col_q=48: 48+16=64 ≡ 0 mod 64).
                 unique case (commit_type)
                     3'b000: begin // FMIB — MODE_COL: row += SA_DIM, wrap on M_DIM
-                        if (FMIB_ADDR_W'(fmib_row_q + SA_DIM) == FMIB_ADDR_W'(cfg_m_dim)) begin
+                        if ((fmib_row_q + SA_DIM) >= cfg_m_dim) begin
                             fmib_row_q <= '0;
                             fmib_col_q <= fmib_col_q + 1'b1;
                         end else begin
@@ -283,7 +325,7 @@ module buffer_subsystem #(
                         end
                     end
                     3'b001: begin // WT — MODE_ROW: col += SA_DIM, wrap on M_DIM
-                        if (WT_ADDR_W'(wt_col_q + SA_DIM) == WT_ADDR_W'(cfg_m_dim)) begin
+                        if ((wt_col_q + SA_DIM) >= cfg_m_dim) begin
                             wt_col_q <= '0;
                             wt_row_q <= wt_row_q + 1'b1;
                         end else begin
@@ -291,7 +333,7 @@ module buffer_subsystem #(
                         end
                     end
                     3'b010: begin // BIAS — MODE_ROW: col += SA_DIM, wrap on M_DIM
-                        if (BIAS_ADDR_W'(bias_col_q + SA_DIM) == BIAS_ADDR_W'(cfg_m_dim)) begin
+                        if ((bias_col_q + SA_DIM) >= cfg_m_dim) begin
                             bias_col_q <= '0;
                             bias_row_q <= bias_row_q + 1'b1;
                         end else begin

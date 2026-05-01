@@ -22,7 +22,7 @@ module memory_write_unit #(
     input  logic                        start,
     input  logic [AXI_ADDR_W-1:0]       dst_addr,
     input  logic [BUF_ADDR_W-1:0]       num_beats,
-    input  logic [BUF_ADDR_W-1:0]       buf_base_addr,
+
     output logic                        done,
     output logic                        busy,
 
@@ -177,7 +177,7 @@ module memory_write_unit #(
                     busy <= 1'b0;
                     if (start) begin
                         current_addr <= dst_addr;
-                        rd_ptr       <= buf_base_addr;
+                        rd_ptr       <= '0;
                         beats_total  <= num_beats;
                         beats_done   <= '0;
                         busy         <= 1'b1;
