@@ -295,6 +295,37 @@ module non_linear_block #(
         .mask     (sm_mask_in),
         .out_data (sm_out_unsigned)
     );
+
+    localparam int SM_OUT_CHUNKS = (SM_VECTOR_DIM + SA_DIM - 1) / SA_DIM;
+    localparam int SM_OUT_CHUNK_W = (SM_OUT_CHUNKS > 1) ? $clog2(SM_OUT_CHUNKS) : 1;
+
+    logic [DATA_WIDTH-1:0] sm_stream_buf [SM_VECTOR_DIM];
+    logic [SM_OUT_CHUNK_W-1:0] sm_stream_chunk;
+    logic sm_stream_active;
+
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            sm_stream_active <= 1'b0;
+            sm_stream_chunk  <= '0;
+            for (int i = 0; i < SM_VECTOR_DIM; i++)
+                sm_stream_buf[i] <= '0;
+        end else if (ctrl_nl_mode != 3'd4) begin
+            sm_stream_active <= 1'b0;
+            sm_stream_chunk  <= '0;
+        end else if (am_row_valid_out && !sm_stream_active) begin
+            sm_stream_active <= 1'b1;
+            sm_stream_chunk  <= '0;
+            for (int i = 0; i < SM_VECTOR_DIM; i++)
+                sm_stream_buf[i] <= sm_out_unsigned[i];
+        end else if (sm_stream_active) begin
+            if (sm_stream_chunk == SM_OUT_CHUNK_W'(SM_OUT_CHUNKS - 1)) begin
+                sm_stream_active <= 1'b0;
+                sm_stream_chunk  <= '0;
+            end else begin
+                sm_stream_chunk <= sm_stream_chunk + SM_OUT_CHUNK_W'(1);
+            end
+        end
+    end
     // ------------------------------------------------------------------------------------
 
 
@@ -328,8 +359,13 @@ module non_linear_block #(
                 nl_out_valid = gelu_valid;
             end
             3'd4: begin                       // SoftMax (via AttnMask)
-                for (int i = 0; i < SA_DIM; i++) nl_out_data[i] = sm_out_unsigned[i];
-                nl_out_valid = am_row_valid_out;
+                for (int i = 0; i < SA_DIM; i++) begin
+                    automatic int sm_idx = int'(sm_stream_chunk) * SA_DIM + i;
+                    nl_out_data[i] = '0;
+                    if (sm_idx < SM_VECTOR_DIM)
+                        nl_out_data[i] = DATA_WIDTH'(sm_stream_buf[sm_idx]);
+                end
+                nl_out_valid = sm_stream_active;
             end
             default: begin
                 for (int i = 0; i < SA_DIM; i++) nl_out_data[i] = '0;
@@ -343,6 +379,7 @@ module non_linear_block #(
     always_comb begin
         case (ctrl_nl_mode)
             3'd1:    nl_busy = ~ln_ready;
+            3'd4:    nl_busy = sm_stream_active;
             default: nl_busy = 1'b0;
         endcase
     end

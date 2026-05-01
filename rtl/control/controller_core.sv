@@ -178,7 +178,7 @@ module controller_core #(
     //   P_MLP_ACT        : element-count compare against cfg_C_mlp
     //   P_ATTN_SM        : element-count compare against SM_VECTOR_DIM
     // Per-phase output cadence:
-    //   P_ATTN_SM        : 1 beat per row (col stays 0)
+    //   P_ATTN_SM        : ceil(SM_VECTOR_DIM/SA_DIM) beats per row
     //   all others       : 1 beat per input chunk (mirrors input wrap rule)
     logic [DIM_WIDTH-1:0]      nl_in_row,  nl_out_row;
     logic [DIM_WIDTH-1:0]      nl_in_col,  nl_out_col;
@@ -207,8 +207,7 @@ module controller_core #(
 
         unique case (state)
             P_ATTN_SM :
-                // SoftMax emits exactly one beat per row.
-                nl_out_row_wrap = 1'b1;
+                nl_out_row_wrap = ((nl_out_col + DIM_WIDTH'(SA_DIM)) >= DIM_WIDTH'(SM_VECTOR_DIM));
             P_NORM1, P_NORM2 :
                 nl_out_row_wrap = (nl_out_chunk_idx == (cfg_ln_num_chunks - 1));
             P_MLP_ACT :
@@ -406,13 +405,13 @@ module controller_core #(
             end
             P_MLP_GEMM1 : begin   // (M x C) * (C x C_mlp)
                 ctrl_sa_m = cfg_M;
-                ctrl_sa_n = cfg_C;
-                ctrl_sa_k = cfg_C_mlp;
+                ctrl_sa_n = cfg_C_mlp;
+                ctrl_sa_k = cfg_C;
             end
             P_MLP_GEMM2 : begin   // (M x C_mlp) * (C_mlp x C)
                 ctrl_sa_m = cfg_M;
-                ctrl_sa_n = cfg_C_mlp;
-                ctrl_sa_k = cfg_C;
+                ctrl_sa_n = cfg_C;
+                ctrl_sa_k = cfg_C_mlp;
             end
             default: ;
         endcase
