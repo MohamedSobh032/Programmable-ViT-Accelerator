@@ -8,16 +8,9 @@
 //   4. M/N spatial tiling for arbitrarily large matrices.
 //
 // Memory interface:
-//   - A read port: (row_base, col_idx) → ROW elements combinationally
-//   - B read port: (row_idx, col_base) → COL elements combinationally
+//   - A read port: (row_base, col_idx) → ROW elements, 1-cycle latency
+//   - B read port: (row_idx, col_base) → COL elements, 1-cycle latency
 //   - Result write port: (row_addr, col_addr) + COL acc values + valid strobe
-//
-// Timing note:
-//   feed_valid is registered and naturally lags a_rd_en by one cycle.
-//   The core sees K_size valid beats: columns 1..K_size-1 during S_FEED,
-//   plus column 0 during the "leaked" first S_DRAIN cycle.  Since MAC is
-//   commutative, reordering is harmless.  a_rd_en tracks feed_valid so the
-//   memory read stays active during the leaked beat.
 // =============================================================================
 
 module systolic_array_driver #(
@@ -83,6 +76,7 @@ module systolic_array_driver #(
 
     // Core interface
     logic                               feed_valid;
+    logic                               feed_valid_q;  // 1-cycle delayed for sync BRAM
     logic [ROW-1:0]                     row_active;
     logic [COL-1:0]                     col_active;
     logic signed [DATA_WIDTH-1:0]       a_feed [ROW];
@@ -183,9 +177,9 @@ module systolic_array_driver #(
                     end
                 end
 
-                // Wait COL-1 cycles for Row 0 to cascade through columns
+                // Wait COL cycles for last data to cascade through columns.
                 S_DRAIN: begin
-                    if (drain_count == DIM_WIDTH'(COL) - 1 || DIM_WIDTH'(COL) == 1 && drain_count == 0) begin
+                    if (drain_count == DIM_WIDTH'(COL) || DIM_WIDTH'(COL) == 1 && drain_count == 1) begin
                         write_row <= '0;
                         state     <= S_WRITE_RESULT;
                         res_valid <= '1; // Pre-assertion to match write_row=0
@@ -229,6 +223,16 @@ module systolic_array_driver #(
         end
     end
 
+    // Pipeline register: delay feed_valid by 1 cycle to align with sync BRAM
+    // read latency. BRAM data arrives 1 cycle after the address, so the core
+    // must see feed_valid_q (delayed) to match the data it receives.
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n)
+            feed_valid_q <= '0;
+        else
+            feed_valid_q <= feed_valid;
+    end
+
     systolic_array_core #(
         .ROW       (ROW),
         .COL       (COL),
@@ -238,7 +242,7 @@ module systolic_array_driver #(
         .clk       (clk),
         .rst_n     (rst_n),
         .clear_acc (clear_acc),
-        .feed_valid(feed_valid),
+        .feed_valid(feed_valid_q),   // delayed to match sync BRAM latency
         .row_active(row_active),
         .col_active(col_active),
         .a_feed    (a_feed),
