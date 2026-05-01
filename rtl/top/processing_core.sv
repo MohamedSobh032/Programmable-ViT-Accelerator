@@ -287,7 +287,8 @@ module processing_core #(
     );
 
     systolic_input_selector #(
-        .SA_DIM(SA_DIM), .DATA_WIDTH(DATA_WIDTH)
+        .SA_DIM(SA_DIM),
+        .DATA_WIDTH(DATA_WIDTH)
     ) u_si_sel (
         .mode               (ctrl_si_mode),
         .fmib_input         (fmib_row_rd_data),
