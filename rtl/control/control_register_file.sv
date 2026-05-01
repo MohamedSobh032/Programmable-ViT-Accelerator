@@ -35,6 +35,19 @@
 //    22   0x58    cfg_dma_ln_dest         1-bit  Route weight-DMA to LN buf
 //    23   0x5C    cfg_am_is_last_row_win  1-bit  Bottom-edge window flag
 //    24   0x60    cfg_am_is_last_col_win  1-bit  Right-edge window flag
+//    25   0x64    cfg_dram_wt_q          32-bit  DRAM base for Q weights
+//    26   0x68    cfg_dram_wt_k          32-bit  DRAM base for K weights
+//    27   0x6C    cfg_dram_wt_v          32-bit  DRAM base for V weights
+//    28   0x70    cfg_dram_wt_proj       32-bit  DRAM base for PROJ weights
+//    29   0x74    cfg_dram_wt_m1         32-bit  DRAM base for MLP GEMM1 weights
+//    30   0x78    cfg_dram_wt_m2         32-bit  DRAM base for MLP GEMM2 weights
+//    31   0x7C    cfg_dram_bias_q        32-bit  DRAM base for Q bias
+//    32   0x80    cfg_dram_bias_k        32-bit  DRAM base for K bias
+//    33   0x84    cfg_dram_bias_v        32-bit  DRAM base for V bias
+//    34   0x88    cfg_dram_bias_m1       32-bit  DRAM base for MLP GEMM1 bias
+//    35   0x8C    cfg_dram_bias_m2       32-bit  DRAM base for MLP GEMM2 bias
+//    36   0x90    cfg_dram_ln_norm1      32-bit  DRAM base for LN NORM1 params
+//    37   0x94    cfg_dram_ln_norm2      32-bit  DRAM base for LN NORM2 params
 //
 // =============================================================================
 
@@ -86,7 +99,22 @@ module control_register_file #(
 
     // Attention mask
     output logic                        cfg_am_is_last_row_win,
-    output logic                        cfg_am_is_last_col_win
+    output logic                        cfg_am_is_last_col_win,
+
+    // Per-phase DRAM bases for controller-driven DMA loads (words 25..37)
+    output logic [31:0]                 cfg_dram_wt_q,
+    output logic [31:0]                 cfg_dram_wt_k,
+    output logic [31:0]                 cfg_dram_wt_v,
+    output logic [31:0]                 cfg_dram_wt_proj,
+    output logic [31:0]                 cfg_dram_wt_m1,
+    output logic [31:0]                 cfg_dram_wt_m2,
+    output logic [31:0]                 cfg_dram_bias_q,
+    output logic [31:0]                 cfg_dram_bias_k,
+    output logic [31:0]                 cfg_dram_bias_v,
+    output logic [31:0]                 cfg_dram_bias_m1,
+    output logic [31:0]                 cfg_dram_bias_m2,
+    output logic [31:0]                 cfg_dram_ln_norm1,
+    output logic [31:0]                 cfg_dram_ln_norm2
 );
 
     // =========================================================================
@@ -113,6 +141,19 @@ module control_register_file #(
     localparam logic [5:0] W_DMA_LN_DEST        = 6'd22;        // Route weight-DMA to LN buf
     localparam logic [5:0] W_AM_IS_LAST_ROW_WIN = 6'd23;        // Bottom-edge window flag
     localparam logic [5:0] W_AM_IS_LAST_COL_WIN = 6'd24;        // Right-edge window flag
+    localparam logic [5:0] W_DRAM_WT_Q          = 6'd25;        // DRAM base for Q weights
+    localparam logic [5:0] W_DRAM_WT_K          = 6'd26;        // DRAM base for K weights
+    localparam logic [5:0] W_DRAM_WT_V          = 6'd27;        // DRAM base for V weights
+    localparam logic [5:0] W_DRAM_WT_PROJ       = 6'd28;        // DRAM base for PROJ weights
+    localparam logic [5:0] W_DRAM_WT_M1         = 6'd29;        // DRAM base for MLP GEMM1 weights
+    localparam logic [5:0] W_DRAM_WT_M2         = 6'd30;        // DRAM base for MLP GEMM2 weights
+    localparam logic [5:0] W_DRAM_BIAS_Q        = 6'd31;        // DRAM base for Q bias
+    localparam logic [5:0] W_DRAM_BIAS_K        = 6'd32;        // DRAM base for K bias
+    localparam logic [5:0] W_DRAM_BIAS_V        = 6'd33;        // DRAM base for V bias
+    localparam logic [5:0] W_DRAM_BIAS_M1       = 6'd34;        // DRAM base for MLP GEMM1 bias
+    localparam logic [5:0] W_DRAM_BIAS_M2       = 6'd35;        // DRAM base for MLP GEMM2 bias
+    localparam logic [5:0] W_DRAM_LN_NORM1      = 6'd36;        // DRAM base for LN NORM1 params
+    localparam logic [5:0] W_DRAM_LN_NORM2      = 6'd37;        // DRAM base for LN NORM2 params
 
     // =========================================================================
     // Register write
@@ -139,6 +180,19 @@ module control_register_file #(
             cfg_dma_ln_dest        <= 1'b0;
             cfg_am_is_last_row_win <= 1'b0;
             cfg_am_is_last_col_win <= 1'b0;
+            cfg_dram_wt_q          <= '0;
+            cfg_dram_wt_k          <= '0;
+            cfg_dram_wt_v          <= '0;
+            cfg_dram_wt_proj       <= '0;
+            cfg_dram_wt_m1         <= '0;
+            cfg_dram_wt_m2         <= '0;
+            cfg_dram_bias_q        <= '0;
+            cfg_dram_bias_k        <= '0;
+            cfg_dram_bias_v        <= '0;
+            cfg_dram_bias_m1       <= '0;
+            cfg_dram_bias_m2       <= '0;
+            cfg_dram_ln_norm1      <= '0;
+            cfg_dram_ln_norm2      <= '0;
         end else if (cfg_wr_en) begin
             case (cfg_wr_addr)
                 W_M_DIM:              cfg_m_dim              <= cfg_wr_data[DIM_WIDTH-1:0];
@@ -161,6 +215,19 @@ module control_register_file #(
                 W_DMA_LN_DEST:        cfg_dma_ln_dest        <= cfg_wr_data[0];
                 W_AM_IS_LAST_ROW_WIN: cfg_am_is_last_row_win <= cfg_wr_data[0];
                 W_AM_IS_LAST_COL_WIN: cfg_am_is_last_col_win <= cfg_wr_data[0];
+                W_DRAM_WT_Q:          cfg_dram_wt_q          <= cfg_wr_data;
+                W_DRAM_WT_K:          cfg_dram_wt_k          <= cfg_wr_data;
+                W_DRAM_WT_V:          cfg_dram_wt_v          <= cfg_wr_data;
+                W_DRAM_WT_PROJ:       cfg_dram_wt_proj       <= cfg_wr_data;
+                W_DRAM_WT_M1:         cfg_dram_wt_m1         <= cfg_wr_data;
+                W_DRAM_WT_M2:         cfg_dram_wt_m2         <= cfg_wr_data;
+                W_DRAM_BIAS_Q:        cfg_dram_bias_q        <= cfg_wr_data;
+                W_DRAM_BIAS_K:        cfg_dram_bias_k        <= cfg_wr_data;
+                W_DRAM_BIAS_V:        cfg_dram_bias_v        <= cfg_wr_data;
+                W_DRAM_BIAS_M1:       cfg_dram_bias_m1       <= cfg_wr_data;
+                W_DRAM_BIAS_M2:       cfg_dram_bias_m2       <= cfg_wr_data;
+                W_DRAM_LN_NORM1:      cfg_dram_ln_norm1      <= cfg_wr_data;
+                W_DRAM_LN_NORM2:      cfg_dram_ln_norm2      <= cfg_wr_data;
                 default: ;
             endcase
         end
@@ -191,6 +258,19 @@ module control_register_file #(
             W_DMA_LN_DEST:        cfg_rd_data = {31'd0, cfg_dma_ln_dest};
             W_AM_IS_LAST_ROW_WIN: cfg_rd_data = {31'd0, cfg_am_is_last_row_win};
             W_AM_IS_LAST_COL_WIN: cfg_rd_data = {31'd0, cfg_am_is_last_col_win};
+            W_DRAM_WT_Q:          cfg_rd_data = cfg_dram_wt_q;
+            W_DRAM_WT_K:          cfg_rd_data = cfg_dram_wt_k;
+            W_DRAM_WT_V:          cfg_rd_data = cfg_dram_wt_v;
+            W_DRAM_WT_PROJ:       cfg_rd_data = cfg_dram_wt_proj;
+            W_DRAM_WT_M1:         cfg_rd_data = cfg_dram_wt_m1;
+            W_DRAM_WT_M2:         cfg_rd_data = cfg_dram_wt_m2;
+            W_DRAM_BIAS_Q:        cfg_rd_data = cfg_dram_bias_q;
+            W_DRAM_BIAS_K:        cfg_rd_data = cfg_dram_bias_k;
+            W_DRAM_BIAS_V:        cfg_rd_data = cfg_dram_bias_v;
+            W_DRAM_BIAS_M1:       cfg_rd_data = cfg_dram_bias_m1;
+            W_DRAM_BIAS_M2:       cfg_rd_data = cfg_dram_bias_m2;
+            W_DRAM_LN_NORM1:      cfg_rd_data = cfg_dram_ln_norm1;
+            W_DRAM_LN_NORM2:      cfg_rd_data = cfg_dram_ln_norm2;
             default:              cfg_rd_data = 32'h00000000;
         endcase
     end

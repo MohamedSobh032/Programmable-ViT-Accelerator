@@ -98,15 +98,12 @@ module mem_controller #(
 
     // ── Buffer Port A: MRU writes (MUXed to target buffer) ──────────────────
     output logic                        buf_act_a_wr_en,
-    output logic [BUF_ADDR_W-1:0]       buf_act_a_addr,
     output logic [AXI_DATA_W-1:0]       buf_act_a_wr_data,
 
     output logic                        buf_wt_a_wr_en,
-    output logic [BUF_ADDR_W-1:0]       buf_wt_a_addr,
     output logic [AXI_DATA_W-1:0]       buf_wt_a_wr_data,
 
     output logic                        buf_bias_a_wr_en,
-    output logic [BUF_ADDR_W-1:0]       buf_bias_a_addr,
     output logic [AXI_DATA_W-1:0]       buf_bias_a_wr_data,
 
     // ── MWU ↔ buffer_subsystem streaming handshake ─────────────────────────
@@ -209,36 +206,19 @@ module mem_controller #(
     always_comb begin
         // Default: all buffer writes disabled
         buf_act_a_wr_en   = 1'b0;
-        buf_act_a_addr    = mru_buf_wr_addr;
         buf_act_a_wr_data = mru_buf_wr_data;
 
         buf_wt_a_wr_en    = 1'b0;
-        buf_wt_a_addr     = mru_buf_wr_addr;
         buf_wt_a_wr_data  = mru_buf_wr_data;
 
         buf_bias_a_wr_en  = 1'b0;
-        buf_bias_a_addr   = mru_buf_wr_addr;
         buf_bias_a_wr_data= mru_buf_wr_data;
 
         case (xfer_type_r)
-            3'b000: begin  // MRU → FMIB (activations)
-                buf_act_a_wr_en = mru_buf_wr_en;
-                buf_act_a_addr  = mru_buf_wr_addr;
-            end
-            3'b001: begin  // MRU → WT (weights)
-                buf_wt_a_wr_en  = mru_buf_wr_en;
-                buf_wt_a_addr   = mru_buf_wr_addr;
-            end
-            3'b010: begin  // MRU → BIAS
-                buf_bias_a_wr_en = mru_buf_wr_en;
-                buf_bias_a_addr  = mru_buf_wr_addr;
-            end
-            3'b011: begin  // MRU → LN params (buffer_subsystem assembles)
-                // Route through WT channel so buffer_subsystem sees the
-                // DMA beat pulses via buf_wt_a_wr_en.
-                buf_wt_a_wr_en  = mru_buf_wr_en;
-                buf_wt_a_addr   = mru_buf_wr_addr;
-            end
+            3'b000:  buf_act_a_wr_en  = mru_buf_wr_en;  // MRU → FMIB
+            3'b001:  buf_wt_a_wr_en   = mru_buf_wr_en;  // MRU → WT
+            3'b010:  buf_bias_a_wr_en = mru_buf_wr_en;   // MRU → BIAS
+            3'b011:  buf_wt_a_wr_en   = mru_buf_wr_en;   // MRU → LN params (via WT channel)
             default: ;  // 3'b100 = MWU write transfer, MRU not used
         endcase
     end
@@ -262,7 +242,6 @@ module mem_controller #(
         .start          (mru_start),
         .src_addr       (mru_src_addr),
         .num_beats      (mru_num_beats),
-        .buf_base_addr  ({BUF_ADDR_W{1'b0}}),
         .done           (mru_done),
         .busy           (mru_busy),
 
@@ -299,7 +278,6 @@ module mem_controller #(
         .start          (mwu_start),
         .dst_addr       (mwu_dst_addr),
         .num_beats      (mwu_num_beats),
-        .buf_base_addr  ({BUF_ADDR_W{1'b0}}),
         .done           (mwu_done),
         .busy           (mwu_busy),
 

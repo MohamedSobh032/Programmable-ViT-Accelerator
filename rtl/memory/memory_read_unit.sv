@@ -9,7 +9,7 @@
 //   1. Control unit pulses `start` with src_addr and num_beats
 //   2. MRU issues AXI4 INCR bursts (up to 256 beats each)
 //   3. Each received beat is written to the buffer at an auto-incrementing
-//      address starting from buf_base_addr
+//      beat counter starting from 0
 //   4. `done` pulses when all beats are transferred
 //
 // The destination buffer's write port (wr_en, wr_addr, wr_data) should be
@@ -29,7 +29,6 @@ module memory_read_unit #(
     input  logic                        start,          // pulse to begin
     input  logic [AXI_ADDR_W-1:0]       src_addr,       // DRAM byte address
     input  logic [BUF_ADDR_W-1:0]       num_beats,      // total 128-bit beats
-    input  logic [BUF_ADDR_W-1:0]       buf_base_addr,  // starting buffer address
     output logic                        done,
     output logic                        busy,
 
@@ -83,7 +82,7 @@ module memory_read_unit #(
     // Registers
     // =====================================================================
     logic [AXI_ADDR_W-1:0]  current_addr;    // DRAM address for next burst
-    logic [BUF_ADDR_W-1:0]  buf_addr_reg;    // current buffer write address
+    logic [BUF_ADDR_W-1:0]  beat_counter;    // beat index (0, 1, 2, ...)
     logic [BUF_ADDR_W-1:0]  beats_total;     // total beats to transfer
     logic [BUF_ADDR_W-1:0]  beats_done;      // beats transferred so far
     logic [7:0]             burst_len_reg;   // current burst length - 1
@@ -148,7 +147,7 @@ module memory_read_unit #(
         if (!rst_n) begin
             state         <= S_IDLE;
             current_addr  <= '0;
-            buf_addr_reg  <= '0;
+            beat_counter  <= '0;
             beats_total   <= '0;
             beats_done    <= '0;
             burst_len_reg <= '0;
@@ -167,7 +166,7 @@ module memory_read_unit #(
                     busy <= 1'b0;
                     if (start) begin
                         current_addr  <= src_addr;
-                        buf_addr_reg  <= buf_base_addr;
+                        beat_counter  <= '0;
                         beats_total   <= num_beats;
                         beats_done    <= '0;
                         busy          <= 1'b1;
@@ -203,7 +202,7 @@ module memory_read_unit #(
                 S_R_RECV: begin
                     if (m_axi_rvalid) begin
                         // Write this beat to buffer
-                        buf_addr_reg <= buf_addr_reg + 1'b1;
+                        beat_counter <= beat_counter + 1'b1;
                         beats_done   <= beats_done + 1'b1;
 
                         // Advance DRAM address for next burst
@@ -244,6 +243,6 @@ module memory_read_unit #(
     end
 
     // Buffer write address is the registered value
-    assign buf_wr_addr = buf_addr_reg;
+    assign buf_wr_addr = beat_counter;
 
 endmodule

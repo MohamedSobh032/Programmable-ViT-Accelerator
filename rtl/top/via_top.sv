@@ -196,6 +196,26 @@ module via_top #(
     logic [DIM_WIDTH-1:0]             active_head_col;
     logic                             nl_phase_done_dbg;
 
+    // ---- MEM-FSM phase tracking (routed from controller_core) ----
+    logic [3:0]                       ctrl_mem_target_phase;
+    logic                             ctrl_is_ln_load;
+
+    // ---- xfer_addr / xfer_len computation intermediate ----
+    // via_xfer_len_wide holds the 32-bit beat count; xfer_len truncates to BUF_ADDR_W.
+    // Length formula: total_elements / SA_DIM (INT8, 128-bit beats → 16 elems/beat = SA_DIM).
+    logic [31:0]                      via_xfer_len_wide;
+    assign xfer_len = BUF_ADDR_W'(via_xfer_len_wide);
+
+    // Phase encoding — duplicated from controller_core localparams.
+    localparam logic [3:0] VT_P_QKV_Q     = 4'd1;
+    localparam logic [3:0] VT_P_QKV_K     = 4'd2;
+    localparam logic [3:0] VT_P_QKV_V     = 4'd3;
+    localparam logic [3:0] VT_P_PROJ      = 4'd7;
+    localparam logic [3:0] VT_P_NORM1     = 4'd8;
+    localparam logic [3:0] VT_P_MLP_GEMM1 = 4'd9;
+    localparam logic [3:0] VT_P_MLP_GEMM2 = 4'd11;
+    localparam logic [3:0] VT_P_NORM2     = 4'd12;
+
     // ------------------------------- controller -------------------------------
 
     controller_core #(

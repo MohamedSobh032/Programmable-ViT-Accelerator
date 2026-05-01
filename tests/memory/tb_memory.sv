@@ -37,7 +37,6 @@ module tb_memory;
     logic                       mru_start;
     logic [AXI_ADDR_W-1:0]      mru_src_addr;
     logic [BUF_ADDR_W-1:0]      mru_num_beats;
-    logic [BUF_ADDR_W-1:0]      mru_buf_base;
     logic                       mru_done;
     logic                       mru_busy;
 
@@ -63,7 +62,6 @@ module tb_memory;
     logic                       mwu_start;
     logic [AXI_ADDR_W-1:0]      mwu_dst_addr;
     logic [BUF_ADDR_W-1:0]      mwu_num_beats;
-    logic [BUF_ADDR_W-1:0]      mwu_buf_base;
     logic                       mwu_done;
     logic                       mwu_busy;
 
@@ -262,7 +260,6 @@ module tb_memory;
         .start          (mru_start),
         .src_addr       (mru_src_addr),
         .num_beats      (mru_num_beats),
-        .buf_base_addr  (mru_buf_base),
         .done           (mru_done),
         .busy           (mru_busy),
         .m_axi_araddr   (mru_araddr),
@@ -293,7 +290,6 @@ module tb_memory;
         .start          (mwu_start),
         .dst_addr       (mwu_dst_addr),
         .num_beats      (mwu_num_beats),
-        .buf_base_addr  (mwu_buf_base),
         .done           (mwu_done),
         .busy           (mwu_busy),
         .m_axi_awaddr   (mwu_awaddr),
@@ -330,11 +326,9 @@ module tb_memory;
         mru_start      = 0;
         mru_src_addr   = '0;
         mru_num_beats  = '0;
-        mru_buf_base   = '0;
         mwu_start      = 0;
         mwu_dst_addr   = '0;
         mwu_num_beats  = '0;
-        mwu_buf_base   = '0;
         errors         = 0;
 
         // Reset
@@ -351,7 +345,6 @@ module tb_memory;
         @(posedge clk);
         mru_src_addr  = SRC_ADDR;
         mru_num_beats = TEST_BEATS;
-        mru_buf_base  = 0;
         mru_start     = 1;
         @(posedge clk);
         mru_start = 0;
@@ -392,7 +385,6 @@ module tb_memory;
         @(posedge clk);
         mwu_dst_addr  = DST_ADDR;
         mwu_num_beats = TEST_BEATS;
-        mwu_buf_base  = 0;
         mwu_start     = 1;
         @(posedge clk);
         mwu_start = 0;
@@ -422,7 +414,7 @@ module tb_memory;
             $display("    FAIL: %0d mismatches found.", errors);
 
         // ═══════════════════════════════════════════════════════════
-        // TEST 3: Small transfer (edge case)
+        // TEST 3: Small transfer (edge case — 1 beat, always from beat 0)
         // ═══════════════════════════════════════════════════════════
         errors = 0;
         $display("\n=== TEST 3: Small Transfer (1 beat) ===");
@@ -433,7 +425,6 @@ module tb_memory;
         @(posedge clk);
         mru_src_addr  = 32'(500 * 16);  // byte address
         mru_num_beats = 1;
-        mru_buf_base  = 1000;           // write to BRAM addr 1000
         mru_start     = 1;
         @(posedge clk);
         mru_start = 0;
@@ -441,10 +432,11 @@ module tb_memory;
         wait(mru_done);
         @(posedge clk);
 
-        if (tb_bram_mem[1000] === 128'hDEADBEEF_DEADBEEF_DEADBEEF_DEADBEEF)
+        // Beat counter always starts from 0, so the single beat lands at BRAM[0].
+        if (tb_bram_mem[0] === 128'hDEADBEEF_DEADBEEF_DEADBEEF_DEADBEEF)
             $display("    PASS: Single beat transfer correct.");
         else begin
-            $display("    FAIL: BRAM[1000] = 0x%032h", tb_bram_mem[1000]);
+            $display("    FAIL: BRAM[0] = 0x%032h", tb_bram_mem[0]);
             errors++;
         end
 

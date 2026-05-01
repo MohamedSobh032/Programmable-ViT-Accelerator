@@ -176,13 +176,10 @@ module tb_mem_core_memory;
 
     // mem_controller <-> buffer_subsystem
     logic                    buf_act_a_wr_en;
-    logic [BUF_ADDR_W-1:0]   buf_act_a_addr;
     logic [AXI_DATA_W-1:0]   buf_act_a_wr_data;
     logic                    buf_wt_a_wr_en;
-    logic [BUF_ADDR_W-1:0]   buf_wt_a_addr;
     logic [AXI_DATA_W-1:0]   buf_wt_a_wr_data;
     logic                    buf_bias_a_wr_en;
-    logic [BUF_ADDR_W-1:0]   buf_bias_a_addr;
     logic [AXI_DATA_W-1:0]   buf_bias_a_wr_data;
     logic [BUF_ADDR_W-1:0]   mwu_beat_idx;
     logic [AXI_DATA_W-1:0]   buf_out_b_rd_data;
@@ -385,13 +382,10 @@ module tb_mem_core_memory;
         .mwu_m_axi_bready (mc_bready),
 
         .buf_act_a_wr_en  (buf_act_a_wr_en),
-        .buf_act_a_addr   (buf_act_a_addr),
         .buf_act_a_wr_data(buf_act_a_wr_data),
         .buf_wt_a_wr_en   (buf_wt_a_wr_en),
-        .buf_wt_a_addr    (buf_wt_a_addr),
         .buf_wt_a_wr_data (buf_wt_a_wr_data),
         .buf_bias_a_wr_en (buf_bias_a_wr_en),
-        .buf_bias_a_addr  (buf_bias_a_addr),
         .buf_bias_a_wr_data(buf_bias_a_wr_data),
         .mwu_beat_idx     (mwu_beat_idx),
         .buf_out_b_rd_data(buf_out_b_rd_data),
@@ -424,13 +418,10 @@ module tb_mem_core_memory;
         .unpack_type   (unpack_type),
 
         .buf_act_a_wr_en  (buf_act_a_wr_en),
-        .buf_act_a_addr   (buf_act_a_addr),
         .buf_act_a_wr_data(buf_act_a_wr_data),
         .buf_wt_a_wr_en   (buf_wt_a_wr_en),
-        .buf_wt_a_addr    (buf_wt_a_addr),
         .buf_wt_a_wr_data (buf_wt_a_wr_data),
         .buf_bias_a_wr_en (buf_bias_a_wr_en),
-        .buf_bias_a_addr  (buf_bias_a_addr),
         .buf_bias_a_wr_data(buf_bias_a_wr_data),
         .mwu_beat_idx     (mwu_beat_idx),
         .buf_out_b_rd_data(buf_out_b_rd_data),
