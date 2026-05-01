@@ -150,12 +150,9 @@ add wave sim:/tb_mem_core_memory/u_mc/u_mwu/done
 # ── DMA-side buffer ports (mem_controller <-> buffer_subsystem) ──
 add wave -divider "DMA Buffer Ports"
 add wave sim:/tb_mem_core_memory/buf_act_a_wr_en
-add wave -radix unsigned    sim:/tb_mem_core_memory/buf_act_a_addr
 add wave -radix hexadecimal sim:/tb_mem_core_memory/buf_act_a_wr_data
 add wave sim:/tb_mem_core_memory/buf_wt_a_wr_en
-add wave -radix unsigned    sim:/tb_mem_core_memory/buf_wt_a_addr
 add wave sim:/tb_mem_core_memory/buf_bias_a_wr_en
-add wave -radix unsigned    sim:/tb_mem_core_memory/buf_bias_a_addr
 add wave -radix unsigned    sim:/tb_mem_core_memory/mwu_beat_idx
 add wave -radix hexadecimal sim:/tb_mem_core_memory/buf_out_b_rd_data
 

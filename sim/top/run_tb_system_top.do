@@ -51,6 +51,7 @@ vlog -sv ./rtl/memory/memory_read_unit.sv
 vlog -sv ./rtl/memory/memory_write_unit.sv
 vlog -sv ./rtl/memory/mem_controller.sv
 vlog -sv ./rtl/memory/buffer_subsystem.sv
+vlog -sv ./rtl/memory/dram_address_handler.sv
 
 # ── Control plane ─────────────────────────────────────────────────────────────
 vlog -sv ./rtl/control/axilite_regs.sv
