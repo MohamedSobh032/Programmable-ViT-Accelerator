@@ -114,7 +114,13 @@ module via_top #(
     // ==== Activation Buffer host readback (Port C) ====
     input  logic [AB_ADDR_W-1:0]              ab_rd_row,
     input  logic [AB_ADDR_W-1:0]              ab_rd_col,
-    output logic signed [DATA_WIDTH-1:0]      ab_rd_data [SA_DIM]
+    output logic signed [DATA_WIDTH-1:0]      ab_rd_data [SA_DIM],
+
+    // ==== Memory controller interface ====
+    output logic                          xfer_start,       // 1-cycle pulse to launch a transfer
+    output logic [2:0]                    xfer_type,        // 001=WT, 010=BIAS
+    input  logic                          xfer_done,        // transfer complete pulse
+    input  logic                          xfer_busy         // DMA engine occupied
 );
 
     // ------------------------------- internal nets -------------------------------
@@ -258,7 +264,11 @@ module via_top #(
         .ctrl_ob_skip_fmib       (ctrl_ob_skip_fmib),
         .ctrl_nl_mode            (ctrl_nl_mode),
         .ctrl_nl_valid           (ctrl_nl_valid),
-        .ctrl_am_start_mat       (ctrl_am_start_mat)
+        .ctrl_am_start_mat       (ctrl_am_start_mat),
+        .xfer_start              (xfer_start),
+        .xfer_type               (xfer_type),
+        .xfer_done               (xfer_done),
+        .xfer_busy               (xfer_busy)
     );
 
     // ------------------------------- AGU -------------------------------
