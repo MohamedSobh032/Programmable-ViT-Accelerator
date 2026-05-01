@@ -1,0 +1,645 @@
+// =============================================================================
+// system_top
+// -----------------------------------------------------------------------------
+// Top-level integration of the ViA² accelerator subsystem on a Zynq-style SoC.
+//
+//   PS  ── AXI-Lite ──►  axilite_regs ──►  control_register_file
+//                              │                    │
+//                              ▼                    ▼
+//                        start / soft_rst        cfg_*   ── via_top  ──► AGU/PE
+//                              │                                          ▲
+//                              │  STEP_SEL write snoop                    │
+//                              ▼                                          │
+//                         DMA dispatcher ──► mem_controller ──► AXI4 HP   │
+//                                                  │                      │
+//                                                  ▼                      │
+//                                          buffer_subsystem ──────────────┘
+//
+// PS programming sequence (typical):
+//   1) Program M/C/head dims, requant, GELU q-scale, LN params.
+//   2) Program cfg_dram_addr_{act,weight,bias,out} and cfg_xfer_len.
+//   3) For each preload (FMIB/WT/BIAS/LN params): write cfg_step_sel with
+//      the desired xfer_type (000/001/010/011). The act of writing
+//      cfg_step_sel pulses xfer_start. Poll STATUS.busy or wait for IRQ.
+//   4) Write CTRL[0]=START to launch the compute pipeline.
+//   5) After DONE, write cfg_step_sel with 100 to issue the AB→DRAM
+//      writeback transfer.
+//
+// AB read-back base: driven by agu_rd_ab_out_base inside via_top (AB_OUT_BASE = 678).
+// The MWU writeback always reads from that fixed slot.
+// =============================================================================
+
+module system_top #(
+    // ── Datapath ────────────────────────────────────────────────────────────
+    parameter int DATA_WIDTH      = 8,
+    parameter int ACC_WIDTH       = 32,
+    parameter int DIM_WIDTH       = 16,
+    parameter int SA_DIM          = 16,
+
+    // ── via_top BRAM depths (must match processing_core) ────────────────────
+    parameter int FMIB_DEPTH      = 384,
+    parameter int WT_DEPTH        = 576,
+    parameter int BIAS_DEPTH      = 96,
+    parameter int OB_DEPTH        = 294,
+    parameter int AB_DEPTH        = 882,
+
+    parameter int FMIB_ADDR_W     = $clog2(FMIB_DEPTH),
+    parameter int WT_ADDR_W       = $clog2(WT_DEPTH),
+    parameter int BIAS_ADDR_W     = $clog2(BIAS_DEPTH),
+    parameter int OB_ADDR_W       = $clog2(OB_DEPTH),
+    parameter int AB_ADDR_W       = $clog2(AB_DEPTH),
+
+    // ── LN / SoftMax shape ──────────────────────────────────────────────────
+    parameter int LN_MAX_CHUNKS   = 96,
+    parameter int LN_PARAM_DEPTH  = 1024,
+    parameter int LN_CHUNK_CNT_W  = $clog2(LN_MAX_CHUNKS + 1),
+    parameter int LN_PARAM_ADDR_W = $clog2(LN_MAX_CHUNKS),
+    parameter int LN_PARAM_ROW_W  = 2 * SA_DIM * DATA_WIDTH,
+    parameter int SM_VECTOR_DIM   = 49,
+    parameter int SM_ROW_LEN_W    = $clog2(SM_VECTOR_DIM + 1),
+
+    // ── AXI ─────────────────────────────────────────────────────────────────
+    parameter int AXI_LITE_ADDR_W = 8,        // 256 B  / 64 regs
+    parameter int AXI_LITE_DATA_W = 32,
+    parameter int AXI_DATA_W      = 128,
+    parameter int AXI_ADDR_W      = 32,
+    parameter int BUF_ADDR_W      = 12,
+
+    parameter int CFG_ADDR_W      = AXI_LITE_ADDR_W,
+    parameter int CFG_DATA_W      = AXI_LITE_DATA_W
+) (
+    input  logic                          clk,
+    input  logic                          rst_n,
+
+    // ── AXI4-Lite slave (control plane) ────────────────────────────────────
+    input  logic [AXI_LITE_ADDR_W-1:0]    s_axi_awaddr,
+    input  logic                          s_axi_awvalid,
+    output logic                          s_axi_awready,
+    input  logic [AXI_LITE_DATA_W-1:0]    s_axi_wdata,
+    input  logic [3:0]                    s_axi_wstrb,
+    input  logic                          s_axi_wvalid,
+    output logic                          s_axi_wready,
+    output logic [1:0]                    s_axi_bresp,
+    output logic                          s_axi_bvalid,
+    input  logic                          s_axi_bready,
+    input  logic [AXI_LITE_ADDR_W-1:0]    s_axi_araddr,
+    input  logic                          s_axi_arvalid,
+    output logic                          s_axi_arready,
+    output logic [AXI_LITE_DATA_W-1:0]    s_axi_rdata,
+    output logic [1:0]                    s_axi_rresp,
+    output logic                          s_axi_rvalid,
+    input  logic                          s_axi_rready,
+
+    // ── AXI4 master (MRU read) ─────────────────────────────────────────────
+    output logic [AXI_ADDR_W-1:0]         m_axi_mru_araddr,
+    output logic [7:0]                    m_axi_mru_arlen,
+    output logic [2:0]                    m_axi_mru_arsize,
+    output logic [1:0]                    m_axi_mru_arburst,
+    output logic                          m_axi_mru_arvalid,
+    input  logic                          m_axi_mru_arready,
+    input  logic [AXI_DATA_W-1:0]         m_axi_mru_rdata,
+    input  logic [1:0]                    m_axi_mru_rresp,
+    input  logic                          m_axi_mru_rvalid,
+    input  logic                          m_axi_mru_rlast,
+    output logic                          m_axi_mru_rready,
+
+    // ── AXI4 master (MWU write) ────────────────────────────────────────────
+    output logic [AXI_ADDR_W-1:0]         m_axi_mwu_awaddr,
+    output logic [7:0]                    m_axi_mwu_awlen,
+    output logic [2:0]                    m_axi_mwu_awsize,
+    output logic [1:0]                    m_axi_mwu_awburst,
+    output logic                          m_axi_mwu_awvalid,
+    input  logic                          m_axi_mwu_awready,
+    output logic [AXI_DATA_W-1:0]         m_axi_mwu_wdata,
+    output logic [AXI_DATA_W/8-1:0]       m_axi_mwu_wstrb,
+    output logic                          m_axi_mwu_wvalid,
+    output logic                          m_axi_mwu_wlast,
+    input  logic                          m_axi_mwu_wready,
+    input  logic [1:0]                    m_axi_mwu_bresp,
+    input  logic                          m_axi_mwu_bvalid,
+    output logic                          m_axi_mwu_bready,
+
+    // ── Level-sensitive interrupt to PS ────────────────────────────────────
+    output logic                          irq
+);
+
+    // =========================================================================
+    // ── Word-index of cfg_step_sel in the register map (mirrors CRF) ────────
+    // =========================================================================
+    localparam logic [CFG_ADDR_W-1:0] W_STEP_SEL = CFG_ADDR_W'(20);
+
+    // =========================================================================
+    // ── Internal nets ───────────────────────────────────────────────────────
+    // =========================================================================
+
+    // axilite_regs ↔ control_register_file
+    logic                       cfg_wr_en;
+    logic [CFG_ADDR_W-1:0]      cfg_wr_addr;
+    logic [CFG_DATA_W-1:0]      cfg_wr_data;
+    logic [CFG_ADDR_W-1:0]      cfg_rd_addr;
+    logic [CFG_DATA_W-1:0]      cfg_rd_data;
+
+    // axilite_regs ↔ via_top / mem_controller
+    logic                       start_pulse;
+    logic                       soft_reset;
+    logic                       acc_busy;
+    logic                       acc_done;
+    logic [3:0]                 dma_err;
+    logic                       sys_rst_n;
+
+    // CRF outputs
+    logic [DIM_WIDTH-1:0]       cfg_m_dim;
+    logic [DIM_WIDTH-1:0]       cfg_c_dim;
+    logic [DIM_WIDTH-1:0]       cfg_c_mlp_dim;
+    logic [DIM_WIDTH-1:0]       cfg_num_heads;
+    logic [DIM_WIDTH-1:0]       cfg_head_dim;
+    logic                       cfg_use_relu;
+    logic [7:0]                 cfg_requant_shift;
+    logic signed [DIM_WIDTH-1:0] cfg_gelu_q_scale;
+    logic [31:0]                cfg_dram_addr_act;
+    logic [31:0]                cfg_dram_addr_weight;
+    logic [31:0]                cfg_dram_addr_bias;
+    logic [31:0]                cfg_dram_addr_out;
+    logic [6:0]                 cfg_ln_num_chunks_raw;
+    logic [LN_CHUNK_CNT_W-1:0]  cfg_ln_num_chunks;
+    logic [DIM_WIDTH-1:0]       cfg_ln_recip_c;
+    logic [9:0]                 cfg_ln_param_base;
+    logic [3:0]                 cfg_step_sel;
+    logic [DIM_WIDTH-1:0]       cfg_xfer_len;
+    logic                       cfg_dma_ln_dest;
+    logic                       cfg_am_is_last_row_win;
+    logic                       cfg_am_is_last_col_win;
+
+    // Per-phase DRAM bases (CRF words 25..37)
+    logic [31:0]                cfg_dram_wt_q;
+    logic [31:0]                cfg_dram_wt_k;
+    logic [31:0]                cfg_dram_wt_v;
+    logic [31:0]                cfg_dram_wt_proj;
+    logic [31:0]                cfg_dram_wt_m1;
+    logic [31:0]                cfg_dram_wt_m2;
+    logic [31:0]                cfg_dram_bias_q;
+    logic [31:0]                cfg_dram_bias_k;
+    logic [31:0]                cfg_dram_bias_v;
+    logic [31:0]                cfg_dram_bias_m1;
+    logic [31:0]                cfg_dram_bias_m2;
+    logic [31:0]                cfg_dram_ln_norm1;
+    logic [31:0]                cfg_dram_ln_norm2;
+
+    // mem_controller ↔ buffer_subsystem
+    logic                       buf_act_a_wr_en;
+    logic [AXI_DATA_W-1:0]      buf_act_a_wr_data;
+    logic                       buf_wt_a_wr_en;
+    logic [AXI_DATA_W-1:0]      buf_wt_a_wr_data;
+    logic                       buf_bias_a_wr_en;
+    logic [AXI_DATA_W-1:0]      buf_bias_a_wr_data;
+    logic [BUF_ADDR_W-1:0]      mwu_beat_idx;
+    logic [AXI_DATA_W-1:0]      buf_out_b_rd_data;
+
+    // buffer_subsystem ↔ via_top (preload ports)
+    logic                                 fmib_wr_en;
+    logic [FMIB_ADDR_W-1:0]               fmib_wr_row_addr;
+    logic [FMIB_ADDR_W-1:0]               fmib_wr_col_addr;
+    logic signed [DATA_WIDTH-1:0]         fmib_wr_data [SA_DIM];
+
+    logic                                 wt_wr_en;
+    logic [WT_ADDR_W-1:0]                 wt_wr_row_addr;
+    logic [WT_ADDR_W-1:0]                 wt_wr_col_addr;
+    logic signed [DATA_WIDTH-1:0]         wt_wr_data [SA_DIM];
+
+    logic                                 bias_wr_en;
+    logic [BIAS_ADDR_W-1:0]               bias_wr_row_addr;
+    logic [BIAS_ADDR_W-1:0]               bias_wr_col_addr;
+    logic signed [DATA_WIDTH-1:0]         bias_wr_data [SA_DIM];
+
+    logic                                 ln_param_wr_en;
+    logic [LN_PARAM_ADDR_W-1:0]           ln_param_wr_addr;
+    logic [LN_PARAM_ROW_W-1:0]            ln_param_wr_data;
+
+    // AB read-back: buffer_subsystem drives row/col, via_top returns data
+    logic [AB_ADDR_W-1:0]                 ab_rd_row;
+    logic [AB_ADDR_W-1:0]                 ab_rd_col;
+    logic signed [DATA_WIDTH-1:0]         ab_rd_data [SA_DIM];
+
+    // mem_controller strap
+    logic                       unpack_start;
+    logic                       pack_start;
+    logic [2:0]                 unpack_type;
+    logic                       xfer_start;
+    logic [2:0]                 xfer_type;
+    logic [AXI_ADDR_W-1:0]      xfer_addr;
+    logic [BUF_ADDR_W-1:0]      xfer_len;
+    logic                       xfer_done;
+    logic                       xfer_busy;
+
+    // controller-driven DMA strap (forwarded from via_top during a run)
+    logic                       via_xfer_start;
+    logic [2:0]                 via_xfer_type;
+    logic [AXI_ADDR_W-1:0]      via_xfer_addr;
+    logic [BUF_ADDR_W-1:0]      via_xfer_len;
+    logic [3:0]                 via_xfer_mem_phase;
+
+    // =========================================================================
+    // ── Reset combine: external + soft reset ────────────────────────────────
+    // =========================================================================
+    assign sys_rst_n = rst_n & ~soft_reset;
+
+    // CRF stores num_chunks as 7-bit; via_top expects LN_CHUNK_CNT_W bits.
+    assign cfg_ln_num_chunks = LN_CHUNK_CNT_W'(cfg_ln_num_chunks_raw);
+
+    // =========================================================================
+    // ── DMA dispatcher (PS-driven via STEP_SEL writes) ──────────────────────
+    // -------------------------------------------------------------------------
+    // A write to the STEP_SEL register simultaneously selects the transfer
+    // type (low 3 bits of cfg_step_sel) and pulses xfer_start. The DRAM
+    // address is muxed from the four cfg_dram_addr_* registers based on
+    // xfer_type.
+    //
+    //   xfer_type   addr source                  buffer routed by mem_controller
+    //   ---------   --------------------------   -------------------------------
+    //     000       cfg_dram_addr_act            FMIB
+    //     001       cfg_dram_addr_weight         WT
+    //     010       cfg_dram_addr_bias           BIAS
+    //     011       cfg_dram_addr_weight         LN params (via WT path)
+    //     100       cfg_dram_addr_out            AB → DRAM (MWU write)
+    // =========================================================================
+    logic step_sel_write;
+    assign step_sel_write = cfg_wr_en && (cfg_wr_addr == W_STEP_SEL);
+
+    // 1-cycle delay so xfer_type/addr are sourced from the *just-written*
+    // CRF values rather than from cfg_wr_data.
+    logic step_sel_write_d;
+    always_ff @(posedge clk or negedge sys_rst_n) begin
+        if (!sys_rst_n) step_sel_write_d <= 1'b0;
+        else            step_sel_write_d <= step_sel_write;
+    end
+
+    assign xfer_start = acc_busy ? via_xfer_start : step_sel_write_d;
+    assign xfer_type  = acc_busy ? via_xfer_type  : cfg_step_sel[2:0];
+    assign xfer_len   = acc_busy ? via_xfer_len   : BUF_ADDR_W'(cfg_xfer_len);
+
+    // Host-driven address selection (preload + writeback when acc is idle)
+    logic [AXI_ADDR_W-1:0] host_xfer_addr;
+    always_comb begin
+        unique case (cfg_step_sel[2:0])
+            3'b000:  host_xfer_addr = cfg_dram_addr_act;
+            3'b001:  host_xfer_addr = cfg_dram_addr_weight;
+            3'b010:  host_xfer_addr = cfg_dram_addr_bias;
+            3'b011:  host_xfer_addr = cfg_dram_addr_weight;   // LN params share WT DMA
+            3'b100:  host_xfer_addr = cfg_dram_addr_out;
+            default: host_xfer_addr = cfg_dram_addr_act;
+        endcase
+    end
+    assign xfer_addr = acc_busy ? via_xfer_addr : host_xfer_addr;
+
+    // =========================================================================
+    // ── Aggregate "busy" / "done" reported to PS via STATUS register ────────
+    // -------------------------------------------------------------------------
+    // BUSY = compute pipeline busy OR DMA in flight.
+    // DONE = compute pipeline done pulse (DMA completion is observable via
+    //        BUSY going low; one-shot DONE for IRQ purposes follows acc_done).
+    // =========================================================================
+    logic agg_busy;
+    assign agg_busy = acc_busy | xfer_busy;
+
+    // =========================================================================
+    // ── axilite_regs ────────────────────────────────────────────────────────
+    // =========================================================================
+    axilite_regs #(
+        .ADDR_WIDTH (AXI_LITE_ADDR_W),
+        .DATA_WIDTH (AXI_LITE_DATA_W)
+    ) u_axilite_regs (
+        .s_axi_aclk     (clk),
+        .s_axi_aresetn  (rst_n),
+
+        .s_axi_awaddr   (s_axi_awaddr),
+        .s_axi_awvalid  (s_axi_awvalid),
+        .s_axi_awready  (s_axi_awready),
+        .s_axi_wdata    (s_axi_wdata),
+        .s_axi_wstrb    (s_axi_wstrb),
+        .s_axi_wvalid   (s_axi_wvalid),
+        .s_axi_wready   (s_axi_wready),
+        .s_axi_bresp    (s_axi_bresp),
+        .s_axi_bvalid   (s_axi_bvalid),
+        .s_axi_bready   (s_axi_bready),
+        .s_axi_araddr   (s_axi_araddr),
+        .s_axi_arvalid  (s_axi_arvalid),
+        .s_axi_arready  (s_axi_arready),
+        .s_axi_rdata    (s_axi_rdata),
+        .s_axi_rresp    (s_axi_rresp),
+        .s_axi_rvalid   (s_axi_rvalid),
+        .s_axi_rready   (s_axi_rready),
+
+        .cfg_wr_en      (cfg_wr_en),
+        .cfg_wr_addr    (cfg_wr_addr),
+        .cfg_wr_data    (cfg_wr_data),
+        .cfg_rd_addr    (cfg_rd_addr),
+        .cfg_rd_data    (cfg_rd_data),
+
+        .start_pulse    (start_pulse),
+        .soft_reset     (soft_reset),
+        .busy           (agg_busy),
+        .done           (acc_done),
+        .err_in         (dma_err),
+        .irq            (irq)
+    );
+
+    // =========================================================================
+    // ── control_register_file ───────────────────────────────────────────────
+    // =========================================================================
+    control_register_file #(
+        .DIM_WIDTH  (DIM_WIDTH),
+        .CFG_ADDR_W (CFG_ADDR_W),
+        .CFG_DATA_W (CFG_DATA_W)
+    ) u_crf (
+        .clk                    (clk),
+        .rst_n                  (sys_rst_n),
+
+        .cfg_wr_en              (cfg_wr_en),
+        .cfg_wr_addr            (cfg_wr_addr),
+        .cfg_wr_data            (cfg_wr_data),
+        .cfg_rd_addr            (cfg_rd_addr),
+        .cfg_rd_data            (cfg_rd_data),
+
+        .cfg_m_dim              (cfg_m_dim),
+        .cfg_c_dim              (cfg_c_dim),
+        .cfg_c_mlp_dim          (cfg_c_mlp_dim),
+        .cfg_num_heads          (cfg_num_heads),
+        .cfg_head_dim           (cfg_head_dim),
+        .cfg_use_relu           (cfg_use_relu),
+        .cfg_requant_shift      (cfg_requant_shift),
+        .cfg_gelu_q_scale       (cfg_gelu_q_scale),
+        .cfg_dram_addr_act      (cfg_dram_addr_act),
+        .cfg_dram_addr_weight   (cfg_dram_addr_weight),
+        .cfg_dram_addr_bias     (cfg_dram_addr_bias),
+        .cfg_dram_addr_out      (cfg_dram_addr_out),
+        .cfg_ln_num_chunks      (cfg_ln_num_chunks_raw),
+        .cfg_ln_recip_c         (cfg_ln_recip_c),
+        .cfg_ln_param_base      (cfg_ln_param_base),
+        .cfg_step_sel           (cfg_step_sel),
+        .cfg_xfer_len           (cfg_xfer_len),
+        .cfg_dma_ln_dest        (cfg_dma_ln_dest),
+        .cfg_am_is_last_row_win (cfg_am_is_last_row_win),
+        .cfg_am_is_last_col_win (cfg_am_is_last_col_win),
+        .cfg_dram_wt_q          (cfg_dram_wt_q),
+        .cfg_dram_wt_k          (cfg_dram_wt_k),
+        .cfg_dram_wt_v          (cfg_dram_wt_v),
+        .cfg_dram_wt_proj       (cfg_dram_wt_proj),
+        .cfg_dram_wt_m1         (cfg_dram_wt_m1),
+        .cfg_dram_wt_m2         (cfg_dram_wt_m2),
+        .cfg_dram_bias_q        (cfg_dram_bias_q),
+        .cfg_dram_bias_k        (cfg_dram_bias_k),
+        .cfg_dram_bias_v        (cfg_dram_bias_v),
+        .cfg_dram_bias_m1       (cfg_dram_bias_m1),
+        .cfg_dram_bias_m2       (cfg_dram_bias_m2),
+        .cfg_dram_ln_norm1      (cfg_dram_ln_norm1),
+        .cfg_dram_ln_norm2      (cfg_dram_ln_norm2)
+    );
+
+    // =========================================================================
+    // ── mem_controller ──────────────────────────────────────────────────────
+    // =========================================================================
+    mem_controller #(
+        .AXI_DATA_W (AXI_DATA_W),
+        .AXI_ADDR_W (AXI_ADDR_W),
+        .BUF_ADDR_W (BUF_ADDR_W)
+    ) u_mem_controller (
+        .clk    (clk),
+        .rst_n  (sys_rst_n),
+
+        .xfer_start (xfer_start),
+        .xfer_type  (xfer_type),
+        .xfer_addr  (xfer_addr),
+        .xfer_len   (xfer_len),
+        .xfer_done  (xfer_done),
+        .xfer_busy  (xfer_busy),
+        .xfer_err   (dma_err),
+
+        // MRU AXI4
+        .mru_m_axi_araddr   (m_axi_mru_araddr),
+        .mru_m_axi_arlen    (m_axi_mru_arlen),
+        .mru_m_axi_arsize   (m_axi_mru_arsize),
+        .mru_m_axi_arburst  (m_axi_mru_arburst),
+        .mru_m_axi_arvalid  (m_axi_mru_arvalid),
+        .mru_m_axi_arready  (m_axi_mru_arready),
+        .mru_m_axi_rdata    (m_axi_mru_rdata),
+        .mru_m_axi_rresp    (m_axi_mru_rresp),
+        .mru_m_axi_rvalid   (m_axi_mru_rvalid),
+        .mru_m_axi_rlast    (m_axi_mru_rlast),
+        .mru_m_axi_rready   (m_axi_mru_rready),
+
+        // MWU AXI4
+        .mwu_m_axi_awaddr   (m_axi_mwu_awaddr),
+        .mwu_m_axi_awlen    (m_axi_mwu_awlen),
+        .mwu_m_axi_awsize   (m_axi_mwu_awsize),
+        .mwu_m_axi_awburst  (m_axi_mwu_awburst),
+        .mwu_m_axi_awvalid  (m_axi_mwu_awvalid),
+        .mwu_m_axi_awready  (m_axi_mwu_awready),
+        .mwu_m_axi_wdata    (m_axi_mwu_wdata),
+        .mwu_m_axi_wstrb    (m_axi_mwu_wstrb),
+        .mwu_m_axi_wvalid   (m_axi_mwu_wvalid),
+        .mwu_m_axi_wlast    (m_axi_mwu_wlast),
+        .mwu_m_axi_wready   (m_axi_mwu_wready),
+        .mwu_m_axi_bresp    (m_axi_mwu_bresp),
+        .mwu_m_axi_bvalid   (m_axi_mwu_bvalid),
+        .mwu_m_axi_bready   (m_axi_mwu_bready),
+
+        // → buffer_subsystem (DMA write fanout)
+        .buf_act_a_wr_en   (buf_act_a_wr_en),
+        .buf_act_a_wr_data (buf_act_a_wr_data),
+        .buf_wt_a_wr_en    (buf_wt_a_wr_en),
+        .buf_wt_a_wr_data  (buf_wt_a_wr_data),
+        .buf_bias_a_wr_en  (buf_bias_a_wr_en),
+        .buf_bias_a_wr_data(buf_bias_a_wr_data),
+
+        // ← buffer_subsystem (MWU read-back path)
+        .mwu_beat_idx      (mwu_beat_idx),
+        .buf_out_b_rd_data (buf_out_b_rd_data),
+
+        // straps
+        .unpack_start (unpack_start),
+        .pack_start   (pack_start),
+        .unpack_type  (unpack_type)
+    );
+
+    // =========================================================================
+    // ── buffer_subsystem ────────────────────────────────────────────────────
+    // =========================================================================
+    buffer_subsystem #(
+        .SA_DIM          (SA_DIM),
+        .DATA_WIDTH      (DATA_WIDTH),
+        .AXI_DATA_W      (AXI_DATA_W),
+        .BUF_ADDR_W      (BUF_ADDR_W),
+        .FMIB_DEPTH      (FMIB_DEPTH),
+        .WT_DEPTH        (WT_DEPTH),
+        .BIAS_DEPTH      (BIAS_DEPTH),
+        .AB_DEPTH        (AB_DEPTH),
+        .LN_MAX_CHUNKS   (LN_MAX_CHUNKS),
+        .DIM_W           (DIM_WIDTH)
+    ) u_buffer_subsystem (
+        .clk        (clk),
+        .rst_n      (sys_rst_n),
+
+        .cfg_m_dim  (cfg_m_dim),
+
+        .unpack_start (unpack_start),
+        .pack_start   (pack_start),
+        .unpack_type  (unpack_type),
+
+        // From mem_controller (DMA write fanout)
+        .buf_act_a_wr_en   (buf_act_a_wr_en),
+        .buf_act_a_wr_data (buf_act_a_wr_data),
+        .buf_wt_a_wr_en    (buf_wt_a_wr_en),
+        .buf_wt_a_wr_data  (buf_wt_a_wr_data),
+        .buf_bias_a_wr_en  (buf_bias_a_wr_en),
+        .buf_bias_a_wr_data(buf_bias_a_wr_data),
+
+        // To mem_controller (MWU read-back)
+        .mwu_beat_idx      (mwu_beat_idx),
+        .buf_out_b_rd_data (buf_out_b_rd_data),
+
+        // To via_top (preload write ports)
+        .fmib_wr_en        (fmib_wr_en),
+        .fmib_wr_row_addr  (fmib_wr_row_addr),
+        .fmib_wr_col_addr  (fmib_wr_col_addr),
+        .fmib_wr_data      (fmib_wr_data),
+
+        .wt_wr_en          (wt_wr_en),
+        .wt_wr_row_addr    (wt_wr_row_addr),
+        .wt_wr_col_addr    (wt_wr_col_addr),
+        .wt_wr_data        (wt_wr_data),
+
+        .bias_wr_en        (bias_wr_en),
+        .bias_wr_row_addr  (bias_wr_row_addr),
+        .bias_wr_col_addr  (bias_wr_col_addr),
+        .bias_wr_data      (bias_wr_data),
+
+        // AB read-back addressing (data comes back via via_top)
+        .ab_rd_row_c       (ab_rd_row),
+        .ab_rd_col_c       (ab_rd_col),
+        .ab_out_data       (ab_rd_data),
+
+        // LN parameter assembly
+        .ln_param_wr_en    (ln_param_wr_en),
+        .ln_param_wr_addr  (ln_param_wr_addr),
+        .ln_param_wr_data  (ln_param_wr_data),
+
+        .unpack_busy       (),
+        .pack_busy         ()
+    );
+
+    // =========================================================================
+    // ── via_top (accelerator) ───────────────────────────────────────────────
+    // -------------------------------------------------------------------------
+    // Configuration is supplied directly from the system_top CRF as unpacked
+    // cfg_* signals. via_top no longer instantiates its own CRF.
+    // =========================================================================
+    via_top #(
+        .DATA_WIDTH      (DATA_WIDTH),
+        .ACC_WIDTH       (ACC_WIDTH),
+        .DIM_WIDTH       (DIM_WIDTH),
+        .SA_DIM          (SA_DIM),
+        .LN_MAX_CHUNKS   (LN_MAX_CHUNKS),
+        .LN_PARAM_DEPTH  (LN_PARAM_DEPTH),
+        .LN_CHUNK_CNT_W  (LN_CHUNK_CNT_W),
+        .SM_VECTOR_DIM   (SM_VECTOR_DIM),
+        .SM_ROW_LEN_W    (SM_ROW_LEN_W),
+        .FMIB_DEPTH      (FMIB_DEPTH),
+        .WT_DEPTH        (WT_DEPTH),
+        .BIAS_DEPTH      (BIAS_DEPTH),
+        .OB_DEPTH        (OB_DEPTH),
+        .AB_DEPTH        (AB_DEPTH),
+        .AXI_ADDR_W      (AXI_ADDR_W),
+        .BUF_ADDR_W      (BUF_ADDR_W)
+    ) u_via_top (
+        .clk    (clk),
+        .rst_n  (sys_rst_n),
+
+        .start  (start_pulse),
+        .busy   (acc_busy),
+        .done   (acc_done),
+
+        // Runtime configuration (from system_top CRF)
+        .cfg_M                  (cfg_m_dim),
+        .cfg_C                  (cfg_c_dim),
+        .cfg_C_mlp              (cfg_c_mlp_dim),
+        .cfg_num_heads          (cfg_num_heads),
+        .cfg_head_dim           (cfg_head_dim),
+        .cfg_use_relu           (cfg_use_relu),
+        .cfg_requant_shift      (cfg_requant_shift),
+        .cfg_gelu_q_scale       (cfg_gelu_q_scale),
+        .cfg_ln_num_chunks      (cfg_ln_num_chunks),
+        .cfg_ln_recip_c         (cfg_ln_recip_c),
+        .cfg_am_is_last_row_win (cfg_am_is_last_row_win),
+        .cfg_am_is_last_col_win (cfg_am_is_last_col_win),
+
+        // FMIB preload (from buffer_subsystem)
+        .fmib_wr_en        (fmib_wr_en),
+        .fmib_wr_row_addr  (fmib_wr_row_addr),
+        .fmib_wr_col_addr  (fmib_wr_col_addr),
+        .fmib_wr_data      (fmib_wr_data),
+
+        // WT preload
+        .wt_wr_en        (wt_wr_en),
+        .wt_wr_row_addr  (wt_wr_row_addr),
+        .wt_wr_col_addr  (wt_wr_col_addr),
+        .wt_wr_data      (wt_wr_data),
+
+        // BIAS preload
+        .bias_wr_en        (bias_wr_en),
+        .bias_wr_row_addr  (bias_wr_row_addr),
+        .bias_wr_col_addr  (bias_wr_col_addr),
+        .bias_wr_data      (bias_wr_data),
+
+        // LN parameter preload
+        .ln_param_wr_en   (ln_param_wr_en),
+        .ln_param_wr_addr (ln_param_wr_addr),
+        .ln_param_wr_data (ln_param_wr_data),
+
+        // AB read-back path — base driven by AGU inside via_top (AB_OUT_BASE)
+        .ab_rd_row  (ab_rd_row),
+        .ab_rd_col  (ab_rd_col),
+        .ab_rd_data (ab_rd_data),
+
+        // Memory controller interface (controller-driven DMA during run)
+        .xfer_start             (via_xfer_start),
+        .xfer_type              (via_xfer_type),
+        .xfer_done              (xfer_done),
+        .xfer_busy              (xfer_busy),
+        .ctrl_mem_target_phase  (via_xfer_mem_phase)
+    );
+
+    // =========================================================================
+    // ── dram_address_handler ─────────────────────────────────────────────────
+    // =========================================================================
+    dram_address_handler #(
+        .AXI_ADDR_W      (AXI_ADDR_W),
+        .BUF_ADDR_W      (BUF_ADDR_W),
+        .DIM_WIDTH       (DIM_WIDTH),
+        .LN_CHUNK_CNT_W  (LN_CHUNK_CNT_W),
+        .SA_DIM          (SA_DIM)
+    ) u_dram_address_handler (
+        .xfer_type         (via_xfer_type),
+        .xfer_addr         (via_xfer_addr),
+        .xfer_len          (via_xfer_len),
+
+        .cfg_C             (cfg_c_dim),
+        .cfg_C_mlp         (cfg_c_mlp_dim),
+        .cfg_ln_num_chunks (cfg_ln_num_chunks),
+
+        .cfg_dram_wt_q     (cfg_dram_wt_q),
+        .cfg_dram_wt_k     (cfg_dram_wt_k),
+        .cfg_dram_wt_v     (cfg_dram_wt_v),
+        .cfg_dram_wt_proj  (cfg_dram_wt_proj),
+        .cfg_dram_wt_m1    (cfg_dram_wt_m1),
+        .cfg_dram_wt_m2    (cfg_dram_wt_m2),
+        .cfg_dram_bias_q   (cfg_dram_bias_q),
+        .cfg_dram_bias_k   (cfg_dram_bias_k),
+        .cfg_dram_bias_v   (cfg_dram_bias_v),
+        .cfg_dram_bias_m1  (cfg_dram_bias_m1),
+        .cfg_dram_bias_m2  (cfg_dram_bias_m2),
+        .cfg_dram_ln_norm1 (cfg_dram_ln_norm1),
+        .cfg_dram_ln_norm2 (cfg_dram_ln_norm2),
+
+        .mem_target_phase  (via_xfer_mem_phase)
+    );
+endmodule
