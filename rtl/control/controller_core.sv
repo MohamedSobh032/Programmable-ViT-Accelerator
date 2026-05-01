@@ -61,7 +61,9 @@ module controller_core #(
     output logic [2:0]                    xfer_type,        // 001=WT, 010=BIAS
     // Inputs: status fed back from mem_controller.
     input  logic                          xfer_done,        // transfer complete pulse
-    input  logic                          xfer_busy         // DMA engine occupied
+    input  logic                          xfer_busy,         // DMA engine occupied
+    // ---- Memory FSM phase tracking (read by via_top for xfer_addr/xfer_len selection) ----
+    output logic [3:0]                    mem_target_phase_out // latched phase that triggered current DMA load
 );
 
     // SoftMax in-side fixed chunks/row (compile-time, since SM_VECTOR_DIM is a parameter).

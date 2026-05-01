@@ -19,11 +19,11 @@ module via_top #(
     parameter int SM_VECTOR_DIM = 49,
     parameter int SM_ROW_LEN_W  = $clog2(SM_VECTOR_DIM + 1),
 
-    parameter int FMIB_DEPTH = 4096,
-    parameter int WT_DEPTH   = 4096,
-    parameter int BIAS_DEPTH = 64,
-    parameter int OB_DEPTH   = 4096,
-    parameter int AB_DEPTH   = 8192,
+    parameter int FMIB_DEPTH = 384,
+    parameter int WT_DEPTH   = 576,
+    parameter int BIAS_DEPTH = 96,
+    parameter int OB_DEPTH   = 294,
+    parameter int AB_DEPTH   = 882,
 
     parameter int FMIB_ADDR_W = $clog2(FMIB_DEPTH),
     parameter int WT_ADDR_W   = $clog2(WT_DEPTH),
@@ -40,8 +40,9 @@ module via_top #(
     parameter int LN_PARAM_ADDR_W = $clog2(LN_MAX_CHUNKS),
     parameter int LN_PARAM_ROW_W  = 2 * SA_DIM * DATA_WIDTH,
 
-    parameter int CFG_ADDR_W = 8,
-    parameter int CFG_DATA_W = 32,
+    // AXI DMA interface widths
+    parameter int AXI_ADDR_W = 32,
+    parameter int BUF_ADDR_W = 12,
 
     // ---- AGU memory map ---- //
     // Feature Map Input Buffer
@@ -83,10 +84,19 @@ module via_top #(
     output logic                              busy,
     output logic                              done,
 
-    // ==== Runtime configuration (programmed externally) ====
-    input  logic                              cfg_wr_en,
-    input  logic [CFG_ADDR_W-1:0]             cfg_wr_addr,
-    input  logic [CFG_DATA_W-1:0]             cfg_wr_data,
+    // ==== Runtime configuration (driven from system_top CRF) ====
+    input  logic [DIM_WIDTH-1:0]              cfg_M,
+    input  logic [DIM_WIDTH-1:0]              cfg_C,
+    input  logic [DIM_WIDTH-1:0]              cfg_C_mlp,
+    input  logic [DIM_WIDTH-1:0]              cfg_num_heads,
+    input  logic [DIM_WIDTH-1:0]              cfg_head_dim,
+    input  logic                              cfg_use_relu,
+    input  logic [7:0]                        cfg_requant_shift,
+    input  logic signed [15:0]                cfg_gelu_q_scale,
+    input  logic [LN_CHUNK_CNT_W-1:0]         cfg_ln_num_chunks,
+    input  logic [15:0]                       cfg_ln_recip_c,
+    input  logic                              cfg_am_is_last_row_win,
+    input  logic                              cfg_am_is_last_col_win,
 
     // ==== FMIB pre-load (X) ====
     input  logic                              fmib_wr_en,
@@ -116,11 +126,12 @@ module via_top #(
     input  logic [AB_ADDR_W-1:0]              ab_rd_col,
     output logic signed [DATA_WIDTH-1:0]      ab_rd_data [SA_DIM],
 
-    // ==== Memory controller interface ====
-    output logic                          xfer_start,       // 1-cycle pulse to launch a transfer
-    output logic [2:0]                    xfer_type,        // 001=WT, 010=BIAS
-    input  logic                          xfer_done,        // transfer complete pulse
-    input  logic                          xfer_busy         // DMA engine occupied
+    // ==== Memory controller interface (controller-driven DMA) ====
+    output logic                              xfer_start,
+    output logic [2:0]                        xfer_type,
+    input  logic                              xfer_done,
+    input  logic                              xfer_busy,
+    output logic [3:0]                        ctrl_mem_target_phase
 );
 
     // ------------------------------- internal nets -------------------------------
@@ -137,20 +148,7 @@ module via_top #(
     logic                             ctrl_nl_valid;
     logic                             ctrl_am_start_mat;
 
-    // ------------------------------- configuration --------------------------------
-    logic [DIM_WIDTH-1:0]             cfg_M;
-    logic [DIM_WIDTH-1:0]             cfg_C;
-    logic [DIM_WIDTH-1:0]             cfg_C_mlp;
-    logic [DIM_WIDTH-1:0]             cfg_num_heads;
-    logic [DIM_WIDTH-1:0]             cfg_head_dim;
-    logic                             cfg_use_relu;
-    logic [7:0]                       cfg_requant_shift;
-    logic [LN_CHUNK_CNT_W-1:0]        cfg_ln_num_chunks;
-    logic [15:0]                      cfg_ln_recip_c;
-    logic signed [15:0]               cfg_gelu_q_scale;
-    logic                             cfg_am_is_last_row_win;
-    logic                             cfg_am_is_last_col_win;
-
+    // ------------------------------- status -------------------------------
     logic                             sa_busy;
     logic                             sa_res_valid;
     logic                             sa_res_last;
@@ -199,29 +197,6 @@ module via_top #(
     logic                             nl_phase_done_dbg;
 
     // ------------------------------- controller -------------------------------
-    control_register_file #(
-        .DIM_WIDTH(DIM_WIDTH),
-        .CFG_ADDR_W(CFG_ADDR_W),
-        .CFG_DATA_W(CFG_DATA_W)
-    ) u_control_register_file (
-        .clk                    (clk),
-        .rst_n                  (rst_n),
-        .cfg_wr_en              (cfg_wr_en),
-        .cfg_wr_addr            (cfg_wr_addr),
-        .cfg_wr_data            (cfg_wr_data),
-        .cfg_m_dim              (cfg_M),
-        .cfg_c_dim              (cfg_C),
-        .cfg_c_mlp_dim          (cfg_C_mlp),
-        .cfg_num_heads          (cfg_num_heads),
-        .cfg_head_dim           (cfg_head_dim),
-        .cfg_use_relu           (cfg_use_relu),
-        .cfg_requant_shift      (cfg_requant_shift),
-        .cfg_gelu_q_scale       (cfg_gelu_q_scale),
-        .cfg_ln_num_chunks      (cfg_ln_num_chunks),
-        .cfg_ln_recip_c         (cfg_ln_recip_c),
-        .cfg_am_is_last_row_win (cfg_am_is_last_row_win),
-        .cfg_am_is_last_col_win (cfg_am_is_last_col_win)
-    );
 
     controller_core #(
         .DIM_WIDTH      (DIM_WIDTH),
@@ -268,7 +243,8 @@ module via_top #(
         .xfer_start              (xfer_start),
         .xfer_type               (xfer_type),
         .xfer_done               (xfer_done),
-        .xfer_busy               (xfer_busy)
+        .xfer_busy               (xfer_busy),
+        .mem_target_phase_out    (ctrl_mem_target_phase)
     );
 
     // ------------------------------- AGU -------------------------------
