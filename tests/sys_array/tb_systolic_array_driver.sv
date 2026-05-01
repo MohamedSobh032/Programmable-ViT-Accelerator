@@ -107,25 +107,25 @@ module tb_systolic_array_driver;
     end
 
     // ----------------------------------------------------------------
-    // Memory model: combinational read response
+    // Memory model: registered (1-cycle latency) read response
     // ----------------------------------------------------------------
-    always_comb begin
+    always_ff @(posedge clk) begin
         // A-matrix: return ROW elements from row [a_row_addr..a_row_addr+ROW-1], column a_col_addr
         for (int r = 0; r < ROW; r++) begin
             if (a_rd_en && (a_row_addr + DIM_WIDTH'(r)) < DIM_WIDTH'(M_MAX) &&
                 a_col_addr < DIM_WIDTH'(K_MAX))
-                a_row_data[r] = a_mem[a_row_addr + r][a_col_addr];
+                a_row_data[r] <= a_mem[a_row_addr + r][a_col_addr];
             else
-                a_row_data[r] = '0;
+                a_row_data[r] <= '0;
         end
 
         // B-matrix: return COL elements from row b_row_addr, columns [b_col_addr..b_col_addr+COL-1]
         for (int c = 0; c < COL; c++) begin
             if (b_rd_en && b_row_addr < DIM_WIDTH'(K_MAX) &&
                 (b_col_addr + DIM_WIDTH'(c)) < DIM_WIDTH'(N_MAX))
-                b_col_data[c] = b_mem[b_row_addr][b_col_addr + c];
+                b_col_data[c] <= b_mem[b_row_addr][b_col_addr + c];
             else
-                b_col_data[c] = '0;
+                b_col_data[c] <= '0;
         end
     end
 

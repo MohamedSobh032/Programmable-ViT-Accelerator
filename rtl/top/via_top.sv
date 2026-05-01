@@ -40,9 +40,41 @@ module via_top #(
     parameter int LN_PARAM_ADDR_W = $clog2(LN_MAX_CHUNKS),
     parameter int LN_PARAM_ROW_W  = 2 * SA_DIM * DATA_WIDTH,
 
-    // AXI DMA interface widths (must match mem_controller and system_top)
-    parameter int AXI_ADDR_W      = 32,
-    parameter int BUF_ADDR_W      = 12
+    // AXI DMA interface widths
+    parameter int AXI_ADDR_W = 32,
+    parameter int BUF_ADDR_W = 12,
+
+    // ---- AGU memory map ---- //
+    // Feature Map Input Buffer
+    parameter int FMIB_X_BASE    = 0,
+
+    // Weights Buffer banks (single slot, all bases are 0)
+    parameter int WT_Q_BASE      = 0,
+    parameter int WT_K_BASE      = 0,
+    parameter int WT_V_BASE      = 0,
+    parameter int WT_O_BASE      = 0,
+    parameter int WT_M1_BASE     = 0,
+    parameter int WT_M2_BASE     = 0,
+
+    // Bias Buffer banks
+    parameter int BIAS_Q_BASE    = 0,
+    parameter int BIAS_K_BASE    = 1,
+    parameter int BIAS_V_BASE    = 2,
+    parameter int BIAS_M1_BASE   = 3,
+    parameter int BIAS_M2_BASE   = 7,
+
+    // Output Buffer
+    parameter int OB_BASE        = 0,
+
+    // Activation Buffer slots
+    parameter int AB_Q_BASE      = 0,
+    parameter int AB_K_BASE      = 49,
+    parameter int AB_V_BASE      = 98,
+    parameter int AB_S_BASE      = 147,
+    parameter int AB_Z_BASE      = 196,
+    parameter int AB_N1_BASE     = 245,
+    parameter int AB_H_BASE      = 294,
+    parameter int AB_OUT_BASE    = 678
 ) (
     input  logic                              clk,
     input  logic                              rst_n,
@@ -90,7 +122,6 @@ module via_top #(
     input  logic [LN_PARAM_ROW_W-1:0]        ln_param_wr_data,
 
     // ==== Activation Buffer host readback (Port C) ====
-    // ab_rd_base is driven internally from agu_rd_ab_out_base (AB_OUT_BASE).
     input  logic [AB_ADDR_W-1:0]              ab_rd_row,
     input  logic [AB_ADDR_W-1:0]              ab_rd_col,
     output logic signed [DATA_WIDTH-1:0]      ab_rd_data [SA_DIM],
@@ -98,25 +129,9 @@ module via_top #(
     // ==== Memory controller interface (controller-driven DMA) ====
     output logic                              xfer_start,
     output logic [2:0]                        xfer_type,
-    output logic [AXI_ADDR_W-1:0]            xfer_addr,
-    output logic [BUF_ADDR_W-1:0]            xfer_len,
     input  logic                              xfer_done,
     input  logic                              xfer_busy,
-
-    // ==== Per-phase DRAM bases (supplied by system_top CRF, words 25..37) ====
-    input  logic [AXI_ADDR_W-1:0]            cfg_dram_wt_q,
-    input  logic [AXI_ADDR_W-1:0]            cfg_dram_wt_k,
-    input  logic [AXI_ADDR_W-1:0]            cfg_dram_wt_v,
-    input  logic [AXI_ADDR_W-1:0]            cfg_dram_wt_proj,
-    input  logic [AXI_ADDR_W-1:0]            cfg_dram_wt_m1,
-    input  logic [AXI_ADDR_W-1:0]            cfg_dram_wt_m2,
-    input  logic [AXI_ADDR_W-1:0]            cfg_dram_bias_q,
-    input  logic [AXI_ADDR_W-1:0]            cfg_dram_bias_k,
-    input  logic [AXI_ADDR_W-1:0]            cfg_dram_bias_v,
-    input  logic [AXI_ADDR_W-1:0]            cfg_dram_bias_m1,
-    input  logic [AXI_ADDR_W-1:0]            cfg_dram_bias_m2,
-    input  logic [AXI_ADDR_W-1:0]            cfg_dram_ln_norm1,
-    input  logic [AXI_ADDR_W-1:0]            cfg_dram_ln_norm2
+    output logic [3:0]                        ctrl_mem_target_phase
 );
 
     // ------------------------------- internal nets -------------------------------
@@ -166,7 +181,7 @@ module via_top #(
     logic                             agu_rd_ab_mode_a;
     logic                             agu_rd_ab_mode_b;
 
-    // ---- AGU-driven DMA destination bases (forwarded to processing_core) ----
+    // ---- AGU-driven write base addresses for DMA destinations ----
     logic [WT_ADDR_W-1:0]             agu_wr_wt_base;
     logic [BIAS_ADDR_W-1:0]           agu_wr_bias_base;
     logic [FMIB_ADDR_W-1:0]           agu_wr_fmib_base;
@@ -202,8 +217,6 @@ module via_top #(
     localparam logic [3:0] VT_P_NORM2     = 4'd12;
 
     // ------------------------------- controller -------------------------------
-    // The control_register_file lives at system_top level. via_top consumes
-    // the unpacked cfg_* signals directly via its input ports.
 
     controller_core #(
         .DIM_WIDTH      (DIM_WIDTH),
@@ -251,8 +264,7 @@ module via_top #(
         .xfer_type               (xfer_type),
         .xfer_done               (xfer_done),
         .xfer_busy               (xfer_busy),
-        .mem_target_phase        (ctrl_mem_target_phase),
-        .is_ln_load              (ctrl_is_ln_load)
+        .mem_target_phase_out    (ctrl_mem_target_phase)
     );
 
     // ------------------------------- AGU -------------------------------
@@ -263,7 +275,28 @@ module via_top #(
         .OB_ADDR_W   (OB_ADDR_W),
         .AB_ADDR_W   (AB_ADDR_W),
         .DIM_WIDTH   (DIM_WIDTH),
-        .SA_DIM      (SA_DIM)
+        .SA_DIM      (SA_DIM),
+        .FMIB_X_BASE (FMIB_X_BASE),
+        .WT_Q_BASE   (WT_Q_BASE),
+        .WT_K_BASE   (WT_K_BASE),
+        .WT_V_BASE   (WT_V_BASE),
+        .WT_O_BASE   (WT_O_BASE),
+        .WT_M1_BASE  (WT_M1_BASE),
+        .WT_M2_BASE  (WT_M2_BASE),
+        .BIAS_Q_BASE (BIAS_Q_BASE),
+        .BIAS_K_BASE (BIAS_K_BASE),
+        .BIAS_V_BASE (BIAS_V_BASE),
+        .BIAS_M1_BASE(BIAS_M1_BASE),
+        .BIAS_M2_BASE(BIAS_M2_BASE),
+        .OB_BASE     (OB_BASE),
+        .AB_Q_BASE   (AB_Q_BASE),
+        .AB_K_BASE   (AB_K_BASE),
+        .AB_V_BASE   (AB_V_BASE),
+        .AB_S_BASE   (AB_S_BASE),
+        .AB_Z_BASE   (AB_Z_BASE),
+        .AB_N1_BASE  (AB_N1_BASE),
+        .AB_H_BASE   (AB_H_BASE),
+        .AB_OUT_BASE (AB_OUT_BASE)
     ) u_agu (
         .clk                    (clk),
         .rst_n                  (rst_n),
@@ -414,69 +447,5 @@ module via_top #(
         .ctrl_am_is_last_row_win (cfg_am_is_last_row_win),
         .ctrl_am_is_last_col_win (cfg_am_is_last_col_win)
     );
-
-    // ------------------------------- DMA address / length selector -------------------------------
-    // Drives xfer_addr and via_xfer_len_wide based on xfer_type and ctrl_mem_target_phase.
-    // These are valid whenever the MEM-FSM is in an *_ISSUE state (xfer_start is high).
-    always_comb begin
-        xfer_addr         = '0;
-        via_xfer_len_wide = '0;
-
-        case (xfer_type)
-            3'b001: begin // WT load — address
-                case (ctrl_mem_target_phase)
-                    VT_P_QKV_Q    : xfer_addr = cfg_dram_wt_q;
-                    VT_P_QKV_K    : xfer_addr = cfg_dram_wt_k;
-                    VT_P_QKV_V    : xfer_addr = cfg_dram_wt_v;
-                    VT_P_PROJ     : xfer_addr = cfg_dram_wt_proj;
-                    VT_P_MLP_GEMM1: xfer_addr = cfg_dram_wt_m1;
-                    VT_P_MLP_GEMM2: xfer_addr = cfg_dram_wt_m2;
-                    default       : xfer_addr = '0;
-                endcase
-                case (ctrl_mem_target_phase) // WT load — length
-                    VT_P_QKV_Q,
-                    VT_P_QKV_K,
-                    VT_P_QKV_V,
-                    VT_P_PROJ     : via_xfer_len_wide = (32'(cfg_C) * 32'(cfg_C))     / 32'(SA_DIM);
-                    VT_P_MLP_GEMM1: via_xfer_len_wide = (32'(cfg_C) * 32'(cfg_C_mlp)) / 32'(SA_DIM);
-                    VT_P_MLP_GEMM2: via_xfer_len_wide = (32'(cfg_C_mlp) * 32'(cfg_C)) / 32'(SA_DIM);
-                    default       : via_xfer_len_wide = '0;
-                endcase
-            end
-
-            3'b010: begin // BIAS load — address
-                case (ctrl_mem_target_phase)
-                    VT_P_QKV_Q    : xfer_addr = cfg_dram_bias_q;
-                    VT_P_QKV_K    : xfer_addr = cfg_dram_bias_k;
-                    VT_P_QKV_V    : xfer_addr = cfg_dram_bias_v;
-                    VT_P_MLP_GEMM1: xfer_addr = cfg_dram_bias_m1;
-                    VT_P_MLP_GEMM2: xfer_addr = cfg_dram_bias_m2;
-                    default       : xfer_addr = '0;
-                endcase
-                case (ctrl_mem_target_phase) // BIAS load — length (1D vector / SA_DIM beats)
-                    VT_P_QKV_Q,
-                    VT_P_QKV_K,
-                    VT_P_QKV_V,
-                    VT_P_MLP_GEMM2: via_xfer_len_wide = 32'(cfg_C)     / 32'(SA_DIM);
-                    VT_P_MLP_GEMM1: via_xfer_len_wide = 32'(cfg_C_mlp) / 32'(SA_DIM);
-                    default       : via_xfer_len_wide = '0;
-                endcase
-            end
-
-            3'b011: begin // LN load — each row = 2*SA_DIM bytes = 2 x 128-bit beats
-                case (ctrl_mem_target_phase)
-                    VT_P_NORM1: xfer_addr = cfg_dram_ln_norm1;
-                    VT_P_NORM2: xfer_addr = cfg_dram_ln_norm2;
-                    default   : xfer_addr = '0;
-                endcase
-                via_xfer_len_wide = 32'(cfg_ln_num_chunks) << 1;
-            end
-
-            default: begin
-                xfer_addr         = '0;
-                via_xfer_len_wide = '0;
-            end
-        endcase
-    end
 
 endmodule

@@ -20,3 +20,4 @@ wlft*
 # Ignore log files and memory dumps
 *.mem
 *.txt
+*.json

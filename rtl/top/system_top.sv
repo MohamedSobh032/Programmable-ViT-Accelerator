@@ -236,6 +236,7 @@ module system_top #(
     logic [2:0]                 via_xfer_type;
     logic [AXI_ADDR_W-1:0]      via_xfer_addr;
     logic [BUF_ADDR_W-1:0]      via_xfer_len;
+    logic [3:0]                 via_xfer_mem_phase;
 
     // =========================================================================
     // ── Reset combine: external + soft reset ────────────────────────────────
@@ -600,27 +601,45 @@ module system_top #(
         .ab_rd_data (ab_rd_data),
 
         // Memory controller interface (controller-driven DMA during run)
-        .xfer_start      (via_xfer_start),
-        .xfer_type       (via_xfer_type),
-        .xfer_addr       (via_xfer_addr),
-        .xfer_len        (via_xfer_len),
-        .xfer_done       (xfer_done),
-        .xfer_busy       (xfer_busy),
-
-        // Per-phase DRAM bases (from CRF)
-        .cfg_dram_wt_q   (cfg_dram_wt_q),
-        .cfg_dram_wt_k   (cfg_dram_wt_k),
-        .cfg_dram_wt_v   (cfg_dram_wt_v),
-        .cfg_dram_wt_proj(cfg_dram_wt_proj),
-        .cfg_dram_wt_m1  (cfg_dram_wt_m1),
-        .cfg_dram_wt_m2  (cfg_dram_wt_m2),
-        .cfg_dram_bias_q (cfg_dram_bias_q),
-        .cfg_dram_bias_k (cfg_dram_bias_k),
-        .cfg_dram_bias_v (cfg_dram_bias_v),
-        .cfg_dram_bias_m1(cfg_dram_bias_m1),
-        .cfg_dram_bias_m2(cfg_dram_bias_m2),
-        .cfg_dram_ln_norm1(cfg_dram_ln_norm1),
-        .cfg_dram_ln_norm2(cfg_dram_ln_norm2)
+        .xfer_start             (via_xfer_start),
+        .xfer_type              (via_xfer_type),
+        .xfer_done              (xfer_done),
+        .xfer_busy              (xfer_busy),
+        .ctrl_mem_target_phase  (via_xfer_mem_phase)
     );
 
+    // =========================================================================
+    // ── dram_address_handler ─────────────────────────────────────────────────
+    // =========================================================================
+    dram_address_handler #(
+        .AXI_ADDR_W      (AXI_ADDR_W),
+        .BUF_ADDR_W      (BUF_ADDR_W),
+        .DIM_WIDTH       (DIM_WIDTH),
+        .LN_CHUNK_CNT_W  (LN_CHUNK_CNT_W),
+        .SA_DIM          (SA_DIM)
+    ) u_dram_address_handler (
+        .xfer_type         (via_xfer_type),
+        .xfer_addr         (via_xfer_addr),
+        .xfer_len          (via_xfer_len),
+
+        .cfg_C             (cfg_c_dim),
+        .cfg_C_mlp         (cfg_c_mlp_dim),
+        .cfg_ln_num_chunks (cfg_ln_num_chunks),
+
+        .cfg_dram_wt_q     (cfg_dram_wt_q),
+        .cfg_dram_wt_k     (cfg_dram_wt_k),
+        .cfg_dram_wt_v     (cfg_dram_wt_v),
+        .cfg_dram_wt_proj  (cfg_dram_wt_proj),
+        .cfg_dram_wt_m1    (cfg_dram_wt_m1),
+        .cfg_dram_wt_m2    (cfg_dram_wt_m2),
+        .cfg_dram_bias_q   (cfg_dram_bias_q),
+        .cfg_dram_bias_k   (cfg_dram_bias_k),
+        .cfg_dram_bias_v   (cfg_dram_bias_v),
+        .cfg_dram_bias_m1  (cfg_dram_bias_m1),
+        .cfg_dram_bias_m2  (cfg_dram_bias_m2),
+        .cfg_dram_ln_norm1 (cfg_dram_ln_norm1),
+        .cfg_dram_ln_norm2 (cfg_dram_ln_norm2),
+
+        .mem_target_phase  (via_xfer_mem_phase)
+    );
 endmodule

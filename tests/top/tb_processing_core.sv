@@ -52,6 +52,13 @@ module tb_processing_core;
     initial clk = 0;
     always  #5 clk = ~clk;             // 100 MHz
 
+    // Cycle counter (increments every posedge clk after reset)
+    int cycle_count;
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) cycle_count <= 0;
+        else        cycle_count <= cycle_count + 1;
+    end
+
     // FMIB write
     logic                          fmib_wr_en;
     logic [FMIB_ADDR_W-1:0]        fmib_wr_base_addr;
@@ -411,6 +418,7 @@ module tb_processing_core;
     endtask
 
     task automatic run_matmul_pass();
+        int sa_start_cycle, sa_end_cycle;
         $display("[%0t] === Phase 4: FMIB x WT + bias -> OB ===", $time);
         @(posedge clk);
         ctrl_si_mode           <= 2'b00;     // FMIB x Weights
@@ -428,11 +436,14 @@ module tb_processing_core;
         ctrl_sa_k              <= DIM_WIDTH'(K_DIM);
         @(posedge clk);
         ctrl_sa_start <= 1'b1;
+        sa_start_cycle = cycle_count;
         @(posedge clk);
         ctrl_sa_start <= 1'b0;
         wait (sa_res_last == 1'b1);
+        sa_end_cycle = cycle_count;
         @(posedge clk);
-        $display("[%0t] MATMUL done", $time);
+        $display("[%0t] MATMUL done — systolic array took %0d cycles",
+                 $time, sa_end_cycle - sa_start_cycle);
     endtask
 
     task automatic run_relu_pass();
@@ -487,8 +498,8 @@ module tb_processing_core;
             for (int cw = 0; cw < (N_DIM/SA_DIM); cw++) begin
                 agu_rd_ab_row_c <= AB_ADDR_W'(row);
                 agu_rd_ab_col_c <= AB_ADDR_W'(cw * SA_DIM);
-                @(posedge clk);
-                #1;  // sample after edge so combinational read settles
+                @(posedge clk);  // address registered into BRAM on this edge
+                @(posedge clk);  // data available after registered read latency
                 for (int i = 0; i < SA_DIM; i++) begin
                     automatic logic signed [7:0] got = ab_out_data[i];
                     automatic logic signed [7:0] exp = signed'(mem_expect[row*N_DIM + cw*SA_DIM + i]);

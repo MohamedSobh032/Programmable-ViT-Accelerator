@@ -12,13 +12,13 @@ module agu_core #(
     // Feature Map Input Buffer : holds the original input X
     parameter int FMIB_X_BASE    = 0,
 
-    // Weights Buffer banks
+    // Weights Buffer banks (only one weight matrix resides in the buffer at a time)
     parameter int WT_Q_BASE      = 0,
-    parameter int WT_K_BASE      = 96,
-    parameter int WT_V_BASE      = 192,
-    parameter int WT_O_BASE      = 288,
-    parameter int WT_M1_BASE     = 384,
-    parameter int WT_M2_BASE    = 768,
+    parameter int WT_K_BASE      = 0,
+    parameter int WT_V_BASE      = 0,
+    parameter int WT_O_BASE      = 0,
+    parameter int WT_M1_BASE     = 0,
+    parameter int WT_M2_BASE     = 0,
 
     // Bias Buffer banks
     parameter int BIAS_Q_BASE    = 0,
