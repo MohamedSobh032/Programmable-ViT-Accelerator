@@ -21,9 +21,13 @@ module bram_dp #(
     output logic signed [DATA_WIDTH-1:0] b_rd_data [WIDTH_ELEMENTS]
 );
 
-    (* ram_style = "block" *) logic signed [DATA_WIDTH-1:0] mem [WIDTH_ELEMENTS][DEPTH];
+    logic signed [DATA_WIDTH-1:0] bank_a_rd_data [WIDTH_ELEMENTS][WIDTH_ELEMENTS];
+    logic signed [DATA_WIDTH-1:0] bank_b_rd_data [WIDTH_ELEMENTS][WIDTH_ELEMENTS];
+    logic [BANK_SEL_W-1:0]        a_rd_bank_q   [WIDTH_ELEMENTS];
+    logic [BANK_SEL_W-1:0]        b_rd_bank_q   [WIDTH_ELEMENTS];
 
     for (genvar bank = 0; bank < WIDTH_ELEMENTS; bank++) begin : g_bank
+        (* ram_style = "block" *) logic signed [DATA_WIDTH-1:0] mem [DEPTH];
         localparam logic [BANK_SEL_W-1:0] BANK_ID = BANK_SEL_W'(bank);
         logic                         bank_wr_hit;
         logic        [ADDR_W-1:0]     bank_wr_addr;
@@ -44,15 +48,29 @@ module bram_dp #(
 
         always_ff @(posedge clk) begin
             if (wr_en && bank_wr_hit) begin
-                mem[bank][bank_wr_addr] <= bank_wr_data;
+                mem[bank_wr_addr] <= bank_wr_data;
             end
+        end
+
+        always_ff @(posedge clk) begin
+            for (int lane = 0; lane < WIDTH_ELEMENTS; lane++) begin
+                bank_a_rd_data[bank][lane] <= mem[a_rd_addr[lane]];
+                bank_b_rd_data[bank][lane] <= mem[b_rd_addr[lane]];
+            end
+        end
+    end
+
+    always_ff @(posedge clk) begin
+        for (int lane = 0; lane < WIDTH_ELEMENTS; lane++) begin
+            a_rd_bank_q[lane] <= a_rd_bank[lane];
+            b_rd_bank_q[lane] <= b_rd_bank[lane];
         end
     end
 
     always_comb begin
         for (int lane = 0; lane < WIDTH_ELEMENTS; lane++) begin
-            a_rd_data[lane] = mem[a_rd_bank[lane]][a_rd_addr[lane]];
-            b_rd_data[lane] = mem[b_rd_bank[lane]][b_rd_addr[lane]];
+            a_rd_data[lane] = bank_a_rd_data[a_rd_bank_q[lane]][lane];
+            b_rd_data[lane] = bank_b_rd_data[b_rd_bank_q[lane]][lane];
         end
     end
 

@@ -188,6 +188,21 @@ module processing_core #(
     logic signed [DATA_WIDTH-1:0]  ln_param_beta     [SA_DIM];
     assign ab_out_data = ab_rd_c_data;
 
+    // -------------------------------------------------------------------------
+    // OB read latency alignment.
+    //
+    // u_sa_ob is a registered-read BRAM: data appears one cycle after the
+    // address is presented.  ctrl_nl_valid is asserted the same cycle the TB
+    // drives the OB read address, so nl_src_data (= ob_rd_data) is still stale
+    // on that cycle.  Delaying ctrl_nl_valid by one cycle ensures the
+    // requantizer's valid_in pulse coincides with the correct registered data.
+    // -------------------------------------------------------------------------
+    logic ctrl_nl_valid_q;
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) ctrl_nl_valid_q <= 1'b0;
+        else        ctrl_nl_valid_q <= ctrl_nl_valid;
+    end
+
     assign ab_rd_a_row_addr = AB_ADDR_W'(sa_a_row_addr);
     assign ab_rd_a_col_addr = AB_ADDR_W'(sa_a_col_addr) + agu_rd_ab_a_col_offset;
 
@@ -386,7 +401,7 @@ module processing_core #(
         .rst_n                   (rst_n),
         .nl_src_data             (ob_rd_data),
         .ctrl_nl_mode            (ctrl_nl_mode),
-        .ctrl_nl_valid           (ctrl_nl_valid),
+        .ctrl_nl_valid           (ctrl_nl_valid_q),
         .ctrl_requant_shift      (ctrl_requant_shift),
         .ctrl_ln_num_chunks      (ctrl_ln_num_chunks),
         .ctrl_ln_recip_c         (ctrl_ln_recip_c),
