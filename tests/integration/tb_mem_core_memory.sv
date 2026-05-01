@@ -567,6 +567,98 @@ module tb_mem_core_memory;
         return byte'((beat_idx * 16 + elem) ^ tag);
     endfunction
 
+    // ── BRAM peek helpers ──────────────────────────────────────────────────
+    // Generate-block instances cannot be indexed with a variable; each
+    // function below uses a case statement with literal bank indices.
+
+    function automatic byte peek_fmib(input int bank, input int addr);
+        case (bank)
+            0:  return byte'(u_pc.u_fmib.u_bram_dp.g_bank[0].mem[addr]);
+            1:  return byte'(u_pc.u_fmib.u_bram_dp.g_bank[1].mem[addr]);
+            2:  return byte'(u_pc.u_fmib.u_bram_dp.g_bank[2].mem[addr]);
+            3:  return byte'(u_pc.u_fmib.u_bram_dp.g_bank[3].mem[addr]);
+            4:  return byte'(u_pc.u_fmib.u_bram_dp.g_bank[4].mem[addr]);
+            5:  return byte'(u_pc.u_fmib.u_bram_dp.g_bank[5].mem[addr]);
+            6:  return byte'(u_pc.u_fmib.u_bram_dp.g_bank[6].mem[addr]);
+            7:  return byte'(u_pc.u_fmib.u_bram_dp.g_bank[7].mem[addr]);
+            8:  return byte'(u_pc.u_fmib.u_bram_dp.g_bank[8].mem[addr]);
+            9:  return byte'(u_pc.u_fmib.u_bram_dp.g_bank[9].mem[addr]);
+            10: return byte'(u_pc.u_fmib.u_bram_dp.g_bank[10].mem[addr]);
+            11: return byte'(u_pc.u_fmib.u_bram_dp.g_bank[11].mem[addr]);
+            12: return byte'(u_pc.u_fmib.u_bram_dp.g_bank[12].mem[addr]);
+            13: return byte'(u_pc.u_fmib.u_bram_dp.g_bank[13].mem[addr]);
+            14: return byte'(u_pc.u_fmib.u_bram_dp.g_bank[14].mem[addr]);
+            15: return byte'(u_pc.u_fmib.u_bram_dp.g_bank[15].mem[addr]);
+            default: return '0;
+        endcase
+    endfunction
+
+    function automatic byte peek_wt(input int bank, input int addr);
+        case (bank)
+            0:  return byte'(u_pc.u_wt.u_bram_sp.g_bank[0].mem[addr]);
+            1:  return byte'(u_pc.u_wt.u_bram_sp.g_bank[1].mem[addr]);
+            2:  return byte'(u_pc.u_wt.u_bram_sp.g_bank[2].mem[addr]);
+            3:  return byte'(u_pc.u_wt.u_bram_sp.g_bank[3].mem[addr]);
+            4:  return byte'(u_pc.u_wt.u_bram_sp.g_bank[4].mem[addr]);
+            5:  return byte'(u_pc.u_wt.u_bram_sp.g_bank[5].mem[addr]);
+            6:  return byte'(u_pc.u_wt.u_bram_sp.g_bank[6].mem[addr]);
+            7:  return byte'(u_pc.u_wt.u_bram_sp.g_bank[7].mem[addr]);
+            8:  return byte'(u_pc.u_wt.u_bram_sp.g_bank[8].mem[addr]);
+            9:  return byte'(u_pc.u_wt.u_bram_sp.g_bank[9].mem[addr]);
+            10: return byte'(u_pc.u_wt.u_bram_sp.g_bank[10].mem[addr]);
+            11: return byte'(u_pc.u_wt.u_bram_sp.g_bank[11].mem[addr]);
+            12: return byte'(u_pc.u_wt.u_bram_sp.g_bank[12].mem[addr]);
+            13: return byte'(u_pc.u_wt.u_bram_sp.g_bank[13].mem[addr]);
+            14: return byte'(u_pc.u_wt.u_bram_sp.g_bank[14].mem[addr]);
+            15: return byte'(u_pc.u_wt.u_bram_sp.g_bank[15].mem[addr]);
+            default: return '0;
+        endcase
+    endfunction
+
+    function automatic byte peek_bias(input int bank, input int addr);
+        case (bank)
+            0:  return byte'(u_pc.u_bias_buf.u_bram_sp.g_bank[0].mem[addr]);
+            1:  return byte'(u_pc.u_bias_buf.u_bram_sp.g_bank[1].mem[addr]);
+            2:  return byte'(u_pc.u_bias_buf.u_bram_sp.g_bank[2].mem[addr]);
+            3:  return byte'(u_pc.u_bias_buf.u_bram_sp.g_bank[3].mem[addr]);
+            4:  return byte'(u_pc.u_bias_buf.u_bram_sp.g_bank[4].mem[addr]);
+            5:  return byte'(u_pc.u_bias_buf.u_bram_sp.g_bank[5].mem[addr]);
+            6:  return byte'(u_pc.u_bias_buf.u_bram_sp.g_bank[6].mem[addr]);
+            7:  return byte'(u_pc.u_bias_buf.u_bram_sp.g_bank[7].mem[addr]);
+            8:  return byte'(u_pc.u_bias_buf.u_bram_sp.g_bank[8].mem[addr]);
+            9:  return byte'(u_pc.u_bias_buf.u_bram_sp.g_bank[9].mem[addr]);
+            10: return byte'(u_pc.u_bias_buf.u_bram_sp.g_bank[10].mem[addr]);
+            11: return byte'(u_pc.u_bias_buf.u_bram_sp.g_bank[11].mem[addr]);
+            12: return byte'(u_pc.u_bias_buf.u_bram_sp.g_bank[12].mem[addr]);
+            13: return byte'(u_pc.u_bias_buf.u_bram_sp.g_bank[13].mem[addr]);
+            14: return byte'(u_pc.u_bias_buf.u_bram_sp.g_bank[14].mem[addr]);
+            15: return byte'(u_pc.u_bias_buf.u_bram_sp.g_bank[15].mem[addr]);
+            default: return '0;
+        endcase
+    endfunction
+
+    task automatic poke_act_buf(input int bank, input int addr, input byte val);
+        case (bank)
+            0:  u_pc.u_act_buf.u_bram_tp.g_bank[0].mem[addr]  = val;
+            1:  u_pc.u_act_buf.u_bram_tp.g_bank[1].mem[addr]  = val;
+            2:  u_pc.u_act_buf.u_bram_tp.g_bank[2].mem[addr]  = val;
+            3:  u_pc.u_act_buf.u_bram_tp.g_bank[3].mem[addr]  = val;
+            4:  u_pc.u_act_buf.u_bram_tp.g_bank[4].mem[addr]  = val;
+            5:  u_pc.u_act_buf.u_bram_tp.g_bank[5].mem[addr]  = val;
+            6:  u_pc.u_act_buf.u_bram_tp.g_bank[6].mem[addr]  = val;
+            7:  u_pc.u_act_buf.u_bram_tp.g_bank[7].mem[addr]  = val;
+            8:  u_pc.u_act_buf.u_bram_tp.g_bank[8].mem[addr]  = val;
+            9:  u_pc.u_act_buf.u_bram_tp.g_bank[9].mem[addr]  = val;
+            10: u_pc.u_act_buf.u_bram_tp.g_bank[10].mem[addr] = val;
+            11: u_pc.u_act_buf.u_bram_tp.g_bank[11].mem[addr] = val;
+            12: u_pc.u_act_buf.u_bram_tp.g_bank[12].mem[addr] = val;
+            13: u_pc.u_act_buf.u_bram_tp.g_bank[13].mem[addr] = val;
+            14: u_pc.u_act_buf.u_bram_tp.g_bank[14].mem[addr] = val;
+            15: u_pc.u_act_buf.u_bram_tp.g_bank[15].mem[addr] = val;
+            default: ;
+        endcase
+    endtask
+
     // Issue a single mem_controller xfer command and wait for done.
     task automatic do_xfer(
         input logic [2:0]            xtype,
@@ -644,7 +736,7 @@ module tb_mem_core_memory;
                 automatic int bank = (r + c) & (SA_DIM-1);
                 automatic int addr = c + (r >> 4);
                 automatic byte exp = expected_byte_from_beat(r, c, 8'hA1);
-                automatic byte got = byte'(u_pc.u_fmib.u_bram_dp.mem[bank][addr]);
+                automatic byte got = peek_fmib(bank, addr);
                 if (got !== exp) begin
                     test_errors++;
                     if (test_errors <= 16)
@@ -674,7 +766,7 @@ module tb_mem_core_memory;
                 automatic int bank = (r + c) & (SA_DIM-1);
                 automatic int addr = r;
                 automatic byte exp = expected_byte_from_beat(r, c, 8'hB2);
-                automatic byte got = byte'(u_pc.u_wt.u_bram_sp.mem[bank][addr]);
+                automatic byte got = peek_wt(bank, addr);
                 if (got !== exp) begin
                     test_errors++;
                     if (test_errors <= 16)
@@ -706,7 +798,7 @@ module tb_mem_core_memory;
                 automatic int bank = (r + c) & (SA_DIM-1);
                 automatic int addr = r;
                 automatic byte exp = expected_byte_from_beat(r, c, 8'hC3);
-                automatic byte got = byte'(u_pc.u_bias_buf.u_bram_sp.mem[bank][addr]);
+                automatic byte got = peek_bias(bank, addr);
                 if (got !== exp) begin
                     test_errors++;
                     if (test_errors <= 16)
@@ -784,7 +876,7 @@ module tb_mem_core_memory;
             for (int c = 0; c < SA_DIM; c++) begin
                 automatic int bank = (r + c) & (SA_DIM-1);
                 automatic int addr = r;
-                u_pc.u_act_buf.u_bram_tp.mem[bank][addr] = byte'((r * 16 + c) ^ 8'hE5);
+                poke_act_buf(bank, addr, byte'((r * 16 + c) ^ 8'hE5));
             end
         end
         repeat(2) @(posedge clk);
