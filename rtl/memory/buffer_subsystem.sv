@@ -493,11 +493,6 @@ module buffer_subsystem #(
     logic [AB_ADDR_W-1:0]               row_off;
     logic [$clog2(BEATS_PER_ROW > 1 ? BEATS_PER_ROW : 2)-1:0]   bir;
 
-    // ── COMBINATIONAL-BRAM SHIM (delete when AB BRAM becomes synchronous) ──
-    logic [AB_ADDR_W-1:0]               row_off_q;
-    logic [$clog2(BEATS_PER_ROW > 1 ? BEATS_PER_ROW : 2)-1:0]   bir_q;
-    // ───────────────────────────────────────────────────────────────────────
-
     logic [AXI_DATA_W-1:0]              comb_beat_slice;
 
     always_comb begin
@@ -509,23 +504,11 @@ module buffer_subsystem #(
         bir         = $clog2(BEATS_PER_ROW > 1 ? BEATS_PER_ROW : 2)'(beat_offset % BEATS_PER_ROW);
     end
 
-    // ── COMBINATIONAL-BRAM SHIM (delete when AB BRAM becomes synchronous) ──
-    // Register the read coordinates to mimic synchronous-BRAM latency.
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
-            row_off_q <= '0;
-            bir_q     <= '0;
-        end else begin
-            row_off_q <= row_off;
-            bir_q     <= bir;
-        end
-    end
-    // ───────────────────────────────────────────────────────────────────────
 
     // Drive processing_core's AB Port C row counter only. The base address
     // is wired externally from the AGU.
     // SYNC-BRAM revert: change `row_off_q` → `row_off`.
-    assign ab_rd_row_c = row_off_q;
+    assign ab_rd_row_c = row_off;
     assign ab_rd_col_c = '0;
 
     // Slice the SA_DIM-byte BRAM row into the requested 128-b beat.
@@ -533,7 +516,7 @@ module buffer_subsystem #(
     always_comb begin
         comb_beat_slice = '0;
         for (int e = 0; e < ELEMS_PER_BEAT; e++) begin
-            automatic int elem_idx = bir_q * ELEMS_PER_BEAT + e;
+            automatic int elem_idx = bir * ELEMS_PER_BEAT + e;
             if (elem_idx < SA_DIM)
                 comb_beat_slice[e * DATA_WIDTH +: DATA_WIDTH] =
                     ab_out_data[elem_idx];
