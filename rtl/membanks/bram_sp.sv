@@ -18,6 +18,7 @@ module bram_sp #(
 );
 
     logic signed [DATA_WIDTH-1:0] bank_rd_data [WIDTH_ELEMENTS][WIDTH_ELEMENTS];
+    logic [BANK_SEL_W-1:0]        rd_bank_q    [WIDTH_ELEMENTS];
 
     for (genvar bank = 0; bank < WIDTH_ELEMENTS; bank++) begin : g_bank
         (* ram_style = "block" *) logic signed [DATA_WIDTH-1:0] mem [DEPTH];
@@ -45,15 +46,20 @@ module bram_sp #(
             end
         end
 
-        always_comb begin
+        always_ff @(posedge clk) begin
             for (int lane = 0; lane < WIDTH_ELEMENTS; lane++)
-                bank_rd_data[bank][lane] = mem[rd_addr[lane]];
+                bank_rd_data[bank][lane] <= mem[rd_addr[lane]];
         end
+    end
+
+    always_ff @(posedge clk) begin
+        for (int lane = 0; lane < WIDTH_ELEMENTS; lane++)
+            rd_bank_q[lane] <= rd_bank[lane];
     end
 
     always_comb begin
         for (int lane = 0; lane < WIDTH_ELEMENTS; lane++)
-            rd_data[lane] = bank_rd_data[rd_bank[lane]][lane];
+            rd_data[lane] = bank_rd_data[rd_bank_q[lane]][lane];
     end
 
 endmodule
