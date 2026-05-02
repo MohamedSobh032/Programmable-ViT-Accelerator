@@ -627,6 +627,7 @@ module system_top #(
         .cfg_C_mlp         (cfg_c_mlp_dim),
         .cfg_ln_num_chunks (cfg_ln_num_chunks),
         .cfg_dram_act      (cfg_dram_addr_act),
+        .cfg_dram_out      (cfg_dram_addr_out),
 
         .cfg_dram_wt_q     (cfg_dram_wt_q),
         .cfg_dram_wt_k     (cfg_dram_wt_k),

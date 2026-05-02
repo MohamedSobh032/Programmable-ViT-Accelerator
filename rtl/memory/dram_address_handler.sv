@@ -16,6 +16,7 @@ module dram_address_handler #(
     input  logic [DIM_WIDTH-1:0]              cfg_C_mlp,
     input  logic [LN_CHUNK_CNT_W-1:0]         cfg_ln_num_chunks,
     input  logic [AXI_ADDR_W-1:0]             cfg_dram_act,
+    input  logic [AXI_ADDR_W-1:0]             cfg_dram_out,
     
     // ==== Per-phase DRAM bases (supplied by system_top CRF, words 25..37) ====
     input  logic [AXI_ADDR_W-1:0]             cfg_dram_wt_q,
@@ -113,6 +114,12 @@ module dram_address_handler #(
                     default   : xfer_addr = '0;
                 endcase
                 via_xfer_len_wide = 32'(cfg_ln_num_chunks) << 1;
+            end
+
+            3'b100: begin // Final AB_OUT writeback — one beat per output chunk
+                xfer_addr = cfg_dram_out;
+                via_xfer_len_wide = 32'(cfg_M)
+                                  * ((32'(cfg_C) + 32'(SA_DIM) - 1) / 32'(SA_DIM));
             end
 
             default: begin
