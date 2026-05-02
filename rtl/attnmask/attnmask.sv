@@ -10,6 +10,7 @@ module attnmask #(
 
     // Execution Grid State
     input  logic                                start_mat,       // Identifies beginning of new matrix
+    input  logic                                use_shift_win,   // 0 = no shifted-window mask effect
     input  logic                                is_last_row_win, // Provided directly from Master Controller
     input  logic                                is_last_col_win, // Provided directly from Master Controller
 
@@ -61,10 +62,16 @@ module attnmask #(
         };
 
         for (int i = 0; i < VECTOR_SIZE; i++) begin
-            next_gating_mask[i] = (q_zone == {
-                (is_last_row_win && (i / WINDOW_SIZE_M >= BP)),
-                (is_last_col_win && (i % WINDOW_SIZE_M >= BP))
-            });
+            if (!use_shift_win) begin
+                // Disabled shifted-window masking means a zero mask contribution,
+                // so every lane passes through unchanged.
+                next_gating_mask[i] = 1'b1;
+            end else begin
+                next_gating_mask[i] = (q_zone == {
+                    (is_last_row_win && (i / WINDOW_SIZE_M >= BP)),
+                    (is_last_col_win && (i % WINDOW_SIZE_M >= BP))
+                });
+            end
         end
     end
 

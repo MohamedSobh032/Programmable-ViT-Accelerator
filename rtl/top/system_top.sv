@@ -167,6 +167,7 @@ module system_top #(
     logic [3:0]                 cfg_step_sel;
     logic [DIM_WIDTH-1:0]       cfg_xfer_len;
     logic                       cfg_dma_ln_dest;
+    logic                       cfg_am_use_shift_win;
     logic                       cfg_am_is_last_row_win;
     logic                       cfg_am_is_last_col_win;
 
@@ -378,6 +379,7 @@ module system_top #(
         .cfg_step_sel           (cfg_step_sel),
         .cfg_xfer_len           (cfg_xfer_len),
         .cfg_dma_ln_dest        (cfg_dma_ln_dest),
+        .cfg_am_use_shift_win   (cfg_am_use_shift_win),
         .cfg_am_is_last_row_win (cfg_am_is_last_row_win),
         .cfg_am_is_last_col_win (cfg_am_is_last_col_win),
         .cfg_dram_wt_q          (cfg_dram_wt_q),
@@ -569,6 +571,7 @@ module system_top #(
         .cfg_gelu_q_scale       (cfg_gelu_q_scale),
         .cfg_ln_num_chunks      (cfg_ln_num_chunks),
         .cfg_ln_recip_c         (cfg_ln_recip_c),
+        .cfg_am_use_shift_win   (cfg_am_use_shift_win),
         .cfg_am_is_last_row_win (cfg_am_is_last_row_win),
         .cfg_am_is_last_col_win (cfg_am_is_last_col_win),
 

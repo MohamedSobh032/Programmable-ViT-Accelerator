@@ -25,17 +25,18 @@ module via_top #(
     parameter int OB_DEPTH   = 294,
     parameter int AB_DEPTH   = 882,
 
-    parameter int FMIB_ADDR_W = $clog2(FMIB_DEPTH),
-    parameter int WT_ADDR_W   = $clog2(WT_DEPTH),
-    parameter int BIAS_ADDR_W = $clog2(BIAS_DEPTH),
-    parameter int OB_ADDR_W   = $clog2(OB_DEPTH),
-    parameter int AB_ADDR_W   = $clog2(AB_DEPTH),
-
     parameter int FMIB_ROW_STRIDE = SA_DIM,
     parameter int WT_ROW_STRIDE   = SA_DIM,
     parameter int BIAS_ROW_STRIDE = SA_DIM,
     parameter int OB_ROW_STRIDE   = SA_DIM,
     parameter int AB_ROW_STRIDE   = SA_DIM,
+
+    parameter int FMIB_ADDR_W = $clog2(FMIB_DEPTH),
+    parameter int WT_ADDR_W   = $clog2(WT_DEPTH),
+    parameter int BIAS_COORD_W = (BIAS_ROW_STRIDE > 1) ? $clog2(BIAS_ROW_STRIDE) : 1,
+    parameter int BIAS_ADDR_W = ($clog2(BIAS_DEPTH) > BIAS_COORD_W) ? $clog2(BIAS_DEPTH) : BIAS_COORD_W,
+    parameter int OB_ADDR_W   = $clog2(OB_DEPTH),
+    parameter int AB_ADDR_W   = $clog2(AB_DEPTH),
 
     parameter int LN_PARAM_ADDR_W = $clog2(LN_MAX_CHUNKS),
     parameter int LN_PARAM_ROW_W  = 2 * SA_DIM * DATA_WIDTH,
@@ -95,6 +96,7 @@ module via_top #(
     input  logic signed [15:0]                cfg_gelu_q_scale,
     input  logic [LN_CHUNK_CNT_W-1:0]         cfg_ln_num_chunks,
     input  logic [15:0]                       cfg_ln_recip_c,
+    input  logic                              cfg_am_use_shift_win,
     input  logic                              cfg_am_is_last_row_win,
     input  logic                              cfg_am_is_last_col_win,
 
@@ -195,12 +197,6 @@ module via_top #(
     logic [DIM_WIDTH-1:0]             active_head_id;
     logic [DIM_WIDTH-1:0]             active_head_col;
     logic                             nl_phase_done_dbg;
-
-    // ---- xfer_addr / xfer_len computation intermediate ----
-    // via_xfer_len_wide holds the 32-bit beat count; xfer_len truncates to BUF_ADDR_W.
-    // Length formula: total_elements / SA_DIM (INT8, 128-bit beats → 16 elems/beat = SA_DIM).
-    logic [31:0]                      via_xfer_len_wide;
-    assign xfer_len = BUF_ADDR_W'(via_xfer_len_wide);
 
     // Phase encoding — duplicated from controller_core localparams.
     localparam logic [3:0] VT_P_QKV_Q     = 4'd1;
@@ -348,14 +344,19 @@ module via_top #(
         .SM_VECTOR_DIM  (SM_VECTOR_DIM),
         .SM_ROW_LEN_W   (SM_ROW_LEN_W),
         .FMIB_DEPTH     (FMIB_DEPTH),
+        .FMIB_ADDR_W    (FMIB_ADDR_W),
         .FMIB_ROW_STRIDE(FMIB_ROW_STRIDE),
         .WT_DEPTH       (WT_DEPTH),
+        .WT_ADDR_W      (WT_ADDR_W),
         .WT_ROW_STRIDE  (WT_ROW_STRIDE),
         .BIAS_DEPTH     (BIAS_DEPTH),
+        .BIAS_ADDR_W    (BIAS_ADDR_W),
         .BIAS_ROW_STRIDE(BIAS_ROW_STRIDE),
         .OB_DEPTH       (OB_DEPTH),
+        .OB_ADDR_W      (OB_ADDR_W),
         .OB_ROW_STRIDE  (OB_ROW_STRIDE),
         .AB_DEPTH       (AB_DEPTH),
+        .AB_ADDR_W      (AB_ADDR_W),
         .AB_ROW_STRIDE  (AB_ROW_STRIDE)
     ) u_processing_core (
         .clk                     (clk),
@@ -440,6 +441,7 @@ module via_top #(
         .ctrl_ln_recip_c         (cfg_ln_recip_c),
         .ctrl_gelu_q_scale       (cfg_gelu_q_scale),
         .ctrl_am_start_mat       (ctrl_am_start_mat),
+        .ctrl_am_use_shift_win   (cfg_am_use_shift_win),
         .ctrl_am_is_last_row_win (cfg_am_is_last_row_win),
         .ctrl_am_is_last_col_win (cfg_am_is_last_col_win)
     );

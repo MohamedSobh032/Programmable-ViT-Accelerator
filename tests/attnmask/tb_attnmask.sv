@@ -18,6 +18,7 @@ module tb_attnmask;
     logic                                rst_n;
 
     logic                                start_mat;
+    logic                                use_shift_win;
     logic                                is_last_row_win;
     logic                                is_last_col_win;
     logic                                row_valid_in;
@@ -39,6 +40,7 @@ module tb_attnmask;
         .clk(clk),
         .rst_n(rst_n),
         .start_mat(start_mat),
+        .use_shift_win(use_shift_win),
         .is_last_row_win(is_last_row_win),
         .is_last_col_win(is_last_col_win),
         .row_valid_in(row_valid_in),
@@ -68,6 +70,7 @@ module tb_attnmask;
         // Global reset
         rst_n = 0;
         start_mat = 0;
+        use_shift_win = 1;
         is_last_row_win = 0;
         is_last_col_win = 0;
         row_valid_in = 0;

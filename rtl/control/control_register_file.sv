@@ -48,6 +48,7 @@
 //    35   0x8C    cfg_dram_bias_m2       32-bit  DRAM base for MLP GEMM2 bias
 //    36   0x90    cfg_dram_ln_norm1      32-bit  DRAM base for LN NORM1 params
 //    37   0x94    cfg_dram_ln_norm2      32-bit  DRAM base for LN NORM2 params
+//    38   0x98    cfg_am_use_shift_win   1-bit   Use shifted attention mask
 //
 // =============================================================================
 
@@ -98,6 +99,7 @@ module control_register_file #(
     output logic                        cfg_dma_ln_dest,
 
     // Attention mask
+    output logic                        cfg_am_use_shift_win,
     output logic                        cfg_am_is_last_row_win,
     output logic                        cfg_am_is_last_col_win,
 
@@ -154,6 +156,7 @@ module control_register_file #(
     localparam logic [5:0] W_DRAM_BIAS_M2       = 6'd35;        // DRAM base for MLP GEMM2 bias
     localparam logic [5:0] W_DRAM_LN_NORM1      = 6'd36;        // DRAM base for LN NORM1 params
     localparam logic [5:0] W_DRAM_LN_NORM2      = 6'd37;        // DRAM base for LN NORM2 params
+    localparam logic [5:0] W_AM_USE_SHIFT_WIN   = 6'd38;        // Use shifted attention mask
 
     // =========================================================================
     // Register write
@@ -193,6 +196,7 @@ module control_register_file #(
             cfg_dram_bias_m2       <= '0;
             cfg_dram_ln_norm1      <= '0;
             cfg_dram_ln_norm2      <= '0;
+            cfg_am_use_shift_win   <= 1'b0;
         end else if (cfg_wr_en) begin
             case (cfg_wr_addr)
                 W_M_DIM:              cfg_m_dim              <= cfg_wr_data[DIM_WIDTH-1:0];
@@ -228,6 +232,7 @@ module control_register_file #(
                 W_DRAM_BIAS_M2:       cfg_dram_bias_m2       <= cfg_wr_data;
                 W_DRAM_LN_NORM1:      cfg_dram_ln_norm1      <= cfg_wr_data;
                 W_DRAM_LN_NORM2:      cfg_dram_ln_norm2      <= cfg_wr_data;
+                W_AM_USE_SHIFT_WIN:   cfg_am_use_shift_win   <= cfg_wr_data[0];
                 default: ;
             endcase
         end
@@ -271,6 +276,7 @@ module control_register_file #(
             W_DRAM_BIAS_M2:       cfg_rd_data = cfg_dram_bias_m2;
             W_DRAM_LN_NORM1:      cfg_rd_data = cfg_dram_ln_norm1;
             W_DRAM_LN_NORM2:      cfg_rd_data = cfg_dram_ln_norm2;
+            W_AM_USE_SHIFT_WIN:   cfg_rd_data = {31'd0, cfg_am_use_shift_win};
             default:              cfg_rd_data = 32'h00000000;
         endcase
     end

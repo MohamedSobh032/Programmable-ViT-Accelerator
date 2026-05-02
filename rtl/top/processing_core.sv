@@ -28,8 +28,9 @@ module processing_core #(
 
     // ---- Bias Buffer parameters ----
     parameter int BIAS_DEPTH,
-    parameter int BIAS_ADDR_W     = $clog2(BIAS_DEPTH),
     parameter int BIAS_ROW_STRIDE = SA_DIM,
+    parameter int BIAS_COORD_W    = (BIAS_ROW_STRIDE > 1) ? $clog2(BIAS_ROW_STRIDE) : 1,
+    parameter int BIAS_ADDR_W     = ($clog2(BIAS_DEPTH) > BIAS_COORD_W) ? $clog2(BIAS_DEPTH) : BIAS_COORD_W,
 
     // ---- SA Output Buffer parameters ----
     parameter int OB_DEPTH,
@@ -149,6 +150,7 @@ module processing_core #(
 
     // AttnMask runtime config
     input  logic                             ctrl_am_start_mat,
+    input  logic                             ctrl_am_use_shift_win,
     input  logic                             ctrl_am_is_last_row_win,
     input  logic                             ctrl_am_is_last_col_win
 );
@@ -171,6 +173,14 @@ module processing_core #(
     logic        [DIM_WIDTH-1:0]   sa_res_row_addr;
     logic        [DIM_WIDTH-1:0]   sa_res_col_addr;
     logic signed [ACC_WIDTH-1:0]   sa_res_data       [SA_DIM];
+    logic                          sa_res_valid_raw;
+    logic                          sa_res_last_raw;
+    logic        [DIM_WIDTH-1:0]   sa_res_row_addr_q;
+    logic        [DIM_WIDTH-1:0]   sa_res_col_addr_q;
+    logic signed [ACC_WIDTH-1:0]   sa_res_data_q     [SA_DIM];
+    logic [1:0]                    ctrl_twa_mode_q;
+    logic                          ctrl_ob_skip_fmib_q;
+    logic        [OB_ADDR_W-1:0]   agu_wr_ob_base_q;
     logic signed [ACC_WIDTH-1:0]   twa_res_data      [SA_DIM];
     logic signed [ACC_WIDTH-1:0]   ob_wr_data        [SA_DIM];
     logic signed [ACC_WIDTH-1:0]   ob_rd_data        [SA_DIM];
@@ -238,6 +248,7 @@ module processing_core #(
         .DEPTH          (FMIB_DEPTH),
         .WIDTH_ELEMENTS (SA_DIM),
         .DATA_WIDTH     (DATA_WIDTH),
+        .ADDR_WIDTH     (FMIB_ADDR_W),
         .ROW_STRIDE     (FMIB_ROW_STRIDE)
     ) u_fmib (
         .clk             (clk),
@@ -263,7 +274,8 @@ module processing_core #(
         .DEPTH          (WT_DEPTH),
         .WIDTH_ELEMENTS (SA_DIM),
         .ROW_STRIDE     (WT_ROW_STRIDE),
-        .DATA_WIDTH     (DATA_WIDTH)
+        .DATA_WIDTH     (DATA_WIDTH),
+        .ADDR_WIDTH     (WT_ADDR_W)
     ) u_wt (
         .clk          (clk),
         .wr_en        (wt_wr_en),
@@ -337,10 +349,34 @@ module processing_core #(
         .res_row_addr (sa_res_row_addr),
         .res_col_addr (sa_res_col_addr),
         .res_data     (sa_res_data),
-        .res_valid    (sa_res_valid),
-        .res_last     (sa_res_last),
+        .res_valid    (sa_res_valid_raw),
+        .res_last     (sa_res_last_raw),
         .busy         (sa_busy)
     );
+
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            sa_res_valid       <= 1'b0;
+            sa_res_last        <= 1'b0;
+            sa_res_row_addr_q  <= '0;
+            sa_res_col_addr_q  <= '0;
+            ctrl_twa_mode_q    <= '0;
+            ctrl_ob_skip_fmib_q <= 1'b0;
+            agu_wr_ob_base_q   <= '0;
+            for (int i = 0; i < SA_DIM; i++)
+                sa_res_data_q[i] <= '0;
+        end else begin
+            sa_res_valid       <= sa_res_valid_raw;
+            sa_res_last        <= sa_res_last_raw;
+            sa_res_row_addr_q  <= sa_res_row_addr;
+            sa_res_col_addr_q  <= sa_res_col_addr;
+            ctrl_twa_mode_q    <= ctrl_twa_mode;
+            ctrl_ob_skip_fmib_q <= ctrl_ob_skip_fmib;
+            agu_wr_ob_base_q   <= agu_wr_ob_base;
+            for (int i = 0; i < SA_DIM; i++)
+                sa_res_data_q[i] <= sa_res_data[i];
+        end
+    end
 
     two_way_adder #(
         .SA_DIM    (SA_DIM),
@@ -348,8 +384,8 @@ module processing_core #(
         .BIAS_WIDTH(DATA_WIDTH),
         .RES_WIDTH (DATA_WIDTH)
     ) u_two_way_adder (
-        .mode      (ctrl_twa_mode),
-        .sa_output (sa_res_data),
+        .mode      (ctrl_twa_mode_q),
+        .sa_output (sa_res_data_q),
         .bias      (bias_rd_data),
         .residual_1(fmib_resid_rd_data),
         .residual_2(ab_rd_b_data),
@@ -357,7 +393,7 @@ module processing_core #(
     );
 
     always_comb begin
-        if (ctrl_ob_skip_fmib) begin
+        if (ctrl_ob_skip_fmib_q) begin
             for (int i = 0; i < SA_DIM; i++)
                 ob_wr_data[i] = ACC_WIDTH'(fmib_resid_rd_data[i]);
         end else begin
@@ -376,9 +412,9 @@ module processing_core #(
         .clk          (clk),
         .wr_en        (sa_res_valid),
         .wr_mode      (MODE_ROW),
-        .base_wr_addr (agu_wr_ob_base),
-        .row_wr_addr  (OB_ADDR_W'(sa_res_row_addr)),
-        .col_wr_addr  (OB_ADDR_W'(sa_res_col_addr)),
+        .base_wr_addr (agu_wr_ob_base_q),
+        .row_wr_addr  (OB_ADDR_W'(sa_res_row_addr_q)),
+        .col_wr_addr  (OB_ADDR_W'(sa_res_col_addr_q)),
         .wr_data      (ob_wr_data),
         .rd_mode      (agu_rd_ob_mode),
         .base_rd_addr (agu_rd_ob_base_addr),
@@ -409,6 +445,7 @@ module processing_core #(
         .ln_param_beta           (ln_param_beta),
         .ctrl_gelu_q_scale       (ctrl_gelu_q_scale),
         .ctrl_am_start_mat       (ctrl_am_start_mat),
+        .ctrl_am_use_shift_win   (ctrl_am_use_shift_win),
         .ctrl_am_is_last_row_win (ctrl_am_is_last_row_win),
         .ctrl_am_is_last_col_win (ctrl_am_is_last_col_win),
         .nl_busy                 (nl_busy_from_nlb),

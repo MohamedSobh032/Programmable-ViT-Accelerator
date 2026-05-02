@@ -239,6 +239,7 @@ module tb_processing_core;
         .ln_param_wr_data       (ln_data),
         .ctrl_gelu_q_scale      (ctrl_gelu_q_scale),
         .ctrl_am_start_mat      (ctrl_am_start_mat),
+        .ctrl_am_use_shift_win  (1'b0),
         .ctrl_am_is_last_row_win(ctrl_am_is_last_row_win),
         .ctrl_am_is_last_col_win(ctrl_am_is_last_col_win)
     );

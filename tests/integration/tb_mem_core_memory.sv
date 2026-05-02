@@ -552,6 +552,7 @@ module tb_mem_core_memory;
 
         .ctrl_gelu_q_scale       ('0),
         .ctrl_am_start_mat       (1'b0),
+        .ctrl_am_use_shift_win   (1'b0),
         .ctrl_am_is_last_row_win (1'b0),
         .ctrl_am_is_last_col_win (1'b0)
     );

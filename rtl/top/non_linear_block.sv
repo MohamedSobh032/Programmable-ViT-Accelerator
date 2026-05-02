@@ -44,6 +44,7 @@ module non_linear_block #(
 
     // ---- AttnMask runtime config ----
     input  logic                             ctrl_am_start_mat,
+    input  logic                             ctrl_am_use_shift_win,
     input  logic                             ctrl_am_is_last_row_win,
     input  logic                             ctrl_am_is_last_col_win,
 
@@ -266,6 +267,7 @@ module non_linear_block #(
         .clk              (clk),
         .rst_n            (rst_n),
         .start_mat        (ctrl_am_start_mat),
+        .use_shift_win    (ctrl_am_use_shift_win),
         .is_last_row_win  (ctrl_am_is_last_row_win),
         .is_last_col_win  (ctrl_am_is_last_col_win),
         .row_valid_in     (am_row_valid_in),
