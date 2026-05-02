@@ -53,7 +53,7 @@ module skewed_bank_agu #(
             // BANK_SEL_W bits matter → trim all operands before adding to
             // keep the adder as narrow as possible.
             bank_sel[lane] = BANK_SEL_W'(row) + BANK_SEL_W'(col) + BANK_SEL_W'(lane) + BANK_SEL_W'(base_addr);
-            bank_addr[lane] = base_addr + ADDR_WIDTH'(tile_addr[lane]);
+            bank_addr[lane] = ADDR_WIDTH'(ELEM_ADDR_W'(base_addr) + tile_addr[lane]);
         end
     end
 
