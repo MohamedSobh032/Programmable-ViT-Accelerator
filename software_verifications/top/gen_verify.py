@@ -1,0 +1,563 @@
+#!/usr/bin/env python3
+"""
+via_top verification vector generator and golden model.
+
+The emitted files are consumed by tests/top/tb_via_top.sv.  Defaults model one
+Swin-T 7x7 window with C=96, 3 heads, head_dim=32, and MLP expansion C_mlp=384.
+Arithmetic mirrors the current RTL datapath: INT8 inputs/weights, INT32 matrix
+accumulators, a shared requantizer shift, LUT softmax, I-GELU, and bit-exact
+LayerNorm through the existing software_verifications/layernorm reference.
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+import math
+import random
+import shutil
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+TOP_DIR = Path(__file__).resolve().parent
+DEFAULT_OUT_DIR = TOP_DIR / "via_top_vectors"
+
+
+def load_module(module_name: str, module_path: Path):
+    spec = importlib.util.spec_from_file_location(module_name, module_path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Could not load {module_name} from {module_path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+try:
+    _ln_golden = load_module(
+        "ln_golden_gen",
+        REPO_ROOT / "software_verifications" / "layernorm" / "ln_golden_gen.py",
+    )
+    layer_norm_op = _ln_golden.layer_norm_op
+    pack_param_row_hex = _ln_golden.pack_param_row_hex
+except ImportError as exc:  # pragma: no cover - this is a setup error
+    raise SystemExit(f"Could not import LayerNorm golden model: {exc}") from exc
+
+try:
+    _softmax_luts = load_module(
+        "gen_softmax_luts",
+        REPO_ROOT / "software_verifications" / "softmax" / "gen_softmax_luts.py",
+    )
+    build_exp_lut = _softmax_luts.build_exp_lut
+    build_sigma_lut = _softmax_luts.build_sigma_lut
+except ImportError:
+    build_exp_lut = None
+    build_sigma_lut = None
+
+
+@dataclass(frozen=True)
+class Config:
+    seed: int = 0x51A7_2026
+    data_width: int = 8
+    acc_width: int = 32
+    sa_dim: int = 16
+    window_size: int = 7
+    shift_size: int = 3
+    m_dim: int = 49
+    c_dim: int = 96
+    c_mlp_dim: int = 384
+    num_heads: int = 3
+    head_dim: int = 32
+    requant_shift: int = 8
+    use_relu: int = 0
+    gelu_q_scale: int = 64
+    ln_recip_c: int = 683
+    am_is_last_row_win: int = 0
+    am_is_last_col_win: int = 0
+
+    @property
+    def ln_num_chunks(self) -> int:
+        return self.c_dim // self.sa_dim
+
+    @property
+    def c_chunks(self) -> int:
+        return self.c_dim // self.sa_dim
+
+    @property
+    def c_mlp_chunks(self) -> int:
+        return self.c_mlp_dim // self.sa_dim
+
+    @property
+    def m_tiles(self) -> int:
+        return (self.m_dim + self.sa_dim - 1) // self.sa_dim
+
+
+def sext(value: int, width: int) -> int:
+    mask = (1 << width) - 1
+    value &= mask
+    sign = 1 << (width - 1)
+    return (value ^ sign) - sign
+
+
+def sat(value: int, bits: int) -> int:
+    high = (1 << (bits - 1)) - 1
+    low = -(1 << (bits - 1))
+    return min(high, max(low, value))
+
+
+def to_i8(value: int) -> int:
+    return sext(value, 8)
+
+
+def requant(value: int, shift: int, out_bits: int = 8) -> int:
+    return sat(value >> shift, out_bits)
+
+
+def requant_matrix(matrix: list[list[int]], shift: int) -> list[list[int]]:
+    return [[requant(value, shift) for value in row] for row in matrix]
+
+
+def matmul_int(a: list[list[int]], b: list[list[int]]) -> list[list[int]]:
+    rows = len(a)
+    inner = len(a[0])
+    assert inner == len(b), f"matmul shape mismatch: {rows}x{inner} * {len(b)}x{len(b[0])}"
+    cols = len(b[0])
+    out = [[0 for _ in range(cols)] for _ in range(rows)]
+    for row in range(rows):
+        out_row = out[row]
+        for k_idx in range(inner):
+            aval = a[row][k_idx]
+            if aval == 0:
+                continue
+            b_row = b[k_idx]
+            for col in range(cols):
+                out_row[col] += aval * b_row[col]
+    return out
+
+
+def add_bias(matrix: list[list[int]], bias: list[int]) -> list[list[int]]:
+    return [[value + bias[col] for col, value in enumerate(row)] for row in matrix]
+
+
+def add_residual(matrix: list[list[int]], residual: list[list[int]]) -> list[list[int]]:
+    return [
+        [value + residual[row_idx][col_idx] for col_idx, value in enumerate(row)]
+        for row_idx, row in enumerate(matrix)
+    ]
+
+
+def i_gelu_int32(q_in: int, q_scale: int) -> int:
+    one_q16 = 65536
+    a_q16 = 18932
+    q_b = -453
+    q_upper = 453
+
+    z = (q_in * q_scale) >> 8
+    z_abs = -z if z < 0 else z
+    z_clipped = min(z_abs, q_upper)
+    summed = z_clipped + q_b
+    poly_q16 = one_q16 - ((a_q16 * summed * summed) >> 16)
+    l_q16 = -poly_q16 if z < 0 else poly_q16
+    half_factor = one_q16 + l_q16
+    half_factor = min(one_q16 << 1, max(0, half_factor))
+    return (q_in * half_factor) >> 17
+
+
+def activation(matrix: list[list[int]], cfg: Config) -> list[list[int]]:
+    if cfg.use_relu:
+        return [[max(0, requant(value, cfg.requant_shift)) for value in row] for row in matrix]
+    return [[requant(i_gelu_int32(value, cfg.gelu_q_scale), cfg.requant_shift) for value in row] for row in matrix]
+
+
+def layer_norm_matrix(
+    matrix: list[list[int]], gamma: list[int], beta: list[int], cfg: Config
+) -> list[list[int]]:
+    return [layer_norm_op(row, gamma, beta, cfg.ln_recip_c) for row in matrix]
+
+
+def build_exp_lut_py(w: int = 8, input_range: float = 12.0, exp_addr_width: int = 6) -> list[int]:
+    precision = (1 << w) - 1
+    lut = []
+    for index in range(1 << exp_addr_width):
+        actual_x_abs = index << (w - exp_addr_width)
+        value_float = actual_x_abs * (input_range / precision)
+        lut.append(max(0, min(precision, int(round(math.exp(-value_float) * precision)))))
+    return lut
+
+
+def build_sigma_lut_py(
+    w: int = 8,
+    input_range: float = 12.0,
+    vector_dim: int = 49,
+    sigma_addr1_width: int = 6,
+    sigma_addr2_width: int = 8,
+) -> list[list[int]]:
+    precision = (1 << w) - 1
+    sum_width = w + math.ceil(math.log2(vector_dim)) + 1
+    lut = []
+    for sum_index in range(1 << sigma_addr2_width):
+        actual_sum = sum_index << (sum_width - sigma_addr2_width)
+        actual_sum = actual_sum or 1
+        row = []
+        for elem_index in range(1 << sigma_addr1_width):
+            actual_x_abs = elem_index << (w - sigma_addr1_width)
+            value_float = actual_x_abs * (input_range / precision)
+            exp_value = math.exp(-value_float)
+            sum_float = actual_sum / precision
+            row.append(max(0, min(precision, int(round((exp_value / sum_float) * precision)))))
+        lut.append(row)
+    return lut
+
+
+def load_softmax_luts(cfg: Config) -> tuple[list[int], list[list[int]]]:
+    if build_exp_lut is not None and build_sigma_lut is not None:
+        exp_lut = [int(value) for value in build_exp_lut(w=cfg.data_width)]
+        sigma_lut_raw = build_sigma_lut(w=cfg.data_width, vector_dim=cfg.m_dim)
+        sigma_lut = [[int(value) for value in row] for row in sigma_lut_raw.tolist()]
+        return exp_lut, sigma_lut
+    return build_exp_lut_py(w=cfg.data_width), build_sigma_lut_py(w=cfg.data_width, vector_dim=cfg.m_dim)
+
+
+def gating_mask_for_query(query_idx: int, cfg: Config) -> list[bool]:
+    q_row = query_idx // cfg.window_size
+    q_col = query_idx % cfg.window_size
+    boundary = cfg.window_size - cfg.shift_size
+    q_zone = (
+        bool(cfg.am_is_last_row_win and q_row >= boundary),
+        bool(cfg.am_is_last_col_win and q_col >= boundary),
+    )
+    mask = []
+    for key_idx in range(cfg.m_dim):
+        key_row = key_idx // cfg.window_size
+        key_col = key_idx % cfg.window_size
+        key_zone = (
+            bool(cfg.am_is_last_row_win and key_row >= boundary),
+            bool(cfg.am_is_last_col_win and key_col >= boundary),
+        )
+        mask.append(q_zone == key_zone)
+    return mask
+
+
+def softmax_lut_row(row: list[int], valid_mask: list[bool], exp_lut: list[int], sigma_lut: list[list[int]], cfg: Config) -> list[int]:
+    assert len(row) == cfg.m_dim
+    assert len(valid_mask) == cfg.m_dim
+    masked_indices = [idx for idx, valid in enumerate(valid_mask) if valid]
+    max_value = max(row[idx] for idx in masked_indices) if masked_indices else -128
+    normalized = [to_i8(value - max_value) for value in row]
+    unsigned_abs = [(-value) & 0xFF for value in normalized]
+    exp_values = [exp_lut[value >> (cfg.data_width - 6)] for value in unsigned_abs]
+    row_sum = sum(exp_values[idx] for idx in masked_indices)
+    sum_width = cfg.data_width + math.ceil(math.log2(cfg.m_dim)) + 1
+    sum_index = min((1 << 8) - 1, row_sum >> (sum_width - 8))
+
+    out = []
+    for idx, value in enumerate(unsigned_abs):
+        if not valid_mask[idx]:
+            out.append(0)
+        else:
+            elem_index = value >> (cfg.data_width - 6)
+            out.append(to_i8(sigma_lut[sum_index][elem_index]))
+    return out
+
+
+def softmax_matrix(scores_i8: list[list[int]], cfg: Config) -> list[list[int]]:
+    exp_lut, sigma_lut = load_softmax_luts(cfg)
+    return [
+        softmax_lut_row(row, gating_mask_for_query(row_idx, cfg), exp_lut, sigma_lut, cfg)
+        for row_idx, row in enumerate(scores_i8)
+    ]
+
+
+def random_matrix(rng: random.Random, rows: int, cols: int, low: int, high: int) -> list[list[int]]:
+    return [[rng.randint(low, high) for _ in range(cols)] for _ in range(rows)]
+
+
+def random_vector(rng: random.Random, length: int, low: int, high: int) -> list[int]:
+    return [rng.randint(low, high) for _ in range(length)]
+
+
+def flatten(matrix: list[list[int]]) -> list[int]:
+    return [value for row in matrix for value in row]
+
+
+def fmib_col_image(x_matrix: list[list[int]], cfg: Config) -> list[int]:
+    image = []
+    for m_tile in range(cfg.m_tiles):
+        for col in range(cfg.c_dim):
+            for lane in range(cfg.sa_dim):
+                row = m_tile * cfg.sa_dim + lane
+                image.append(x_matrix[row][col] if row < cfg.m_dim else 0)
+    return image
+
+
+def write_i8_mem(path: Path, values: list[int]) -> None:
+    path.write_text("".join(f"{value & 0xFF:02x}\n" for value in values))
+
+
+def write_i32_txt(path: Path, matrix: list[list[int]]) -> None:
+    path.write_text("".join(" ".join(str(value) for value in row) + "\n" for row in matrix))
+
+
+def write_param_rows(path: Path, gamma: list[int], beta: list[int], cfg: Config) -> None:
+    lines = []
+    for chunk in range(cfg.ln_num_chunks):
+        start = chunk * cfg.sa_dim
+        stop = start + cfg.sa_dim
+        lines.append(pack_param_row_hex(gamma[start:stop], beta[start:stop]))
+    path.write_text("\n".join(lines) + "\n")
+
+
+def make_config_words(cfg: Config) -> list[int]:
+    words = [0 for _ in range(32)]
+    words[2] = cfg.m_dim
+    words[3] = cfg.c_dim
+    words[4] = cfg.c_mlp_dim
+    words[5] = cfg.num_heads
+    words[6] = cfg.head_dim
+    words[7] = cfg.use_relu
+    words[8] = cfg.requant_shift
+    words[9] = cfg.gelu_q_scale & 0xFFFF
+    words[17] = cfg.ln_num_chunks
+    words[18] = cfg.ln_recip_c
+    words[23] = cfg.am_is_last_row_win
+    words[24] = cfg.am_is_last_col_win
+    return words
+
+
+def write_config_words(path: Path, words: list[int]) -> None:
+    path.write_text("".join(f"{word & 0xFFFFFFFF:08x}\n" for word in words))
+
+
+def write_trace_set(out_dir: Path, name: str, matrix: list[list[int]]) -> None:
+    write_i32_txt(out_dir / f"trace_{name}.txt", matrix)
+    write_i8_mem(out_dir / f"trace_{name}.mem", [to_i8(value) for value in flatten(matrix)])
+
+
+def copy_softmax_luts(out_dir: Path) -> None:
+    lut_dir = REPO_ROOT / "rtl" / "softmax" / "lut_based"
+    for file_name in ("exp_lut.mem", "sigma_lut.mem"):
+        src = lut_dir / file_name
+        if src.exists():
+            shutil.copyfile(src, out_dir / file_name)
+
+
+def run_model(cfg: Config) -> dict[str, object]:
+    if cfg.m_dim != cfg.window_size * cfg.window_size:
+        raise ValueError("m_dim must equal window_size^2 for the attention mask model")
+    if cfg.c_dim % cfg.sa_dim != 0 or cfg.c_mlp_dim % cfg.sa_dim != 0:
+        raise ValueError("c_dim and c_mlp_dim must be multiples of sa_dim")
+    if cfg.num_heads * cfg.head_dim != cfg.c_dim:
+        raise ValueError("num_heads * head_dim must equal c_dim")
+
+    rng = random.Random(cfg.seed)
+
+    x = random_matrix(rng, cfg.m_dim, cfg.c_dim, -4, 4)
+
+    w_q = random_matrix(rng, cfg.c_dim, cfg.c_dim, -2, 2)
+    w_k = random_matrix(rng, cfg.c_dim, cfg.c_dim, -2, 2)
+    w_v = random_matrix(rng, cfg.c_dim, cfg.c_dim, -2, 2)
+    w_o = random_matrix(rng, cfg.c_dim, cfg.c_dim, -2, 2)
+    w_m1 = random_matrix(rng, cfg.c_dim, cfg.c_mlp_dim, -1, 1)
+    w_m2 = random_matrix(rng, cfg.c_mlp_dim, cfg.c_dim, -1, 1)
+
+    b_q = random_vector(rng, cfg.c_dim, -4, 4)
+    b_k = random_vector(rng, cfg.c_dim, -4, 4)
+    b_v = random_vector(rng, cfg.c_dim, -4, 4)
+    b_m1 = random_vector(rng, cfg.c_mlp_dim, -3, 3)
+    b_m2 = random_vector(rng, cfg.c_dim, -3, 3)
+
+    gamma1 = [16 + rng.randint(-2, 2) for _ in range(cfg.c_dim)]
+    beta1 = [rng.randint(-2, 2) for _ in range(cfg.c_dim)]
+    gamma2 = [16 + rng.randint(-2, 2) for _ in range(cfg.c_dim)]
+    beta2 = [rng.randint(-2, 2) for _ in range(cfg.c_dim)]
+
+    q_acc = add_bias(matmul_int(x, w_q), b_q)
+    k_acc = add_bias(matmul_int(x, w_k), b_k)
+    v_acc = add_bias(matmul_int(x, w_v), b_v)
+    q = requant_matrix(q_acc, cfg.requant_shift)
+    k = requant_matrix(k_acc, cfg.requant_shift)
+    v = requant_matrix(v_acc, cfg.requant_shift)
+
+    softmax_rows_by_head: list[list[list[int]]] = []
+    score_rows_by_head: list[list[list[int]]] = []
+    z = [[0 for _ in range(cfg.c_dim)] for _ in range(cfg.m_dim)]
+
+    for head in range(cfg.num_heads):
+        col0 = head * cfg.head_dim
+        col1 = col0 + cfg.head_dim
+        q_head = [row[col0:col1] for row in q]
+        k_head = [row[col0:col1] for row in k]
+        v_head = [row[col0:col1] for row in v]
+        scores = matmul_int(q_head, [list(col) for col in zip(*k_head)])
+        scores_i8 = requant_matrix(scores, cfg.requant_shift)
+        probs = softmax_matrix(scores_i8, cfg)
+        z_head_acc = matmul_int(probs, v_head)
+        z_head = requant_matrix(z_head_acc, cfg.requant_shift)
+        for row in range(cfg.m_dim):
+            z[row][col0:col1] = z_head[row]
+        score_rows_by_head.append(scores_i8)
+        softmax_rows_by_head.append(probs)
+
+    proj_acc = add_residual(matmul_int(z, w_o), x)
+    proj_in_ln = requant_matrix(proj_acc, cfg.requant_shift)
+    norm1 = layer_norm_matrix(proj_in_ln, gamma1, beta1, cfg)
+
+    mlp1_acc = add_bias(matmul_int(norm1, w_m1), b_m1)
+    mlp_act = activation(mlp1_acc, cfg)
+    mlp2_acc = add_residual(add_bias(matmul_int(mlp_act, w_m2), b_m2), norm1)
+    norm2_in = requant_matrix(mlp2_acc, cfg.requant_shift)
+    final = layer_norm_matrix(norm2_in, gamma2, beta2, cfg)
+
+    return {
+        "inputs": {
+            "x": x,
+            "w_q": w_q,
+            "w_k": w_k,
+            "w_v": w_v,
+            "w_o": w_o,
+            "w_m1": w_m1,
+            "w_m2": w_m2,
+            "b_q": b_q,
+            "b_k": b_k,
+            "b_v": b_v,
+            "b_m1": b_m1,
+            "b_m2": b_m2,
+            "gamma1": gamma1,
+            "beta1": beta1,
+            "gamma2": gamma2,
+            "beta2": beta2,
+        },
+        "traces": {
+            "q": q,
+            "k": k,
+            "v": v,
+            "scores": [row for head_rows in score_rows_by_head for row in head_rows],
+            "softmax": [row for head_rows in softmax_rows_by_head for row in head_rows],
+            "z": z,
+            "proj_ln_input": proj_in_ln,
+            "norm1": norm1,
+            "mlp1_acc": mlp1_acc,
+            "mlp_act": mlp_act,
+            "mlp2_ln_input": norm2_in,
+            "final": final,
+        },
+        "final": final,
+    }
+
+
+def emit_vectors(model: dict[str, object], cfg: Config, out_dir: Path) -> None:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    inputs = model["inputs"]
+    traces = model["traces"]
+    assert isinstance(inputs, dict) and isinstance(traces, dict)
+
+    write_i8_mem(out_dir / "input_x.mem", flatten(inputs["x"]))
+    write_i8_mem(out_dir / "fmib_x_col.mem", fmib_col_image(inputs["x"], cfg))
+
+    for name in ("w_q", "w_k", "w_v", "w_o", "w_m1", "w_m2"):
+        write_i8_mem(out_dir / f"{name}.mem", flatten(inputs[name]))
+    for name in ("b_q", "b_k", "b_v", "b_m1", "b_m2"):
+        write_i8_mem(out_dir / f"{name}.mem", inputs[name])
+
+    write_param_rows(out_dir / "ln1_params.mem", inputs["gamma1"], inputs["beta1"], cfg)
+    write_param_rows(out_dir / "ln2_params.mem", inputs["gamma2"], inputs["beta2"], cfg)
+    write_i8_mem(out_dir / "expected_final.mem", flatten(model["final"]))
+
+    for trace_name, matrix in traces.items():
+        write_trace_set(out_dir, trace_name, matrix)
+
+    words = make_config_words(cfg)
+    write_config_words(out_dir / "config_words.mem", words)
+    copy_softmax_luts(out_dir)
+
+    slot_words = cfg.m_dim * cfg.c_mlp_chunks
+    manifest = {
+        "config": asdict(cfg) | {"ln_num_chunks": cfg.ln_num_chunks},
+        "cfg_word_indices": {
+            "M": 2,
+            "C": 3,
+            "C_MLP": 4,
+            "NUM_HEADS": 5,
+            "HEAD_DIM": 6,
+            "USE_RELU": 7,
+            "REQUANT_SHIFT": 8,
+            "GELU_Q_SCALE": 9,
+            "LN_NUM_CHUNKS": 17,
+            "LN_RECIP_C": 18,
+            "AM_IS_LAST_ROW_WIN": 23,
+            "AM_IS_LAST_COL_WIN": 24,
+        },
+        "xfer_order": {
+            "weights": ["w_q", "w_k", "w_v", "w_o", "w_m1", "w_m2"],
+            "bias": ["b_q", "b_k", "b_v", "b_m1", "b_m2"],
+            "ln_params": ["ln1_params", "ln2_params"],
+        },
+        "testbench_memory_map_words": {
+            "fmib_row_stride": cfg.c_dim,
+            "wt_row_stride": cfg.c_mlp_dim,
+            "bias_row_stride": cfg.c_mlp_dim,
+            "ob_row_stride": cfg.c_mlp_dim,
+            "ab_row_stride": cfg.c_mlp_dim,
+            "bias_bases": {
+                "q": 0,
+                "k": cfg.c_chunks,
+                "v": 2 * cfg.c_chunks,
+                "m1": 3 * cfg.c_chunks,
+                "m2": 3 * cfg.c_chunks + cfg.c_mlp_chunks,
+            },
+            "ab_bases": {
+                "q": 0,
+                "k": slot_words,
+                "v": 2 * slot_words,
+                "s": 3 * slot_words,
+                "z": 4 * slot_words,
+                "n1": 5 * slot_words,
+                "h": 6 * slot_words,
+                "out": 7 * slot_words,
+            },
+        },
+        "notes": [
+            "FMIB preload image is column-vector-by-M-tile because processing_core writes FMIB in COL mode.",
+            "Weights and biases are row-major byte streams; the TB maps them to SA_DIM-wide preload beats.",
+            "Softmax LUT files are copied beside vectors for simulator runs that need explicit ROM reloads.",
+        ],
+    }
+    (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
+    parser.add_argument("--seed", type=lambda value: int(value, 0), default=Config.seed)
+    parser.add_argument("--use-relu", action="store_true", help="Use ReLU instead of Swin/GELU MLP activation")
+    parser.add_argument("--last-row-window", action="store_true", help="Enable shifted-window bottom-edge attention mask")
+    parser.add_argument("--last-col-window", action="store_true", help="Enable shifted-window right-edge attention mask")
+    return parser.parse_args()
+
+
+def main() -> None:
+    args = parse_args()
+    cfg = Config(
+        seed=args.seed,
+        use_relu=1 if args.use_relu else 0,
+        am_is_last_row_win=1 if args.last_row_window else 0,
+        am_is_last_col_win=1 if args.last_col_window else 0,
+    )
+    model = run_model(cfg)
+    emit_vectors(model, cfg, args.out_dir)
+
+    flat_final = flatten(model["final"])
+    nonzero = sum(1 for value in flat_final if value != 0)
+    print(f"[gen_verify] wrote vectors to {args.out_dir}")
+    print(
+        f"  Swin-T window: M={cfg.m_dim}, C={cfg.c_dim}, C_mlp={cfg.c_mlp_dim}, "
+        f"heads={cfg.num_heads}, head_dim={cfg.head_dim}"
+    )
+    print(f"  activation={'ReLU' if cfg.use_relu else 'GELU'}, requant_shift={cfg.requant_shift}")
+    print(f"  expected_final nonzero={nonzero}/{len(flat_final)}")
+
+
+if __name__ == "__main__":
+    main()
