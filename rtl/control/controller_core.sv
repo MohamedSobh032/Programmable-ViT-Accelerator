@@ -56,9 +56,9 @@ module controller_core #(
     output logic                          nl_phase_done_dbg,
 
     // ---- Memory controller interface ----
-    // Outputs: commands issued to mem_controller for weight/bias DMA loads.
+    // Outputs: commands issued to mem_controller for FMIB / WT / BIAS / LN DMA loads.
     output logic                          xfer_start,       // 1-cycle pulse to launch a transfer
-    output logic [2:0]                    xfer_type,        // 001=WT, 010=BIAS
+    output logic [2:0]                    xfer_type,        // 000=FMIB, 001=WT, 010=BIAS, 011=LN
     // Inputs: status fed back from mem_controller.
     input  logic                          xfer_done,        // transfer complete pulse
     input  logic                          xfer_busy,         // DMA engine occupied
@@ -84,6 +84,7 @@ module controller_core #(
     localparam logic [3:0] P_MLP_GEMM2 = 4'd11;
     localparam logic [3:0] P_NORM2     = 4'd12;
     localparam logic [3:0] P_DONE      = 4'd13;
+    localparam logic [3:0] P_FMIB_LOAD = 4'd14;
 
     logic [3:0] state, next_state;
     assign phase_id = state;
@@ -129,6 +130,12 @@ module controller_core #(
                       || (s == P_MLP_GEMM2);
     endfunction
 
+    // Start-of-run FMIB preload. `start` only means configuration is ready;
+    // the controller must DMA the input window before entering the first SA phase.
+    function automatic logic needs_fmib_load(input logic [3:0] s);
+        needs_fmib_load = (s == P_FMIB_LOAD);
+    endfunction
+
     // Subset of needs_wt_load phases that also carry a bias vector.
     // P_PROJ uses TWA residual_1 mode (no bias term).
     function automatic logic needs_bias_load(input logic [3:0] s);
@@ -144,7 +151,10 @@ module controller_core #(
         needs_ln_load = (s == P_NORM1) || (s == P_NORM2);
     endfunction
 
-    logic       mem_load_done;     // 1-cycle pulse: load finished, SA may start
+    logic       mem_load_done;     // 1-cycle pulse: any DMA load finished
+    logic       wt_load_done;      // 1-cycle pulse: WT (+ optional BIAS) load finished
+    logic       ln_load_done;      // 1-cycle pulse: LN-param load finished
+    logic       fmib_load_done;    // 1-cycle pulse: FMIB preload finished
     logic       ln_load_pending;
 
     logic [DIM_WIDTH-1:0] cfg_num_heads_eff;
@@ -305,7 +315,8 @@ module controller_core #(
     always_comb begin
         next_state = state;
         unique case (state)
-            P_IDLE      : if (start)                                          next_state = P_QKV_Q;
+            P_IDLE      : if (start)                                          next_state = P_FMIB_LOAD;
+            P_FMIB_LOAD : if (fmib_load_done)                                 next_state = P_QKV_Q;
             P_QKV_Q     : if (sa_phase_done && !sa_busy && sa_writeback_done) next_state = P_QKV_K;
             P_QKV_K     : if (sa_phase_done && !sa_busy && sa_writeback_done) next_state = P_QKV_V;
             P_QKV_V     : if (sa_phase_done && !sa_busy && sa_writeback_done) next_state = P_S;
@@ -350,12 +361,12 @@ module controller_core #(
     // ------------------------------- pulses on phase entry -------------------------------
     // ctrl_sa_start : 1-cycle pulse on entry to any SA phase.
     // For phases that need weight loading the pulse is deferred: the Memory FSM
-    // (below) loads WT + BIAS first and drives mem_load_done when done.
+    // (below) loads WT + BIAS first and drives wt_load_done when done.
     // Phases that read only activation buffers (P_S, P_V) fire immediately.
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) ctrl_sa_start <= 1'b0;
         else        ctrl_sa_start <= (phase_change && is_sa_phase(next_state) && !needs_wt_load(next_state))
-                                  || mem_load_done;
+                                  || wt_load_done;
     end
 
     // AttnMask config_valid + start_mat : pulse on entry to ATTN_SM
@@ -486,34 +497,44 @@ module controller_core #(
     // advance prematurely.
     //
     // Sequence per trigger:
-    //   1. MEM_WT_ISSUE   – pulse xfer_start for the weight matrix (xfer_type=001)
-    //   2. MEM_WT_WAIT    – wait for xfer_done from mem_controller
-    //   3. MEM_BIAS_ISSUE – pulse xfer_start for the bias vector  (xfer_type=010)
+    //   1. MEM_FMIB_ISSUE – pulse xfer_start for the input window  (xfer_type=000)
+    //   2. MEM_FMIB_WAIT  – wait for xfer_done from mem_controller
+    //   3. MEM_WT_ISSUE   – pulse xfer_start for the weight matrix (xfer_type=001)
+    //   4. MEM_WT_WAIT    – wait for xfer_done from mem_controller
+    //   5. MEM_BIAS_ISSUE – pulse xfer_start for the bias vector  (xfer_type=010)
     //                       (skipped for P_PROJ which has no bias)
-    //   4. MEM_BIAS_WAIT  – wait for xfer_done
-    //   5. MEM_DONE       – assert mem_load_done for one cycle, return to IDLE
+    //   6. MEM_BIAS_WAIT  – wait for xfer_done
+    //   7. MEM_LN_ISSUE   – pulse xfer_start for LN parameters    (xfer_type=011)
+    //   8. MEM_LN_WAIT    – wait for xfer_done
+    //   9. MEM_DONE       – assert mem_load_done for one cycle, return to IDLE
     //
     // Note: pipelining (pre-fetching the next phase's weights while the SA runs)
     // is intentionally NOT implemented here.  Add it as a future enhancement.
 
-    localparam logic [2:0] MEM_IDLE       = 3'd0;
-    localparam logic [2:0] MEM_WT_ISSUE   = 3'd1;
-    localparam logic [2:0] MEM_WT_WAIT    = 3'd2;
-    localparam logic [2:0] MEM_BIAS_ISSUE = 3'd3;
-    localparam logic [2:0] MEM_BIAS_WAIT  = 3'd4;
-    localparam logic [2:0] MEM_DONE       = 3'd5;
-    localparam logic [2:0] MEM_LN_ISSUE   = 3'd6;
-    localparam logic [2:0] MEM_LN_WAIT    = 3'd7;
+    localparam logic [3:0] MEM_IDLE       = 4'd0;
+    localparam logic [3:0] MEM_FMIB_ISSUE = 4'd1;
+    localparam logic [3:0] MEM_FMIB_WAIT  = 4'd2;
+    localparam logic [3:0] MEM_WT_ISSUE   = 4'd3;
+    localparam logic [3:0] MEM_WT_WAIT    = 4'd4;
+    localparam logic [3:0] MEM_BIAS_ISSUE = 4'd5;
+    localparam logic [3:0] MEM_BIAS_WAIT  = 4'd6;
+    localparam logic [3:0] MEM_LN_ISSUE   = 4'd7;
+    localparam logic [3:0] MEM_LN_WAIT    = 4'd8;
+    localparam logic [3:0] MEM_DONE       = 4'd9;
 
-    logic [2:0] mem_state;
+    logic [3:0] mem_state;
     logic [3:0] mem_target_phase;  // latched SA phase that triggered this load
     logic       mem_load_req;      // combinational trigger from main FSM
 
     // Fire whenever the main FSM is about to enter a phase that needs a DMA load
     // (either weights+bias for SA phases, or LN params for NORM phases).
-    assign mem_load_req  = phase_change && (needs_wt_load(next_state) || needs_ln_load(next_state));
-    // High for exactly one cycle (MEM_DONE → MEM_IDLE is unconditional).
+    assign mem_load_req  = phase_change
+                        && (needs_fmib_load(next_state) || needs_wt_load(next_state) || needs_ln_load(next_state));
+    // High for exactly one cycle while the FSM is in MEM_DONE.
     assign mem_load_done = (mem_state == MEM_DONE);
+    assign wt_load_done  = mem_load_done && needs_wt_load(mem_target_phase);
+    assign ln_load_done  = mem_load_done && needs_ln_load(mem_target_phase);
+    assign fmib_load_done = mem_load_done && needs_fmib_load(mem_target_phase);
     assign mem_target_phase_out = mem_target_phase;
 
     // Latch the triggering phase so the DMA target stays stable throughout
@@ -542,7 +563,16 @@ module controller_core #(
         end else begin
             unique case (mem_state)
                 MEM_IDLE:
-                    if (mem_load_req)  mem_state <= needs_ln_load(next_state) ? MEM_LN_ISSUE : MEM_WT_ISSUE;
+                    if (mem_load_req) begin
+                        if (needs_fmib_load(next_state))      mem_state <= MEM_FMIB_ISSUE;
+                        else if (needs_ln_load(next_state))   mem_state <= MEM_LN_ISSUE;
+                        else                                  mem_state <= MEM_WT_ISSUE;
+                    end
+                // ---- FMIB path ----
+                MEM_FMIB_ISSUE:
+                    if (!xfer_busy)    mem_state <= MEM_FMIB_WAIT;
+                MEM_FMIB_WAIT:
+                    if (xfer_done)     mem_state <= MEM_DONE;
                 // ---- WT + optional BIAS path ----
                 MEM_WT_ISSUE:
                     // Hold until DMA engine is free, then the xfer_start pulse fires.
@@ -559,7 +589,14 @@ module controller_core #(
                 MEM_LN_WAIT:
                     if (xfer_done)     mem_state <= MEM_DONE;
                 // ---- Common done ----
-                MEM_DONE:              mem_state <= MEM_IDLE;  // one-cycle pulse, then idle
+                MEM_DONE:
+                    if (mem_load_req) begin
+                        if (needs_fmib_load(next_state))      mem_state <= MEM_FMIB_ISSUE;
+                        else if (needs_ln_load(next_state))   mem_state <= MEM_LN_ISSUE;
+                        else                                  mem_state <= MEM_WT_ISSUE;
+                    end else begin
+                        mem_state <= MEM_IDLE;
+                    end
                 default:               mem_state <= MEM_IDLE;
             endcase
         end
@@ -568,8 +605,12 @@ module controller_core #(
     // ---- Memory FSM combinational outputs to mem_controller ----
     always_comb begin
         xfer_start = 1'b0;
-        xfer_type  = 3'b001;       // WT (safe default)
+        xfer_type  = 3'b000;       // FMIB (safe default)
         unique case (mem_state)
+            MEM_FMIB_ISSUE: begin
+                xfer_start = !xfer_busy;
+                xfer_type  = 3'b000;
+            end
             MEM_WT_ISSUE: begin
                 xfer_start = !xfer_busy;  // pulse exactly when engine becomes free
                 xfer_type  = 3'b001;
@@ -587,11 +628,11 @@ module controller_core #(
     end
 
     // ln_load_pending : set when entering a NORM phase (blocks ctrl_nl_valid),
-    // cleared once mem_load_done fires (LN params are in the buffer).
+    // cleared once the LN-param DMA finishes (LN params are in the buffer).
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n)                                              ln_load_pending <= 1'b0;
         else if (phase_change && needs_ln_load(next_state))      ln_load_pending <= 1'b1;
-        else if (mem_load_done)                                  ln_load_pending <= 1'b0;
+        else if (ln_load_done)                                   ln_load_pending <= 1'b0;
     end
 
     // ------------------------------- run handshake -------------------------------

@@ -11,9 +11,11 @@ module dram_address_handler #(
     output logic [BUF_ADDR_W-1:0]             xfer_len,
 
     // ==== Configuration registers (supplied by system_top CRF) ====
+    input  logic [DIM_WIDTH-1:0]              cfg_M,
     input  logic [DIM_WIDTH-1:0]              cfg_C,
     input  logic [DIM_WIDTH-1:0]              cfg_C_mlp,
     input  logic [LN_CHUNK_CNT_W-1:0]         cfg_ln_num_chunks,
+    input  logic [AXI_ADDR_W-1:0]             cfg_dram_act,
     
     // ==== Per-phase DRAM bases (supplied by system_top CRF, words 25..37) ====
     input  logic [AXI_ADDR_W-1:0]             cfg_dram_wt_q,
@@ -59,6 +61,11 @@ module dram_address_handler #(
         via_xfer_len_wide = '0;
 
         case (xfer_type)
+            3'b000: begin // FMIB load — one padded SA_DIM-wide beat per (tile-row, col)
+                xfer_addr = cfg_dram_act;
+                via_xfer_len_wide = ((32'(cfg_M) + 32'(SA_DIM) - 1) / 32'(SA_DIM)) * 32'(cfg_C);
+            end
+
             3'b001: begin // WT load — address
                 case (mem_target_phase)
                     VT_P_QKV_Q    : xfer_addr = cfg_dram_wt_q;

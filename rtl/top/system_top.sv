@@ -622,9 +622,11 @@ module system_top #(
         .xfer_addr         (via_xfer_addr),
         .xfer_len          (via_xfer_len),
 
+        .cfg_M             (cfg_m_dim),
         .cfg_C             (cfg_c_dim),
         .cfg_C_mlp         (cfg_c_mlp_dim),
         .cfg_ln_num_chunks (cfg_ln_num_chunks),
+        .cfg_dram_act      (cfg_dram_addr_act),
 
         .cfg_dram_wt_q     (cfg_dram_wt_q),
         .cfg_dram_wt_k     (cfg_dram_wt_k),
