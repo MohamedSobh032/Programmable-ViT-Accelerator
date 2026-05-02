@@ -1,0 +1,107 @@
+transcript on
+
+vlib work
+vmap work work
+
+# ---- Common compute primitives ----
+vlog -sv ./rtl/common/add_signed.sv
+vlog -sv ./rtl/common/mul_signed.sv
+vlog -sv ./rtl/common/comb_adder_tree.sv
+vlog -sv ./rtl/common/comb_find_max.sv
+vlog -sv ./rtl/common/subtract_signed_vector.sv
+vlog -sv ./rtl/common/requantizer.sv
+
+# ---- Memory banks ----
+vlog -sv ./rtl/membanks/skewed_bank_agu.sv
+vlog -sv ./rtl/membanks/bram_sp.sv
+vlog -sv ./rtl/membanks/bram_sp_top.sv
+vlog -sv ./rtl/membanks/bram_dp.sv
+vlog -sv ./rtl/membanks/bram_dp_top.sv
+vlog -sv ./rtl/membanks/bram_tp.sv
+vlog -sv ./rtl/membanks/bram_tp_top.sv
+
+# ---- Systolic array ----
+vlog -sv ./rtl/sys_array/systolic_pe.sv
+vlog -sv ./rtl/sys_array/systolic_array_grid.sv
+vlog -sv ./rtl/sys_array/systolic_array_core.sv
+vlog -sv ./rtl/sys_array/systolic_array_driver.sv
+vlog -sv ./rtl/sys_array/systolic_input_selector.sv
+vlog -sv ./rtl/sys_array/two_way_adder.sv
+vlog -sv ./rtl/sys_array/shift_chain.sv
+vlog -sv ./rtl/sys_array/triangular_buffer.sv
+vlog -sv ./rtl/sys_array/systolic_done_detector.sv
+
+# ---- Non-linear blocks ----
+vlog -sv ./rtl/relu/base_relu.sv
+vlog -sv ./rtl/relu/relu_vector.sv
+vlog -sv ./rtl/gelu/i_gelu.sv
+vlog -sv ./rtl/gelu/i_gelu_vector.sv
+vlog -sv ./rtl/layer_norm/isqrt_lut.sv
+vlog -sv ./rtl/layer_norm/ln_param_buf.sv
+vlog -sv ./rtl/layer_norm/layer_norm.sv
+vlog -sv ./rtl/attnmask/attnmask.sv
+vlog -sv ./rtl/softmax/lut_based/exp_lut.sv
+vlog -sv ./rtl/softmax/lut_based/sigma_lut.sv
+vlog -sv ./rtl/softmax/lut_based/softmax_input_vectors.sv
+vlog -sv ./rtl/softmax/lut_based/softmax_top.sv
+
+# ---- Controller / AGU ----
+vlog -sv ./rtl/control/controller_core.sv
+vlog -sv ./rtl/control/agu_core.sv
+
+# ---- Top-level DUT ----
+vlog -sv ./rtl/top/non_linear_block.sv
+vlog -sv ./rtl/top/processing_core.sv
+vlog -sv ./rtl/top/via_top.sv
+
+# ---- Testbench ----
+vlog -sv ./tests/top/tb_via_top.sv
+
+vsim -wlf vsim.wlf -voptargs=+acc work.tb_via_top
+
+view wave
+
+# ---- via_top ports only ----
+add wave -group VIA_TOP sim:/tb_via_top/dut/clk
+add wave -group VIA_TOP sim:/tb_via_top/dut/rst_n
+add wave -group VIA_TOP sim:/tb_via_top/dut/start
+add wave -group VIA_TOP sim:/tb_via_top/dut/busy
+add wave -group VIA_TOP sim:/tb_via_top/dut/done
+add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_M
+add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_C
+add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_C_mlp
+add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_num_heads
+add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_head_dim
+add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_use_relu
+add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_requant_shift
+add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_gelu_q_scale
+add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_ln_num_chunks
+add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_ln_recip_c
+add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_am_is_last_row_win
+add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_am_is_last_col_win
+add wave -group VIA_TOP sim:/tb_via_top/dut/fmib_wr_en
+add wave -group VIA_TOP sim:/tb_via_top/dut/fmib_wr_row_addr
+add wave -group VIA_TOP sim:/tb_via_top/dut/fmib_wr_col_addr
+add wave -group VIA_TOP -radix decimal sim:/tb_via_top/dut/fmib_wr_data
+add wave -group VIA_TOP sim:/tb_via_top/dut/wt_wr_en
+add wave -group VIA_TOP sim:/tb_via_top/dut/wt_wr_row_addr
+add wave -group VIA_TOP sim:/tb_via_top/dut/wt_wr_col_addr
+add wave -group VIA_TOP -radix decimal sim:/tb_via_top/dut/wt_wr_data
+add wave -group VIA_TOP sim:/tb_via_top/dut/bias_wr_en
+add wave -group VIA_TOP sim:/tb_via_top/dut/bias_wr_row_addr
+add wave -group VIA_TOP sim:/tb_via_top/dut/bias_wr_col_addr
+add wave -group VIA_TOP -radix decimal sim:/tb_via_top/dut/bias_wr_data
+add wave -group VIA_TOP sim:/tb_via_top/dut/ln_param_wr_en
+add wave -group VIA_TOP sim:/tb_via_top/dut/ln_param_wr_addr
+add wave -group VIA_TOP sim:/tb_via_top/dut/ln_param_wr_data
+add wave -group VIA_TOP sim:/tb_via_top/dut/ab_rd_row
+add wave -group VIA_TOP sim:/tb_via_top/dut/ab_rd_col
+add wave -group VIA_TOP -radix decimal sim:/tb_via_top/dut/ab_rd_data
+add wave -group VIA_TOP sim:/tb_via_top/dut/xfer_start
+add wave -group VIA_TOP sim:/tb_via_top/dut/xfer_type
+add wave -group VIA_TOP sim:/tb_via_top/dut/xfer_done
+add wave -group VIA_TOP sim:/tb_via_top/dut/xfer_busy
+add wave -group VIA_TOP sim:/tb_via_top/dut/ctrl_mem_target_phase
+
+run -all
+wave zoom full
