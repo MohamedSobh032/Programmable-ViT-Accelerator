@@ -146,7 +146,6 @@ module controller_core #(
 
     logic       mem_load_done;     // 1-cycle pulse: load finished, SA may start
     logic       ln_load_pending;
-    logic       is_ln_load;        // latched on mem_load_req; stable for the whole load sequence
 
     logic [DIM_WIDTH-1:0] cfg_num_heads_eff;
     logic [DIM_WIDTH-1:0] cfg_head_dim_eff;
@@ -515,16 +514,15 @@ module controller_core #(
     assign mem_load_req  = phase_change && (needs_wt_load(next_state) || needs_ln_load(next_state));
     // High for exactly one cycle (MEM_DONE → MEM_IDLE is unconditional).
     assign mem_load_done = (mem_state == MEM_DONE);
+    assign mem_target_phase_out = mem_target_phase;
 
-    // Latch the triggering phase and load kind so they are stable
-    // throughout the multi-cycle load sequence.
+    // Latch the triggering phase so the DMA target stays stable throughout
+    // the multi-cycle load sequence.
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             mem_target_phase <= P_IDLE;
-            is_ln_load       <= 1'b0;
         end else if (mem_load_req) begin
             mem_target_phase <= next_state;
-            is_ln_load       <= needs_ln_load(next_state);
         end
     end
 
@@ -544,7 +542,7 @@ module controller_core #(
         end else begin
             unique case (mem_state)
                 MEM_IDLE:
-                    if (mem_load_req)  mem_state <= is_ln_load ? MEM_LN_ISSUE : MEM_WT_ISSUE;
+                    if (mem_load_req)  mem_state <= needs_ln_load(next_state) ? MEM_LN_ISSUE : MEM_WT_ISSUE;
                 // ---- WT + optional BIAS path ----
                 MEM_WT_ISSUE:
                     // Hold until DMA engine is free, then the xfer_start pulse fires.
