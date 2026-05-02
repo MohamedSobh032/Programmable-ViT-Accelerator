@@ -30,6 +30,11 @@ module systolic_input_selector #(
 );
 
     always_comb begin
+        for (int i = 0; i < SA_DIM; i++) begin
+            a_out[i] = '0;
+            b_out[i] = '0;
+        end
+
         unique case (mode)
             // FMIB * Weights path (post-normalization)
             2'b00: begin
@@ -49,7 +54,7 @@ module systolic_input_selector #(
                 b_out = activation_input_2;
             end
 
-            default:;
+            default: ;
         endcase
     end
 

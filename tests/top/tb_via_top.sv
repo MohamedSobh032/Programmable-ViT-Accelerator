@@ -42,7 +42,8 @@ module tb_via_top;
 
     localparam int FMIB_ADDR_W = $clog2(FMIB_DEPTH);
     localparam int WT_ADDR_W   = $clog2(WT_DEPTH);
-    localparam int BIAS_ADDR_W = $clog2(BIAS_DEPTH);
+    localparam int BIAS_COORD_W = (BIAS_ROW_STRIDE > 1) ? $clog2(BIAS_ROW_STRIDE) : 1;
+    localparam int BIAS_ADDR_W = ($clog2(BIAS_DEPTH) > BIAS_COORD_W) ? $clog2(BIAS_DEPTH) : BIAS_COORD_W;
     localparam int OB_ADDR_W   = $clog2(OB_DEPTH);
     localparam int AB_ADDR_W   = $clog2(AB_DEPTH);
 
@@ -61,9 +62,11 @@ module tb_via_top;
     localparam int AB_H_BASE   = 6 * AB_SLOT_WORDS;
     localparam int AB_OUT_BASE = 7 * AB_SLOT_WORDS;
 
+    localparam logic [2:0] XFER_FMIB = 3'b000;
     localparam logic [2:0] XFER_WT   = 3'b001;
     localparam logic [2:0] XFER_BIAS = 3'b010;
     localparam logic [2:0] XFER_LN   = 3'b011;
+    localparam logic [2:0] XFER_WRITE = 3'b100;
 
     localparam string VEC_DIR_DEFAULT = "software_verifications/top/via_top_vectors";
 
@@ -94,6 +97,7 @@ module tb_via_top;
     logic signed [15:0]   cfg_gelu_q_scale;
     logic [LN_CHUNK_CNT_W-1:0] cfg_ln_num_chunks;
     logic [15:0]          cfg_ln_recip_c;
+    logic                 cfg_am_use_shift_win;
     logic                 cfg_am_is_last_row_win;
     logic                 cfg_am_is_last_col_win;
 
@@ -141,6 +145,13 @@ module tb_via_top;
         .BIAS_DEPTH(BIAS_DEPTH),
         .OB_DEPTH(OB_DEPTH),
         .AB_DEPTH(AB_DEPTH),
+        .FMIB_ADDR_W(FMIB_ADDR_W),
+        .WT_ADDR_W(WT_ADDR_W),
+        .BIAS_ADDR_W(BIAS_ADDR_W),
+        .OB_ADDR_W(OB_ADDR_W),
+        .AB_ADDR_W(AB_ADDR_W),
+        .LN_PARAM_ADDR_W(LN_PARAM_ADDR_W),
+        .LN_PARAM_ROW_W(LN_PARAM_ROW_W),
         .FMIB_ROW_STRIDE(FMIB_ROW_STRIDE),
         .WT_ROW_STRIDE(WT_ROW_STRIDE),
         .BIAS_ROW_STRIDE(BIAS_ROW_STRIDE),
@@ -175,6 +186,7 @@ module tb_via_top;
         .cfg_gelu_q_scale(cfg_gelu_q_scale),
         .cfg_ln_num_chunks(cfg_ln_num_chunks),
         .cfg_ln_recip_c(cfg_ln_recip_c),
+        .cfg_am_use_shift_win(cfg_am_use_shift_win),
         .cfg_am_is_last_row_win(cfg_am_is_last_row_win),
         .cfg_am_is_last_col_win(cfg_am_is_last_col_win),
         .fmib_wr_en(fmib_wr_en),
@@ -222,8 +234,171 @@ module tb_via_top;
     int wt_xfer_idx;
     int bias_xfer_idx;
     int ln_xfer_idx;
+    int fmib_xfer_idx;
+    int write_xfer_count;
     int err_cnt;
     int chk_cnt;
+    int unknown_cnt;
+    int value_err_cnt;
+    int row_err_cnt [0:M_DIM-1];
+    int col_err_cnt [0:C_DIM-1];
+    int norm2_x_prints;
+    int norm2_src_x_prints;
+    int mlp2_ob_x_prints;
+    int mlp2_term_x_prints;
+    int mlp2_feed_x_prints;
+    int mlp_act_out_x_prints;
+    int mlp_act_src_x_prints;
+
+    logic [DIM_WIDTH-1:0] mlp2_feed_a_row_q;
+    logic [DIM_WIDTH-1:0] mlp2_feed_a_col_q;
+    logic [DIM_WIDTH-1:0] mlp2_feed_b_row_q;
+    logic [DIM_WIDTH-1:0] mlp2_feed_b_col_q;
+
+    logic mlp2_sa_x;
+    logic mlp2_bias_x;
+    logic mlp2_res2_x;
+    logic mlp2_act_x;
+    logic mlp2_wt_x;
+
+    always_comb begin
+        mlp2_sa_x   = 1'b0;
+        mlp2_bias_x = 1'b0;
+        mlp2_res2_x = 1'b0;
+        mlp2_act_x  = 1'b0;
+        mlp2_wt_x   = 1'b0;
+        for (int lane = 0; lane < SA_DIM; lane++) begin
+            mlp2_sa_x   |= $isunknown(dut.u_processing_core.sa_res_data_q[lane]);
+            mlp2_bias_x |= $isunknown(dut.u_processing_core.bias_rd_data[lane]);
+            mlp2_res2_x |= $isunknown(dut.u_processing_core.ab_rd_b_data[lane]);
+            mlp2_act_x  |= $isunknown(dut.u_processing_core.ab_rd_a_data[lane]);
+            mlp2_wt_x   |= $isunknown(dut.u_processing_core.wt_row_rd_data[lane]);
+        end
+    end
+
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            norm2_x_prints     <= 0;
+            norm2_src_x_prints <= 0;
+            mlp2_ob_x_prints   <= 0;
+            mlp2_term_x_prints <= 0;
+            mlp2_feed_x_prints <= 0;
+            mlp_act_out_x_prints <= 0;
+            mlp_act_src_x_prints <= 0;
+            mlp2_feed_a_row_q <= '0;
+            mlp2_feed_a_col_q <= '0;
+            mlp2_feed_b_row_q <= '0;
+            mlp2_feed_b_col_q <= '0;
+        end else begin
+            if (dut.phase_id == 4'd11 && dut.u_processing_core.u_sa_driver.feed_valid) begin
+                mlp2_feed_a_row_q <= dut.u_processing_core.sa_a_row_addr;
+                mlp2_feed_a_col_q <= dut.u_processing_core.sa_a_col_addr;
+                mlp2_feed_b_row_q <= dut.u_processing_core.sa_b_row_addr;
+                mlp2_feed_b_col_q <= dut.u_processing_core.sa_b_col_addr;
+            end
+
+            if (dut.phase_id == 4'd11 && dut.u_processing_core.u_sa_driver.feed_valid_q && mlp2_feed_x_prints < 16) begin
+                for (int lane = 0; lane < SA_DIM; lane++) begin
+                    if ($isunknown(dut.u_processing_core.u_sa_driver.a_feed[lane]) ||
+                        $isunknown(dut.u_processing_core.u_sa_driver.b_feed[lane])) begin
+                        $display("[%0t] MLP2 FEED X a_row=%0d a_col=%0d b_row=%0d b_col=%0d lane=%0d a=%b b=%b",
+                                 $time,
+                                 mlp2_feed_a_row_q,
+                                 mlp2_feed_a_col_q,
+                                 mlp2_feed_b_row_q,
+                                 mlp2_feed_b_col_q,
+                                 lane,
+                                 dut.u_processing_core.u_sa_driver.a_feed[lane],
+                                 dut.u_processing_core.u_sa_driver.b_feed[lane]);
+                        mlp2_feed_x_prints <= mlp2_feed_x_prints + 1;
+                    end
+                end
+            end
+
+            if (dut.phase_id == 4'd10 && dut.u_processing_core.ctrl_nl_valid_q && mlp_act_src_x_prints < 16) begin
+                for (int lane = 0; lane < SA_DIM; lane++) begin
+                    if ($isunknown(dut.u_processing_core.ob_rd_data[lane])) begin
+                        $display("[%0t] MLP_ACT SRC X row=%0d col=%0d lane=%0d raw=%b",
+                                 $time,
+                                 dut.ctrl_nl_in_row,
+                                 dut.ctrl_nl_in_col,
+                                 lane,
+                                 dut.u_processing_core.ob_rd_data[lane]);
+                        mlp_act_src_x_prints <= mlp_act_src_x_prints + 1;
+                    end
+                end
+            end
+
+            if (dut.phase_id == 4'd10 && dut.nl_out_valid && mlp_act_out_x_prints < 16) begin
+                for (int lane = 0; lane < SA_DIM; lane++) begin
+                    if ($isunknown(dut.u_processing_core.nl_out_data[lane])) begin
+                        $display("[%0t] MLP_ACT OUT X row=%0d col=%0d lane=%0d raw=%b",
+                                 $time,
+                                 dut.ctrl_nl_out_row,
+                                 dut.ctrl_nl_out_col,
+                                 lane,
+                                 dut.u_processing_core.nl_out_data[lane]);
+                        mlp_act_out_x_prints <= mlp_act_out_x_prints + 1;
+                    end
+                end
+            end
+
+            if (dut.phase_id == 4'd11 && dut.sa_res_valid && mlp2_term_x_prints < 16 &&
+                (mlp2_sa_x || mlp2_bias_x || mlp2_res2_x)) begin
+                $display("[%0t] MLP2 TERM X row=%0d col=%0d sa=%0b bias=%0b res2=%0b actA=%0b wt=%0b sa0=%b bias0=%b res20=%b actA0=%b wt0=%b",
+                         $time,
+                         dut.u_processing_core.sa_res_row_addr_q,
+                         dut.u_processing_core.sa_res_col_addr_q,
+                         mlp2_sa_x,
+                         mlp2_bias_x,
+                         mlp2_res2_x,
+                         mlp2_act_x,
+                         mlp2_wt_x,
+                         dut.u_processing_core.sa_res_data_q[0],
+                         dut.u_processing_core.bias_rd_data[0],
+                         dut.u_processing_core.ab_rd_b_data[0],
+                         dut.u_processing_core.ab_rd_a_data[0],
+                         dut.u_processing_core.wt_row_rd_data[0]);
+                mlp2_term_x_prints <= mlp2_term_x_prints + 1;
+            end
+
+            if (dut.phase_id == 4'd12 && dut.u_processing_core.ctrl_nl_valid_q) begin
+                for (int lane = 0; lane < SA_DIM; lane++) begin
+                    if ($isunknown(dut.u_processing_core.ob_rd_data[lane]) && norm2_src_x_prints < 8) begin
+                        $display("[%0t] NORM2 SRC X row=%0d col=%0d lane=%0d raw=%b",
+                                 $time, dut.ctrl_nl_in_row, dut.ctrl_nl_in_col, lane,
+                                 dut.u_processing_core.ob_rd_data[lane]);
+                        norm2_src_x_prints <= norm2_src_x_prints + 1;
+                    end
+                end
+            end
+
+            if (dut.phase_id == 4'd12 && dut.nl_out_valid) begin
+                for (int lane = 0; lane < SA_DIM; lane++) begin
+                    if ($isunknown(dut.u_processing_core.nl_out_data[lane]) && norm2_x_prints < 8) begin
+                        $display("[%0t] NORM2 OUT X row=%0d col=%0d lane=%0d raw=%b",
+                                 $time, dut.ctrl_nl_out_row, dut.ctrl_nl_out_col, lane,
+                                 dut.u_processing_core.nl_out_data[lane]);
+                        norm2_x_prints <= norm2_x_prints + 1;
+                    end
+                end
+            end
+
+            if (dut.phase_id == 4'd11 && dut.sa_res_valid) begin
+                for (int lane = 0; lane < SA_DIM; lane++) begin
+                    if ($isunknown(dut.u_processing_core.ob_wr_data[lane]) && mlp2_ob_x_prints < 8) begin
+                        $display("[%0t] MLP2 OB X row=%0d col=%0d lane=%0d raw=%b",
+                                 $time,
+                                 dut.u_processing_core.sa_res_row_addr_q,
+                                 dut.u_processing_core.sa_res_col_addr_q,
+                                 lane,
+                                 dut.u_processing_core.ob_wr_data[lane]);
+                        mlp2_ob_x_prints <= mlp2_ob_x_prints + 1;
+                    end
+                end
+            end
+        end
+    end
 
     function automatic string phase_name(input logic [3:0] phase);
         case (phase)
@@ -241,6 +416,8 @@ module tb_via_top;
             4'd11:   phase_name = "MLP_GEMM2";
             4'd12:   phase_name = "NORM2";
             4'd13:   phase_name = "DONE";
+            4'd14:   phase_name = "FMIB_LOAD";
+            4'd15:   phase_name = "WRITEBACK";
             default: phase_name = "UNKNOWN";
         endcase
     endfunction
@@ -335,6 +512,7 @@ module tb_via_top;
         cfg_gelu_q_scale = '0;
         cfg_ln_num_chunks = '0;
         cfg_ln_recip_c = '0;
+        cfg_am_use_shift_win = 1'b0;
         cfg_am_is_last_row_win = 1'b0;
         cfg_am_is_last_col_win = 1'b0;
         fmib_wr_en = 1'b0;
@@ -395,6 +573,7 @@ module tb_via_top;
         cfg_gelu_q_scale = $signed(cfg_words[9][15:0]);
         cfg_ln_num_chunks = LN_CHUNK_CNT_W'(cfg_words[17]);
         cfg_ln_recip_c = cfg_words[18][15:0];
+        cfg_am_use_shift_win = 1'b1;
         cfg_am_is_last_row_win = cfg_words[23][0];
         cfg_am_is_last_col_win = cfg_words[24][0];
 
@@ -405,8 +584,8 @@ module tb_via_top;
         end
     endtask
 
-    task automatic preload_fmib();
-        $display("[%0t] Preloading one Swin window into FMIB (%0d M-tiles x %0d C)",
+    task automatic load_fmib_window();
+        $display("[%0t] Mock DMA FMIB window (%0d M-tiles x %0d C)",
                  $time, M_TILES, C_DIM);
         for (int mt = 0; mt < M_TILES; mt++) begin
             for (int col = 0; col < C_DIM; col++) begin
@@ -424,6 +603,17 @@ module tb_via_top;
         fmib_wr_col_addr = '0;
         for (int lane = 0; lane < SA_DIM; lane++)
             fmib_wr_data[lane] = '0;
+    endtask
+
+    task automatic service_fmib_xfer();
+        case (fmib_xfer_idx)
+            0: load_fmib_window();
+            default: begin
+                $display("[%0t] ERROR: unexpected FMIB xfer index %0d", $time, fmib_xfer_idx);
+                $finish;
+            end
+        endcase
+        fmib_xfer_idx++;
     endtask
 
     task automatic load_weight_matrix(input int sel, input int rows, input int cols, input string name);
@@ -531,6 +721,11 @@ module tb_via_top;
         ln_xfer_idx++;
     endtask
 
+    task automatic service_write_xfer();
+        $display("[%0t] Mock DMA WRITEBACK from AB_OUT", $time);
+        write_xfer_count++;
+    endtask
+
     task automatic finish_xfer();
         @(negedge clk);
         xfer_busy = 1'b0;
@@ -542,9 +737,11 @@ module tb_via_top;
     task automatic service_xfer(input logic [2:0] req_type);
         xfer_busy = 1'b1;
         case (req_type)
+            XFER_FMIB: service_fmib_xfer();
             XFER_WT:   service_weight_xfer();
             XFER_BIAS: service_bias_xfer();
             XFER_LN:   service_ln_xfer();
+            XFER_WRITE: service_write_xfer();
             default: begin
                 $display("[%0t] ERROR: unsupported xfer_type=%03b", $time, req_type);
                 $finish;
@@ -556,9 +753,11 @@ module tb_via_top;
     initial begin : mock_memory_responder
         xfer_busy = 1'b0;
         xfer_done = 1'b0;
+        fmib_xfer_idx = 0;
         wt_xfer_idx = 0;
         bias_xfer_idx = 0;
         ln_xfer_idx = 0;
+        write_xfer_count = 0;
         wait (rst_n === 1'b1);
         forever begin
             @(posedge clk);
@@ -597,6 +796,13 @@ module tb_via_top;
     task automatic readback_and_check();
         err_cnt = 0;
         chk_cnt = 0;
+        unknown_cnt = 0;
+        value_err_cnt = 0;
+        for (int row = 0; row < M_DIM; row++)
+            row_err_cnt[row] = 0;
+        for (int col = 0; col < C_DIM; col++)
+            col_err_cnt[col] = 0;
+
         $display("[%0t] Reading AB OUT slot through via_top Port C", $time);
         for (int row = 0; row < M_DIM; row++) begin
             for (int chunk = 0; chunk < C_CHUNKS; chunk++) begin
@@ -614,15 +820,30 @@ module tb_via_top;
                     exp = $signed(mem_expect[row*C_DIM + col]);
                     chk_cnt++;
                     if ($isunknown(got) || got !== exp) begin
+                        row_err_cnt[row]++;
+                        col_err_cnt[col]++;
+                        if ($isunknown(got))
+                            unknown_cnt++;
+                        else
+                            value_err_cnt++;
                         if (err_cnt < 64)
-                            $display("  MISMATCH row=%0d col=%0d got=%0d exp=%0d raw=%b",
-                                     row, col, $signed(got), $signed(exp), got);
+                            $display("[%0t] MISMATCH row=%0d col=%0d got=%0d exp=%0d raw=%b",
+                                     $time, row, col, $signed(got), $signed(exp), got);
                         err_cnt++;
                     end
                 end
             end
         end
-        $display("[%0t] Readback complete: %0d/%0d mismatches", $time, err_cnt, chk_cnt);
+        $display("[%0t] Readback complete: %0d/%0d mismatches (unknown=%0d value=%0d)",
+                 $time, err_cnt, chk_cnt, unknown_cnt, value_err_cnt);
+        for (int row = 0; row < M_DIM; row++) begin
+            if (row_err_cnt[row] != 0)
+                $display("  ROW_ERR row=%0d count=%0d", row, row_err_cnt[row]);
+        end
+        for (int col = 0; col < C_DIM; col++) begin
+            if (col_err_cnt[col] != 0)
+                $display("  COL_ERR col=%0d count=%0d", col, col_err_cnt[col]);
+        end
     endtask
 
     initial begin
@@ -632,6 +853,34 @@ module tb_via_top;
         end
 
         load_vector_files();
+        $display("[%0t] TB PARAMS: WT_DEPTH=%0d WT_ADDR_W=%0d DUT_WT_ADDR_W=%0d CORE_WT_ADDR_W=%0d BIAS_ADDR_W=%0d DUT_BIAS_ADDR_W=%0d CORE_BIAS_ADDR_W=%0d OB_DEPTH=%0d OB_ADDR_W=%0d DUT_OB_ADDR_W=%0d CORE_OB_ADDR_W=%0d AB_DEPTH=%0d AB_ADDR_W=%0d DUT_AB_ADDR_W=%0d CORE_AB_ADDR_W=%0d AB_SLOT_WORDS=%0d ROW_STRIDES fmib/wt/bias/ob/ab=%0d/%0d/%0d/%0d/%0d CORE=%0d/%0d/%0d/%0d/%0d",
+                 $time,
+                 WT_DEPTH,
+                 WT_ADDR_W,
+                 dut.WT_ADDR_W,
+                 dut.u_processing_core.WT_ADDR_W,
+                 BIAS_ADDR_W,
+                 dut.BIAS_ADDR_W,
+                 dut.u_processing_core.BIAS_ADDR_W,
+                 OB_DEPTH,
+                 OB_ADDR_W,
+                 dut.OB_ADDR_W,
+                 dut.u_processing_core.OB_ADDR_W,
+                 AB_DEPTH,
+                 AB_ADDR_W,
+                 dut.AB_ADDR_W,
+                 dut.u_processing_core.AB_ADDR_W,
+                 AB_SLOT_WORDS,
+                 FMIB_ROW_STRIDE,
+                 WT_ROW_STRIDE,
+                 BIAS_ROW_STRIDE,
+                 OB_ROW_STRIDE,
+                 AB_ROW_STRIDE,
+                 dut.u_processing_core.FMIB_ROW_STRIDE,
+                 dut.u_processing_core.WT_ROW_STRIDE,
+                 dut.u_processing_core.BIAS_ROW_STRIDE,
+                 dut.u_processing_core.OB_ROW_STRIDE,
+                 dut.u_processing_core.AB_ROW_STRIDE);
         clear_drivers();
         rst_n = 1'b0;
         repeat (10) @(posedge clk);
@@ -639,10 +888,14 @@ module tb_via_top;
         repeat (5) @(posedge clk);
 
         program_config();
-        preload_fmib();
         repeat (4) @(posedge clk);
 
         launch_and_wait_done();
+        if (write_xfer_count != 1) begin
+            $display("[%0t] ERROR: expected exactly 1 controller writeback xfer, saw %0d",
+                     $time, write_xfer_count);
+            $finish;
+        end
         readback_and_check();
 
         if (err_cnt == 0)

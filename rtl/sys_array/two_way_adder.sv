@@ -15,9 +15,24 @@ module two_way_adder #(
     output logic signed [ACC_WIDTH-1:0] result     [SA_DIM]
 );
 
+    logic signed [ACC_WIDTH-1:0] bias_ext      [SA_DIM];
+    logic signed [ACC_WIDTH-1:0] residual_1_ext[SA_DIM];
+    logic signed [ACC_WIDTH-1:0] residual_2_ext[SA_DIM];
+
     always_comb begin
+        for (int i = 0; i < SA_DIM; i++) begin
+            bias_ext[i]       = {{(ACC_WIDTH-BIAS_WIDTH){bias[i][BIAS_WIDTH-1]}}, bias[i]};
+            residual_1_ext[i] = {{(ACC_WIDTH-RES_WIDTH){residual_1[i][RES_WIDTH-1]}}, residual_1[i]};
+            residual_2_ext[i] = {{(ACC_WIDTH-RES_WIDTH){residual_2[i][RES_WIDTH-1]}}, residual_2[i]};
+        end
+    end
+
+    always_comb begin
+        for (int i = 0; i < SA_DIM; i++)
+            result[i] = sa_output[i];
+
         case (mode)
-            
+
             // Passthrough
             2'b00: begin
                 for (int i = 0; i < SA_DIM; i++)
@@ -27,22 +42,22 @@ module two_way_adder #(
             // Add bias only
             2'b01: begin
                 for (int i = 0; i < SA_DIM; i++)
-                    result[i] = sa_output[i] + ACC_WIDTH'(bias[i]);
+                    result[i] = sa_output[i] + bias_ext[i];
             end
-            
+
             // add residual_1 only
             2'b10: begin
                 for (int i = 0; i < SA_DIM; i++)
-                    result[i] = sa_output[i] + ACC_WIDTH'(residual_1[i]);
+                    result[i] = sa_output[i] + residual_1_ext[i];
             end
 
             // add bias + residual_2
             2'b11: begin
                 for (int i = 0; i < SA_DIM; i++)
-                    result[i] = sa_output[i] + ACC_WIDTH'(bias[i]) + ACC_WIDTH'(residual_2[i]);
+                    result[i] = sa_output[i] + bias_ext[i] + residual_2_ext[i];
             end
 
-            default:;
+            default: ;
         endcase
     end
 
