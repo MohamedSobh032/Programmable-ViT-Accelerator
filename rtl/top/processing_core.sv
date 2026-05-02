@@ -195,6 +195,13 @@ module processing_core #(
         else        ctrl_nl_valid_q <= ctrl_nl_valid;
     end
 
+    // nl_busy early-warning: NLB's ln_ready can only drop 1 cycle after LN
+    // sees data, but data arrives at NLB 1 cycle after the controller fires
+    // (via ctrl_nl_valid_q). OR in ctrl_nl_valid_q for mode 1 so the controller
+    // sees back-pressure the same cycle the beat enters the pipeline.
+    logic nl_busy_from_nlb;
+    assign nl_busy = nl_busy_from_nlb || (ctrl_nl_mode == 3'd1 && ctrl_nl_valid_q);
+
     assign ab_rd_a_row_addr = AB_ADDR_W'(sa_a_row_addr);
     assign ab_rd_a_col_addr = AB_ADDR_W'(sa_a_col_addr) + agu_rd_ab_a_col_offset;
 
@@ -404,7 +411,7 @@ module processing_core #(
         .ctrl_am_start_mat       (ctrl_am_start_mat),
         .ctrl_am_is_last_row_win (ctrl_am_is_last_row_win),
         .ctrl_am_is_last_col_win (ctrl_am_is_last_col_win),
-        .nl_busy                 (nl_busy),
+        .nl_busy                 (nl_busy_from_nlb),
         .nl_out_valid            (nl_out_valid),
         .nl_out_data             (nl_out_data)
     );

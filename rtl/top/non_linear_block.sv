@@ -312,28 +312,30 @@ module non_linear_block #(
         end else if (ctrl_nl_mode != 3'd4) begin
             sm_stream_active <= 1'b0;
             sm_stream_chunk  <= '0;
-        end else if (am_row_valid_out && !sm_stream_active) begin
+        end else if (sm_stream_active) begin
+            if (sm_stream_chunk == SM_OUT_CHUNK_W'(SM_OUT_CHUNKS - 1)) begin
+                // Last chunk of current row: check if next row already valid
+                if (am_row_valid_out) begin
+                    // Immediately start next row — no idle gap
+                    sm_stream_active <= 1'b1;
+                    sm_stream_chunk  <= '0;
+                    for (int i = 0; i < SM_VECTOR_DIM; i++)
+                        sm_stream_buf[i] <= sm_out_unsigned[i];
+                end else begin
+                    sm_stream_active <= 1'b0;
+                    sm_stream_chunk  <= '0;
+                end
+            end else begin
+                sm_stream_chunk <= sm_stream_chunk + SM_OUT_CHUNK_W'(1);
+            end
+        end else if (am_row_valid_out) begin
             sm_stream_active <= 1'b1;
             sm_stream_chunk  <= '0;
             for (int i = 0; i < SM_VECTOR_DIM; i++)
                 sm_stream_buf[i] <= sm_out_unsigned[i];
-        end else if (sm_stream_active) begin
-            if (sm_stream_chunk == SM_OUT_CHUNK_W'(SM_OUT_CHUNKS - 1)) begin
-                sm_stream_active <= 1'b0;
-                sm_stream_chunk  <= '0;
-            end else begin
-                sm_stream_chunk <= sm_stream_chunk + SM_OUT_CHUNK_W'(1);
-            end
         end
     end
     // ------------------------------------------------------------------------------------
-
-
-
-
-
-
-
 
     // ------------------------------------- Final MUX ------------------------------------
     always_comb begin
@@ -376,9 +378,14 @@ module non_linear_block #(
 
     // Back-pressure to controller: held high while a sequential unit selected
     // by ctrl_nl_mode cannot accept a fresh beat.
+    //
+    // Mode 1 (LayerNorm): also assert busy while requant8_valid=1, meaning a
+    // beat is currently in the requantizer pipeline stage. This covers the
+    // second of two pipeline cycles between the controller firing and LN
+    // seeing data (first cycle covered by ctrl_nl_valid_q in processing_core).
     always_comb begin
         case (ctrl_nl_mode)
-            3'd1:    nl_busy = ~ln_ready;
+            3'd1:    nl_busy = ~ln_ready || requant8_valid;
             3'd4:    nl_busy = sm_stream_active;
             default: nl_busy = 1'b0;
         endcase

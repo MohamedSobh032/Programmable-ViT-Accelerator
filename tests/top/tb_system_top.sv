@@ -398,6 +398,16 @@ module tb_system_top;
     int   timeout_cnt;
     int   errors = 0;
 
+    // Phase monitor variables (used in initial block and always block below)
+    string phase_names[14] = '{"IDLE","QKV_Q","QKV_K","QKV_V","S","ATTN_SM","V","PROJ",
+                               "NORM1","MLP_GEMM1","MLP_ACT","MLP_GEMM2","NORM2","DONE"};
+    logic monitor_enable;
+    logic [3:0] last_phase_printed;
+    initial begin
+        monitor_enable    = 1'b0;
+        last_phase_printed = 4'hF;
+    end
+
     initial begin
         $display("[TB] tb_system_top: start");
 
@@ -483,6 +493,7 @@ module tb_system_top;
         xfer_start_count = 0;
         $display("[TB] Sending START");
         axi_write(AXI_LITE_ADDR_W'(W_CTRL), 32'h0000_0009); // START=1, IRQ_EN=1
+        monitor_enable = 1'b1;
 
         // ---------------------------------------------------------------
         // Step 6: Wait for IRQ or BUSY→0 (with timeout)
@@ -501,6 +512,17 @@ module tb_system_top;
             axi_read(AXI_LITE_ADDR_W'(W_STATUS), rd_data);
             $display("[TB] IRQ timeout — STATUS=0x%08h (busy=%0b done=%0b)",
                      rd_data, rd_data[0], rd_data[1]);
+            $display("[TB] Last state: phase=%0d sa_busy=%b sa_phase_done=%b nl_busy=%b nl_in_done=%b nl_out_done=%b nl_in_row=%0d nl_in_col=%0d nl_out_row=%0d nl_out_col=%0d",
+                     dut.u_via_top.u_controller.state,
+                     dut.u_via_top.sa_busy,
+                     dut.u_via_top.u_controller.sa_phase_done,
+                     dut.u_via_top.nl_busy,
+                     dut.u_via_top.u_controller.nl_in_done,
+                     dut.u_via_top.u_controller.nl_out_done,
+                     dut.u_via_top.u_controller.nl_in_row,
+                     dut.u_via_top.u_controller.nl_in_col,
+                     dut.u_via_top.u_controller.nl_out_row,
+                     dut.u_via_top.u_controller.nl_out_col);
             if (!rd_data[0]) begin
                 $display("[TB] PASS (fallback): STATUS.busy=0 (pipeline not stuck)");
             end else begin
@@ -525,6 +547,28 @@ module tb_system_top;
         end
 
         $finish;
+    end
+
+    // =========================================================================
+    // Phase monitor — print controller state on every phase transition after START
+    // =========================================================================
+    always @(posedge clk) begin : phase_mon
+        automatic logic [3:0] ph;
+        if (monitor_enable) begin
+            ph = dut.u_via_top.u_controller.state;
+            if (^ph === 1'bx) ph = 4'd0; // suppress X display
+            if (ph !== last_phase_printed) begin
+                $display("[MON] @%0t Phase -> %s  sa_busy=%b sa_phase_done=%b nl_busy=%b nl_in_done=%b nl_out_done=%b mem_state=%0d",
+                    $time, phase_names[ph],
+                    dut.u_via_top.sa_busy,
+                    dut.u_via_top.u_controller.sa_phase_done,
+                    dut.u_via_top.nl_busy,
+                    dut.u_via_top.u_controller.nl_in_done,
+                    dut.u_via_top.u_controller.nl_out_done,
+                    dut.u_via_top.u_controller.mem_state);
+                last_phase_printed = ph;
+            end
+        end
     end
 
     // =========================================================================

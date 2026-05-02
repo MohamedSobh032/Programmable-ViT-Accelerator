@@ -174,7 +174,7 @@ module layer_norm #(
         next_state = current_state;
         case (current_state)
             IDLE:       if (chunk_valid)
-                            next_state = LOAD_ACC;
+                            next_state = (num_chunks == CHUNK_CNT_W'(1)) ? MATH_PIPE : LOAD_ACC;
             LOAD_ACC:   if (chunk_valid && (wr_ptr == max_chunks_reg - 1))
                             next_state = MATH_PIPE;
             MATH_PIPE:  if (math_cnt == 2'd3)
@@ -236,6 +236,10 @@ module layer_norm #(
                         acc_sum    <= in_chunk_sum;
                         acc_sum_sq <= in_chunk_sum_sq;
                         wr_ptr     <= 6'd1;
+
+                        // Reset pipeline counters so MATH_PIPE starts clean for single-chunk case
+                        math_cnt <= '0;
+                        rd_ptr   <= '0;
                     end
                 end
 
