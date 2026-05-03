@@ -52,26 +52,10 @@ module systolic_array_driver #(
     output logic                                    busy
 );
 
-    // FSM
-    typedef enum logic [2:0] {
-        S_IDLE,
-        S_CLEAR,
-        S_FEED,
-        S_DRAIN,
-        S_WRITE_RESULT,
-        S_DONE
-    } state_t;
-
-    state_t state;
-
-    // Counters
+    logic [2:0]           state;
     logic [DIM_WIDTH-1:0] m_offset;
     logic [DIM_WIDTH-1:0] n_offset;
     logic [DIM_WIDTH-1:0] feed_count;   // 0 .. K_size-1, continuous across K
-    logic [DIM_WIDTH-1:0] drain_count;  // 0 .. COL-1
-    logic                 last_m_tile;
-    logic                 last_n_tile;
-
     logic [DIM_WIDTH-1:0] write_row;
 
     // Core interface
@@ -84,11 +68,7 @@ module systolic_array_driver #(
     logic                               clear_acc;
     logic signed [ACC_WIDTH-1:0]        acc [ROW][COL];
 
-    // tile geometry & active masks
     always_comb begin
-        last_m_tile = (m_offset + DIM_WIDTH'(ROW) >= M_size);
-        last_n_tile = (n_offset + DIM_WIDTH'(COL) >= N_size);
-
         for (int r = 0; r < ROW; r++)
             row_active[r] = (m_offset + DIM_WIDTH'(r) < M_size);
         for (int c = 0; c < COL; c++)
@@ -119,109 +99,28 @@ module systolic_array_driver #(
             res_data[c] = acc[write_row][c];
     end
 
-    // Main FSM
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
-            state       <= S_IDLE;
-            m_offset    <= '0;
-            n_offset    <= '0;
-            feed_count  <= '0;
-            drain_count <= '0;
-            write_row   <= '0;
-            feed_valid  <= '0;
-            clear_acc   <= '0;
-            res_valid   <= '0;
-            res_last    <= '0;
-            busy        <= '0;
-        end else begin
-            // Defaults
-            res_valid  <= '0;
-            res_last   <= '0;
-            feed_valid <= '0;
-            clear_acc  <= '0;
-
-            unique case (state)
-
-                S_IDLE: begin
-                    busy <= '0;
-                    if (start_mul) begin
-                        m_offset    <= '0;
-                        n_offset    <= '0;
-                        feed_count  <= '0;
-                        drain_count <= '0;
-                        write_row   <= '0;
-                        busy        <= '1;
-                        state       <= S_CLEAR;
-                    end
-                end
-
-                S_CLEAR: begin
-                    clear_acc  <= '1;
-                    feed_count <= '0;
-                    state      <= S_FEED;
-                end
-
-                // Continuous feed: 0 ---> K_size-1 (no K-tile boundaries)
-                S_FEED: begin
-                    feed_valid <= '1;
-
-                    if (feed_valid) begin // only evaluate if actually valid this cycle
-                        if (feed_count == K_size - 1) begin
-                            feed_count  <= '0;
-                            drain_count <= '0;
-                            state       <= S_DRAIN;
-                            feed_valid  <= '0;
-                        end else begin
-                            feed_count <= feed_count + 1;
-                        end
-                    end
-                end
-
-                // Wait COL cycles for last data to cascade through columns.
-                S_DRAIN: begin
-                    if (drain_count == DIM_WIDTH'(COL) || DIM_WIDTH'(COL) == 1 && drain_count == 1) begin
-                        write_row <= '0;
-                        state     <= S_WRITE_RESULT;
-                        res_valid <= '1; // Pre-assertion to match write_row=0
-                    end else begin
-                        drain_count <= drain_count + 1;
-                    end
-                end
-
-                // Serialize accumulator results row by row exactly when they become valid
-                S_WRITE_RESULT: begin
-                    if (write_row == DIM_WIDTH'(ROW) - 1 || m_offset + write_row + 1 >= M_size) begin
-                        if (last_n_tile && last_m_tile) begin
-                            res_last <= '1;
-                            state    <= S_DONE;
-                        end else if (last_n_tile) begin
-                            m_offset    <= m_offset + DIM_WIDTH'(ROW);
-                            n_offset    <= '0;
-                            feed_count  <= '0;
-                            write_row   <= '0;
-                            drain_count <= '0;
-                            state       <= S_CLEAR;
-                        end else begin
-                            n_offset    <= n_offset + DIM_WIDTH'(COL);
-                            feed_count  <= '0;
-                            write_row   <= '0;
-                            drain_count <= '0;
-                            state       <= S_CLEAR;
-                        end
-                    end else begin
-                        write_row <= write_row + 1;
-                        res_valid <= '1; // Override default 0
-                    end
-                end
-
-                S_DONE: begin
-                    busy  <= '0;
-                    state <= S_IDLE;
-                end
-
-            endcase
-        end
-    end
+    systolic_array_controller #(
+        .ROW      (ROW),
+        .COL      (COL),
+        .DIM_WIDTH(DIM_WIDTH)
+    ) u_controller (
+        .clk       (clk),
+        .rst_n     (rst_n),
+        .start_mul (start_mul),
+        .M_size    (M_size),
+        .N_size    (N_size),
+        .K_size    (K_size),
+        .state_dbg (state),
+        .m_offset  (m_offset),
+        .n_offset  (n_offset),
+        .feed_count(feed_count),
+        .write_row (write_row),
+        .feed_valid(feed_valid),
+        .clear_acc (clear_acc),
+        .res_valid (res_valid),
+        .res_last  (res_last),
+        .busy      (busy)
+    );
 
     // Pipeline register: delay feed_valid by 1 cycle to align with sync BRAM
     // read latency. BRAM data arrives 1 cycle after the address, so the core

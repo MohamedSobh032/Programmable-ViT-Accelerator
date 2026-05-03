@@ -24,6 +24,7 @@ vlog -sv ./rtl/membanks/bram_tp_top.sv
 vlog -sv ./rtl/sys_array/systolic_pe.sv
 vlog -sv ./rtl/sys_array/systolic_array_grid.sv
 vlog -sv ./rtl/sys_array/systolic_array_core.sv
+vlog -sv ./rtl/sys_array/systolic_array_controller.sv
 vlog -sv ./rtl/sys_array/systolic_array_driver.sv
 vlog -sv ./rtl/sys_array/systolic_input_selector.sv
 vlog -sv ./rtl/sys_array/two_way_adder.sv

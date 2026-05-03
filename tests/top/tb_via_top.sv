@@ -465,7 +465,7 @@ module tb_via_top;
                  dut.u_processing_core.u_sa_driver.m_offset,
                  dut.u_processing_core.u_sa_driver.n_offset,
                  dut.u_processing_core.u_sa_driver.feed_count,
-                 dut.u_processing_core.u_sa_driver.drain_count,
+                 dut.u_processing_core.u_sa_driver.u_controller.drain_count,
                  dut.u_processing_core.u_sa_driver.write_row);
         $display("[%0t] WATCHDOG DEBUG: svb_count=%0d svb_row_ready=%0b sm_stream_active=%0b sm_stream_chunk=%0d am_row_valid_out=%0b",
                  $time,
