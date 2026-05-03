@@ -125,6 +125,61 @@ add wave sim:/tb_system_top/m_axi_mwu_bvalid
 
 add wave -divider "TB counters"
 add wave -radix unsigned sim:/tb_system_top/xfer_start_count
+add wave -radix unsigned sim:/tb_system_top/xfer_count_fmib
+add wave -radix unsigned sim:/tb_system_top/xfer_count_wt
+add wave -radix unsigned sim:/tb_system_top/xfer_count_bias
+add wave -radix unsigned sim:/tb_system_top/xfer_count_ln
+add wave -radix unsigned sim:/tb_system_top/xfer_count_wb
+add wave -radix unsigned sim:/tb_system_top/fmib_wr_en_count
+add wave -radix unsigned sim:/tb_system_top/wt_wr_en_count
+add wave -radix unsigned sim:/tb_system_top/bias_wr_en_count
+add wave -radix unsigned sim:/tb_system_top/ln_wr_en_count
 add wave -radix unsigned sim:/tb_system_top/errors
+
+add wave -divider "Buffer preload write-enables"
+add wave sim:/tb_system_top/dut/fmib_wr_en
+add wave sim:/tb_system_top/dut/wt_wr_en
+add wave sim:/tb_system_top/dut/bias_wr_en
+add wave sim:/tb_system_top/dut/u_buffer_subsystem/ln_param_wr_en
+
+add wave -divider "CRF: Dimensions"
+add wave -radix unsigned sim:/tb_system_top/dut/cfg_m_dim
+add wave -radix unsigned sim:/tb_system_top/dut/cfg_c_dim
+add wave -radix unsigned sim:/tb_system_top/dut/cfg_c_mlp_dim
+add wave -radix unsigned sim:/tb_system_top/dut/cfg_num_heads
+add wave -radix unsigned sim:/tb_system_top/dut/cfg_head_dim
+
+add wave -divider "CRF: Compute config"
+add wave sim:/tb_system_top/dut/cfg_use_relu
+add wave -radix unsigned sim:/tb_system_top/dut/cfg_requant_shift
+add wave -radix decimal  sim:/tb_system_top/dut/cfg_gelu_q_scale
+
+add wave -divider "CRF: LayerNorm"
+add wave -radix unsigned sim:/tb_system_top/dut/cfg_ln_num_chunks
+add wave -radix unsigned sim:/tb_system_top/dut/cfg_ln_recip_c
+
+add wave -divider "CRF: Attention mask"
+add wave sim:/tb_system_top/dut/cfg_am_use_shift_win
+add wave sim:/tb_system_top/dut/cfg_am_is_last_row_win
+add wave sim:/tb_system_top/dut/cfg_am_is_last_col_win
+
+add wave -divider "CRF: DRAM bases (generic)"
+add wave -radix hexadecimal sim:/tb_system_top/dut/cfg_dram_addr_act
+add wave -radix hexadecimal sim:/tb_system_top/dut/cfg_dram_addr_out
+
+add wave -divider "CRF: DRAM bases (per-phase)"
+add wave -radix hexadecimal sim:/tb_system_top/dut/cfg_dram_wt_q
+add wave -radix hexadecimal sim:/tb_system_top/dut/cfg_dram_wt_k
+add wave -radix hexadecimal sim:/tb_system_top/dut/cfg_dram_wt_v
+add wave -radix hexadecimal sim:/tb_system_top/dut/cfg_dram_wt_proj
+add wave -radix hexadecimal sim:/tb_system_top/dut/cfg_dram_wt_m1
+add wave -radix hexadecimal sim:/tb_system_top/dut/cfg_dram_wt_m2
+add wave -radix hexadecimal sim:/tb_system_top/dut/cfg_dram_bias_q
+add wave -radix hexadecimal sim:/tb_system_top/dut/cfg_dram_bias_k
+add wave -radix hexadecimal sim:/tb_system_top/dut/cfg_dram_bias_v
+add wave -radix hexadecimal sim:/tb_system_top/dut/cfg_dram_bias_m1
+add wave -radix hexadecimal sim:/tb_system_top/dut/cfg_dram_bias_m2
+add wave -radix hexadecimal sim:/tb_system_top/dut/cfg_dram_ln_norm1
+add wave -radix hexadecimal sim:/tb_system_top/dut/cfg_dram_ln_norm2
 
 run -all
