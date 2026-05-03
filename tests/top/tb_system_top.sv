@@ -7,16 +7,17 @@
 //     1) Resets the design.
 //     2) Programs the CRF via AXI-Lite: dimension registers + 13 per-phase
 //        DRAM base registers.
-//     3) Issues a host FMIB DMA preload (xfer_type 000) via STEP_SEL write.
-//     4) Writes CTRL[0]=START to kick off the compute pipeline.
-//     5) Waits for IRQ (or BUSY going low as a fallback).
-//     6) Polls STATUS register to confirm DONE.
+//     3) Writes CTRL[0]=START to kick off the compute pipeline.
+//        The controller handles all DMA orchestration autonomously
+//        (FMIB preload, WT+BIAS loads, LN params, final writeback).
+//     4) Waits for IRQ (or BUSY going low as a fallback).
+//     5) Polls STATUS register to confirm DONE.
 //
 // This is a smoke test — it does NOT verify numerical correctness.
 // It only checks that:
 //   * No X-prop appears on key outputs after reset.
 //   * The AXI-Lite interface accepts writes without stalling.
-//   * xfer_start pulses after the STEP_SEL write (DMA preload path).
+//   * The controller issues xfer_start pulses autonomously after START.
 //   * IRQ goes high within a timeout after START.
 //
 // Pass / fail is reported via $display and $fatal.
@@ -56,42 +57,43 @@ module tb_system_top;
     // AXI-Lite byte-address constants.
     // axilite_regs decodes via wr_word = addr >> 2, so all addresses here are
     // byte addresses (word_index × 4).  Values match the CRF register map.
-    localparam int W_CTRL         = 'h00;  // CTRL[0]=start [1]=soft_rst [3]=irq_en
-    localparam int W_STATUS       = 'h04;  // STATUS[0]=busy [1]=done_latch
-    localparam int W_M_DIM        = 'h08;  // word  2
-    localparam int W_C_DIM        = 'h0C;  // word  3
-    localparam int W_C_MLP_DIM    = 'h10;  // word  4
-    localparam int W_NUM_HEADS    = 'h14;  // word  5
-    localparam int W_HEAD_DIM     = 'h18;  // word  6
-    localparam int W_DRAM_ACT     = 'h34;  // word 13
-    localparam int W_DRAM_WT      = 'h38;  // word 14
-    localparam int W_DRAM_BIAS    = 'h3C;  // word 15
-    localparam int W_DRAM_OUT     = 'h40;  // word 16
-    localparam int W_LN_NUM_CHUNKS= 'h44;  // word 17
-    localparam int W_STEP_SEL     = 'h50;  // word 20
-    localparam int W_XFER_LEN     = 'h54;  // word 21
+    localparam int W_CTRL                       = 'h00;  // CTRL[0]=start [1]=soft_rst [3]=irq_en
+    localparam int W_STATUS                     = 'h04;  // STATUS[0]=busy [1]=done_latch
+    localparam int W_M_DIM                      = 'h08;  // word  2
+    localparam int W_C_DIM                      = 'h0C;  // word  3
+    localparam int W_C_MLP_DIM                  = 'h10;  // word  4
+    localparam int W_NUM_HEADS                  = 'h14;  // word  5
+    localparam int W_HEAD_DIM                   = 'h18;  // word  6
+    localparam int W_DRAM_ACT                   = 'h34;  // word 13
+    localparam int W_DRAM_OUT                   = 'h40;  // word 16
+    localparam int W_LN_NUM_CHUNKS              = 'h44;  // word 17
+    localparam int W_LN_RECIP_C                 = 'h48;  // word 18
+    localparam int W_AM_IS_LAST_ROW_WIN         = 'h5C;  // word 23
+    localparam int W_AM_IS_LAST_COL_WIN         = 'h60;  // word 24
     // Per-phase DRAM bases (words 25..37, byte offsets 0x64..0x94)
-    localparam int W_DRAM_WT_Q    = 'h64;  // word 25
-    localparam int W_DRAM_WT_K    = 'h68;  // word 26
-    localparam int W_DRAM_WT_V    = 'h6C;  // word 27
-    localparam int W_DRAM_WT_PROJ = 'h70;  // word 28
-    localparam int W_DRAM_WT_M1   = 'h74;  // word 29
-    localparam int W_DRAM_WT_M2   = 'h78;  // word 30
-    localparam int W_DRAM_BIAS_Q  = 'h7C;  // word 31
-    localparam int W_DRAM_BIAS_K  = 'h80;  // word 32
-    localparam int W_DRAM_BIAS_V  = 'h84;  // word 33
-    localparam int W_DRAM_BIAS_M1 = 'h88;  // word 34
-    localparam int W_DRAM_BIAS_M2 = 'h8C;  // word 35
-    localparam int W_DRAM_LN_NORM1= 'h90;  // word 36
-    localparam int W_DRAM_LN_NORM2= 'h94;  // word 37
+    localparam int W_DRAM_WT_Q                  = 'h64;  // word 25
+    localparam int W_DRAM_WT_K                  = 'h68;  // word 26
+    localparam int W_DRAM_WT_V                  = 'h6C;  // word 27
+    localparam int W_DRAM_WT_PROJ               = 'h70;  // word 28
+    localparam int W_DRAM_WT_M1                 = 'h74;  // word 29
+    localparam int W_DRAM_WT_M2                 = 'h78;  // word 30
+    localparam int W_DRAM_BIAS_Q                = 'h7C;  // word 31
+    localparam int W_DRAM_BIAS_K                = 'h80;  // word 32
+    localparam int W_DRAM_BIAS_V                = 'h84;  // word 33
+    localparam int W_DRAM_BIAS_M1               = 'h88;  // word 34
+    localparam int W_DRAM_BIAS_M2               = 'h8C;  // word 35
+    localparam int W_DRAM_LN_NORM1              = 'h90;  // word 36
+    localparam int W_DRAM_LN_NORM2              = 'h94;  // word 37
+    localparam int W_USE_SHIFT_WIN              = 'h98;  // word 38
 
-    // Small test dimensions (C=16 = SA_DIM, M=4)
-    localparam logic [15:0] T_M        = 16'd4;
-    localparam logic [15:0] T_C        = 16'd16;
-    localparam logic [15:0] T_C_MLP    = 16'd32;
-    localparam logic [15:0] T_HEADS    = 16'd1;
-    localparam logic [15:0] T_HEAD_DIM = 16'd16;
-    localparam logic [6:0]  T_LN_CHUNKS= 7'd1;
+    // Swin-T Stage 1 dimensions: 7×7 window, C=96, MLP=384, 3 heads, head_dim=32
+    localparam logic [15:0] T_M        = 16'd49;   // 7×7 window tokens
+    localparam logic [15:0] T_C        = 16'd96;   // embedding channels
+    localparam logic [15:0] T_C_MLP    = 16'd384;  // MLP hidden dim (4×C)
+    localparam logic [15:0] T_HEADS    = 16'd3;    // attention heads
+    localparam logic [15:0] T_HEAD_DIM = 16'd32;   // head dim = C / num_heads
+    localparam logic [6:0]  T_LN_CHUNKS= 7'd6;     // C / SA_DIM = 96 / 16
+    localparam logic [15:0] T_LN_RECIP_C = 16'd683; // 65,536 / 96 = 683 as INT16
 
     // DRAM bases for per-phase registers
     localparam logic [31:0] DRAM_WT_Q     = 32'h0001_0000;
@@ -111,8 +113,8 @@ module tb_system_top;
     localparam logic [31:0] DRAM_OUT      = 32'h0020_0000;
 
     localparam int CLK_PERIOD = 10; // ns
-    // Timeout budget: generous to allow a tiny compute run to complete.
-    localparam int TIMEOUT_CYCLES = 200_000;
+    // Timeout budget: generous to cover full Swin-T Stage 1 window compute.
+    localparam int TIMEOUT_CYCLES = 1_000_000;
 
     // =========================================================================
     // Clock & reset
@@ -383,12 +385,56 @@ module tb_system_top;
     endtask
 
     // =========================================================================
-    // xfer_start monitor — count DMA pulses after START
+    // DMA monitors — count transfers by type and preload write-enables
     // =========================================================================
     int xfer_start_count;
-    initial xfer_start_count = 0;
+    int xfer_count_fmib, xfer_count_wt, xfer_count_bias, xfer_count_ln, xfer_count_wb;
+    int fmib_wr_en_count, wt_wr_en_count, bias_wr_en_count, ln_wr_en_count;
+    logic [31:0] first_fmib_addr, first_wt_addr;
+    logic        first_fmib_captured, first_wt_captured;
+
+    initial begin
+        xfer_start_count = 0;
+        xfer_count_fmib = 0; xfer_count_wt = 0; xfer_count_bias = 0;
+        xfer_count_ln = 0; xfer_count_wb = 0;
+        fmib_wr_en_count = 0; wt_wr_en_count = 0;
+        bias_wr_en_count = 0; ln_wr_en_count = 0;
+        first_fmib_addr = '0; first_wt_addr = '0;
+        first_fmib_captured = 1'b0; first_wt_captured = 1'b0;
+    end
+
+    // Count xfer_start pulses by type
     always @(posedge clk) begin
-        if (dut.xfer_start) xfer_start_count++;
+        if (dut.xfer_start) begin
+            xfer_start_count++;
+            case (dut.xfer_type)
+                3'b000: begin
+                    xfer_count_fmib++;
+                    if (!first_fmib_captured) begin
+                        first_fmib_addr = dut.xfer_addr;
+                        first_fmib_captured = 1'b1;
+                    end
+                end
+                3'b001: begin
+                    xfer_count_wt++;
+                    if (!first_wt_captured) begin
+                        first_wt_addr = dut.xfer_addr;
+                        first_wt_captured = 1'b1;
+                    end
+                end
+                3'b010: xfer_count_bias++;
+                3'b011: xfer_count_ln++;
+                3'b100: xfer_count_wb++;
+            endcase
+        end
+    end
+
+    // Count buffer preload write-enable pulses
+    always @(posedge clk) begin
+        if (dut.fmib_wr_en)                                  fmib_wr_en_count++;
+        if (dut.wt_wr_en)                                    wt_wr_en_count++;
+        if (dut.bias_wr_en)                                  bias_wr_en_count++;
+        if (dut.u_buffer_subsystem.ln_param_wr_en)            ln_wr_en_count++;
     end
 
     // =========================================================================
@@ -429,18 +475,20 @@ module tb_system_top;
         axi_write(AXI_LITE_ADDR_W'(W_NUM_HEADS),   {16'd0, T_HEADS});
         axi_write(AXI_LITE_ADDR_W'(W_HEAD_DIM),    {16'd0, T_HEAD_DIM});
         axi_write(AXI_LITE_ADDR_W'(W_LN_NUM_CHUNKS), {25'd0, T_LN_CHUNKS});
+        axi_write(AXI_LITE_ADDR_W'(W_LN_RECIP_C), {16'd0, T_LN_RECIP_C});
+        // Shifted-window config: bottom-right corner window, shifted windows enabled.
+        axi_write(AXI_LITE_ADDR_W'(W_AM_IS_LAST_ROW_WIN), 32'h0000_0001);
+        axi_write(AXI_LITE_ADDR_W'(W_AM_IS_LAST_COL_WIN), 32'h0000_0001);
+        axi_write(AXI_LITE_ADDR_W'(W_USE_SHIFT_WIN),       32'h0000_0001);
         // Enable IRQ output (CTRL[3]=irq_en; no START/RESET bits set).
         axi_write(AXI_LITE_ADDR_W'(W_CTRL), 32'h0000_0008);
-        $display("[TB] Dimension registers programmed");
+        $display("[TB] Dimension registers programmed (Swin-T Stage 1, shifted-window)");
 
         // ---------------------------------------------------------------
-        // Step 2: Program legacy DRAM base addresses
+        // Step 2: Program DRAM base addresses (legacy generic + per-phase)
         // ---------------------------------------------------------------
         axi_write(AXI_LITE_ADDR_W'(W_DRAM_ACT),  DRAM_ACT);
-        axi_write(AXI_LITE_ADDR_W'(W_DRAM_WT),   DRAM_WT_Q);
-        axi_write(AXI_LITE_ADDR_W'(W_DRAM_BIAS), DRAM_BIAS_Q);
         axi_write(AXI_LITE_ADDR_W'(W_DRAM_OUT),  DRAM_OUT);
-        axi_write(AXI_LITE_ADDR_W'(W_XFER_LEN),  32'd1);  // 1 beat for smoke
 
         // ---------------------------------------------------------------
         // Step 3: Program per-phase DRAM bases (words 25..37)
@@ -461,34 +509,9 @@ module tb_system_top;
         $display("[TB] Per-phase DRAM bases programmed");
 
         // ---------------------------------------------------------------
-        // Step 4: Host FMIB preload (xfer_type = 000)
-        //   Writing STEP_SEL pulses xfer_start one cycle later.
-        // ---------------------------------------------------------------
-        axi_write(AXI_LITE_ADDR_W'(W_STEP_SEL), 32'h0000_0000); // type=000 (FMIB)
-        repeat(4) @(posedge clk);
-
-        // Verify xfer_start was seen
-        if (xfer_start_count == 0) begin
-            $display("[TB] ERROR: xfer_start did not pulse after STEP_SEL write");
-            errors++;
-        end else begin
-            $display("[TB] PASS: xfer_start pulsed %0d time(s) after STEP_SEL", xfer_start_count);
-        end
-
-        // Wait for DMA to finish (xfer_busy goes low)
-        timeout_cnt = 0;
-        while (dut.xfer_busy && timeout_cnt < 2000) begin
-            @(posedge clk);
-            timeout_cnt++;
-        end
-        if (dut.xfer_busy) begin
-            $display("[TB] WARN: DMA still busy after preload timeout; continuing");
-        end else begin
-            $display("[TB] PASS: DMA preload completed (took %0d cycles)", timeout_cnt);
-        end
-
-        // ---------------------------------------------------------------
-        // Step 5: Write CTRL[0]=START (irq_en already set above, keep it set)
+        // Step 4: Write CTRL[0]=START (irq_en already set above, keep it set)
+        //         The controller handles all DMA (FMIB, WT, BIAS, LN, writeback)
+        //         autonomously from here.
         // ---------------------------------------------------------------
         xfer_start_count = 0;
         $display("[TB] Sending START");
@@ -496,7 +519,7 @@ module tb_system_top;
         monitor_enable = 1'b1;
 
         // ---------------------------------------------------------------
-        // Step 6: Wait for IRQ or BUSY→0 (with timeout)
+        // Step 5: Wait for IRQ or BUSY→0 (with timeout)
         // ---------------------------------------------------------------
         timeout_cnt = 0;
         while (!irq && timeout_cnt < TIMEOUT_CYCLES) begin
@@ -531,13 +554,100 @@ module tb_system_top;
         end
 
         // ---------------------------------------------------------------
-        // Step 7: Check xfer_start count during run (controller-driven DMA)
+        // Step 6: Validate DMA transfer counts
         // ---------------------------------------------------------------
-        $display("[TB] Controller-driven xfer_start pulses during run: %0d",
-                 xfer_start_count);
+        $display("");
+        $display("[TB] ── DMA Transfer Summary ──────────────────────────────");
+        $display("[TB]   Total xfer_start pulses : %0d", xfer_start_count);
+        $display("[TB]   FMIB loads (type=000)   : %0d", xfer_count_fmib);
+        $display("[TB]   WT   loads (type=001)   : %0d", xfer_count_wt);
+        $display("[TB]   BIAS loads (type=010)   : %0d", xfer_count_bias);
+        $display("[TB]   LN   loads (type=011)   : %0d", xfer_count_ln);
+        $display("[TB]   Writebacks (type=100)   : %0d", xfer_count_wb);
+        $display("");
+
+        // Validate expected minimum transfer counts
+        // Swin-T block: 1 FMIB + 6 WT + 5 BIAS + 2 LN + 1 WB = 15 total
+        if (xfer_count_fmib < 1) begin
+            $display("[TB] ERROR: Expected at least 1 FMIB load, got %0d", xfer_count_fmib);
+            errors++;
+        end
+        if (xfer_count_wt < 6) begin
+            $display("[TB] ERROR: Expected at least 6 WT loads, got %0d", xfer_count_wt);
+            errors++;
+        end
+        if (xfer_count_bias < 5) begin
+            $display("[TB] ERROR: Expected at least 5 BIAS loads, got %0d", xfer_count_bias);
+            errors++;
+        end
+        if (xfer_count_ln < 2) begin
+            $display("[TB] ERROR: Expected at least 2 LN loads, got %0d", xfer_count_ln);
+            errors++;
+        end
+        if (xfer_count_wb < 1) begin
+            $display("[TB] ERROR: Expected at least 1 writeback, got %0d", xfer_count_wb);
+            errors++;
+        end
+
+        // Validate first FMIB DMA address matches DRAM_ACT
+        if (first_fmib_captured) begin
+            if (first_fmib_addr !== DRAM_ACT) begin
+                $display("[TB] ERROR: First FMIB DMA addr=0x%08h, expected DRAM_ACT=0x%08h",
+                         first_fmib_addr, DRAM_ACT);
+                errors++;
+            end else begin
+                $display("[TB] PASS: First FMIB DMA address matches DRAM_ACT (0x%08h)", DRAM_ACT);
+            end
+        end
+
+        // Validate first WT DMA address matches DRAM_WT_Q
+        if (first_wt_captured) begin
+            if (first_wt_addr !== DRAM_WT_Q) begin
+                $display("[TB] ERROR: First WT DMA addr=0x%08h, expected DRAM_WT_Q=0x%08h",
+                         first_wt_addr, DRAM_WT_Q);
+                errors++;
+            end else begin
+                $display("[TB] PASS: First WT DMA address matches DRAM_WT_Q (0x%08h)", DRAM_WT_Q);
+            end
+        end
 
         // ---------------------------------------------------------------
-        // Final result
+        // Step 7: Validate preload write-enable pulse counts
+        // ---------------------------------------------------------------
+        $display("");
+        $display("[TB] ── Preload Write-Enable Summary ──────────────────────");
+        $display("[TB]   FMIB wr_en pulses : %0d", fmib_wr_en_count);
+        $display("[TB]   WT   wr_en pulses : %0d", wt_wr_en_count);
+        $display("[TB]   BIAS wr_en pulses : %0d", bias_wr_en_count);
+        $display("[TB]   LN   wr_en pulses : %0d", ln_wr_en_count);
+
+        if (fmib_wr_en_count == 0) begin
+            $display("[TB] ERROR: No FMIB preload writes observed");
+            errors++;
+        end else begin
+            $display("[TB] PASS: FMIB preload writes observed (%0d rows)", fmib_wr_en_count);
+        end
+        if (wt_wr_en_count == 0) begin
+            $display("[TB] ERROR: No WT preload writes observed");
+            errors++;
+        end else begin
+            $display("[TB] PASS: WT preload writes observed (%0d rows)", wt_wr_en_count);
+        end
+        if (bias_wr_en_count == 0) begin
+            $display("[TB] ERROR: No BIAS preload writes observed");
+            errors++;
+        end else begin
+            $display("[TB] PASS: BIAS preload writes observed (%0d rows)", bias_wr_en_count);
+        end
+        if (ln_wr_en_count == 0) begin
+            $display("[TB] ERROR: No LN param preload writes observed");
+            errors++;
+        end else begin
+            $display("[TB] PASS: LN param preload writes observed (%0d chunks)", ln_wr_en_count);
+        end
+
+        // ---------------------------------------------------------------
+        // Step 8: Final result
         // ---------------------------------------------------------------
         if (errors == 0) begin
             $display("[TB] PASSED — no critical errors detected");
