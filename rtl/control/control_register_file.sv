@@ -29,10 +29,7 @@
 //    16   0x40    cfg_dram_addr_out      32-bit  DRAM base for output
 //    17   0x44    cfg_ln_num_chunks       7-bit  LayerNorm num_chunks
 //    18   0x48    cfg_ln_recip_c         16-bit  LayerNorm reciprocal C
-//    19   0x4C    cfg_ln_param_base      10-bit  LayerNorm param BRAM base
-//    20   0x50    cfg_step_sel            4-bit  Pipeline step selector
-//    21   0x54    cfg_xfer_len           16-bit  DMA transfer length (beats)
-//    22   0x58    cfg_dma_ln_dest         1-bit  Route weight-DMA to LN buf
+//    19-22       (removed – legacy PS-driven DMA registers)
 //    23   0x5C    cfg_am_is_last_row_win  1-bit  Bottom-edge window flag
 //    24   0x60    cfg_am_is_last_col_win  1-bit  Right-edge window flag
 //    25   0x64    cfg_dram_wt_q          32-bit  DRAM base for Q weights
@@ -91,12 +88,6 @@ module control_register_file #(
     // LayerNorm config
     output logic [6:0]                  cfg_ln_num_chunks,
     output logic [DIM_WIDTH-1:0]        cfg_ln_recip_c,
-    output logic [9:0]                  cfg_ln_param_base,
-
-    // Pipeline step & DMA
-    output logic [3:0]                  cfg_step_sel,
-    output logic [DIM_WIDTH-1:0]        cfg_xfer_len,
-    output logic                        cfg_dma_ln_dest,
 
     // Attention mask
     output logic                        cfg_am_use_shift_win,
@@ -137,10 +128,7 @@ module control_register_file #(
     localparam logic [5:0] W_DRAM_OUT           = 6'd16;        // DRAM base for output
     localparam logic [5:0] W_LN_NUM_CHUNKS      = 6'd17;        // LayerNorm num_chunks
     localparam logic [5:0] W_LN_RECIP_C         = 6'd18;        // LayerNorm reciprocal C
-    localparam logic [5:0] W_LN_PARAM_BASE      = 6'd19;        // LayerNorm param BRAM base
-    localparam logic [5:0] W_STEP_SEL           = 6'd20;        // Pipeline step selector
-    localparam logic [5:0] W_XFER_LEN           = 6'd21;        // DMA transfer length (beats)
-    localparam logic [5:0] W_DMA_LN_DEST        = 6'd22;        // Route weight-DMA to LN buf
+    // 6'd19 -> 6'd22 removed (legacy PS-driven DMA registers)
     localparam logic [5:0] W_AM_IS_LAST_ROW_WIN = 6'd23;        // Bottom-edge window flag
     localparam logic [5:0] W_AM_IS_LAST_COL_WIN = 6'd24;        // Right-edge window flag
     localparam logic [5:0] W_DRAM_WT_Q          = 6'd25;        // DRAM base for Q weights
@@ -177,10 +165,6 @@ module control_register_file #(
             cfg_dram_addr_out      <= '0;
             cfg_ln_num_chunks      <= '0;
             cfg_ln_recip_c         <= '0;
-            cfg_ln_param_base      <= '0;
-            cfg_step_sel           <= '0;
-            cfg_xfer_len           <= '0;
-            cfg_dma_ln_dest        <= 1'b0;
             cfg_am_is_last_row_win <= 1'b0;
             cfg_am_is_last_col_win <= 1'b0;
             cfg_dram_wt_q          <= '0;
@@ -213,10 +197,6 @@ module control_register_file #(
                 W_DRAM_OUT:           cfg_dram_addr_out      <= cfg_wr_data;
                 W_LN_NUM_CHUNKS:      cfg_ln_num_chunks      <= cfg_wr_data[6:0];
                 W_LN_RECIP_C:         cfg_ln_recip_c         <= cfg_wr_data[DIM_WIDTH-1:0];
-                W_LN_PARAM_BASE:      cfg_ln_param_base      <= cfg_wr_data[9:0];
-                W_STEP_SEL:           cfg_step_sel           <= cfg_wr_data[3:0];
-                W_XFER_LEN:           cfg_xfer_len           <= cfg_wr_data[DIM_WIDTH-1:0];
-                W_DMA_LN_DEST:        cfg_dma_ln_dest        <= cfg_wr_data[0];
                 W_AM_IS_LAST_ROW_WIN: cfg_am_is_last_row_win <= cfg_wr_data[0];
                 W_AM_IS_LAST_COL_WIN: cfg_am_is_last_col_win <= cfg_wr_data[0];
                 W_DRAM_WT_Q:          cfg_dram_wt_q          <= cfg_wr_data;
@@ -257,10 +237,6 @@ module control_register_file #(
             W_DRAM_OUT:           cfg_rd_data = cfg_dram_addr_out;
             W_LN_NUM_CHUNKS:      cfg_rd_data = {25'd0, cfg_ln_num_chunks};
             W_LN_RECIP_C:         cfg_rd_data = {16'd0, cfg_ln_recip_c};
-            W_LN_PARAM_BASE:      cfg_rd_data = {22'd0, cfg_ln_param_base};
-            W_STEP_SEL:           cfg_rd_data = {28'd0, cfg_step_sel};
-            W_XFER_LEN:           cfg_rd_data = {16'd0, cfg_xfer_len};
-            W_DMA_LN_DEST:        cfg_rd_data = {31'd0, cfg_dma_ln_dest};
             W_AM_IS_LAST_ROW_WIN: cfg_rd_data = {31'd0, cfg_am_is_last_row_win};
             W_AM_IS_LAST_COL_WIN: cfg_rd_data = {31'd0, cfg_am_is_last_col_win};
             W_DRAM_WT_Q:          cfg_rd_data = cfg_dram_wt_q;

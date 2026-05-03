@@ -17,13 +17,11 @@
 //
 // PS programming sequence (typical):
 //   1) Program M/C/head dims, requant, GELU q-scale, LN params.
-//   2) Program cfg_dram_addr_{act,weight,bias,out} and cfg_xfer_len.
-//   3) For each preload (FMIB/WT/BIAS/LN params): write cfg_step_sel with
-//      the desired xfer_type (000/001/010/011). The act of writing
-//      cfg_step_sel pulses xfer_start. Poll STATUS.busy or wait for IRQ.
-//   4) Write CTRL[0]=START to launch the compute pipeline.
-//   5) After DONE, write cfg_step_sel with 100 to issue the AB→DRAM
-//      writeback transfer.
+//   2) Program cfg_dram_addr_* (per-phase DRAM bases).
+//   3) Write CTRL[0]=START to launch the compute pipeline.
+//      The controller handles all DMA orchestration autonomously
+//      (FMIB preload, WT+BIAS loads, LN params, final writeback).
+//   4) Poll STATUS.busy or wait for IRQ.
 //
 // AB read-back base: driven by agu_rd_ab_out_base inside via_top (AB_OUT_BASE = 678).
 // The MWU writeback always reads from that fixed slot.
@@ -123,10 +121,7 @@ module system_top #(
     output logic                          irq
 );
 
-    // =========================================================================
-    // ── Word-index of cfg_step_sel in the register map (mirrors CRF) ────────
-    // =========================================================================
-    localparam logic [CFG_ADDR_W-1:0] W_STEP_SEL = CFG_ADDR_W'(20);
+
 
     // =========================================================================
     // ── Internal nets ───────────────────────────────────────────────────────
@@ -163,10 +158,6 @@ module system_top #(
     logic [6:0]                 cfg_ln_num_chunks_raw;
     logic [LN_CHUNK_CNT_W-1:0]  cfg_ln_num_chunks;
     logic [DIM_WIDTH-1:0]       cfg_ln_recip_c;
-    logic [9:0]                 cfg_ln_param_base;
-    logic [3:0]                 cfg_step_sel;
-    logic [DIM_WIDTH-1:0]       cfg_xfer_len;
-    logic                       cfg_dma_ln_dest;
     logic                       cfg_am_use_shift_win;
     logic                       cfg_am_is_last_row_win;
     logic                       cfg_am_is_last_col_win;
@@ -248,49 +239,16 @@ module system_top #(
     assign cfg_ln_num_chunks = LN_CHUNK_CNT_W'(cfg_ln_num_chunks_raw);
 
     // =========================================================================
-    // ── DMA dispatcher (PS-driven via STEP_SEL writes) ──────────────────────
+    // ── DMA strap — controller-driven only ──────────────────────────────────
     // -------------------------------------------------------------------------
-    // A write to the STEP_SEL register simultaneously selects the transfer
-    // type (low 3 bits of cfg_step_sel) and pulses xfer_start. The DRAM
-    // address is muxed from the four cfg_dram_addr_* registers based on
-    // xfer_type.
-    //
-    //   xfer_type   addr source                  buffer routed by mem_controller
-    //   ---------   --------------------------   -------------------------------
-    //     000       cfg_dram_addr_act            FMIB
-    //     001       cfg_dram_addr_weight         WT
-    //     010       cfg_dram_addr_bias           BIAS
-    //     011       cfg_dram_addr_weight         LN params (via WT path)
-    //     100       cfg_dram_addr_out            AB → DRAM (MWU write)
+    // All DMA orchestration is handled autonomously by controller_core's
+    // Memory FSM (inside via_top).  The dram_address_handler computes
+    // xfer_addr and xfer_len from the current phase and per-phase CRF bases.
     // =========================================================================
-    logic step_sel_write;
-    assign step_sel_write = cfg_wr_en && (cfg_wr_addr == W_STEP_SEL);
-
-    // 1-cycle delay so xfer_type/addr are sourced from the *just-written*
-    // CRF values rather than from cfg_wr_data.
-    logic step_sel_write_d;
-    always_ff @(posedge clk or negedge sys_rst_n) begin
-        if (!sys_rst_n) step_sel_write_d <= 1'b0;
-        else            step_sel_write_d <= step_sel_write;
-    end
-
-    assign xfer_start = acc_busy ? via_xfer_start : step_sel_write_d;
-    assign xfer_type  = acc_busy ? via_xfer_type  : cfg_step_sel[2:0];
-    assign xfer_len   = acc_busy ? via_xfer_len   : BUF_ADDR_W'(cfg_xfer_len);
-
-    // Host-driven address selection (preload + writeback when acc is idle)
-    logic [AXI_ADDR_W-1:0] host_xfer_addr;
-    always_comb begin
-        unique case (cfg_step_sel[2:0])
-            3'b000:  host_xfer_addr = cfg_dram_addr_act;
-            3'b001:  host_xfer_addr = cfg_dram_addr_weight;
-            3'b010:  host_xfer_addr = cfg_dram_addr_bias;
-            3'b011:  host_xfer_addr = cfg_dram_addr_weight;   // LN params share WT DMA
-            3'b100:  host_xfer_addr = cfg_dram_addr_out;
-            default: host_xfer_addr = cfg_dram_addr_act;
-        endcase
-    end
-    assign xfer_addr = acc_busy ? via_xfer_addr : host_xfer_addr;
+    assign xfer_start = via_xfer_start;
+    assign xfer_type  = via_xfer_type;
+    assign xfer_len   = via_xfer_len;
+    assign xfer_addr  = via_xfer_addr;
 
     // =========================================================================
     // ── Aggregate "busy" / "done" reported to PS via STATUS register ────────
@@ -375,10 +333,6 @@ module system_top #(
         .cfg_dram_addr_out      (cfg_dram_addr_out),
         .cfg_ln_num_chunks      (cfg_ln_num_chunks_raw),
         .cfg_ln_recip_c         (cfg_ln_recip_c),
-        .cfg_ln_param_base      (cfg_ln_param_base),
-        .cfg_step_sel           (cfg_step_sel),
-        .cfg_xfer_len           (cfg_xfer_len),
-        .cfg_dma_ln_dest        (cfg_dma_ln_dest),
         .cfg_am_use_shift_win   (cfg_am_use_shift_win),
         .cfg_am_is_last_row_win (cfg_am_is_last_row_win),
         .cfg_am_is_last_col_win (cfg_am_is_last_col_win),
