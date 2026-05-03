@@ -19,11 +19,11 @@ module via_top #(
     parameter int SM_VECTOR_DIM = 49,
     parameter int SM_ROW_LEN_W  = $clog2(SM_VECTOR_DIM + 1),
 
-    parameter int FMIB_DEPTH = 3072,
-    parameter int WT_DEPTH   = 147456,
-    parameter int BIAS_DEPTH = 192,
-    parameter int OB_DEPTH   = 2352,
-    parameter int AB_DEPTH   = 7056,
+    parameter int FMIB_DEPTH = 384,
+    parameter int WT_DEPTH   = 576,
+    parameter int BIAS_DEPTH = 96,
+    parameter int OB_DEPTH   = 294,
+    parameter int AB_DEPTH   = 882,
 
     parameter int FMIB_ROW_STRIDE = SA_DIM,
     parameter int WT_ROW_STRIDE   = SA_DIM,
