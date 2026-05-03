@@ -53,7 +53,6 @@ module controller_core #(
     output logic [2:0]                    ctrl_nl_mode,
     output logic                          ctrl_nl_valid,
     output logic                          ctrl_am_start_mat,
-    output logic                          nl_phase_done_dbg,
 
     // ---- Memory controller interface ----
     // Outputs: commands issued to mem_controller for FMIB / WT / BIAS / LN / final writeback DMA.
@@ -316,7 +315,6 @@ module controller_core #(
     logic sa_writeback_done;
     assign nl_phase_done      = is_nl_phase(state) && nl_out_done && !nl_busy;
     assign sa_writeback_done  = is_sa_writeback_phase(state) && nl_out_done && !nl_busy;
-    assign nl_phase_done_dbg  = uses_nl_counters(state) && nl_out_done && !nl_busy;
 
     // ------------------------------- next-state -------------------------------
     always_comb begin

@@ -7,23 +7,23 @@
 // ============================================================================
 
 module via_top #(
-    parameter int DATA_WIDTH = 8,
-    parameter int ACC_WIDTH  = 32,
-    parameter int DIM_WIDTH  = 16,
+    parameter int DATA_WIDTH      = 8,
+    parameter int ACC_WIDTH       = 32,
+    parameter int DIM_WIDTH       = 16,
 
-    parameter int SA_DIM         = 16,
-    parameter int LN_MAX_CHUNKS  = 96,
-    parameter int LN_PARAM_DEPTH = 1024,
-    parameter int LN_CHUNK_CNT_W = $clog2(LN_MAX_CHUNKS + 1),
+    parameter int SA_DIM          = 16,
+    parameter int LN_MAX_CHUNKS   = 96,
+    parameter int LN_PARAM_DEPTH  = 1024,
+    parameter int LN_CHUNK_CNT_W  = $clog2(LN_MAX_CHUNKS + 1),
 
-    parameter int SM_VECTOR_DIM = 49,
-    parameter int SM_ROW_LEN_W  = $clog2(SM_VECTOR_DIM + 1),
+    parameter int SM_VECTOR_DIM   = 49,
+    parameter int SM_ROW_LEN_W    = $clog2(SM_VECTOR_DIM + 1),
 
-    parameter int FMIB_DEPTH = 384,
-    parameter int WT_DEPTH   = 576,
-    parameter int BIAS_DEPTH = 96,
-    parameter int OB_DEPTH   = 294,
-    parameter int AB_DEPTH   = 882,
+    parameter int FMIB_DEPTH      = 384,
+    parameter int WT_DEPTH        = 576,
+    parameter int BIAS_DEPTH      = 96,
+    parameter int OB_DEPTH        = 294,
+    parameter int AB_DEPTH        = 882,
 
     parameter int FMIB_ROW_STRIDE = SA_DIM,
     parameter int WT_ROW_STRIDE   = SA_DIM,
@@ -31,51 +31,51 @@ module via_top #(
     parameter int OB_ROW_STRIDE   = SA_DIM,
     parameter int AB_ROW_STRIDE   = SA_DIM,
 
-    parameter int FMIB_ADDR_W = $clog2(FMIB_DEPTH),
-    parameter int WT_ADDR_W   = $clog2(WT_DEPTH),
-    parameter int BIAS_COORD_W = (BIAS_ROW_STRIDE > 1) ? $clog2(BIAS_ROW_STRIDE) : 1,
-    parameter int BIAS_ADDR_W = ($clog2(BIAS_DEPTH) > BIAS_COORD_W) ? $clog2(BIAS_DEPTH) : BIAS_COORD_W,
-    parameter int OB_ADDR_W   = $clog2(OB_DEPTH),
-    parameter int AB_ADDR_W   = $clog2(AB_DEPTH),
+    parameter int FMIB_ADDR_W     = $clog2(FMIB_DEPTH),
+    parameter int WT_ADDR_W       = $clog2(WT_DEPTH),
+    parameter int BIAS_COORD_W    = (BIAS_ROW_STRIDE > 1) ? $clog2(BIAS_ROW_STRIDE) : 1,
+    parameter int BIAS_ADDR_W     = ($clog2(BIAS_DEPTH) > BIAS_COORD_W) ? $clog2(BIAS_DEPTH) : BIAS_COORD_W,
+    parameter int OB_ADDR_W       = $clog2(OB_DEPTH),
+    parameter int AB_ADDR_W       = $clog2(AB_DEPTH),
 
     parameter int LN_PARAM_ADDR_W = $clog2(LN_MAX_CHUNKS),
     parameter int LN_PARAM_ROW_W  = 2 * SA_DIM * DATA_WIDTH,
 
     // AXI DMA interface widths
-    parameter int AXI_ADDR_W = 32,
-    parameter int BUF_ADDR_W = 12,
+    parameter int AXI_ADDR_W      = 32,
+    parameter int BUF_ADDR_W      = 12,
 
     // ---- AGU memory map ---- //
     // Feature Map Input Buffer
-    parameter int FMIB_X_BASE    = 0,
+    parameter int FMIB_X_BASE     = 0,
 
     // Weights Buffer banks (single slot, all bases are 0)
-    parameter int WT_Q_BASE      = 0,
-    parameter int WT_K_BASE      = 0,
-    parameter int WT_V_BASE      = 0,
-    parameter int WT_O_BASE      = 0,
-    parameter int WT_M1_BASE     = 0,
-    parameter int WT_M2_BASE     = 0,
+    parameter int WT_Q_BASE       = 0,
+    parameter int WT_K_BASE       = 0,
+    parameter int WT_V_BASE       = 0,
+    parameter int WT_O_BASE       = 0,
+    parameter int WT_M1_BASE      = 0,
+    parameter int WT_M2_BASE      = 0,
 
     // Bias Buffer banks
-    parameter int BIAS_Q_BASE    = 0,
-    parameter int BIAS_K_BASE    = 1,
-    parameter int BIAS_V_BASE    = 2,
-    parameter int BIAS_M1_BASE   = 3,
-    parameter int BIAS_M2_BASE   = 7,
+    parameter int BIAS_Q_BASE     = 0,
+    parameter int BIAS_K_BASE     = 1,
+    parameter int BIAS_V_BASE     = 2,
+    parameter int BIAS_M1_BASE    = 3,
+    parameter int BIAS_M2_BASE    = 7,
 
     // Output Buffer
-    parameter int OB_BASE        = 0,
+    parameter int OB_BASE         = 0,
 
     // Activation Buffer slots
-    parameter int AB_Q_BASE      = 0,
-    parameter int AB_K_BASE      = 49,
-    parameter int AB_V_BASE      = 98,
-    parameter int AB_S_BASE      = 147,
-    parameter int AB_Z_BASE      = 196,
-    parameter int AB_N1_BASE     = 245,
-    parameter int AB_H_BASE      = 294,
-    parameter int AB_OUT_BASE    = 678
+    parameter int AB_Q_BASE       = 0,
+    parameter int AB_K_BASE       = 49,
+    parameter int AB_V_BASE       = 98,
+    parameter int AB_S_BASE       = 147,
+    parameter int AB_Z_BASE       = 196,
+    parameter int AB_N1_BASE      = 245,
+    parameter int AB_H_BASE       = 294,
+    parameter int AB_OUT_BASE     = 678
 ) (
     input  logic                              clk,
     input  logic                              rst_n,
@@ -119,9 +119,9 @@ module via_top #(
     input  logic signed [DATA_WIDTH-1:0]      bias_wr_data [SA_DIM],
 
     // ==== LayerNorm parameter pre-load (loaded via weight DMA + dma_ln_dest) ====
-    input  logic                             ln_param_wr_en,
-    input  logic [LN_PARAM_ADDR_W-1:0]       ln_param_wr_addr,
-    input  logic [LN_PARAM_ROW_W-1:0]        ln_param_wr_data,
+    input  logic                              ln_param_wr_en,
+    input  logic [LN_PARAM_ADDR_W-1:0]        ln_param_wr_addr,
+    input  logic [LN_PARAM_ROW_W-1:0]         ln_param_wr_data,
 
     // ==== Activation Buffer host readback (Port C) ====
     input  logic [AB_ADDR_W-1:0]              ab_rd_row,
@@ -196,20 +196,8 @@ module via_top #(
     logic [DIM_WIDTH-1:0]             ctrl_nl_out_col;
     logic [DIM_WIDTH-1:0]             active_head_id;
     logic [DIM_WIDTH-1:0]             active_head_col;
-    logic                             nl_phase_done_dbg;
-
-    // Phase encoding — duplicated from controller_core localparams.
-    localparam logic [3:0] VT_P_QKV_Q     = 4'd1;
-    localparam logic [3:0] VT_P_QKV_K     = 4'd2;
-    localparam logic [3:0] VT_P_QKV_V     = 4'd3;
-    localparam logic [3:0] VT_P_PROJ      = 4'd7;
-    localparam logic [3:0] VT_P_NORM1     = 4'd8;
-    localparam logic [3:0] VT_P_MLP_GEMM1 = 4'd9;
-    localparam logic [3:0] VT_P_MLP_GEMM2 = 4'd11;
-    localparam logic [3:0] VT_P_NORM2     = 4'd12;
 
     // ------------------------------- controller -------------------------------
-
     controller_core #(
         .DIM_WIDTH      (DIM_WIDTH),
         .SA_DIM         (SA_DIM),
@@ -241,7 +229,6 @@ module via_top #(
         .ctrl_nl_in_col          (ctrl_nl_in_col),
         .ctrl_nl_out_row         (ctrl_nl_out_row),
         .ctrl_nl_out_col         (ctrl_nl_out_col),
-        .nl_phase_done_dbg       (nl_phase_done_dbg),
         .ctrl_sa_start           (ctrl_sa_start),
         .ctrl_sa_m               (ctrl_sa_m),
         .ctrl_sa_n               (ctrl_sa_n),

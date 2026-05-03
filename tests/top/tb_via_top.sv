@@ -442,15 +442,14 @@ module tb_via_top;
                  dut.xfer_start,
                  dut.xfer_busy,
                  dut.xfer_done);
-        $display("[%0t] WATCHDOG DEBUG: ctrl_sa_start=%0b ctrl_sa_m=%0d ctrl_sa_n=%0d ctrl_sa_k=%0d ctrl_nl_valid=%0b ctrl_nl_mode=%0d nl_phase_done_dbg=%0b",
+        $display("[%0t] WATCHDOG DEBUG: ctrl_sa_start=%0b ctrl_sa_m=%0d ctrl_sa_n=%0d ctrl_sa_k=%0d ctrl_nl_valid=%0b ctrl_nl_mode=%0d",
                  $time,
                  dut.ctrl_sa_start,
                  dut.ctrl_sa_m,
                  dut.ctrl_sa_n,
                  dut.ctrl_sa_k,
                  dut.ctrl_nl_valid,
-                 dut.ctrl_nl_mode,
-                 dut.nl_phase_done_dbg);
+                 dut.ctrl_nl_mode);
         $display("[%0t] WATCHDOG DEBUG: sa_phase_done=%0b nl_in_done=%0b nl_out_done=%0b nl_in_row=%0d nl_in_col=%0d nl_out_row=%0d nl_out_col=%0d",
                  $time,
                  dut.u_controller.sa_phase_done,
