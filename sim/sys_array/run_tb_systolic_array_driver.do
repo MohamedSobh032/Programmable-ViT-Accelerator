@@ -10,7 +10,6 @@ vlog -sv ./rtl/sys_array/shift_chain.sv
 vlog -sv ./rtl/sys_array/triangular_buffer.sv
 vlog -sv ./rtl/sys_array/systolic_array_grid.sv
 vlog -sv ./rtl/sys_array/systolic_array_core.sv
-vlog -sv ./rtl/sys_array/systolic_done_detector.sv
 vlog -sv ./rtl/sys_array/systolic_array_driver.sv
 vlog -sv ./tests/sys_array/tb_systolic_array_driver.sv
 
