@@ -26,7 +26,6 @@ vlog -sv ./rtl/sys_array/shift_chain.sv
 vlog -sv ./rtl/sys_array/triangular_buffer.sv
 vlog -sv ./rtl/sys_array/systolic_pe.sv
 vlog -sv ./rtl/sys_array/systolic_input_selector.sv
-vlog -sv ./rtl/sys_array/systolic_done_detector.sv
 vlog -sv ./rtl/sys_array/systolic_array_grid.sv
 vlog -sv ./rtl/sys_array/systolic_array_core.sv
 vlog -sv ./rtl/sys_array/systolic_array_driver.sv

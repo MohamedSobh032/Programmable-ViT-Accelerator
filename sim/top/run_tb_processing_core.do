@@ -29,7 +29,6 @@ vlog -sv ./rtl/sys_array/systolic_input_selector.sv
 vlog -sv ./rtl/sys_array/two_way_adder.sv
 vlog -sv ./rtl/sys_array/shift_chain.sv
 vlog -sv ./rtl/sys_array/triangular_buffer.sv
-vlog -sv ./rtl/sys_array/systolic_done_detector.sv
 
 # ---- Non-linear blocks ----
 vlog -sv ./rtl/relu/base_relu.sv
