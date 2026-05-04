@@ -4,10 +4,12 @@ module tb_systolic_pe;
 
     localparam int DATA_WIDTH = 8;
     localparam int ACC_WIDTH  = 24;
+    localparam int DIM_WIDTH  = 16;
 
     logic clk;
     logic rst_n;
     logic clear_acc;
+    logic [DIM_WIDTH-1:0] k_size;
 
     logic signed [DATA_WIDTH-1:0] a_in;
     logic signed [DATA_WIDTH-1:0] b_in;
@@ -18,15 +20,19 @@ module tb_systolic_pe;
     logic signed [DATA_WIDTH-1:0] b_out;
     logic                         a_valid_out;
     logic                         b_valid_out;
-    logic signed [ACC_WIDTH-1:0]  acc_out;
+    logic signed [ACC_WIDTH-1:0]  acc_bank0;
+    logic signed [ACC_WIDTH-1:0]  acc_bank1;
+    logic                         tile_done;
 
     systolic_pe #(
         .DATA_WIDTH(DATA_WIDTH),
-        .ACC_WIDTH (ACC_WIDTH)
+        .ACC_WIDTH (ACC_WIDTH),
+        .DIM_WIDTH (DIM_WIDTH)
     ) dut (
         .clk        (clk),
         .rst_n      (rst_n),
         .clear_acc  (clear_acc),
+        .K_size     (k_size),
         .a_in       (a_in),
         .b_in       (b_in),
         .a_valid_in (a_valid_in),
@@ -35,7 +41,9 @@ module tb_systolic_pe;
         .b_out      (b_out),
         .a_valid_out(a_valid_out),
         .b_valid_out(b_valid_out),
-        .acc_out    (acc_out)
+        .acc_bank0  (acc_bank0),
+        .acc_bank1  (acc_bank1),
+        .tile_done  (tile_done)
     );
 
     always #5 clk = ~clk;
@@ -55,6 +63,7 @@ module tb_systolic_pe;
         clk        = 1'b0;
         rst_n      = 1'b0;
         clear_acc  = 1'b0;
+        k_size     = DIM_WIDTH'(8);
         a_in       = '0;
         b_in       = '0;
         a_valid_in = 1'b0;
@@ -69,7 +78,7 @@ module tb_systolic_pe;
         a_valid_in = 1'b1;
         b_valid_in = 1'b1;
         @(negedge clk);
-        check_eq(acc_out, -12, "first mac");
+        check_eq(acc_bank0, -12, "first mac");
 
         // Forwarding check
         if ((a_out !== 3) || (b_out !== -4) || !a_valid_out || !b_valid_out) begin
@@ -81,7 +90,7 @@ module tb_systolic_pe;
         a_in = 2;
         b_in = 5;
         @(negedge clk);
-        check_eq(acc_out, -2, "second mac accumulate");
+        check_eq(acc_bank0, -2, "second mac accumulate");
 
         // Invalid cycle should not change accumulator
         a_valid_in = 1'b0;
@@ -89,13 +98,14 @@ module tb_systolic_pe;
         a_in       = -7;
         b_in       = 9;
         @(negedge clk);
-        check_eq(acc_out, -2, "hold on invalid");
+        check_eq(acc_bank0, -2, "hold on invalid");
 
-        // Clear should reset accumulator regardless of current inputs
+        // Clear should reset both accumulator banks
         clear_acc = 1'b1;
         @(negedge clk);
         clear_acc = 1'b0;
-        check_eq(acc_out, 0, "clear acc");
+        check_eq(acc_bank0, 0, "clear acc bank0");
+        check_eq(acc_bank1, 0, "clear acc bank1");
 
         // Signed multiply check: -6 * -7 = 42
         a_in       = -6;
@@ -103,7 +113,7 @@ module tb_systolic_pe;
         a_valid_in = 1'b1;
         b_valid_in = 1'b1;
         @(negedge clk);
-        check_eq(acc_out, 42, "signed multiply");
+        check_eq(acc_bank0, 42, "signed multiply");
 
         $display("PASS: tb_systolic_pe");
         $finish;

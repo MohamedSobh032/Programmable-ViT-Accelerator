@@ -6,32 +6,40 @@ module tb_systolic_array_core;
     localparam int COL        = 3;
     localparam int DATA_WIDTH = 16;
     localparam int ACC_WIDTH  = 40;
+    localparam int DIM_WIDTH  = 16;
 
     logic                                clk;
     logic                                rst_n;
     logic                                clear_acc;
     logic                                feed_valid;
+    logic [DIM_WIDTH-1:0]                k_size;
     logic [ROW-1:0]                      row_active;
     logic [COL-1:0]                      col_active;
     logic signed [DATA_WIDTH-1:0]        a_feed [ROW];
     logic signed [DATA_WIDTH-1:0]        b_feed [COL];
-    logic signed [ACC_WIDTH-1:0]         acc    [ROW][COL];
+    logic signed [ACC_WIDTH-1:0]         acc_bank0 [ROW][COL];
+    logic signed [ACC_WIDTH-1:0]         acc_bank1 [ROW][COL];
+    logic [ROW-1:0]                      row_done;
 
     systolic_array_core #(
         .ROW       (ROW),
         .COL       (COL),
         .DATA_WIDTH(DATA_WIDTH),
-        .ACC_WIDTH (ACC_WIDTH)
+        .ACC_WIDTH (ACC_WIDTH),
+        .DIM_WIDTH (DIM_WIDTH)
     ) dut (
         .clk       (clk),
         .rst_n     (rst_n),
         .clear_acc (clear_acc),
         .feed_valid(feed_valid),
+        .K_size    (k_size),
         .row_active(row_active),
         .col_active(col_active),
         .a_feed    (a_feed),
         .b_feed    (b_feed),
-        .acc       (acc)
+        .acc_bank0 (acc_bank0),
+        .acc_bank1 (acc_bank1),
+        .row_done  (row_done)
     );
 
     always #5 clk = ~clk;
@@ -41,6 +49,7 @@ module tb_systolic_array_core;
         rst_n      = 1'b0;
         clear_acc  = 1'b0;
         feed_valid = 1'b0;
+        k_size     = DIM_WIDTH'(3);
         row_active = 3'b111;
         col_active = 3'b111;
 
@@ -95,7 +104,7 @@ module tb_systolic_array_core;
 
         repeat (8) @(posedge clk); 
 
-        $display("INFO: Finished core simulation window.");
+        $display("INFO: Finished core simulation window. row_done=%b bank0[0][0]=%0d", row_done, acc_bank0[0][0]);
         $finish;
     end
 

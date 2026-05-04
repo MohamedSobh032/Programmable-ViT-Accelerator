@@ -459,14 +459,6 @@ module tb_via_top;
                  dut.ctrl_nl_in_col,
                  dut.ctrl_nl_out_row,
                  dut.ctrl_nl_out_col);
-        $display("[%0t] WATCHDOG DEBUG: sa_driver_state=%0d m_offset=%0d n_offset=%0d feed_count=%0d drain_count=%0d write_row=%0d",
-                 $time,
-                 dut.u_processing_core.u_sa_driver.state,
-                 dut.u_processing_core.u_sa_driver.m_offset,
-                 dut.u_processing_core.u_sa_driver.n_offset,
-                 dut.u_processing_core.u_sa_driver.feed_count,
-                 dut.u_processing_core.u_sa_driver.u_controller.drain_count,
-                 dut.u_processing_core.u_sa_driver.write_row);
         $display("[%0t] WATCHDOG DEBUG: svb_count=%0d svb_row_ready=%0b sm_stream_active=%0b sm_stream_chunk=%0d am_row_valid_out=%0b",
                  $time,
                  dut.u_processing_core.u_nl_block.svb_count,
