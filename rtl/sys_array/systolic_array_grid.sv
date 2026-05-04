@@ -5,18 +5,18 @@ module systolic_array_grid #(
     parameter int ACC_WIDTH,
     parameter int DIM_WIDTH = 16
 ) (
-    input  logic                                        clk,
-    input  logic                                        rst_n,
-    input  logic                                        clear_acc,
-    input  logic [DIM_WIDTH-1:0]                        K_size,
-    input  logic [COL-1:0]                              done_col_active,
-    input  logic signed [DATA_WIDTH-1:0]                a_in      [ROW],
-    input  logic signed [DATA_WIDTH-1:0]                b_in      [COL],
-    input  logic [ROW-1:0]                              a_valid_in,
-    input  logic [COL-1:0]                              b_valid_in,
-    output logic signed [ACC_WIDTH-1:0]                 acc_bank0 [ROW][COL],
-    output logic signed [ACC_WIDTH-1:0]                 acc_bank1 [ROW][COL],
-    output logic [ROW-1:0]                              row_done
+    input  logic                         clk,
+    input  logic                         rst_n,
+    input  logic                         clear_acc,
+    input  logic [DIM_WIDTH-1:0]         K_size,
+    input  logic [COL-1:0]               done_col_active,
+    input  logic signed [DATA_WIDTH-1:0] a_in      [ROW],
+    input  logic signed [DATA_WIDTH-1:0] b_in      [COL],
+    input  logic [ROW-1:0]               a_valid_in,
+    input  logic [COL-1:0]               b_valid_in,
+    output logic signed [ACC_WIDTH-1:0]  acc_bank0 [ROW][COL],
+    output logic signed [ACC_WIDTH-1:0]  acc_bank1 [ROW][COL],
+    output logic [ROW-1:0]               row_done
 );
 
     logic signed [DATA_WIDTH-1:0] a_bus   [ROW][COL+1];
@@ -53,25 +53,25 @@ module systolic_array_grid #(
 
             for (gc = 0; gc < COL; gc++) begin : GEN_COL
                 systolic_pe #(
-                    .DATA_WIDTH(DATA_WIDTH),
-                    .ACC_WIDTH (ACC_WIDTH),
-                    .DIM_WIDTH (DIM_WIDTH)
+                    .DATA_WIDTH (DATA_WIDTH),
+                    .ACC_WIDTH  (ACC_WIDTH),
+                    .DIM_WIDTH  (DIM_WIDTH)
                 ) u_pe (
-                    .clk        (clk),
-                    .rst_n      (rst_n),
-                    .clear_acc  (clear_acc),
-                    .K_size     (K_size),
-                    .a_in       (a_bus[gr][gc]),
-                    .b_in       (b_bus[gr][gc]),
-                    .a_valid_in (a_vld[gr][gc]),
-                    .b_valid_in (b_vld[gr][gc]),
-                    .a_out      (a_bus[gr][gc+1]),
-                    .b_out      (b_bus[gr+1][gc]),
-                    .a_valid_out(a_vld[gr][gc+1]),
-                    .b_valid_out(b_vld[gr+1][gc]),
-                    .acc_bank0  (acc_bank0[gr][gc]),
-                    .acc_bank1  (acc_bank1[gr][gc]),
-                    .tile_done  (pe_done[gr][gc])
+                    .clk         (clk),
+                    .rst_n       (rst_n),
+                    .clear_acc   (clear_acc),
+                    .K_size      (K_size),
+                    .a_in        (a_bus[gr][gc]),
+                    .b_in        (b_bus[gr][gc]),
+                    .a_valid_in  (a_vld[gr][gc]),
+                    .b_valid_in  (b_vld[gr][gc]),
+                    .a_out       (a_bus[gr][gc+1]),
+                    .b_out       (b_bus[gr+1][gc]),
+                    .a_valid_out (a_vld[gr][gc+1]),
+                    .b_valid_out (b_vld[gr+1][gc]),
+                    .acc_bank0   (acc_bank0[gr][gc]),
+                    .acc_bank1   (acc_bank1[gr][gc]),
+                    .tile_done   (pe_done[gr][gc])
                 );
             end
         end

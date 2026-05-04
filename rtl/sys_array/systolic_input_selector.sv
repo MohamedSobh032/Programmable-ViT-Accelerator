@@ -18,7 +18,7 @@ module systolic_input_selector #(
     parameter int SA_DIM,
     parameter int DATA_WIDTH = 8
 ) (
-    input logic [1:0] mode,
+    input logic [1:0]                    mode,
 
     input logic signed [DATA_WIDTH-1:0]  fmib_input         [SA_DIM],
     input logic signed [DATA_WIDTH-1:0]  weights_input      [SA_DIM],
