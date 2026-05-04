@@ -11,7 +11,6 @@ module systolic_array_controller #(
     input  logic [DIM_WIDTH-1:0]    K_size,
     input  logic [ROW-1:0]          row_done,
 
-    output logic [2:0]              state_dbg,
     output logic [DIM_WIDTH-1:0]    feed_m_offset,
     output logic [DIM_WIDTH-1:0]    feed_n_offset,
     output logic [DIM_WIDTH-1:0]    feed_count,
@@ -27,25 +26,12 @@ module systolic_array_controller #(
     output logic                    busy
 );
 
-    typedef enum logic [2:0] {
-        S_IDLE,
-        S_CLEAR,
-        S_FEED,
-        S_DRAIN,
-        S_OVERLAP,
-        S_WAIT
-    } state_t;
-
     logic                 run_active;
     logic                 run_active_n;
     logic                 clear_pending;
     logic                 clear_pending_n;
     logic                 feed_active;
     logic                 feed_active_n;
-    logic                 feed_bank;
-    logic                 feed_bank_n;
-    logic                 feed_last_tile;
-    logic                 feed_last_tile_n;
     logic                 next_issue_valid;
     logic                 next_issue_valid_n;
     logic [DIM_WIDTH-1:0] next_issue_m_offset;
@@ -88,16 +74,14 @@ module systolic_array_controller #(
     logic [DIM_WIDTH-1:0] issue_advance_m_offset;
     logic [DIM_WIDTH-1:0] issue_advance_n_offset;
     logic                 issue_advance_valid;
-    logic                 issue_is_last_tile;
     logic [DIM_WIDTH-1:0] drain_row_limit;
     logic                 feed_last_beat;
     logic                 drain_last_row;
     logic                 launch_path_available;
     logic                 can_launch_idle;
     logic                 can_launch_follow;
-    logic                 dims_valid;
-
-    assign dims_valid = (M_size != '0) && (N_size != '0) && (K_size != '0);
+    logic                 current_feed_bank;
+    logic                 current_feed_last_tile;
 
     always_comb begin
         issue_advance_m_offset = next_issue_m_offset;
@@ -116,8 +100,6 @@ module systolic_array_controller #(
         end
     end
 
-    assign issue_is_last_tile = next_issue_valid && !issue_advance_valid;
-
     always_comb begin
         if (drain_m_offset + DIM_WIDTH'(ROW) < M_size)
             drain_row_limit = DIM_WIDTH'(ROW);
@@ -132,6 +114,8 @@ module systolic_array_controller #(
                                  && !retire_wait_valid && !ready_queue_valid && launch_path_available;
     assign can_launch_follow     = next_issue_valid && !retire_wait_valid && !ready_queue_valid
                                  && launch_path_available;
+    assign current_feed_bank     = ~next_launch_bank;
+    assign current_feed_last_tile = !next_issue_valid;
 
     assign feed_valid = run_active && feed_active;
     assign clear_acc  = clear_pending;
@@ -142,28 +126,10 @@ module systolic_array_controller #(
     always_comb begin
         done_col_active = '0;
 
-        for (int c = 0; c < COL; c++) begin
-            if (retire_wait_valid)
+        if (retire_wait_valid) begin
+            for (int c = 0; c < COL; c++) begin
                 done_col_active[c] = (retire_wait_n_offset + DIM_WIDTH'(c) < N_size);
-            else
-                done_col_active[c] = (feed_n_offset + DIM_WIDTH'(c) < N_size);
-        end
-    end
-
-    always_comb begin
-        state_dbg = S_IDLE;
-
-        if (run_active) begin
-            if (clear_pending)
-                state_dbg = S_CLEAR;
-            else if (feed_active && drain_active)
-                state_dbg = S_OVERLAP;
-            else if (feed_active)
-                state_dbg = S_FEED;
-            else if (drain_active)
-                state_dbg = S_DRAIN;
-            else
-                state_dbg = S_WAIT;
+            end
         end
     end
 
@@ -171,8 +137,6 @@ module systolic_array_controller #(
         run_active_n            = run_active;
         clear_pending_n         = clear_pending;
         feed_active_n           = feed_active;
-        feed_bank_n             = feed_bank;
-        feed_last_tile_n        = feed_last_tile;
         feed_m_offset_n         = feed_m_offset;
         feed_n_offset_n         = feed_n_offset;
         feed_count_n            = feed_count;
@@ -198,12 +162,10 @@ module systolic_array_controller #(
         drain_last_tile_n       = drain_last_tile;
 
         if (!run_active) begin
-            if (start_mul && dims_valid) begin
+            if (start_mul) begin
                 run_active_n            = 1'b1;
                 clear_pending_n         = 1'b1;
                 feed_active_n           = 1'b0;
-                feed_bank_n             = 1'b0;
-                feed_last_tile_n        = 1'b0;
                 feed_m_offset_n         = '0;
                 feed_n_offset_n         = '0;
                 feed_count_n            = '0;
@@ -237,16 +199,14 @@ module systolic_array_controller #(
                     retire_wait_valid_n     = 1'b1;
                     retire_wait_m_offset_n  = feed_m_offset;
                     retire_wait_n_offset_n  = feed_n_offset;
-                    retire_wait_bank_n      = feed_bank;
-                    retire_wait_last_tile_n = feed_last_tile;
+                    retire_wait_bank_n      = current_feed_bank;
+                    retire_wait_last_tile_n = current_feed_last_tile;
 
                     if (can_launch_follow) begin
                         feed_active_n         = 1'b1;
                         feed_m_offset_n       = next_issue_m_offset;
                         feed_n_offset_n       = next_issue_n_offset;
                         feed_count_n          = '0;
-                        feed_bank_n           = next_launch_bank;
-                        feed_last_tile_n      = issue_is_last_tile;
                         next_issue_valid_n    = issue_advance_valid;
                         next_issue_m_offset_n = issue_advance_m_offset;
                         next_issue_n_offset_n = issue_advance_n_offset;
@@ -263,8 +223,6 @@ module systolic_array_controller #(
                 feed_m_offset_n       = next_issue_m_offset;
                 feed_n_offset_n       = next_issue_n_offset;
                 feed_count_n          = '0;
-                feed_bank_n           = next_launch_bank;
-                feed_last_tile_n      = issue_is_last_tile;
                 next_issue_valid_n    = issue_advance_valid;
                 next_issue_m_offset_n = issue_advance_m_offset;
                 next_issue_n_offset_n = issue_advance_n_offset;
@@ -319,8 +277,6 @@ module systolic_array_controller #(
             run_active            <= 1'b0;
             clear_pending         <= 1'b0;
             feed_active           <= 1'b0;
-            feed_bank             <= 1'b0;
-            feed_last_tile        <= 1'b0;
             feed_m_offset         <= '0;
             feed_n_offset         <= '0;
             feed_count            <= '0;
@@ -348,8 +304,6 @@ module systolic_array_controller #(
             run_active            <= run_active_n;
             clear_pending         <= clear_pending_n;
             feed_active           <= feed_active_n;
-            feed_bank             <= feed_bank_n;
-            feed_last_tile        <= feed_last_tile_n;
             feed_m_offset         <= feed_m_offset_n;
             feed_n_offset         <= feed_n_offset_n;
             feed_count            <= feed_count_n;

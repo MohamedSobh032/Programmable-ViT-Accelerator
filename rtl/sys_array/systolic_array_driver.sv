@@ -47,7 +47,6 @@ module systolic_array_driver #(
     output logic                         busy
 );
 
-    logic [2:0]                        state;
     logic [DIM_WIDTH-1:0]              feed_m_offset;
     logic [DIM_WIDTH-1:0]              feed_n_offset;
     logic [DIM_WIDTH-1:0]              feed_count;
@@ -116,7 +115,6 @@ module systolic_array_driver #(
         .N_size          (N_size),
         .K_size          (K_size),
         .row_done        (row_done),
-        .state_dbg       (state),
         .feed_m_offset   (feed_m_offset),
         .feed_n_offset   (feed_n_offset),
         .feed_count      (feed_count),

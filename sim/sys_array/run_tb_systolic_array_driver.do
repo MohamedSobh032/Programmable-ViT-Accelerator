@@ -26,7 +26,6 @@ add wave -radix decimal sim:/tb_systolic_array_driver/N_size
 add wave -radix decimal sim:/tb_systolic_array_driver/K_size
 
 # DUT internals
-add wave sim:/tb_systolic_array_driver/dut/state
 add wave sim:/tb_systolic_array_driver/dut/feed_valid
 add wave sim:/tb_systolic_array_driver/dut/clear_acc
 add wave -radix decimal sim:/tb_systolic_array_driver/dut/feed_m_offset
