@@ -41,9 +41,21 @@ module system_top #(
     parameter int OB_DEPTH        = 294,
     parameter int AB_DEPTH        = 882,
 
+    // ── Memory map (forwarded to via_top) ────────────────────────────────
+    // (declared here so address-width formulas below can use ROW_STRIDE)
+    parameter int FMIB_ROW_STRIDE = SA_DIM,
+    parameter int WT_ROW_STRIDE   = SA_DIM,
+    parameter int BIAS_ROW_STRIDE = SA_DIM,
+    parameter int OB_ROW_STRIDE   = SA_DIM,
+    parameter int AB_ROW_STRIDE   = SA_DIM,
+
+    // BIAS_ADDR_W must mirror via_top's formula: max($clog2(BIAS_DEPTH), $clog2(BIAS_ROW_STRIDE)).
+    // When BIAS_ROW_STRIDE > BIAS_DEPTH (e.g. C_MLP=384 > 64-deep bias bram for testing),
+    // the AGU's coordinate width forces BIAS_ADDR_W up to $clog2(BIAS_ROW_STRIDE).
+    parameter int BIAS_COORD_W    = (BIAS_ROW_STRIDE > 1) ? $clog2(BIAS_ROW_STRIDE) : 1,
     parameter int FMIB_ADDR_W     = $clog2(FMIB_DEPTH),
     parameter int WT_ADDR_W       = $clog2(WT_DEPTH),
-    parameter int BIAS_ADDR_W     = $clog2(BIAS_DEPTH),
+    parameter int BIAS_ADDR_W     = ($clog2(BIAS_DEPTH) > BIAS_COORD_W) ? $clog2(BIAS_DEPTH) : BIAS_COORD_W,
     parameter int OB_ADDR_W       = $clog2(OB_DEPTH),
     parameter int AB_ADDR_W       = $clog2(AB_DEPTH),
 
@@ -64,7 +76,30 @@ module system_top #(
     parameter int BUF_ADDR_W      = 12,
 
     parameter int CFG_ADDR_W      = AXI_LITE_ADDR_W,
-    parameter int CFG_DATA_W      = AXI_LITE_DATA_W
+    parameter int CFG_DATA_W      = AXI_LITE_DATA_W,
+
+    // ── Memory map (forwarded to via_top) ────────────────────────────────
+    parameter int FMIB_X_BASE     = 0,
+    parameter int WT_Q_BASE       = 0,
+    parameter int WT_K_BASE       = 0,
+    parameter int WT_V_BASE       = 0,
+    parameter int WT_O_BASE       = 0,
+    parameter int WT_M1_BASE      = 0,
+    parameter int WT_M2_BASE      = 0,
+    parameter int BIAS_Q_BASE     = 0,
+    parameter int BIAS_K_BASE     = 1,
+    parameter int BIAS_V_BASE     = 2,
+    parameter int BIAS_M1_BASE    = 3,
+    parameter int BIAS_M2_BASE    = 7,
+    parameter int OB_BASE         = 0,
+    parameter int AB_Q_BASE       = 0,
+    parameter int AB_K_BASE       = 49,
+    parameter int AB_V_BASE       = 98,
+    parameter int AB_S_BASE       = 147,
+    parameter int AB_Z_BASE       = 196,
+    parameter int AB_N1_BASE      = 245,
+    parameter int AB_H_BASE       = 294,
+    parameter int AB_OUT_BASE     = 678
 ) (
     input  logic                          clk,
     input  logic                          rst_n,
@@ -429,6 +464,10 @@ module system_top #(
         .WT_DEPTH        (WT_DEPTH),
         .BIAS_DEPTH      (BIAS_DEPTH),
         .AB_DEPTH        (AB_DEPTH),
+        .FMIB_ADDR_W     (FMIB_ADDR_W),
+        .WT_ADDR_W       (WT_ADDR_W),
+        .BIAS_ADDR_W     (BIAS_ADDR_W),
+        .AB_ADDR_W       (AB_ADDR_W),
         .LN_MAX_CHUNKS   (LN_MAX_CHUNKS),
         .DIM_W           (DIM_WIDTH)
     ) u_buffer_subsystem (
@@ -436,10 +475,13 @@ module system_top #(
         .rst_n      (sys_rst_n),
 
         .cfg_m_dim  (cfg_m_dim),
+        .cfg_c_dim  (cfg_c_dim),
+        .cfg_c_mlp_dim (cfg_c_mlp_dim),
 
         .unpack_start (unpack_start),
         .pack_start   (pack_start),
         .unpack_type  (unpack_type),
+        .unpack_target_phase (via_xfer_mem_phase),
 
         // From mem_controller (DMA write fanout)
         .buf_act_a_wr_en   (buf_act_a_wr_en),
@@ -504,6 +546,32 @@ module system_top #(
         .BIAS_DEPTH      (BIAS_DEPTH),
         .OB_DEPTH        (OB_DEPTH),
         .AB_DEPTH        (AB_DEPTH),
+        .FMIB_ROW_STRIDE (FMIB_ROW_STRIDE),
+        .WT_ROW_STRIDE   (WT_ROW_STRIDE),
+        .BIAS_ROW_STRIDE (BIAS_ROW_STRIDE),
+        .OB_ROW_STRIDE   (OB_ROW_STRIDE),
+        .AB_ROW_STRIDE   (AB_ROW_STRIDE),
+        .FMIB_X_BASE     (FMIB_X_BASE),
+        .WT_Q_BASE       (WT_Q_BASE),
+        .WT_K_BASE       (WT_K_BASE),
+        .WT_V_BASE       (WT_V_BASE),
+        .WT_O_BASE       (WT_O_BASE),
+        .WT_M1_BASE      (WT_M1_BASE),
+        .WT_M2_BASE      (WT_M2_BASE),
+        .BIAS_Q_BASE     (BIAS_Q_BASE),
+        .BIAS_K_BASE     (BIAS_K_BASE),
+        .BIAS_V_BASE     (BIAS_V_BASE),
+        .BIAS_M1_BASE    (BIAS_M1_BASE),
+        .BIAS_M2_BASE    (BIAS_M2_BASE),
+        .OB_BASE         (OB_BASE),
+        .AB_Q_BASE       (AB_Q_BASE),
+        .AB_K_BASE       (AB_K_BASE),
+        .AB_V_BASE       (AB_V_BASE),
+        .AB_S_BASE       (AB_S_BASE),
+        .AB_Z_BASE       (AB_Z_BASE),
+        .AB_N1_BASE      (AB_N1_BASE),
+        .AB_H_BASE       (AB_H_BASE),
+        .AB_OUT_BASE     (AB_OUT_BASE),
         .AXI_ADDR_W      (AXI_ADDR_W),
         .BUF_ADDR_W      (BUF_ADDR_W)
     ) u_via_top (

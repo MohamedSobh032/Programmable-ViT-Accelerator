@@ -78,11 +78,14 @@ module buffer_subsystem #(
 
     // Runtime config
     input  logic [DIM_W-1:0]                  cfg_m_dim,
+    input  logic [DIM_W-1:0]                  cfg_c_dim,
+    input  logic [DIM_W-1:0]                  cfg_c_mlp_dim,
 
     // ── Strap from mem_controller ────────────────────────────────────────
     input  logic                              unpack_start,  // MRU xfer begins (DMA→compute)
     input  logic                              pack_start,    // MWU xfer begins (compute→DMA)
     input  logic [2:0]                        unpack_type,   // 000/001/010/011 selector
+    input  logic [3:0]                        unpack_target_phase, // controller P_* phase id (live)
 
     // ── DMA side: from mem_controller ────────────────────────────────────
     input  logic                              buf_act_a_wr_en,
@@ -236,6 +239,16 @@ module buffer_subsystem #(
     logic [WT_ADDR_W-1:0]   wt_row_q,   wt_col_q;
     logic [BIAS_ADDR_W-1:0] bias_row_q, bias_col_q;
 
+    // Forward-declared so the tail-lane masking (further below in source
+    // order, but evaluated combinationally) can pick the correct wrap
+    // dimension per channel. Driven by the unpack_phase_q latch logic.
+    localparam logic [3:0] PH_MLP_GEMM1 = 4'd9;
+    logic [3:0]            unpack_phase_q;
+    logic [DIM_W-1:0]      wt_n_out;
+    logic [DIM_W-1:0]      bias_n_out;
+    assign wt_n_out   = (unpack_phase_q == PH_MLP_GEMM1) ? cfg_c_mlp_dim : cfg_c_dim;
+    assign bias_n_out = (unpack_phase_q == PH_MLP_GEMM1) ? cfg_c_mlp_dim : cfg_c_dim;
+
     always_comb begin
         // Build the beat array: stored beats + live last beat
         automatic logic [AXI_DATA_W-1:0] merged [BEATS_PER_ROW];
@@ -258,23 +271,30 @@ module buffer_subsystem #(
     //   FMIB  (MODE_COL): vector spans rows  → use fmib_row_q
     //   WT    (MODE_ROW): vector spans cols  → use wt_col_q
     //   BIAS  (MODE_ROW): vector spans cols  → use bias_col_q
+    // The wrap dimension depends on the channel:
+    //   FMIB  (MODE_COL): rows  → cfg_m_dim
+    //   WT    (MODE_ROW): cols  → wt_n_out   (cfg_c_dim or cfg_c_mlp_dim)
+    //   BIAS  (MODE_ROW): cols  → bias_n_out (cfg_c_dim or cfg_c_mlp_dim)
+    // wt_n_out / bias_n_out are declared further below; SV permits forward
+    // reference within the same module.
     logic [DIM_W-1:0] commit_axis_off;
+    logic [DIM_W-1:0] commit_wrap_dim;
     logic [DIM_W:0]   commit_valid_lanes;
     always_comb begin
         unique case (commit_type)
-            3'b000:  commit_axis_off = DIM_W'(fmib_row_q);
-            3'b001:  commit_axis_off = DIM_W'(wt_col_q);
-            3'b010:  commit_axis_off = DIM_W'(bias_col_q);
-            default: commit_axis_off = '0;
+            3'b000:  begin commit_axis_off = DIM_W'(fmib_row_q); commit_wrap_dim = cfg_m_dim;    end
+            3'b001:  begin commit_axis_off = DIM_W'(wt_col_q);   commit_wrap_dim = wt_n_out;     end
+            3'b010:  begin commit_axis_off = DIM_W'(bias_col_q); commit_wrap_dim = bias_n_out;   end
+            default: begin commit_axis_off = '0;                 commit_wrap_dim = cfg_m_dim;    end
         endcase
 
-        // valid_lanes = clamp(cfg_m_dim - axis_off, 0, SA_DIM)
-        if (commit_axis_off >= cfg_m_dim)
+        // valid_lanes = clamp(commit_wrap_dim - axis_off, 0, SA_DIM)
+        if (commit_axis_off >= commit_wrap_dim)
             commit_valid_lanes = '0;
-        else if ((cfg_m_dim - commit_axis_off) >= DIM_W'(SA_DIM))
+        else if ((commit_wrap_dim - commit_axis_off) >= DIM_W'(SA_DIM))
             commit_valid_lanes = (DIM_W+1)'(SA_DIM);
         else
-            commit_valid_lanes = (DIM_W+1)'(cfg_m_dim - commit_axis_off);
+            commit_valid_lanes = (DIM_W+1)'(commit_wrap_dim - commit_axis_off);
 
         for (int e = 0; e < SA_DIM; e++)
             commit_row_elems[e] = (e < commit_valid_lanes)
@@ -294,6 +314,24 @@ module buffer_subsystem #(
     //                       When row reaches cfg_m_dim, wrap to 0 and col++.
     // The base address is wired externally by the AGU.
 
+    // ─── Per-transfer N_out (column-dimension) latch ──────────────────────
+    // For WT and BIAS unpack the column wrap dimension depends on the
+    // controller phase that triggered the DMA (some weights are C×C, some
+    // are C×C_mlp, etc.). We latch the live phase id at unpack_start and
+    // derive the right N_out for the rest of the transfer.
+    //
+    //   FMIB: column dimension is cfg_c_dim, but FMIB walks rows (MODE_COL)
+    //         so the row-wrap is cfg_m_dim regardless of phase.
+    //   WT:   N_out = cfg_c_mlp_dim for P_MLP_GEMM1, else cfg_c_dim.
+    //   BIAS: N_out = cfg_c_mlp_dim for P_MLP_GEMM1, else cfg_c_dim.
+    //         Since the AGU always reads bias at row=0, BIAS never wraps
+    //         the row counter — col simply increments to N_out and stops.
+    localparam logic [3:0] PH_MLP_GEMM1_DUP_UNUSED = 4'd9;
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n)              unpack_phase_q <= '0;
+        else if (unpack_start)   unpack_phase_q <= unpack_target_phase;
+    end
+
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             fmib_row_q <= '0; fmib_col_q <= '0;
@@ -308,7 +346,7 @@ module buffer_subsystem #(
                     default: ;
                 endcase
             end else if (commit_row) begin
-                // The wrap conditions use `>=` so non-multiple cfg_m_dim
+                // The wrap conditions use `>=` so non-multiple wrap dim
                 // still wraps cleanly. The LHS comparison is left at full
                 // width (no narrow cast) so the `+ SA_DIM` carry never
                 // gets truncated to the address-width modulus — that
@@ -324,18 +362,21 @@ module buffer_subsystem #(
                             fmib_row_q <= fmib_row_q + SA_DIM;
                         end
                     end
-                    3'b001: begin // WT — MODE_ROW: col += SA_DIM, wrap on M_DIM
-                        if ((wt_col_q + SA_DIM) >= cfg_m_dim) begin
+                    3'b001: begin // WT — MODE_ROW: col += SA_DIM, wrap on N_out
+                        if ((wt_col_q + SA_DIM) >= wt_n_out) begin
                             wt_col_q <= '0;
                             wt_row_q <= wt_row_q + 1'b1;
                         end else begin
                             wt_col_q <= wt_col_q + SA_DIM;
                         end
                     end
-                    3'b010: begin // BIAS — MODE_ROW: col += SA_DIM, wrap on M_DIM
-                        if ((bias_col_q + SA_DIM) >= cfg_m_dim) begin
+                    3'b010: begin // BIAS — MODE_ROW vector: col += SA_DIM, row stays 0
+                        // AGU always reads bias at row=0, so we keep row=0
+                        // and let col walk up to bias_n_out (≤ BIAS_ROW_STRIDE
+                        // which sets the addressable col range).
+                        if ((bias_col_q + SA_DIM) >= bias_n_out) begin
                             bias_col_q <= '0;
-                            bias_row_q <= bias_row_q + 1'b1;
+                            // Intentionally do NOT advance bias_row_q.
                         end else begin
                             bias_col_q <= bias_col_q + SA_DIM;
                         end
@@ -491,25 +532,41 @@ module buffer_subsystem #(
 
     logic [BUF_ADDR_W-1:0]              beat_offset;
     logic [AB_ADDR_W-1:0]               row_off;
+    logic [AB_ADDR_W-1:0]               chunk_off;
     logic [$clog2(BEATS_PER_ROW > 1 ? BEATS_PER_ROW : 2)-1:0]   bir;
+
+    // Number of SA_DIM-wide chunks in one logical output row
+    // (e.g. C_DIM=96, SA_DIM=16 → 6). Always ≥1.
+    logic [DIM_W-1:0]                   chunks_per_row;
 
     logic [AXI_DATA_W-1:0]              comb_beat_slice;
 
     always_comb begin
+        chunks_per_row = (cfg_c_dim + DIM_W'(SA_DIM) - DIM_W'(1)) / DIM_W'(SA_DIM);
+        if (chunks_per_row == '0)
+            chunks_per_row = DIM_W'(1);
+
         // Use latched base when loaded, otherwise track the live address.
         beat_offset = pack_base_loaded
                         ? (mwu_beat_idx - pack_base_beat)
                         : '0;
-        row_off     = AB_ADDR_W'(beat_offset / BEATS_PER_ROW);
-        bir         = $clog2(BEATS_PER_ROW > 1 ? BEATS_PER_ROW : 2)'(beat_offset % BEATS_PER_ROW);
+
+        // Row-major (row, chunk) walk of AB_OUT:
+        //   row_off   = beat_offset / chunks_per_row
+        //   chunk_off = beat_offset % chunks_per_row
+        // Each beat is one SA_DIM-wide BRAM row at AB[row, chunk*SA_DIM].
+        row_off   = AB_ADDR_W'(beat_offset / BUF_ADDR_W'(chunks_per_row));
+        chunk_off = AB_ADDR_W'(beat_offset % BUF_ADDR_W'(chunks_per_row));
+        bir       = $clog2(BEATS_PER_ROW > 1 ? BEATS_PER_ROW : 2)'(0);
     end
 
 
-    // Drive processing_core's AB Port C row counter only. The base address
-    // is wired externally from the AGU.
+    // Drive processing_core's AB Port C (row, col) counters. The base address
+    // is wired externally from the AGU. col advances by SA_DIM per chunk so
+    // the diagonal-bank AGU lands on the correct in-row tile.
     // SYNC-BRAM revert: change `row_off_q` → `row_off`.
     assign ab_rd_row_c = row_off;
-    assign ab_rd_col_c = '0;
+    assign ab_rd_col_c = AB_ADDR_W'(chunk_off * AB_ADDR_W'(SA_DIM));
 
     // Slice the SA_DIM-byte BRAM row into the requested 128-b beat.
     // SYNC-BRAM revert: change `bir_q` → `bir`.
