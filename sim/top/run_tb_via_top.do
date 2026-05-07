@@ -46,6 +46,12 @@ vlog -sv ./rtl/softmax/lut_based/softmax_input_vectors.sv
 vlog -sv ./rtl/softmax/lut_based/softmax_top.sv
 
 # ---- Controller / AGU ----
+vlog -sv ./rtl/control/controller_core_pkg.sv
+vlog -sv ./rtl/control/controller_phase_fsm.sv
+vlog -sv ./rtl/control/controller_phase_context.sv
+vlog -sv ./rtl/control/controller_phase_decode.sv
+vlog -sv ./rtl/control/controller_nl_tracker.sv
+vlog -sv ./rtl/control/controller_dma_sequencer.sv
 vlog -sv ./rtl/control/controller_core.sv
 vlog -sv ./rtl/control/agu_core.sv
 

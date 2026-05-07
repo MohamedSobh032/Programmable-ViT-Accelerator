@@ -56,8 +56,14 @@ vlog -sv ./rtl/memory/dram_address_handler.sv
 # ── Control plane ─────────────────────────────────────────────────────────────
 vlog -sv ./rtl/control/axilite_regs.sv
 vlog -sv ./rtl/control/control_register_file.sv
-vlog -sv ./rtl/control/agu_core.sv
+vlog -sv ./rtl/control/controller_core_pkg.sv
+vlog -sv ./rtl/control/controller_phase_fsm.sv
+vlog -sv ./rtl/control/controller_phase_context.sv
+vlog -sv ./rtl/control/controller_phase_decode.sv
+vlog -sv ./rtl/control/controller_nl_tracker.sv
+vlog -sv ./rtl/control/controller_dma_sequencer.sv
 vlog -sv ./rtl/control/controller_core.sv
+vlog -sv ./rtl/control/agu_core.sv
 
 # ── Processing core + top ─────────────────────────────────────────────────────
 vlog -sv ./rtl/top/non_linear_block.sv

@@ -1,0 +1,130 @@
+// Row/column progress tracker for NL and SA-writeback streams.
+// Generates AGU-facing coordinates and completion flags for streamed beats.
+module controller_nl_tracker #(
+    parameter int DIM_WIDTH      = 16,
+    parameter int SA_DIM         = 16,
+    parameter int LN_CHUNK_CNT_W = 8,
+    parameter int SM_VECTOR_DIM  = 49
+) (
+    input  logic                          clk,
+    input  logic                          rst_n,
+    input  logic [3:0]                    phase_id,
+    input  logic                          phase_change,
+    input  logic [DIM_WIDTH-1:0]          cfg_M,
+    input  logic [DIM_WIDTH-1:0]          cfg_C,
+    input  logic [DIM_WIDTH-1:0]          cfg_C_mlp,
+    input  logic [DIM_WIDTH-1:0]          cfg_head_dim_eff,
+    input  logic [LN_CHUNK_CNT_W-1:0]     cfg_ln_num_chunks,
+    input  logic                          pre_attn_ob_fill_active,
+    input  logic                          ctrl_nl_valid,
+    input  logic                          ctrl_ob_load_valid,
+    input  logic                          nl_out_valid,
+    output logic                          pre_attn_ob_fill_last,
+    output logic                          nl_in_done,
+    output logic                          nl_out_done,
+    output logic [DIM_WIDTH-1:0]          nl_in_row,
+    output logic [DIM_WIDTH-1:0]          nl_in_col,
+    output logic [DIM_WIDTH-1:0]          nl_out_row,
+    output logic [DIM_WIDTH-1:0]          nl_out_col
+);
+
+    import controller_core_pkg::*;
+
+    logic [LN_CHUNK_CNT_W-1:0] nl_in_chunk_idx;
+    logic [LN_CHUNK_CNT_W-1:0] nl_out_chunk_idx;
+    logic                      nl_in_row_wrap;
+    logic                      nl_out_row_wrap;
+    logic                      nl_in_beat;
+    logic                      nl_out_beat;
+
+    always_comb begin
+        unique case (phase_id)
+            P_NORM1, P_NORM2 :
+                nl_in_row_wrap = (nl_in_chunk_idx == (cfg_ln_num_chunks - 1'b1));
+            P_MLP_ACT :
+                nl_in_row_wrap = ((nl_in_col + DIM_WIDTH'(SA_DIM)) >= cfg_C_mlp);
+            P_ATTN_SM :
+                nl_in_row_wrap = ((nl_in_col + DIM_WIDTH'(SA_DIM)) >= DIM_WIDTH'(SM_VECTOR_DIM));
+            P_QKV_Q, P_QKV_K, P_QKV_V :
+                nl_in_row_wrap = ((nl_in_col + DIM_WIDTH'(SA_DIM)) >= cfg_C);
+            P_V :
+                nl_in_row_wrap = ((nl_in_col + DIM_WIDTH'(SA_DIM)) >= cfg_head_dim_eff);
+            default :
+                nl_in_row_wrap = 1'b0;
+        endcase
+
+        unique case (phase_id)
+            P_ATTN_SM :
+                nl_out_row_wrap = ((nl_out_col + DIM_WIDTH'(SA_DIM)) >= DIM_WIDTH'(SM_VECTOR_DIM));
+            P_NORM1, P_NORM2 :
+                nl_out_row_wrap = (nl_out_chunk_idx == (cfg_ln_num_chunks - 1'b1));
+            P_MLP_ACT :
+                nl_out_row_wrap = ((nl_out_col + DIM_WIDTH'(SA_DIM)) >= cfg_C_mlp);
+            P_QKV_Q, P_QKV_K, P_QKV_V :
+                nl_out_row_wrap = ((nl_out_col + DIM_WIDTH'(SA_DIM)) >= cfg_C);
+            P_V :
+                nl_out_row_wrap = ((nl_out_col + DIM_WIDTH'(SA_DIM)) >= cfg_head_dim_eff);
+            default :
+                nl_out_row_wrap = 1'b0;
+        endcase
+    end
+
+    assign pre_attn_ob_fill_last = pre_attn_ob_fill_active
+                                && nl_in_row_wrap
+                                && (nl_in_row == (cfg_M - 1'b1));
+    assign nl_in_beat            = ctrl_nl_valid || ctrl_ob_load_valid;
+    assign nl_out_beat           = nl_out_valid && uses_nl_counters(phase_id);
+
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            nl_in_row        <= '0;
+            nl_in_col        <= '0;
+            nl_in_chunk_idx  <= '0;
+            nl_out_row       <= '0;
+            nl_out_col       <= '0;
+            nl_out_chunk_idx <= '0;
+            nl_in_done       <= 1'b0;
+            nl_out_done      <= 1'b0;
+        end else if (phase_change || pre_attn_ob_fill_last) begin
+            nl_in_row        <= '0;
+            nl_in_col        <= '0;
+            nl_in_chunk_idx  <= '0;
+            nl_out_row       <= '0;
+            nl_out_col       <= '0;
+            nl_out_chunk_idx <= '0;
+            nl_in_done       <= 1'b0;
+            nl_out_done      <= 1'b0;
+        end else begin
+            if (nl_in_beat && !nl_in_done) begin
+                if (nl_in_row_wrap) begin
+                    nl_in_col       <= '0;
+                    nl_in_chunk_idx <= '0;
+                    if (nl_in_row == (cfg_M - 1'b1)) begin
+                        nl_in_done <= 1'b1;
+                    end else begin
+                        nl_in_row <= nl_in_row + 1'b1;
+                    end
+                end else begin
+                    nl_in_col       <= nl_in_col + DIM_WIDTH'(SA_DIM);
+                    nl_in_chunk_idx <= nl_in_chunk_idx + 1'b1;
+                end
+            end
+
+            if (nl_out_beat && !nl_out_done) begin
+                if (nl_out_row_wrap) begin
+                    nl_out_col       <= '0;
+                    nl_out_chunk_idx <= '0;
+                    if (nl_out_row == (cfg_M - 1'b1)) begin
+                        nl_out_done <= 1'b1;
+                    end else begin
+                        nl_out_row <= nl_out_row + 1'b1;
+                    end
+                end else begin
+                    nl_out_col       <= nl_out_col + DIM_WIDTH'(SA_DIM);
+                    nl_out_chunk_idx <= nl_out_chunk_idx + 1'b1;
+                end
+            end
+        end
+    end
+
+endmodule
