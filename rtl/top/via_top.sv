@@ -3,7 +3,7 @@
 // ----------------------------------------------------------------------------
 // Top-level wrapper: instantiates controller_core + agu_core + processing_core
 // and exposes the buffer-preload write ports plus a single host readback path
-// (AB read port C).
+// (shared AB read port B).
 // ============================================================================
 
 module via_top #(
@@ -22,13 +22,13 @@ module via_top #(
     parameter int FMIB_DEPTH      = 384,
     parameter int WT_DEPTH        = 576,
     parameter int BIAS_DEPTH      = 96,
-    parameter int OB_DEPTH        = 294,
+    parameter int OB_DEPTH        = 2352,
     parameter int AB_DEPTH        = 882,
 
     parameter int FMIB_ROW_STRIDE = SA_DIM,
     parameter int WT_ROW_STRIDE   = SA_DIM,
     parameter int BIAS_ROW_STRIDE = SA_DIM,
-    parameter int OB_ROW_STRIDE   = SA_DIM,
+    parameter int OB_ROW_STRIDE   = 384,
     parameter int AB_ROW_STRIDE   = SA_DIM,
 
     parameter int FMIB_ADDR_W     = $clog2(FMIB_DEPTH),
@@ -64,8 +64,9 @@ module via_top #(
     parameter int BIAS_M1_BASE    = 3,
     parameter int BIAS_M2_BASE    = 7,
 
-    // Output Buffer
+    // Output Buffer slots
     parameter int OB_BASE         = 0,
+    parameter int OB_ATTN_BASE    = 1176,
 
     // Activation Buffer slots
     parameter int AB_Q_BASE       = 0,
@@ -123,7 +124,7 @@ module via_top #(
     input  logic [LN_PARAM_ADDR_W-1:0]        ln_param_wr_addr,
     input  logic [LN_PARAM_ROW_W-1:0]         ln_param_wr_data,
 
-    // ==== Activation Buffer host readback (Port C) ====
+    // ==== Activation Buffer host readback (shared Port B) ====
     input  logic [AB_ADDR_W-1:0]              ab_rd_row,
     input  logic [AB_ADDR_W-1:0]              ab_rd_col,
     output logic signed [DATA_WIDTH-1:0]      ab_rd_data [SA_DIM],
@@ -145,7 +146,8 @@ module via_top #(
     logic [DIM_WIDTH-1:0]             ctrl_sa_k;
     logic [1:0]                       ctrl_si_mode;
     logic [1:0]                       ctrl_twa_mode;
-    logic                             ctrl_ob_skip_fmib;
+    logic                             ctrl_ob_load_valid;
+    logic                             ctrl_norm_stage_is_mlp;
     logic [2:0]                       ctrl_nl_mode;
     logic                             ctrl_nl_valid;
     logic                             ctrl_am_start_mat;
@@ -168,6 +170,7 @@ module via_top #(
     logic                             agu_rd_bias_mode;
     logic [OB_ADDR_W-1:0]             agu_wr_ob_base;
     logic [OB_ADDR_W-1:0]             agu_rd_ob_base_addr;
+    logic [OB_ADDR_W-1:0]             agu_rd_ob_base_addr_b;
     logic [OB_ADDR_W-1:0]             agu_rd_ob_row_addr;
     logic [OB_ADDR_W-1:0]             agu_rd_ob_col_addr;
     logic                             agu_rd_ob_mode;
@@ -179,7 +182,6 @@ module via_top #(
     logic [AB_ADDR_W-1:0]             agu_rd_ab_a_col_offset;
     logic [AB_ADDR_W-1:0]             agu_rd_ab_b_col_offset;
     logic                             agu_rd_ab_b_transpose;
-    logic                             agu_rd_ab_b_use_res_addr;
     logic                             agu_rd_ab_mode_a;
     logic                             agu_rd_ab_mode_b;
 
@@ -225,6 +227,7 @@ module via_top #(
         .phase_id                (phase_id),
         .active_head_id          (active_head_id),
         .active_head_col         (active_head_col),
+        .ctrl_norm_stage_is_mlp  (ctrl_norm_stage_is_mlp),
         .ctrl_nl_in_row          (ctrl_nl_in_row),
         .ctrl_nl_in_col          (ctrl_nl_in_col),
         .ctrl_nl_out_row         (ctrl_nl_out_row),
@@ -235,7 +238,7 @@ module via_top #(
         .ctrl_sa_k               (ctrl_sa_k),
         .ctrl_si_mode            (ctrl_si_mode),
         .ctrl_twa_mode           (ctrl_twa_mode),
-        .ctrl_ob_skip_fmib       (ctrl_ob_skip_fmib),
+        .ctrl_ob_load_valid      (ctrl_ob_load_valid),
         .ctrl_nl_mode            (ctrl_nl_mode),
         .ctrl_nl_valid           (ctrl_nl_valid),
         .ctrl_am_start_mat       (ctrl_am_start_mat),
@@ -268,6 +271,7 @@ module via_top #(
         .BIAS_M1_BASE(BIAS_M1_BASE),
         .BIAS_M2_BASE(BIAS_M2_BASE),
         .OB_BASE     (OB_BASE),
+        .OB_ATTN_BASE(OB_ATTN_BASE),
         .AB_Q_BASE   (AB_Q_BASE),
         .AB_K_BASE   (AB_K_BASE),
         .AB_V_BASE   (AB_V_BASE),
@@ -281,6 +285,7 @@ module via_top #(
         .rst_n                  (rst_n),
         .phase_id               (phase_id),
         .active_head_col        (active_head_col),
+        .norm_stage_is_mlp      (ctrl_norm_stage_is_mlp),
         .nl_in_row              (ctrl_nl_in_row),
         .nl_in_col              (ctrl_nl_in_col),
         .nl_out_row             (ctrl_nl_out_row),
@@ -299,6 +304,7 @@ module via_top #(
         .agu_rd_bias_mode       (agu_rd_bias_mode),
         .agu_wr_ob_base         (agu_wr_ob_base),
         .agu_rd_ob_base_addr    (agu_rd_ob_base_addr),
+        .agu_rd_ob_base_addr_b  (agu_rd_ob_base_addr_b),
         .agu_rd_ob_row_addr     (agu_rd_ob_row_addr),
         .agu_rd_ob_col_addr     (agu_rd_ob_col_addr),
         .agu_rd_ob_mode         (agu_rd_ob_mode),
@@ -310,7 +316,6 @@ module via_top #(
         .agu_rd_ab_a_col_offset (agu_rd_ab_a_col_offset),
         .agu_rd_ab_b_col_offset (agu_rd_ab_b_col_offset),
         .agu_rd_ab_b_transpose  (agu_rd_ab_b_transpose),
-        .agu_rd_ab_b_use_res_addr(agu_rd_ab_b_use_res_addr),
         .agu_rd_ab_mode_a       (agu_rd_ab_mode_a),
         .agu_rd_ab_mode_b       (agu_rd_ab_mode_b),
         .agu_wr_wt_base         (agu_wr_wt_base),
@@ -384,6 +389,7 @@ module via_top #(
         .agu_rd_bias_mode        (agu_rd_bias_mode),
         .agu_wr_ob_base          (agu_wr_ob_base),
         .agu_rd_ob_base_addr     (agu_rd_ob_base_addr),
+        .agu_rd_ob_base_addr_b   (agu_rd_ob_base_addr_b),
         .agu_rd_ob_row_addr      (agu_rd_ob_row_addr),
         .agu_rd_ob_col_addr      (agu_rd_ob_col_addr),
         .agu_rd_ob_mode          (agu_rd_ob_mode),
@@ -395,13 +401,12 @@ module via_top #(
         .agu_rd_ab_a_col_offset  (agu_rd_ab_a_col_offset),
         .agu_rd_ab_b_col_offset  (agu_rd_ab_b_col_offset),
         .agu_rd_ab_b_transpose   (agu_rd_ab_b_transpose),
-        .agu_rd_ab_b_use_res_addr(agu_rd_ab_b_use_res_addr),
-        .agu_rd_ab_base_c        (agu_rd_ab_out_base),
-        .agu_rd_ab_row_c         (ab_rd_row),
-        .agu_rd_ab_col_c         (ab_rd_col),
+        .agu_rd_ab_out_base      (agu_rd_ab_out_base),
+        .agu_rd_ab_out_row       (ab_rd_row),
+        .agu_rd_ab_out_col       (ab_rd_col),
         .agu_rd_ab_mode_a        (agu_rd_ab_mode_a),
         .agu_rd_ab_mode_b        (agu_rd_ab_mode_b),
-        .agu_rd_ab_mode_c        (1'b0),
+        .agu_rd_ab_out_mode      (1'b0),
         .ab_out_data             (ab_rd_data),
 
         // Controller commands
@@ -411,7 +416,7 @@ module via_top #(
         .ctrl_sa_k               (ctrl_sa_k),
         .ctrl_si_mode            (ctrl_si_mode),
         .ctrl_twa_mode           (ctrl_twa_mode),
-        .ctrl_ob_skip_fmib       (ctrl_ob_skip_fmib),
+        .ctrl_ob_load_valid      (ctrl_ob_load_valid),
         .ctrl_nl_mode            (ctrl_nl_mode),
         .ctrl_nl_valid           (ctrl_nl_valid),
 

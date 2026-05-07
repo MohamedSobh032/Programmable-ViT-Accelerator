@@ -27,8 +27,9 @@ module agu_core #(
     parameter int BIAS_M1_BASE   = 3,
     parameter int BIAS_M2_BASE   = 7,
 
-    // Output Buffer (single SA-result scratchpad)
+    // Output Buffer slots
     parameter int OB_BASE        = 0,
+    parameter int OB_ATTN_BASE   = 0,
 
     // Activation Buffer slots
     parameter int AB_Q_BASE      = 0,
@@ -46,6 +47,7 @@ module agu_core #(
     // Phase id (mirrors controller_core encoding)
     input  logic [3:0]                 phase_id,
     input  logic [DIM_WIDTH-1:0]       active_head_col,
+    input  logic                       norm_stage_is_mlp,
 
     // NL row/col addresses sourced from controller_core. Element units;
     // column counters are multiples of SA_DIM. The AGU is a pure
@@ -74,6 +76,7 @@ module agu_core #(
 
     output logic [OB_ADDR_W-1:0]       agu_wr_ob_base,
     output logic [OB_ADDR_W-1:0]       agu_rd_ob_base_addr,
+    output logic [OB_ADDR_W-1:0]       agu_rd_ob_base_addr_b,
     output logic [OB_ADDR_W-1:0]       agu_rd_ob_row_addr,
     output logic [OB_ADDR_W-1:0]       agu_rd_ob_col_addr,
     output logic                       agu_rd_ob_mode,
@@ -87,7 +90,6 @@ module agu_core #(
     output logic [AB_ADDR_W-1:0]       agu_rd_ab_a_col_offset,
     output logic [AB_ADDR_W-1:0]       agu_rd_ab_b_col_offset,
     output logic                       agu_rd_ab_b_transpose,
-    output logic                       agu_rd_ab_b_use_res_addr,
     output logic                       agu_rd_ab_mode_a,
     output logic                       agu_rd_ab_mode_b,
 
@@ -162,6 +164,7 @@ module agu_core #(
 
     function automatic [AB_ADDR_W-1:0] ab_src_a_base_f(input logic [3:0] p);
         unique case (p)
+            P_QKV_Q, P_QKV_K, P_QKV_V,
             P_S         : ab_src_a_base_f = AB_ADDR_W'(AB_Q_BASE);
             P_V         : ab_src_a_base_f = AB_ADDR_W'(AB_S_BASE);
             P_PROJ      : ab_src_a_base_f = AB_ADDR_W'(AB_Z_BASE);
@@ -175,7 +178,6 @@ module agu_core #(
         unique case (p)
             P_S         : ab_src_b_base_f = AB_ADDR_W'(AB_K_BASE);
             P_V         : ab_src_b_base_f = AB_ADDR_W'(AB_V_BASE);
-            P_MLP_GEMM2 : ab_src_b_base_f = AB_ADDR_W'(AB_N1_BASE); // residual_2
             default     : ab_src_b_base_f = '0;
         endcase
     endfunction
@@ -188,11 +190,11 @@ module agu_core #(
     endfunction
 
     always_comb begin
-        // FMIB read base : original X (used by SA matrix-A in QKV phases)
+        // FMIB read base : original X (used by the pre-attention OB prefill)
         // FMIB residual base : original X (used by TWA residual_1 in PROJ)
         agu_rd_fmib_base       = FMIB_ADDR_W'(FMIB_X_BASE);
         agu_rd_fmib_resid_base = FMIB_ADDR_W'(FMIB_X_BASE);
-        agu_rd_fmib_mode       = MODE_COL;
+        agu_rd_fmib_mode       = MODE_ROW;
         agu_rd_fmib_resid_mode = MODE_ROW;
 
         agu_rd_wt_base          = wt_base_f(phase_id);
@@ -201,10 +203,12 @@ module agu_core #(
         agu_rd_bias_row_addr    = '0;
         agu_rd_bias_mode        = MODE_ROW;
 
-        // OB write/read : single scratchpad slot at OB_BASE.
-        // Row/col on the read side come from controller_core's input-side counter.
+        // OB write/read : scratch slot at OB_BASE, retained attention slot at
+        // OB_ATTN_BASE. Row/col on the read side come from controller_core's
+        // input-side counter.
         agu_wr_ob_base       = OB_ADDR_W'(OB_BASE);
         agu_rd_ob_base_addr  = OB_ADDR_W'(OB_BASE);
+        agu_rd_ob_base_addr_b = OB_ADDR_W'(OB_BASE);
         agu_rd_ob_row_addr   = OB_ADDR_W'(nl_in_row);
         agu_rd_ob_col_addr   = OB_ADDR_W'(nl_in_col);
         agu_rd_ob_mode       = MODE_ROW;
@@ -229,11 +233,13 @@ module agu_core #(
         agu_rd_ab_a_col_offset    = '0;
         agu_rd_ab_b_col_offset    = '0;
         agu_rd_ab_b_transpose     = 1'b0;
-        agu_rd_ab_b_use_res_addr  = 1'b0;
         agu_rd_ab_mode_a          = MODE_COL;
         agu_rd_ab_mode_b          = ab_src_b_mode_f(phase_id);
 
         unique case (phase_id)
+            P_QKV_Q, P_QKV_K, P_QKV_V: begin
+                agu_rd_ab_base_a = AB_ADDR_W'(AB_N1_BASE);
+            end
             P_S: begin
                 agu_rd_ab_a_col_offset = AB_ADDR_W'(active_head_col);
                 agu_rd_ab_b_col_offset = AB_ADDR_W'(active_head_col);
@@ -243,8 +249,16 @@ module agu_core #(
                 agu_rd_ab_b_col_offset = AB_ADDR_W'(active_head_col);
                 agu_wr_ab_col          = AB_ADDR_W'(active_head_col + nl_out_col);
             end
+            P_PROJ: begin
+                agu_wr_ob_base = OB_ADDR_W'(OB_ATTN_BASE);
+            end
+            P_NORM1: begin
+                if (norm_stage_is_mlp) begin
+                    agu_rd_ob_base_addr = OB_ADDR_W'(OB_ATTN_BASE);
+                end
+            end
             P_MLP_GEMM2: begin
-                agu_rd_ab_b_use_res_addr = 1'b1;
+                agu_rd_ob_base_addr_b = OB_ADDR_W'(OB_ATTN_BASE);
             end
             default: ;
         endcase

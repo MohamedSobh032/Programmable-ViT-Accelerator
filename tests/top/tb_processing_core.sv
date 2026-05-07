@@ -92,6 +92,7 @@ module tb_processing_core;
     logic                          agu_rd_bias_mode;
     logic [OB_ADDR_W-1:0]          agu_wr_ob_base;
     logic [OB_ADDR_W-1:0]          agu_rd_ob_base_addr;
+    logic [OB_ADDR_W-1:0]          agu_rd_ob_base_addr_b;
     logic [OB_ADDR_W-1:0]          agu_rd_ob_row_addr;
     logic [OB_ADDR_W-1:0]          agu_rd_ob_col_addr;
     logic                          agu_rd_ob_mode;
@@ -106,13 +107,12 @@ module tb_processing_core;
     logic [AB_ADDR_W-1:0]          agu_rd_ab_a_col_offset;
     logic [AB_ADDR_W-1:0]          agu_rd_ab_b_col_offset;
     logic                          agu_rd_ab_b_transpose;
-    logic                          agu_rd_ab_b_use_res_addr;
-    logic [AB_ADDR_W-1:0]          agu_rd_ab_base_c;
-    logic [AB_ADDR_W-1:0]          agu_rd_ab_row_c;
-    logic [AB_ADDR_W-1:0]          agu_rd_ab_col_c;
+    logic [AB_ADDR_W-1:0]          agu_rd_ab_out_base;
+    logic [AB_ADDR_W-1:0]          agu_rd_ab_out_row;
+    logic [AB_ADDR_W-1:0]          agu_rd_ab_out_col;
     logic                          agu_rd_ab_mode_a;
     logic                          agu_rd_ab_mode_b;
-    logic                          agu_rd_ab_mode_c;
+    logic                          agu_rd_ab_out_mode;
     logic signed [DATA_WIDTH-1:0]  ab_out_data [SA_DIM];
 
     // Control
@@ -122,7 +122,7 @@ module tb_processing_core;
     logic [DIM_WIDTH-1:0]          ctrl_sa_k;
     logic [1:0]                    ctrl_si_mode;
     logic [1:0]                    ctrl_twa_mode;
-    logic                          ctrl_ob_skip_fmib;
+    logic                          ctrl_ob_load_valid;
     logic [2:0]                    ctrl_nl_mode;
     logic                          ctrl_nl_valid;
     logic                          sa_busy;
@@ -198,6 +198,7 @@ module tb_processing_core;
         .agu_rd_bias_mode       (agu_rd_bias_mode),
         .agu_wr_ob_base         (agu_wr_ob_base),
         .agu_rd_ob_base_addr    (agu_rd_ob_base_addr),
+        .agu_rd_ob_base_addr_b  (agu_rd_ob_base_addr_b),
         .agu_rd_ob_row_addr     (agu_rd_ob_row_addr),
         .agu_rd_ob_col_addr     (agu_rd_ob_col_addr),
         .agu_rd_ob_mode         (agu_rd_ob_mode),
@@ -209,13 +210,12 @@ module tb_processing_core;
         .agu_rd_ab_a_col_offset (agu_rd_ab_a_col_offset),
         .agu_rd_ab_b_col_offset (agu_rd_ab_b_col_offset),
         .agu_rd_ab_b_transpose  (agu_rd_ab_b_transpose),
-        .agu_rd_ab_b_use_res_addr(agu_rd_ab_b_use_res_addr),
-        .agu_rd_ab_base_c       (agu_rd_ab_base_c),
-        .agu_rd_ab_row_c        (agu_rd_ab_row_c),
-        .agu_rd_ab_col_c        (agu_rd_ab_col_c),
+        .agu_rd_ab_out_base     (agu_rd_ab_out_base),
+        .agu_rd_ab_out_row      (agu_rd_ab_out_row),
+        .agu_rd_ab_out_col      (agu_rd_ab_out_col),
         .agu_rd_ab_mode_a       (agu_rd_ab_mode_a),
         .agu_rd_ab_mode_b       (agu_rd_ab_mode_b),
-        .agu_rd_ab_mode_c       (agu_rd_ab_mode_c),
+        .agu_rd_ab_out_mode     (agu_rd_ab_out_mode),
         .ab_out_data            (ab_out_data),
         .ctrl_sa_start          (ctrl_sa_start),
         .ctrl_sa_m              (ctrl_sa_m),
@@ -223,7 +223,7 @@ module tb_processing_core;
         .ctrl_sa_k              (ctrl_sa_k),
         .ctrl_si_mode           (ctrl_si_mode),
         .ctrl_twa_mode          (ctrl_twa_mode),
-        .ctrl_ob_skip_fmib      (ctrl_ob_skip_fmib),
+        .ctrl_ob_load_valid     (ctrl_ob_load_valid),
         .ctrl_nl_mode           (ctrl_nl_mode),
         .ctrl_nl_valid          (ctrl_nl_valid),
         .sa_busy                (sa_busy),
@@ -329,6 +329,7 @@ module tb_processing_core;
         agu_rd_bias_mode        = 1'b0;
         agu_wr_ob_base          = 0;
         agu_rd_ob_base_addr     = 0;
+        agu_rd_ob_base_addr_b   = 0;
         agu_rd_ob_row_addr      = 0;
         agu_rd_ob_col_addr      = 0;
         agu_rd_ob_mode          = 1'b0;
@@ -338,20 +339,19 @@ module tb_processing_core;
         agu_rd_ab_a_col_offset  = 0;
         agu_rd_ab_b_col_offset  = 0;
         agu_rd_ab_b_transpose   = 0;
-        agu_rd_ab_b_use_res_addr = 0;
-        agu_rd_ab_base_c        = 0;
-        agu_rd_ab_row_c         = 0;
-        agu_rd_ab_col_c         = 0;
+        agu_rd_ab_out_base      = 0;
+        agu_rd_ab_out_row       = 0;
+        agu_rd_ab_out_col       = 0;
         agu_rd_ab_mode_a        = 1'b1;
         agu_rd_ab_mode_b        = 1'b0;
-        agu_rd_ab_mode_c        = 1'b0;
+        agu_rd_ab_out_mode      = 1'b0;
         ctrl_sa_start           = 0;
         ctrl_sa_m               = 0;
         ctrl_sa_n               = 0;
         ctrl_sa_k               = 0;
         ctrl_si_mode            = 2'b00;
         ctrl_twa_mode           = 2'b00;
-        ctrl_ob_skip_fmib       = 0;
+        ctrl_ob_load_valid      = 0;
         ctrl_nl_mode            = 3'd0;
         ctrl_nl_valid           = 0;
         ctrl_requant_shift      = 8'd0;
@@ -424,7 +424,6 @@ module tb_processing_core;
         @(posedge clk);
         ctrl_si_mode           <= 2'b00;     // FMIB x Weights
         ctrl_twa_mode          <= 2'b01;     // Add bias
-        ctrl_ob_skip_fmib      <= 1'b0;
         ctrl_nl_mode           <= 3'd0;
         ctrl_nl_valid          <= 1'b0;
         agu_rd_fmib_base       <= '0;
@@ -490,15 +489,15 @@ module tb_processing_core;
     int chk_cnt;
 
     task automatic run_readback_check();
-        $display("[%0t] === Phase 6: Readback AB Port C vs expected_out ===", $time);
+        $display("[%0t] === Phase 6: Readback shared AB Port B vs expected_out ===", $time);
         err_cnt = 0;
         chk_cnt = 0;
         @(posedge clk);
-        agu_rd_ab_base_c <= '0;
+        agu_rd_ab_out_base <= '0;
         for (int row = 0; row < M_DIM; row++) begin
             for (int cw = 0; cw < (N_DIM/SA_DIM); cw++) begin
-                agu_rd_ab_row_c <= AB_ADDR_W'(row);
-                agu_rd_ab_col_c <= AB_ADDR_W'(cw * SA_DIM);
+            agu_rd_ab_out_row <= AB_ADDR_W'(row);
+            agu_rd_ab_out_col <= AB_ADDR_W'(cw * SA_DIM);
                 @(posedge clk);  // address registered into BRAM on this edge
                 @(posedge clk);  // data available after registered read latency
                 for (int i = 0; i < SA_DIM; i++) begin

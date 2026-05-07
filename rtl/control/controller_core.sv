@@ -33,6 +33,7 @@ module controller_core #(
     output logic [3:0]                    phase_id,
     output logic [DIM_WIDTH-1:0]          active_head_id,
     output logic [DIM_WIDTH-1:0]          active_head_col,
+    output logic                          ctrl_norm_stage_is_mlp,
 
     // ---- NL row/col addresses to AGU ----
     // Input-side (drive OB-read row/col); Output-side (drive AB-write row/col).
@@ -49,7 +50,7 @@ module controller_core #(
     output logic [DIM_WIDTH-1:0]          ctrl_sa_k,
     output logic [1:0]                    ctrl_si_mode,
     output logic [1:0]                    ctrl_twa_mode,
-    output logic                          ctrl_ob_skip_fmib,
+    output logic                          ctrl_ob_load_valid,
     output logic [2:0]                    ctrl_nl_mode,
     output logic                          ctrl_nl_valid,
     output logic                          ctrl_am_start_mat,
@@ -81,6 +82,9 @@ module controller_core #(
     localparam logic [3:0] P_MLP_GEMM1 = 4'd9;
     localparam logic [3:0] P_MLP_ACT   = 4'd10;
     localparam logic [3:0] P_MLP_GEMM2 = 4'd11;
+    // Reused as the final OB->AB_OUT copy phase. The controller still drives
+    // mem_target_phase=4'd12 for the second LN parameter DMA so the DRAM
+    // address handler can keep its existing LN2 selector.
     localparam logic [3:0] P_NORM2     = 4'd12;
     localparam logic [3:0] P_DONE      = 4'd13;
     localparam logic [3:0] P_FMIB_LOAD = 4'd14;
@@ -153,7 +157,11 @@ module controller_core #(
 
     // Phases that require a LayerNorm parameter DMA load before NL may start.
     function automatic logic needs_ln_load(input logic [3:0] s);
-        needs_ln_load = (s == P_NORM1) || (s == P_NORM2);
+        needs_ln_load = (s == P_NORM1);
+    endfunction
+
+    function automatic logic is_ln_dma_phase(input logic [3:0] s);
+        is_ln_dma_phase = (s == P_NORM1) || (s == P_NORM2);
     endfunction
 
     logic       mem_load_done;     // 1-cycle pulse: any DMA load finished
@@ -166,6 +174,11 @@ module controller_core #(
     logic [DIM_WIDTH-1:0] cfg_num_heads_eff;
     logic [DIM_WIDTH-1:0] cfg_head_dim_eff;
     logic                 last_head;
+    logic                 norm_stage_is_mlp;
+    logic                 pre_attn_ob_fill_active;
+    logic [1:0]           pre_attn_ob_fill_settle_ctr;
+
+    assign ctrl_norm_stage_is_mlp = norm_stage_is_mlp;
 
     assign cfg_num_heads_eff = (cfg_num_heads == '0) ? DIM_WIDTH'(1) : cfg_num_heads;
     assign cfg_head_dim_eff  = (cfg_head_dim  == '0) ? cfg_C         : cfg_head_dim;
@@ -209,6 +222,7 @@ module controller_core #(
     // Combinational : "this beat is the last chunk of the current row"
     logic nl_in_row_wrap;
     logic nl_out_row_wrap;
+    logic pre_attn_ob_fill_last;
 
     always_comb begin
         unique case (state)
@@ -246,7 +260,10 @@ module controller_core #(
     // = nl_out_valid pulse from the NL block.
     logic nl_in_beat;
     logic nl_out_beat;
-    assign nl_in_beat  = ctrl_nl_valid;            // already gated by !nl_busy && !nl_in_done
+    assign pre_attn_ob_fill_last = pre_attn_ob_fill_active
+                                && nl_in_row_wrap
+                                && (nl_in_row == (cfg_M - 1));
+    assign nl_in_beat  = ctrl_nl_valid || ctrl_ob_load_valid;
     assign nl_out_beat = nl_out_valid && uses_nl_counters(state);
 
     always_ff @(posedge clk or negedge rst_n) begin
@@ -259,7 +276,7 @@ module controller_core #(
             nl_out_chunk_idx <= '0;
             nl_in_done       <= 1'b0;
             nl_out_done      <= 1'b0;
-        end else if (phase_change) begin
+        end else if (phase_change || pre_attn_ob_fill_last) begin
             nl_in_row        <= '0;
             nl_in_col        <= '0;
             nl_in_chunk_idx  <= '0;
@@ -321,7 +338,7 @@ module controller_core #(
         next_state = state;
         unique case (state)
             P_IDLE      : if (start)                                          next_state = P_FMIB_LOAD;
-            P_FMIB_LOAD : if (fmib_load_done)                                 next_state = P_QKV_Q;
+            P_FMIB_LOAD : if (fmib_load_done)                                 next_state = P_NORM1;
             P_QKV_Q     : if (sa_phase_done && !sa_busy && sa_writeback_done) next_state = P_QKV_K;
             P_QKV_K     : if (sa_phase_done && !sa_busy && sa_writeback_done) next_state = P_QKV_V;
             P_QKV_V     : if (sa_phase_done && !sa_busy && sa_writeback_done) next_state = P_S;
@@ -329,7 +346,7 @@ module controller_core #(
             P_ATTN_SM   : if (nl_phase_done && !nl_busy)                      next_state = P_V;
             P_V         : if (sa_phase_done && !sa_busy && sa_writeback_done) next_state = last_head ? P_PROJ : P_S;
             P_PROJ      : if (sa_phase_done && !sa_busy)                      next_state = P_NORM1;
-            P_NORM1     : if (nl_phase_done && !nl_busy)                      next_state = P_MLP_GEMM1;
+            P_NORM1     : if (nl_phase_done && !nl_busy)                      next_state = norm_stage_is_mlp ? P_MLP_GEMM1 : P_QKV_Q;
             P_MLP_GEMM1 : if (sa_phase_done && !sa_busy)                      next_state = P_MLP_ACT;
             P_MLP_ACT   : if (nl_phase_done && !nl_busy)                      next_state = P_MLP_GEMM2;
             P_MLP_GEMM2 : if (sa_phase_done && !sa_busy)                      next_state = P_NORM2;
@@ -350,7 +367,7 @@ module controller_core #(
             active_head_id  <= '0;
             active_head_col <= '0;
         end else if (phase_change) begin
-            if ((state == P_IDLE && next_state == P_QKV_Q) ||
+            if ((state == P_NORM1 && next_state == P_QKV_Q) ||
                 (state == P_QKV_V && next_state == P_S)) begin
                 active_head_id  <= '0;
                 active_head_col <= '0;
@@ -361,6 +378,38 @@ module controller_core #(
                 active_head_id  <= '0;
                 active_head_col <= '0;
             end
+        end
+    end
+
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            norm_stage_is_mlp <= 1'b0;
+        end else if (phase_change) begin
+            if ((state == P_FMIB_LOAD && next_state == P_NORM1) || (next_state == P_IDLE)) begin
+                norm_stage_is_mlp <= 1'b0;
+            end else if ((state == P_PROJ) && (next_state == P_NORM1)) begin
+                norm_stage_is_mlp <= 1'b1;
+            end
+        end
+    end
+
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            pre_attn_ob_fill_active <= 1'b0;
+        end else if ((state == P_FMIB_LOAD) && (next_state == P_NORM1)) begin
+            pre_attn_ob_fill_active <= 1'b1;
+        end else if (pre_attn_ob_fill_last || phase_change) begin
+            pre_attn_ob_fill_active <= 1'b0;
+        end
+    end
+
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            pre_attn_ob_fill_settle_ctr <= '0;
+        end else if (pre_attn_ob_fill_last) begin
+            pre_attn_ob_fill_settle_ctr <= 2'd2;
+        end else if (pre_attn_ob_fill_settle_ctr != 2'd0) begin
+            pre_attn_ob_fill_settle_ctr <= pre_attn_ob_fill_settle_ctr - 2'd1;
         end
     end
 
@@ -391,10 +440,17 @@ module controller_core #(
     assign sa_writeback_active = is_sa_writeback_phase(state) && sa_phase_done && !sa_busy;
 
     always_comb begin
-        // For LayerNorm phases (P_NORM1, P_NORM2) the NL block must not receive
-        // data until the LN parameter buffer has been loaded from DRAM.
+        // The first pre-attention norm reuses P_NORM1 for an FMIB->OB prefill
+        // sub-phase before the actual LN beats are issued.
+        ctrl_ob_load_valid = pre_attn_ob_fill_active;
+
+        // For the shared P_NORM1 execution phase, the LN block must not receive
+        // data until the LN parameter buffer has been loaded from DRAM and the
+        // pre-attention OB prefill has completed.
         ctrl_nl_valid = (is_nl_phase(state) || sa_writeback_active)
                      && !nl_busy && !nl_in_done
+                     && !pre_attn_ob_fill_active
+                     && (pre_attn_ob_fill_settle_ctr == 2'd0)
                      && !ln_load_pending;
     end
 
@@ -443,12 +499,11 @@ module controller_core #(
     always_comb begin
         ctrl_si_mode      = 2'b00;
         ctrl_twa_mode     = 2'b00;
-        ctrl_ob_skip_fmib = 1'b0;
         ctrl_nl_mode      = 3'd0;
 
         unique case (state)
             P_QKV_Q, P_QKV_K, P_QKV_V: begin
-                ctrl_si_mode  = 2'b00;  // FMIB(X) * W
+                ctrl_si_mode  = 2'b01;  // act(N1) * W
                 ctrl_twa_mode = 2'b01;  // + bias
                 ctrl_nl_mode  = 3'd0;   // requant -> AB
             end
@@ -483,11 +538,11 @@ module controller_core #(
             end
             P_MLP_GEMM2: begin
                 ctrl_si_mode  = 2'b01;  // act(H) * W2
-                ctrl_twa_mode = 2'b11;  // + bias + residual_2 (N1)
+                ctrl_twa_mode = 2'b11;  // + bias + residual_2 (OB attention)
                 ctrl_nl_mode  = 3'd0;
             end
             P_NORM2: begin
-                ctrl_nl_mode  = 3'd1;
+                ctrl_nl_mode  = 3'd0;   // final OB -> AB_OUT copy for writeback
             end
             default: ;
         endcase
@@ -546,7 +601,7 @@ module controller_core #(
     // High for exactly one cycle while the FSM is in MEM_DONE.
     assign mem_load_done = (mem_state == MEM_DONE);
     assign wt_load_done  = mem_load_done && needs_wt_load(mem_target_phase);
-    assign ln_load_done  = mem_load_done && needs_ln_load(mem_target_phase);
+    assign ln_load_done  = mem_load_done && is_ln_dma_phase(mem_target_phase);
     assign fmib_load_done = mem_load_done && needs_fmib_load(mem_target_phase);
     assign writeback_done = mem_load_done && needs_writeback(mem_target_phase);
     assign mem_target_phase_out = mem_target_phase;
@@ -557,7 +612,11 @@ module controller_core #(
         if (!rst_n) begin
             mem_target_phase <= P_IDLE;
         end else if (mem_load_req) begin
-            mem_target_phase <= next_state;
+            if (needs_ln_load(next_state)) begin
+                mem_target_phase <= (state == P_PROJ) ? P_NORM2 : P_NORM1;
+            end else begin
+                mem_target_phase <= next_state;
+            end
         end
     end
 

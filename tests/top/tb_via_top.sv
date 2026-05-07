@@ -36,7 +36,10 @@ module tb_via_top;
     localparam int FMIB_DEPTH = M_TILES * SA_DIM * C_CHUNKS;
     localparam int WT_DEPTH   = C_MLP_DIM * C_MLP_CHUNKS;
     localparam int BIAS_DEPTH = 64;
-    localparam int OB_DEPTH   = M_DIM * C_MLP_CHUNKS;
+    localparam int OB_ROW_WORDS = OB_ROW_STRIDE / SA_DIM;
+    localparam int OB_ATTN_WORDS = M_DIM * OB_ROW_WORDS;
+    localparam int OB_DEPTH   = M_DIM * C_MLP_CHUNKS + OB_ATTN_WORDS;
+    localparam int OB_ATTN_BASE = M_DIM * C_MLP_CHUNKS;
     localparam int AB_SLOT_WORDS = M_DIM * C_MLP_CHUNKS;
     localparam int AB_DEPTH   = 8 * AB_SLOT_WORDS;
 
@@ -162,6 +165,7 @@ module tb_via_top;
         .BIAS_V_BASE(BIAS_V_BASE),
         .BIAS_M1_BASE(BIAS_M1_BASE),
         .BIAS_M2_BASE(BIAS_M2_BASE),
+        .OB_ATTN_BASE(OB_ATTN_BASE),
         .AB_Q_BASE(AB_Q_BASE),
         .AB_K_BASE(AB_K_BASE),
         .AB_V_BASE(AB_V_BASE),
@@ -242,163 +246,6 @@ module tb_via_top;
     int value_err_cnt;
     int row_err_cnt [0:M_DIM-1];
     int col_err_cnt [0:C_DIM-1];
-    int norm2_x_prints;
-    int norm2_src_x_prints;
-    int mlp2_ob_x_prints;
-    int mlp2_term_x_prints;
-    int mlp2_feed_x_prints;
-    int mlp_act_out_x_prints;
-    int mlp_act_src_x_prints;
-
-    logic [DIM_WIDTH-1:0] mlp2_feed_a_row_q;
-    logic [DIM_WIDTH-1:0] mlp2_feed_a_col_q;
-    logic [DIM_WIDTH-1:0] mlp2_feed_b_row_q;
-    logic [DIM_WIDTH-1:0] mlp2_feed_b_col_q;
-
-    logic mlp2_sa_x;
-    logic mlp2_bias_x;
-    logic mlp2_res2_x;
-    logic mlp2_act_x;
-    logic mlp2_wt_x;
-
-    always_comb begin
-        mlp2_sa_x   = 1'b0;
-        mlp2_bias_x = 1'b0;
-        mlp2_res2_x = 1'b0;
-        mlp2_act_x  = 1'b0;
-        mlp2_wt_x   = 1'b0;
-        for (int lane = 0; lane < SA_DIM; lane++) begin
-            mlp2_sa_x   |= $isunknown(dut.u_processing_core.sa_res_data_q[lane]);
-            mlp2_bias_x |= $isunknown(dut.u_processing_core.bias_rd_data[lane]);
-            mlp2_res2_x |= $isunknown(dut.u_processing_core.ab_rd_b_data[lane]);
-            mlp2_act_x  |= $isunknown(dut.u_processing_core.ab_rd_a_data[lane]);
-            mlp2_wt_x   |= $isunknown(dut.u_processing_core.wt_row_rd_data[lane]);
-        end
-    end
-
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
-            norm2_x_prints     <= 0;
-            norm2_src_x_prints <= 0;
-            mlp2_ob_x_prints   <= 0;
-            mlp2_term_x_prints <= 0;
-            mlp2_feed_x_prints <= 0;
-            mlp_act_out_x_prints <= 0;
-            mlp_act_src_x_prints <= 0;
-            mlp2_feed_a_row_q <= '0;
-            mlp2_feed_a_col_q <= '0;
-            mlp2_feed_b_row_q <= '0;
-            mlp2_feed_b_col_q <= '0;
-        end else begin
-            if (dut.phase_id == 4'd11 && dut.u_processing_core.u_sa_driver.feed_valid) begin
-                mlp2_feed_a_row_q <= dut.u_processing_core.sa_a_row_addr;
-                mlp2_feed_a_col_q <= dut.u_processing_core.sa_a_col_addr;
-                mlp2_feed_b_row_q <= dut.u_processing_core.sa_b_row_addr;
-                mlp2_feed_b_col_q <= dut.u_processing_core.sa_b_col_addr;
-            end
-
-            if (dut.phase_id == 4'd11 && dut.u_processing_core.u_sa_driver.feed_valid_q && mlp2_feed_x_prints < 16) begin
-                for (int lane = 0; lane < SA_DIM; lane++) begin
-                    if ($isunknown(dut.u_processing_core.u_sa_driver.a_feed[lane]) ||
-                        $isunknown(dut.u_processing_core.u_sa_driver.b_feed[lane])) begin
-                        $display("[%0t] MLP2 FEED X a_row=%0d a_col=%0d b_row=%0d b_col=%0d lane=%0d a=%b b=%b",
-                                 $time,
-                                 mlp2_feed_a_row_q,
-                                 mlp2_feed_a_col_q,
-                                 mlp2_feed_b_row_q,
-                                 mlp2_feed_b_col_q,
-                                 lane,
-                                 dut.u_processing_core.u_sa_driver.a_feed[lane],
-                                 dut.u_processing_core.u_sa_driver.b_feed[lane]);
-                        mlp2_feed_x_prints <= mlp2_feed_x_prints + 1;
-                    end
-                end
-            end
-
-            if (dut.phase_id == 4'd10 && dut.u_processing_core.ctrl_nl_valid_q && mlp_act_src_x_prints < 16) begin
-                for (int lane = 0; lane < SA_DIM; lane++) begin
-                    if ($isunknown(dut.u_processing_core.ob_rd_data[lane])) begin
-                        $display("[%0t] MLP_ACT SRC X row=%0d col=%0d lane=%0d raw=%b",
-                                 $time,
-                                 dut.ctrl_nl_in_row,
-                                 dut.ctrl_nl_in_col,
-                                 lane,
-                                 dut.u_processing_core.ob_rd_data[lane]);
-                        mlp_act_src_x_prints <= mlp_act_src_x_prints + 1;
-                    end
-                end
-            end
-
-            if (dut.phase_id == 4'd10 && dut.nl_out_valid && mlp_act_out_x_prints < 16) begin
-                for (int lane = 0; lane < SA_DIM; lane++) begin
-                    if ($isunknown(dut.u_processing_core.nl_out_data[lane])) begin
-                        $display("[%0t] MLP_ACT OUT X row=%0d col=%0d lane=%0d raw=%b",
-                                 $time,
-                                 dut.ctrl_nl_out_row,
-                                 dut.ctrl_nl_out_col,
-                                 lane,
-                                 dut.u_processing_core.nl_out_data[lane]);
-                        mlp_act_out_x_prints <= mlp_act_out_x_prints + 1;
-                    end
-                end
-            end
-
-            if (dut.phase_id == 4'd11 && dut.sa_res_valid && mlp2_term_x_prints < 16 &&
-                (mlp2_sa_x || mlp2_bias_x || mlp2_res2_x)) begin
-                $display("[%0t] MLP2 TERM X row=%0d col=%0d sa=%0b bias=%0b res2=%0b actA=%0b wt=%0b sa0=%b bias0=%b res20=%b actA0=%b wt0=%b",
-                         $time,
-                         dut.u_processing_core.sa_res_row_addr_q,
-                         dut.u_processing_core.sa_res_col_addr_q,
-                         mlp2_sa_x,
-                         mlp2_bias_x,
-                         mlp2_res2_x,
-                         mlp2_act_x,
-                         mlp2_wt_x,
-                         dut.u_processing_core.sa_res_data_q[0],
-                         dut.u_processing_core.bias_rd_data[0],
-                         dut.u_processing_core.ab_rd_b_data[0],
-                         dut.u_processing_core.ab_rd_a_data[0],
-                         dut.u_processing_core.wt_row_rd_data[0]);
-                mlp2_term_x_prints <= mlp2_term_x_prints + 1;
-            end
-
-            if (dut.phase_id == 4'd12 && dut.u_processing_core.ctrl_nl_valid_q) begin
-                for (int lane = 0; lane < SA_DIM; lane++) begin
-                    if ($isunknown(dut.u_processing_core.ob_rd_data[lane]) && norm2_src_x_prints < 8) begin
-                        $display("[%0t] NORM2 SRC X row=%0d col=%0d lane=%0d raw=%b",
-                                 $time, dut.ctrl_nl_in_row, dut.ctrl_nl_in_col, lane,
-                                 dut.u_processing_core.ob_rd_data[lane]);
-                        norm2_src_x_prints <= norm2_src_x_prints + 1;
-                    end
-                end
-            end
-
-            if (dut.phase_id == 4'd12 && dut.nl_out_valid) begin
-                for (int lane = 0; lane < SA_DIM; lane++) begin
-                    if ($isunknown(dut.u_processing_core.nl_out_data[lane]) && norm2_x_prints < 8) begin
-                        $display("[%0t] NORM2 OUT X row=%0d col=%0d lane=%0d raw=%b",
-                                 $time, dut.ctrl_nl_out_row, dut.ctrl_nl_out_col, lane,
-                                 dut.u_processing_core.nl_out_data[lane]);
-                        norm2_x_prints <= norm2_x_prints + 1;
-                    end
-                end
-            end
-
-            if (dut.phase_id == 4'd11 && dut.sa_res_valid) begin
-                for (int lane = 0; lane < SA_DIM; lane++) begin
-                    if ($isunknown(dut.u_processing_core.ob_wr_data[lane]) && mlp2_ob_x_prints < 8) begin
-                        $display("[%0t] MLP2 OB X row=%0d col=%0d lane=%0d raw=%b",
-                                 $time,
-                                 dut.u_processing_core.sa_res_row_addr_q,
-                                 dut.u_processing_core.sa_res_col_addr_q,
-                                 lane,
-                                 dut.u_processing_core.ob_wr_data[lane]);
-                        mlp2_ob_x_prints <= mlp2_ob_x_prints + 1;
-                    end
-                end
-            end
-        end
-    end
 
     function automatic string phase_name(input logic [3:0] phase);
         case (phase)

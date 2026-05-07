@@ -74,10 +74,10 @@ add wave -group TB sim:/tb_processing_core/chk_cnt
 add wave -group SA  -radix decimal sim:/tb_processing_core/dut/sa_res_data
 add wave -group SA  -radix decimal sim:/tb_processing_core/dut/twa_res_data
 add wave -group SA  -radix decimal sim:/tb_processing_core/dut/ob_wr_data
-add wave -group SA  -radix decimal sim:/tb_processing_core/dut/ob_rd_data
+add wave -group SA  -radix decimal sim:/tb_processing_core/dut/ob_rd_a_data
+add wave -group SA  -radix decimal sim:/tb_processing_core/dut/ob_rd_b_data
 add wave -group AB  -radix decimal sim:/tb_processing_core/dut/ab_rd_a_data
 add wave -group AB  -radix decimal sim:/tb_processing_core/dut/ab_rd_b_data
-add wave -group AB  -radix decimal sim:/tb_processing_core/dut/ab_rd_c_data
 add wave -group NL  -radix decimal sim:/tb_processing_core/dut/nl_out_data
 
 run -all

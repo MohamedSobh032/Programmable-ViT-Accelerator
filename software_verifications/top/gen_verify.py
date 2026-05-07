@@ -373,9 +373,11 @@ def run_model(cfg: Config) -> dict[str, object]:
     gamma2 = [16 + rng.randint(-2, 2) for _ in range(cfg.c_dim)]
     beta2 = [rng.randint(-2, 2) for _ in range(cfg.c_dim)]
 
-    q_acc = add_bias(matmul_int(x, w_q), b_q)
-    k_acc = add_bias(matmul_int(x, w_k), b_k)
-    v_acc = add_bias(matmul_int(x, w_v), b_v)
+    norm1 = layer_norm_matrix(x, gamma1, beta1, cfg)
+
+    q_acc = add_bias(matmul_int(norm1, w_q), b_q)
+    k_acc = add_bias(matmul_int(norm1, w_k), b_k)
+    v_acc = add_bias(matmul_int(norm1, w_v), b_v)
     q = requant_matrix(q_acc, cfg.requant_shift)
     k = requant_matrix(k_acc, cfg.requant_shift)
     v = requant_matrix(v_acc, cfg.requant_shift)
@@ -401,14 +403,13 @@ def run_model(cfg: Config) -> dict[str, object]:
         softmax_rows_by_head.append(probs)
 
     proj_acc = add_residual(matmul_int(z, w_o), x)
-    proj_in_ln = requant_matrix(proj_acc, cfg.requant_shift)
-    norm1 = layer_norm_matrix(proj_in_ln, gamma1, beta1, cfg)
+    proj_norm_in = requant_matrix(proj_acc, cfg.requant_shift)
+    norm2 = layer_norm_matrix(proj_norm_in, gamma2, beta2, cfg)
 
-    mlp1_acc = add_bias(matmul_int(norm1, w_m1), b_m1)
+    mlp1_acc = add_bias(matmul_int(norm2, w_m1), b_m1)
     mlp_act = activation(mlp1_acc, cfg)
-    mlp2_acc = add_residual(add_bias(matmul_int(mlp_act, w_m2), b_m2), norm1)
-    norm2_in = requant_matrix(mlp2_acc, cfg.requant_shift)
-    final = layer_norm_matrix(norm2_in, gamma2, beta2, cfg)
+    mlp2_acc = add_residual(add_bias(matmul_int(mlp_act, w_m2), b_m2), proj_acc)
+    final = requant_matrix(mlp2_acc, cfg.requant_shift)
 
     return {
         "inputs": {
@@ -430,17 +431,18 @@ def run_model(cfg: Config) -> dict[str, object]:
             "beta2": beta2,
         },
         "traces": {
+            "norm1": norm1,
             "q": q,
             "k": k,
             "v": v,
             "scores": [row for head_rows in score_rows_by_head for row in head_rows],
             "softmax": [row for head_rows in softmax_rows_by_head for row in head_rows],
             "z": z,
-            "proj_ln_input": proj_in_ln,
-            "norm1": norm1,
+            "proj_ln_input": proj_norm_in,
+            "norm2": norm2,
             "mlp1_acc": mlp1_acc,
             "mlp_act": mlp_act,
-            "mlp2_ln_input": norm2_in,
+            "mlp2_ln_input": mlp2_acc,
             "final": final,
         },
         "final": final,

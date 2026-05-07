@@ -505,6 +505,7 @@ module tb_mem_core_memory;
         .agu_rd_bias_mode      (1'b0),
         .agu_wr_ob_base        ('0),
         .agu_rd_ob_base_addr   ('0),
+        .agu_rd_ob_base_addr_b ('0),
         .agu_rd_ob_row_addr    ('0),
         .agu_rd_ob_col_addr    ('0),
         .agu_rd_ob_mode        (1'b0),
@@ -518,11 +519,10 @@ module tb_mem_core_memory;
         .agu_rd_ab_a_col_offset    ('0),
         .agu_rd_ab_b_col_offset    ('0),
         .agu_rd_ab_b_transpose     (1'b0),
-        .agu_rd_ab_b_use_res_addr  (1'b0),
-        .agu_rd_ab_base_c      ('0),
-        .agu_rd_ab_mode_c      (1'b0),  // ROW mode for MWU readback
-        .agu_rd_ab_row_c       (bs_ab_rd_row_c),
-        .agu_rd_ab_col_c       (bs_ab_rd_col_c),
+        .agu_rd_ab_out_base    ('0),
+        .agu_rd_ab_out_mode    (1'b0),  // ROW mode for MWU readback
+        .agu_rd_ab_out_row     (bs_ab_rd_row_c),
+        .agu_rd_ab_out_col     (bs_ab_rd_col_c),
         .ab_out_data           (pc_ab_out_data),
 
         // ---- Controller commands (idle) ----
@@ -532,7 +532,7 @@ module tb_mem_core_memory;
         .ctrl_sa_k         ('0),
         .ctrl_si_mode      (2'b00),
         .ctrl_twa_mode     (2'b00),
-        .ctrl_ob_skip_fmib (1'b0),
+        .ctrl_ob_load_valid(1'b0),
         .ctrl_nl_mode      (3'd0),
         .ctrl_nl_valid     (1'b0),
 

@@ -94,6 +94,7 @@ module processing_core #(
 
     // --- SA Output Buffer read interface ----
     input  logic [OB_ADDR_W-1:0]             agu_rd_ob_base_addr,       // NL input (SA Output Buffer read)
+    input  logic [OB_ADDR_W-1:0]             agu_rd_ob_base_addr_b,     // TWA residual_2 read
     input  logic [OB_ADDR_W-1:0]             agu_rd_ob_row_addr,        // SA Output Buffer read row (NL input)
     input  logic [OB_ADDR_W-1:0]             agu_rd_ob_col_addr,        // SA Output Buffer read column (NL input)
     input  logic                             agu_rd_ob_mode,            // 0=ROW, 1=COL
@@ -109,14 +110,13 @@ module processing_core #(
     input  logic [AB_ADDR_W-1:0]             agu_rd_ab_a_col_offset,    // Port A column offset for head-local slices
     input  logic [AB_ADDR_W-1:0]             agu_rd_ab_b_col_offset,    // Port B column offset for head-local slices
     input  logic                             agu_rd_ab_b_transpose,     // Port B: use SA-B col as row and SA-B row as col
-    input  logic                             agu_rd_ab_b_use_res_addr,  // Port B: use SA result row/col for residual_2
-    input  logic [AB_ADDR_W-1:0]             agu_rd_ab_base_c,          // Activation Buffer read (external readback/residual_2)
-    input  logic [AB_ADDR_W-1:0]             agu_rd_ab_row_c,           // Activation Buffer read row (external readback/residual_2)
-    input  logic [AB_ADDR_W-1:0]             agu_rd_ab_col_c,           // Activation Buffer read col (external readback/residual_2)
+    input  logic [AB_ADDR_W-1:0]             agu_rd_ab_out_base,        // Activation Buffer host readback base
+    input  logic [AB_ADDR_W-1:0]             agu_rd_ab_out_row,         // Activation Buffer host readback row
+    input  logic [AB_ADDR_W-1:0]             agu_rd_ab_out_col,         // Activation Buffer host readback col
     input  logic                             agu_rd_ab_mode_a,          // 0=ROW, 1=COL
     input  logic                             agu_rd_ab_mode_b,          // 0=ROW, 1=COL
-    input  logic                             agu_rd_ab_mode_c,          // 0=ROW, 1=COL
-    output logic signed [DATA_WIDTH-1:0]     ab_out_data [SA_DIM],      // Activation Buffer read Port C
+    input  logic                             agu_rd_ab_out_mode,        // 0=ROW, 1=COL
+    output logic signed [DATA_WIDTH-1:0]     ab_out_data [SA_DIM],      // Activation Buffer shared Port B
 
     // ---- Controller-style command interface ----
     input  logic                             ctrl_sa_start,             // Start matrix multiplication
@@ -125,7 +125,7 @@ module processing_core #(
     input  logic [DIM_WIDTH-1:0]             ctrl_sa_k,                 // SA K dimension (B cols)
     input  logic [1:0]                       ctrl_si_mode,              // Systolic Input mode
     input  logic [1:0]                       ctrl_twa_mode,             // Two-Way Adder mode
-    input  logic                             ctrl_ob_skip_fmib,         // 1: write FMIB skip data to OB, 0: write TWA result
+    input  logic                             ctrl_ob_load_valid,        // FMIB->OB prefill beat valid
     input  logic [2:0]                       ctrl_nl_mode,              // Non-Linear Block mode (selects sub-function)
     input  logic                             ctrl_nl_valid,             // Handshake valid for NL
 
@@ -179,30 +179,75 @@ module processing_core #(
     logic        [DIM_WIDTH-1:0]   sa_res_col_addr_q;
     logic signed [ACC_WIDTH-1:0]   sa_res_data_q     [SA_DIM];
     logic [1:0]                    ctrl_twa_mode_q;
-    logic                          ctrl_ob_skip_fmib_q;
     logic        [OB_ADDR_W-1:0]   agu_wr_ob_base_q;
     logic signed [ACC_WIDTH-1:0]   twa_res_data      [SA_DIM];
     logic signed [ACC_WIDTH-1:0]   ob_wr_data        [SA_DIM];
-    logic signed [ACC_WIDTH-1:0]   ob_rd_data        [SA_DIM];
+    logic signed [ACC_WIDTH-1:0]   ob_rd_a_data      [SA_DIM];
+    logic signed [ACC_WIDTH-1:0]   ob_rd_b_data      [SA_DIM];
     logic signed [DATA_WIDTH-1:0]  bias_rd_data      [SA_DIM];
     logic signed [DATA_WIDTH-1:0]  ab_rd_a_data      [SA_DIM];  // Port A (SA input A)
     logic signed [DATA_WIDTH-1:0]  ab_rd_b_data      [SA_DIM];  // Port B (SA input B)
-    logic signed [DATA_WIDTH-1:0]  ab_rd_c_data      [SA_DIM];  // Port C (external readback / residual_2)
+    logic        [FMIB_ADDR_W-1:0] fmib_rd_a_row_addr;
+    logic        [FMIB_ADDR_W-1:0] fmib_rd_a_col_addr;
+    logic        [FMIB_ADDR_W-1:0] fmib_rd_b_row_addr;
+    logic        [FMIB_ADDR_W-1:0] fmib_rd_b_col_addr;
     logic        [AB_ADDR_W-1:0]   ab_rd_a_row_addr;
     logic        [AB_ADDR_W-1:0]   ab_rd_a_col_addr;
+    logic        [AB_ADDR_W-1:0]   ab_rd_b_base_addr;
+    logic        [AB_ADDR_W-1:0]   ab_rd_b_row_addr_int;
+    logic        [AB_ADDR_W-1:0]   ab_rd_b_col_addr_int;
     logic        [AB_ADDR_W-1:0]   ab_rd_b_row_addr;
     logic        [AB_ADDR_W-1:0]   ab_rd_b_col_addr;
+    logic                          ab_rd_b_use_internal;
+    logic                          ab_rd_b_mode_sel;
     logic signed [DATA_WIDTH-1:0]  nl_out_data       [SA_DIM];
     logic [LN_CHUNK_CNT_W-1:0]     ln_param_rd_addr;
     logic signed [DATA_WIDTH-1:0]  ln_param_gamma    [SA_DIM];
     logic signed [DATA_WIDTH-1:0]  ln_param_beta     [SA_DIM];
-    assign ab_out_data = ab_rd_c_data;
+    logic                          ctrl_ob_load_valid_q;
+    logic        [OB_ADDR_W-1:0]   ob_prefill_base_q;
+    logic        [OB_ADDR_W-1:0]   ob_prefill_row_addr_q;
+    logic        [OB_ADDR_W-1:0]   ob_prefill_col_addr_q;
+    logic                          ob_prefill_valid_qq;
+    logic        [OB_ADDR_W-1:0]   ob_prefill_base_qq;
+    logic        [OB_ADDR_W-1:0]   ob_prefill_row_addr_qq;
+    logic        [OB_ADDR_W-1:0]   ob_prefill_col_addr_qq;
+    logic signed [ACC_WIDTH-1:0]   ob_prefill_data_q [SA_DIM];
+    logic                          ob_wr_en;
+    logic        [OB_ADDR_W-1:0]   ob_wr_base_addr;
+    logic        [OB_ADDR_W-1:0]   ob_wr_row_addr;
+    logic        [OB_ADDR_W-1:0]   ob_wr_col_addr;
+    assign ab_out_data = ab_rd_b_data;
 
     // OB read latency alignment.
     logic ctrl_nl_valid_q;
     always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) ctrl_nl_valid_q <= 1'b0;
-        else        ctrl_nl_valid_q <= ctrl_nl_valid;
+        if (!rst_n) begin
+            ctrl_nl_valid_q     <= 1'b0;
+            ctrl_ob_load_valid_q <= 1'b0;
+            ob_prefill_base_q   <= '0;
+            ob_prefill_row_addr_q <= '0;
+            ob_prefill_col_addr_q <= '0;
+            ob_prefill_valid_qq <= 1'b0;
+            ob_prefill_base_qq <= '0;
+            ob_prefill_row_addr_qq <= '0;
+            ob_prefill_col_addr_qq <= '0;
+            for (int i = 0; i < SA_DIM; i++)
+                ob_prefill_data_q[i] <= '0;
+        end else begin
+            ctrl_nl_valid_q       <= ctrl_nl_valid;
+            ctrl_ob_load_valid_q  <= ctrl_ob_load_valid;
+            ob_prefill_base_q     <= agu_wr_ob_base;
+            ob_prefill_row_addr_q <= agu_rd_ob_row_addr;
+            ob_prefill_col_addr_q <= agu_rd_ob_col_addr;
+
+            ob_prefill_valid_qq    <= ctrl_ob_load_valid_q;
+            ob_prefill_base_qq     <= ob_prefill_base_q;
+            ob_prefill_row_addr_qq <= ob_prefill_row_addr_q;
+            ob_prefill_col_addr_qq <= ob_prefill_col_addr_q;
+            for (int i = 0; i < SA_DIM; i++)
+                ob_prefill_data_q[i] <= ACC_WIDTH'(fmib_resid_rd_data[i]);
+        end
     end
 
     // nl_busy early-warning: NLB's ln_ready can only drop 1 cycle after LN
@@ -212,19 +257,40 @@ module processing_core #(
     logic nl_busy_from_nlb;
     assign nl_busy = nl_busy_from_nlb || (ctrl_nl_mode == 3'd1 && ctrl_nl_valid_q);
 
+    assign fmib_rd_a_row_addr = ctrl_ob_load_valid ? FMIB_ADDR_W'(agu_rd_ob_row_addr)
+                                                   : FMIB_ADDR_W'(sa_a_row_addr);
+    assign fmib_rd_a_col_addr = ctrl_ob_load_valid ? FMIB_ADDR_W'(agu_rd_ob_col_addr)
+                                                   : FMIB_ADDR_W'(sa_a_col_addr);
+    assign fmib_rd_b_row_addr = ctrl_ob_load_valid ? FMIB_ADDR_W'(agu_rd_ob_row_addr)
+                                                   : FMIB_ADDR_W'(sa_res_row_addr);
+    assign fmib_rd_b_col_addr = ctrl_ob_load_valid ? FMIB_ADDR_W'(agu_rd_ob_col_addr)
+                                                   : FMIB_ADDR_W'(sa_res_col_addr);
+
     assign ab_rd_a_row_addr = AB_ADDR_W'(sa_a_row_addr);
     assign ab_rd_a_col_addr = AB_ADDR_W'(sa_a_col_addr) + agu_rd_ab_a_col_offset;
+    assign ab_rd_b_use_internal = (ctrl_si_mode == 2'b10);
 
     always_comb begin
-        if (agu_rd_ab_b_use_res_addr) begin
-            ab_rd_b_row_addr = AB_ADDR_W'(sa_res_row_addr);
-            ab_rd_b_col_addr = AB_ADDR_W'(sa_res_col_addr) + agu_rd_ab_b_col_offset;
-        end else if (agu_rd_ab_b_transpose) begin
-            ab_rd_b_row_addr = AB_ADDR_W'(sa_b_col_addr);
-            ab_rd_b_col_addr = AB_ADDR_W'(sa_b_row_addr) + agu_rd_ab_b_col_offset;
+        if (agu_rd_ab_b_transpose) begin
+            ab_rd_b_row_addr_int = AB_ADDR_W'(sa_b_col_addr);
+            ab_rd_b_col_addr_int = AB_ADDR_W'(sa_b_row_addr) + agu_rd_ab_b_col_offset;
         end else begin
-            ab_rd_b_row_addr = AB_ADDR_W'(sa_b_row_addr);
-            ab_rd_b_col_addr = AB_ADDR_W'(sa_b_col_addr) + agu_rd_ab_b_col_offset;
+            ab_rd_b_row_addr_int = AB_ADDR_W'(sa_b_row_addr);
+            ab_rd_b_col_addr_int = AB_ADDR_W'(sa_b_col_addr) + agu_rd_ab_b_col_offset;
+        end
+    end
+
+    always_comb begin
+        if (ab_rd_b_use_internal) begin
+            ab_rd_b_base_addr = agu_rd_ab_base_b;
+            ab_rd_b_row_addr  = ab_rd_b_row_addr_int;
+            ab_rd_b_col_addr  = ab_rd_b_col_addr_int;
+            ab_rd_b_mode_sel  = agu_rd_ab_mode_b;
+        end else begin
+            ab_rd_b_base_addr = agu_rd_ab_out_base;
+            ab_rd_b_row_addr  = agu_rd_ab_out_row;
+            ab_rd_b_col_addr  = agu_rd_ab_out_col;
+            ab_rd_b_mode_sel  = agu_rd_ab_out_mode;
         end
     end
 
@@ -260,13 +326,13 @@ module processing_core #(
         .wr_data         (fmib_wr_data),
         .rd_a_mode       (agu_rd_fmib_mode),
         .base_rd_a_addr  (agu_rd_fmib_base),
-        .row_rd_a_addr   (FMIB_ADDR_W'(sa_a_row_addr)),
-        .col_rd_a_addr   (FMIB_ADDR_W'(sa_a_col_addr)),
+        .row_rd_a_addr   (fmib_rd_a_row_addr),
+        .col_rd_a_addr   (fmib_rd_a_col_addr),
         .rd_a_data       (fmib_row_rd_data),
         .rd_b_mode       (agu_rd_fmib_resid_mode),
         .base_rd_b_addr  (agu_rd_fmib_resid_base),
-        .row_rd_b_addr   (FMIB_ADDR_W'(sa_res_row_addr)),
-        .col_rd_b_addr   (FMIB_ADDR_W'(sa_res_col_addr)),
+        .row_rd_b_addr   (fmib_rd_b_row_addr),
+        .col_rd_b_addr   (fmib_rd_b_col_addr),
         .rd_b_data       (fmib_resid_rd_data)
     );
 
@@ -361,7 +427,6 @@ module processing_core #(
             sa_res_row_addr_q  <= '0;
             sa_res_col_addr_q  <= '0;
             ctrl_twa_mode_q    <= '0;
-            ctrl_ob_skip_fmib_q <= 1'b0;
             agu_wr_ob_base_q   <= '0;
             for (int i = 0; i < SA_DIM; i++)
                 sa_res_data_q[i] <= '0;
@@ -371,7 +436,6 @@ module processing_core #(
             sa_res_row_addr_q  <= sa_res_row_addr;
             sa_res_col_addr_q  <= sa_res_col_addr;
             ctrl_twa_mode_q    <= ctrl_twa_mode;
-            ctrl_ob_skip_fmib_q <= ctrl_ob_skip_fmib;
             agu_wr_ob_base_q   <= agu_wr_ob_base;
             for (int i = 0; i < SA_DIM; i++)
                 sa_res_data_q[i] <= sa_res_data[i];
@@ -379,48 +443,61 @@ module processing_core #(
     end
 
     two_way_adder #(
-        .SA_DIM    (SA_DIM),
-        .ACC_WIDTH (ACC_WIDTH),
-        .BIAS_WIDTH(DATA_WIDTH),
-        .RES_WIDTH (DATA_WIDTH)
+        .SA_DIM      (SA_DIM),
+        .ACC_WIDTH   (ACC_WIDTH),
+        .BIAS_WIDTH  (DATA_WIDTH),
+        .RES_WIDTH   (DATA_WIDTH),
+        .RES_2_WIDTH (ACC_WIDTH)
     ) u_two_way_adder (
-        .mode      (ctrl_twa_mode_q),
-        .sa_output (sa_res_data_q),
-        .bias      (bias_rd_data),
-        .residual_1(fmib_resid_rd_data),
-        .residual_2(ab_rd_b_data),
-        .result    (twa_res_data)
+        .mode       (ctrl_twa_mode_q),
+        .sa_output  (sa_res_data_q),
+        .bias       (bias_rd_data),
+        .residual_1 (fmib_resid_rd_data),
+        .residual_2 (ob_rd_b_data),
+        .result     (twa_res_data)
     );
 
     always_comb begin
-        if (ctrl_ob_skip_fmib_q) begin
+        if (ob_prefill_valid_qq) begin
             for (int i = 0; i < SA_DIM; i++)
-                ob_wr_data[i] = ACC_WIDTH'(fmib_resid_rd_data[i]);
+                ob_wr_data[i] = ob_prefill_data_q[i];
         end else begin
             for (int i = 0; i < SA_DIM; i++)
                 ob_wr_data[i] = twa_res_data[i];
         end
     end
 
-    bram_sp_top #(
+    always_comb begin
+        ob_wr_en        = sa_res_valid || ob_prefill_valid_qq;
+        ob_wr_base_addr = ob_prefill_valid_qq ? ob_prefill_base_qq : agu_wr_ob_base_q;
+        ob_wr_row_addr  = ob_prefill_valid_qq ? ob_prefill_row_addr_qq : OB_ADDR_W'(sa_res_row_addr_q);
+        ob_wr_col_addr  = ob_prefill_valid_qq ? ob_prefill_col_addr_qq : OB_ADDR_W'(sa_res_col_addr_q);
+    end
+
+    bram_dp_top #(
         .DEPTH          (OB_DEPTH),
         .WIDTH_ELEMENTS (SA_DIM),
         .DATA_WIDTH     (ACC_WIDTH),
         .ADDR_WIDTH     (OB_ADDR_W),
         .ROW_STRIDE     (OB_ROW_STRIDE)
     ) u_sa_ob (
-        .clk          (clk),
-        .wr_en        (sa_res_valid),
-        .wr_mode      (MODE_ROW),
-        .base_wr_addr (agu_wr_ob_base_q),
-        .row_wr_addr  (OB_ADDR_W'(sa_res_row_addr_q)),
-        .col_wr_addr  (OB_ADDR_W'(sa_res_col_addr_q)),
-        .wr_data      (ob_wr_data),
-        .rd_mode      (agu_rd_ob_mode),
-        .base_rd_addr (agu_rd_ob_base_addr),
-        .row_rd_addr  (agu_rd_ob_row_addr),
-        .col_rd_addr  (agu_rd_ob_col_addr),
-        .rd_data      (ob_rd_data)
+        .clk             (clk),
+        .wr_en           (ob_wr_en),
+        .wr_mode         (MODE_ROW),
+        .base_wr_addr    (ob_wr_base_addr),
+        .row_wr_addr     (ob_wr_row_addr),
+        .col_wr_addr     (ob_wr_col_addr),
+        .wr_data         (ob_wr_data),
+        .rd_a_mode       (agu_rd_ob_mode),
+        .base_rd_a_addr  (agu_rd_ob_base_addr),
+        .row_rd_a_addr   (agu_rd_ob_row_addr),
+        .col_rd_a_addr   (agu_rd_ob_col_addr),
+        .rd_a_data       (ob_rd_a_data),
+        .rd_b_mode       (MODE_ROW),
+        .base_rd_b_addr  (agu_rd_ob_base_addr_b),
+        .row_rd_b_addr   (OB_ADDR_W'(sa_res_row_addr)),
+        .col_rd_b_addr   (OB_ADDR_W'(sa_res_col_addr)),
+        .rd_b_data       (ob_rd_b_data)
     );
 
     non_linear_block #(
@@ -434,7 +511,7 @@ module processing_core #(
     ) u_nl_block (
         .clk                     (clk),
         .rst_n                   (rst_n),
-        .nl_src_data             (ob_rd_data),
+        .nl_src_data             (ob_rd_a_data),
         .ctrl_nl_mode            (ctrl_nl_mode),
         .ctrl_nl_valid           (ctrl_nl_valid_q),
         .ctrl_requant_shift      (ctrl_requant_shift),
@@ -453,7 +530,7 @@ module processing_core #(
         .nl_out_data             (nl_out_data)
     );
 
-    bram_tp_top #(
+    bram_dp_top #(
         .DEPTH          (AB_DEPTH),
         .WIDTH_ELEMENTS (SA_DIM),
         .DATA_WIDTH     (DATA_WIDTH),
@@ -474,18 +551,12 @@ module processing_core #(
         .row_rd_a_addr   (ab_rd_a_row_addr),
         .col_rd_a_addr   (ab_rd_a_col_addr),
         .rd_a_data       (ab_rd_a_data),
-        // Read Port B: SA input B.
-        .rd_b_mode       (agu_rd_ab_mode_b),
-        .base_rd_b_addr  (agu_rd_ab_base_b),
+        // Read Port B: SA input B when needed, otherwise host readback.
+        .rd_b_mode       (ab_rd_b_mode_sel),
+        .base_rd_b_addr  (ab_rd_b_base_addr),
         .row_rd_b_addr   (ab_rd_b_row_addr),
         .col_rd_b_addr   (ab_rd_b_col_addr),
-        .rd_b_data       (ab_rd_b_data),
-        // Read Port C: external readback → ab_out_data.
-        .rd_c_mode       (agu_rd_ab_mode_c),
-        .base_rd_c_addr  (agu_rd_ab_base_c),
-        .row_rd_c_addr   (agu_rd_ab_row_c),
-        .col_rd_c_addr   (agu_rd_ab_col_c),
-        .rd_c_data       (ab_rd_c_data)
+        .rd_b_data       (ab_rd_b_data)
     );
 
 endmodule
