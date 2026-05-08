@@ -17,8 +17,6 @@ vlog -sv ./rtl/membanks/bram_sp.sv
 vlog -sv ./rtl/membanks/bram_sp_top.sv
 vlog -sv ./rtl/membanks/bram_dp.sv
 vlog -sv ./rtl/membanks/bram_dp_top.sv
-vlog -sv ./rtl/membanks/bram_tp.sv
-vlog -sv ./rtl/membanks/bram_tp_top.sv
 
 # ---- Systolic array ----
 vlog -sv ./rtl/sys_array/systolic_pe.sv
