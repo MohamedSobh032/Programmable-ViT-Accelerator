@@ -204,14 +204,11 @@ module non_linear_block #(
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             svb_count <= '0;
-            for (int i = 0; i < SM_VECTOR_DIM; i++)
-                svb_buf[i] <= '0;
         end else if (ctrl_nl_mode == 3'd4) begin
             if (svb_dispatched) begin
-                // Row dispatched to AttnMask — clear buffer for next row.
-                // If a new beat arrives simultaneously, start accumulating it.
-                for (int i = 0; i < SM_VECTOR_DIM; i++)
-                    svb_buf[i] <= '0;
+                // Row dispatched to AttnMask. The next row can reuse the
+                // existing storage because svb_count gates when the buffer is
+                // considered full/valid.
                 if (requant8_valid) begin
                     for (int i = 0; i < SA_DIM; i++) begin
                         if (i < SM_VECTOR_DIM)
@@ -309,8 +306,6 @@ module non_linear_block #(
         if (!rst_n) begin
             sm_stream_active <= 1'b0;
             sm_stream_chunk  <= '0;
-            for (int i = 0; i < SM_VECTOR_DIM; i++)
-                sm_stream_buf[i] <= '0;
         end else if (ctrl_nl_mode != 3'd4) begin
             sm_stream_active <= 1'b0;
             sm_stream_chunk  <= '0;

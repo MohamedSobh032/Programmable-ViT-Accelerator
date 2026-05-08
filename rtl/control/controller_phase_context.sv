@@ -11,7 +11,6 @@ module controller_phase_context #(
     input  logic                      sa_res_last,
     input  logic                      wt_load_done,
     input  logic [3:0]                wt_load_done_phase,
-    input  logic                      prefetched_wt_ready,
     input  logic [3:0]                prefetched_wt_phase,
     input  logic                      ln_load_done,
     input  logic [DIM_WIDTH-1:0]      cfg_head_dim_eff,
@@ -34,7 +33,7 @@ module controller_phase_context #(
 
     assign entering_loaded_wt_phase = phase_change
                                     && needs_wt_load(next_state)
-                                    && ((prefetched_wt_ready && (prefetched_wt_phase == next_state))
+                                    && (((prefetched_wt_phase == next_state))
                                      || (wt_load_done && (wt_load_done_phase == next_state)));
     assign current_wt_load_done    = wt_load_done && needs_wt_load(state);
 

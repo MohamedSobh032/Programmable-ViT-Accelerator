@@ -30,14 +30,13 @@ module controller_nl_tracker #(
 
     import controller_core_pkg::*;
 
-    logic [LN_CHUNK_CNT_W-1:0] nl_in_chunk_idx;
-    logic [LN_CHUNK_CNT_W-1:0] nl_out_chunk_idx;
     logic                      nl_in_row_wrap;
     logic                      nl_out_row_wrap;
     logic                      nl_in_beat;
     logic                      nl_out_beat;
     logic                      sa_stream_order;
     logic [DIM_WIDTH-1:0]      sa_stream_width;
+    logic [DIM_WIDTH-1:0]      ln_stream_width;
     logic [DIM_WIDTH-1:0]      nl_in_tile_m_base;
     logic [DIM_WIDTH-1:0]      nl_out_tile_m_base;
     logic                      nl_in_stream_last_row;
@@ -48,6 +47,7 @@ module controller_nl_tracker #(
     logic                      nl_out_stream_last;
 
     assign sa_stream_order = is_sa_direct_nl_phase(phase_id);
+    assign ln_stream_width = DIM_WIDTH'(cfg_ln_num_chunks) * DIM_WIDTH'(SA_DIM);
 
     always_comb begin
         unique case (phase_id)
@@ -74,7 +74,7 @@ module controller_nl_tracker #(
     always_comb begin
         unique case (phase_id)
             P_NORM1 :
-                nl_in_row_wrap = (nl_in_chunk_idx == (cfg_ln_num_chunks - 1'b1));
+                nl_in_row_wrap = ((nl_in_col + DIM_WIDTH'(SA_DIM)) >= ln_stream_width);
             P_ATTN_SM :
                 nl_in_row_wrap = ((nl_in_col + DIM_WIDTH'(SA_DIM)) >= DIM_WIDTH'(SM_VECTOR_DIM));
             P_V :
@@ -87,7 +87,7 @@ module controller_nl_tracker #(
             P_ATTN_SM :
                 nl_out_row_wrap = ((nl_out_col + DIM_WIDTH'(SA_DIM)) >= DIM_WIDTH'(SM_VECTOR_DIM));
             P_NORM1 :
-                nl_out_row_wrap = (nl_out_chunk_idx == (cfg_ln_num_chunks - 1'b1));
+                nl_out_row_wrap = ((nl_out_col + DIM_WIDTH'(SA_DIM)) >= ln_stream_width);
             P_V :
                 nl_out_row_wrap = ((nl_out_col + DIM_WIDTH'(SA_DIM)) >= cfg_head_dim_eff);
             default :
@@ -106,10 +106,8 @@ module controller_nl_tracker #(
         if (!rst_n) begin
             nl_in_row        <= '0;
             nl_in_col        <= '0;
-            nl_in_chunk_idx  <= '0;
             nl_out_row       <= '0;
             nl_out_col       <= '0;
-            nl_out_chunk_idx <= '0;
             nl_in_tile_m_base  <= '0;
             nl_out_tile_m_base <= '0;
             nl_in_done       <= 1'b0;
@@ -117,10 +115,8 @@ module controller_nl_tracker #(
         end else if (phase_change || pre_attn_ob_fill_last) begin
             nl_in_row        <= '0;
             nl_in_col        <= '0;
-            nl_in_chunk_idx  <= '0;
             nl_out_row       <= '0;
             nl_out_col       <= '0;
-            nl_out_chunk_idx <= '0;
             nl_in_tile_m_base  <= '0;
             nl_out_tile_m_base <= '0;
             nl_in_done       <= 1'b0;
@@ -143,16 +139,14 @@ module controller_nl_tracker #(
                         nl_in_row <= nl_in_row + DIM_WIDTH'(1);
                     end
                 end else if (nl_in_row_wrap) begin
-                    nl_in_col       <= '0;
-                    nl_in_chunk_idx <= '0;
+                    nl_in_col <= '0;
                     if (nl_in_row == (cfg_M - 1'b1)) begin
                         nl_in_done <= 1'b1;
                     end else begin
                         nl_in_row <= nl_in_row + 1'b1;
                     end
                 end else begin
-                    nl_in_col       <= nl_in_col + DIM_WIDTH'(SA_DIM);
-                    nl_in_chunk_idx <= nl_in_chunk_idx + 1'b1;
+                    nl_in_col <= nl_in_col + DIM_WIDTH'(SA_DIM);
                 end
             end
 
@@ -173,16 +167,14 @@ module controller_nl_tracker #(
                         nl_out_row <= nl_out_row + DIM_WIDTH'(1);
                     end
                 end else if (nl_out_row_wrap) begin
-                    nl_out_col       <= '0;
-                    nl_out_chunk_idx <= '0;
+                    nl_out_col <= '0;
                     if (nl_out_row == (cfg_M - 1'b1)) begin
                         nl_out_done <= 1'b1;
                     end else begin
                         nl_out_row <= nl_out_row + 1'b1;
                     end
                 end else begin
-                    nl_out_col       <= nl_out_col + DIM_WIDTH'(SA_DIM);
-                    nl_out_chunk_idx <= nl_out_chunk_idx + 1'b1;
+                    nl_out_col <= nl_out_col + DIM_WIDTH'(SA_DIM);
                 end
             end
         end

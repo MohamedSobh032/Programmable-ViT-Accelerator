@@ -15,7 +15,6 @@ module controller_dma_sequencer (
     output logic        ln_load_done,
     output logic        fmib_load_done,
     output logic        writeback_done,
-    output logic        prefetched_wt_ready,
     output logic [3:0]  prefetched_wt_phase,
     output logic [3:0]  mem_state_dbg,
     output logic [3:0]  mem_target_phase_out
@@ -45,7 +44,6 @@ module controller_dma_sequencer (
     logic [3:0] mem_request_phase;
     logic [3:0] prefetch_target_phase;
     logic       prefetch_window_active;
-    logic       prefetched_wt_valid;
     logic [3:0] prefetched_wt_phase_q;
     logic       next_phase_prefetched;
     logic       next_phase_load_completing;
@@ -91,12 +89,12 @@ module controller_dma_sequencer (
                          || (mem_state == MEM_LN_WAIT)
                          || (mem_state == MEM_WB_WAIT))
                          && xfer_done;
-    assign next_phase_prefetched = prefetched_wt_valid && (prefetched_wt_phase_q == next_state);
+    assign next_phase_prefetched = (prefetched_wt_phase_q == next_state);
     assign next_phase_load_completing = wt_load_done && (mem_target_phase == next_state);
     assign phase_mem_req = phase_change && (needs_fmib_load(next_state) || needs_wt_load(next_state)
                         || needs_ln_load(next_state) || needs_writeback(next_state))
                         && !(needs_wt_load(next_state) && (next_phase_prefetched || next_phase_load_completing));
-    assign prefetch_target_ready = prefetched_wt_valid && (prefetched_wt_phase_q == prefetch_target_phase);
+    assign prefetch_target_ready = (prefetched_wt_phase_q == prefetch_target_phase);
     assign prefetch_target_inflight = needs_wt_load(mem_target_phase)
                                     && (mem_target_phase == prefetch_target_phase)
                                     && (mem_state != MEM_IDLE)
@@ -116,7 +114,6 @@ module controller_dma_sequencer (
     assign writeback_done       = mem_xfer_done && needs_writeback(mem_target_phase);
     assign mem_state_dbg        = mem_state;
     assign mem_target_phase_out = mem_target_phase;
-    assign prefetched_wt_ready  = prefetched_wt_valid;
     assign prefetched_wt_phase  = prefetched_wt_phase_q;
     assign sel_has_bias         = needs_bias_load(mem_target_phase);
 
@@ -135,16 +132,13 @@ module controller_dma_sequencer (
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            prefetched_wt_valid   <= 1'b0;
             prefetched_wt_phase_q <= P_IDLE;
         end else begin
-            if ((prefetched_wt_valid && (state == prefetched_wt_phase_q)) || (next_state == P_IDLE)) begin
-                prefetched_wt_valid   <= 1'b0;
+            if ((state == prefetched_wt_phase_q) || (next_state == P_IDLE)) begin
                 prefetched_wt_phase_q <= P_IDLE;
             end
 
             if (wt_load_done && (state != mem_target_phase)) begin
-                prefetched_wt_valid   <= 1'b1;
                 prefetched_wt_phase_q <= mem_target_phase;
             end
         end

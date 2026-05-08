@@ -224,20 +224,10 @@ module processing_core #(
     logic ctrl_nl_valid_q;
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            ctrl_nl_valid_q     <= 1'b0;
+            ctrl_nl_valid_q      <= 1'b0;
             ctrl_ob_load_valid_q <= 1'b0;
-            ob_prefill_base_q   <= '0;
-            ob_prefill_row_addr_q <= '0;
-            ob_prefill_col_addr_q <= '0;
-            ob_prefill_valid_qq <= 1'b0;
-            ob_prefill_base_qq <= '0;
-            ob_prefill_row_addr_qq <= '0;
-            ob_prefill_col_addr_qq <= '0;
-            nl_use_twa_q <= 1'b0;
-            for (int i = 0; i < SA_DIM; i++)
-                ob_prefill_data_q[i] <= '0;
-            for (int i = 0; i < SA_DIM; i++)
-                nl_twa_data_q[i] <= '0;
+            ob_prefill_valid_qq  <= 1'b0;
+            nl_use_twa_q         <= 1'b0;
         end else begin
             ctrl_nl_valid_q       <= ctrl_nl_valid;
             ctrl_ob_load_valid_q  <= ctrl_ob_load_valid;
@@ -441,12 +431,6 @@ module processing_core #(
         if (!rst_n) begin
             sa_res_valid       <= 1'b0;
             sa_res_last        <= 1'b0;
-            sa_res_row_addr_q  <= '0;
-            sa_res_col_addr_q  <= '0;
-            ctrl_twa_mode_q    <= '0;
-            agu_wr_ob_base_q   <= '0;
-            for (int i = 0; i < SA_DIM; i++)
-                sa_res_data_q[i] <= '0;
         end else begin
             sa_res_valid       <= sa_res_valid_raw;
             sa_res_last        <= sa_res_last_raw;

@@ -80,7 +80,6 @@ module controller_core #(
     logic       ln_load_pending;
     logic       nl_phase_done;
     logic       sa_writeback_done;
-    logic       prefetched_wt_ready;
     logic [3:0] prefetched_wt_phase;
 
     logic [DIM_WIDTH-1:0] cfg_num_heads_eff;
@@ -132,7 +131,6 @@ module controller_core #(
         .sa_res_last              (sa_res_last),
         .wt_load_done             (wt_load_done),
         .wt_load_done_phase       (mem_target_phase_out),
-        .prefetched_wt_ready      (prefetched_wt_ready),
         .prefetched_wt_phase      (prefetched_wt_phase),
         .ln_load_done             (ln_load_done),
         .cfg_head_dim_eff         (cfg_head_dim_eff),
@@ -223,7 +221,6 @@ module controller_core #(
         .ln_load_done         (ln_load_done),
         .fmib_load_done       (fmib_load_done),
         .writeback_done       (writeback_done),
-        .prefetched_wt_ready  (prefetched_wt_ready),
         .prefetched_wt_phase  (prefetched_wt_phase),
         .mem_state_dbg        (mem_state),
         .mem_target_phase_out (mem_target_phase_out)
