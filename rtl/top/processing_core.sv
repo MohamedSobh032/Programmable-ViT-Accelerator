@@ -168,8 +168,6 @@ module processing_core #(
     logic        [DIM_WIDTH-1:0]   sa_a_col_addr;
     logic        [DIM_WIDTH-1:0]   sa_b_row_addr;
     logic        [DIM_WIDTH-1:0]   sa_b_col_addr;
-    logic                          sa_a_rd_en;
-    logic                          sa_b_rd_en;
     logic        [DIM_WIDTH-1:0]   sa_res_row_addr;
     logic        [DIM_WIDTH-1:0]   sa_res_col_addr;
     logic signed [ACC_WIDTH-1:0]   sa_res_data       [SA_DIM];
@@ -425,11 +423,11 @@ module processing_core #(
         .K_size       (ctrl_sa_k),
         .a_row_addr   (sa_a_row_addr),
         .a_col_addr   (sa_a_col_addr),
-        .a_rd_en      (sa_a_rd_en),
+        .a_rd_en      (),
         .a_row_data   (sa_a_mux_data),
         .b_row_addr   (sa_b_row_addr),
         .b_col_addr   (sa_b_col_addr),
-        .b_rd_en      (sa_b_rd_en),
+        .b_rd_en      (),
         .b_col_data   (sa_b_mux_data),
         .res_row_addr (sa_res_row_addr),
         .res_col_addr (sa_res_col_addr),

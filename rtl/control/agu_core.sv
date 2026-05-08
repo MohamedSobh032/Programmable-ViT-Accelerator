@@ -41,9 +41,6 @@ module agu_core #(
     parameter int AB_H_BASE      = 294,    // MLP hidden
     parameter int AB_OUT_BASE    = 678     // post-norm 2 (final block output)
 ) (
-    input  logic                       clk,
-    input  logic                       rst_n,
-
     // Phase id (mirrors controller_core encoding)
     input  logic [3:0]                 phase_id,
     input  logic [3:0]                 mem_target_phase,
@@ -58,11 +55,6 @@ module agu_core #(
     input  logic [DIM_WIDTH-1:0]       nl_in_col,
     input  logic [DIM_WIDTH-1:0]       nl_out_row,
     input  logic [DIM_WIDTH-1:0]       nl_out_col,
-
-    // Configuration : matrix dimensions for the current execution
-    input  logic [DIM_WIDTH-1:0]       cfg_M,
-    input  logic [DIM_WIDTH-1:0]       cfg_C,
-    input  logic [DIM_WIDTH-1:0]       cfg_C_mlp,
 
     // ---- Outputs to processing_core ---- //
     output logic [FMIB_ADDR_W-1:0]     agu_rd_fmib_base,
@@ -104,21 +96,7 @@ module agu_core #(
     output logic [AB_ADDR_W-1:0]       agu_rd_ab_out_base
 );
 
-    // Phase encoding (must mirror controller_core exactly)
-    localparam logic [3:0] P_IDLE      = 4'd0;
-    localparam logic [3:0] P_QKV_Q     = 4'd1;
-    localparam logic [3:0] P_QKV_K     = 4'd2;
-    localparam logic [3:0] P_QKV_V     = 4'd3;
-    localparam logic [3:0] P_S         = 4'd4;
-    localparam logic [3:0] P_ATTN_SM   = 4'd5;
-    localparam logic [3:0] P_V         = 4'd6;
-    localparam logic [3:0] P_PROJ      = 4'd7;
-    localparam logic [3:0] P_NORM1     = 4'd8;
-    localparam logic [3:0] P_MLP_GEMM1 = 4'd9;
-    localparam logic [3:0] P_MLP_ACT   = 4'd10;
-    localparam logic [3:0] P_MLP_GEMM2 = 4'd11;
-    localparam logic [3:0] P_NORM2     = 4'd12;
-    localparam logic [3:0] P_DONE      = 4'd13;
+    import controller_core_pkg::*;
 
     localparam logic MODE_ROW = 1'b0;
     localparam logic MODE_COL = 1'b1;

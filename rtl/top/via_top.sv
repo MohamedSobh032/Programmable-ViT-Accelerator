@@ -281,8 +281,6 @@ module via_top #(
         .AB_H_BASE   (AB_H_BASE),
         .AB_OUT_BASE (AB_OUT_BASE)
     ) u_agu (
-        .clk                    (clk),
-        .rst_n                  (rst_n),
         .phase_id               (phase_id),
         .mem_target_phase       (ctrl_mem_target_phase),
         .active_head_col        (active_head_col),
@@ -291,9 +289,6 @@ module via_top #(
         .nl_in_col              (ctrl_nl_in_col),
         .nl_out_row             (ctrl_nl_out_row),
         .nl_out_col             (ctrl_nl_out_col),
-        .cfg_M                  (cfg_M),
-        .cfg_C                  (cfg_C),
-        .cfg_C_mlp              (cfg_C_mlp),
         .agu_rd_fmib_base       (agu_rd_fmib_base),
         .agu_rd_fmib_resid_base (agu_rd_fmib_resid_base),
         .agu_rd_fmib_mode       (agu_rd_fmib_mode),

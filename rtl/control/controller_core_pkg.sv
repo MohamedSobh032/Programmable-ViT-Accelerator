@@ -12,7 +12,6 @@ package controller_core_pkg;
     localparam logic [3:0] P_PROJ      = 4'd7;
     localparam logic [3:0] P_NORM1     = 4'd8;
     localparam logic [3:0] P_MLP_GEMM1 = 4'd9;
-    localparam logic [3:0] P_MLP_ACT   = 4'd10;
     localparam logic [3:0] P_MLP_GEMM2 = 4'd11;
     localparam logic [3:0] P_NORM2     = 4'd12;
     localparam logic [3:0] P_DONE      = 4'd13;
