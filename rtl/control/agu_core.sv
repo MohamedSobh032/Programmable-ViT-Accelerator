@@ -46,6 +46,7 @@ module agu_core #(
 
     // Phase id (mirrors controller_core encoding)
     input  logic [3:0]                 phase_id,
+    input  logic [3:0]                 mem_target_phase,
     input  logic [DIM_WIDTH-1:0]       active_head_col,
     input  logic                       norm_stage_is_mlp,
 
@@ -217,8 +218,8 @@ module agu_core #(
 
         // WT / BIAS write bases : mirror read bases so the DMA engine
         // writes the incoming matrix into the same slot the SA will read from.
-        agu_wr_wt_base   = wt_base_f(phase_id);
-        agu_wr_bias_base = bias_base_f(phase_id);
+        agu_wr_wt_base   = wt_base_f(mem_target_phase);
+        agu_wr_bias_base = bias_base_f(mem_target_phase);
         // FMIB write base : X is always stored at the single FMIB_X_BASE slot.
         agu_wr_fmib_base = FMIB_ADDR_W'(FMIB_X_BASE);
         // AB host-readback base : final block output always lives at AB_OUT_BASE.

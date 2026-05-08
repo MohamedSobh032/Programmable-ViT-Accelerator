@@ -284,6 +284,7 @@ module via_top #(
         .clk                    (clk),
         .rst_n                  (rst_n),
         .phase_id               (phase_id),
+        .mem_target_phase       (ctrl_mem_target_phase),
         .active_head_col        (active_head_col),
         .norm_stage_is_mlp      (ctrl_norm_stage_is_mlp),
         .nl_in_row              (ctrl_nl_in_row),

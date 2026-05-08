@@ -10,6 +10,9 @@ module controller_phase_context #(
     input  logic                      phase_change,
     input  logic                      sa_res_last,
     input  logic                      wt_load_done,
+    input  logic [3:0]                wt_load_done_phase,
+    input  logic                      prefetched_wt_ready,
+    input  logic [3:0]                prefetched_wt_phase,
     input  logic                      ln_load_done,
     input  logic [DIM_WIDTH-1:0]      cfg_head_dim_eff,
     input  logic                      pre_attn_ob_fill_last,
@@ -25,6 +28,15 @@ module controller_phase_context #(
 );
 
     import controller_core_pkg::*;
+
+    logic entering_loaded_wt_phase;
+    logic current_wt_load_done;
+
+    assign entering_loaded_wt_phase = phase_change
+                                    && needs_wt_load(next_state)
+                                    && ((prefetched_wt_ready && (prefetched_wt_phase == next_state))
+                                     || (wt_load_done && (wt_load_done_phase == next_state)));
+    assign current_wt_load_done    = wt_load_done && needs_wt_load(state);
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -91,8 +103,9 @@ module controller_phase_context #(
         if (!rst_n) begin
             ctrl_sa_start <= 1'b0;
         end else begin
-            ctrl_sa_start <= (phase_change && is_sa_phase(next_state) && !needs_wt_load(next_state))
-                          || wt_load_done;
+            ctrl_sa_start <= (phase_change && is_sa_phase(next_state)
+                           && (!needs_wt_load(next_state) || entering_loaded_wt_phase))
+                          || current_wt_load_done;
         end
     end
 
