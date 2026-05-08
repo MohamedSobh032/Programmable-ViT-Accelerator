@@ -38,9 +38,7 @@ package controller_core_pkg;
 
     function automatic logic is_nl_phase(input logic [3:0] phase);
         is_nl_phase =  (phase == P_ATTN_SM)
-                    || (phase == P_NORM1)
-                    || (phase == P_MLP_ACT)
-                    || (phase == P_NORM2);
+                    || (phase == P_NORM1);
     endfunction
 
     function automatic logic is_sa_writeback_phase(input logic [3:0] phase);

@@ -73,7 +73,6 @@ module controller_core #(
     logic       phase_change;
     logic       sa_phase_done;
 
-    logic       mem_load_done;     // 1-cycle pulse: any DMA load finished
     logic       wt_load_done;      // 1-cycle pulse: WT matrix load finished
     logic       ln_load_done;      // 1-cycle pulse: LN-param load finished
     logic       fmib_load_done;    // 1-cycle pulse: FMIB preload finished
@@ -220,7 +219,6 @@ module controller_core #(
         .xfer_busy            (xfer_busy),
         .xfer_start           (xfer_start),
         .xfer_type            (xfer_type),
-        .mem_load_done        (mem_load_done),
         .wt_load_done         (wt_load_done),
         .ln_load_done         (ln_load_done),
         .fmib_load_done       (fmib_load_done),

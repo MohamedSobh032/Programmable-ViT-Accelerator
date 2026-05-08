@@ -73,14 +73,10 @@ module controller_nl_tracker #(
 
     always_comb begin
         unique case (phase_id)
-            P_NORM1, P_NORM2 :
+            P_NORM1 :
                 nl_in_row_wrap = (nl_in_chunk_idx == (cfg_ln_num_chunks - 1'b1));
-            P_MLP_ACT :
-                nl_in_row_wrap = ((nl_in_col + DIM_WIDTH'(SA_DIM)) >= cfg_C_mlp);
             P_ATTN_SM :
                 nl_in_row_wrap = ((nl_in_col + DIM_WIDTH'(SA_DIM)) >= DIM_WIDTH'(SM_VECTOR_DIM));
-            P_QKV_Q, P_QKV_K, P_QKV_V :
-                nl_in_row_wrap = ((nl_in_col + DIM_WIDTH'(SA_DIM)) >= cfg_C);
             P_V :
                 nl_in_row_wrap = ((nl_in_col + DIM_WIDTH'(SA_DIM)) >= cfg_head_dim_eff);
             default :
@@ -90,12 +86,8 @@ module controller_nl_tracker #(
         unique case (phase_id)
             P_ATTN_SM :
                 nl_out_row_wrap = ((nl_out_col + DIM_WIDTH'(SA_DIM)) >= DIM_WIDTH'(SM_VECTOR_DIM));
-            P_NORM1, P_NORM2 :
+            P_NORM1 :
                 nl_out_row_wrap = (nl_out_chunk_idx == (cfg_ln_num_chunks - 1'b1));
-            P_MLP_ACT :
-                nl_out_row_wrap = ((nl_out_col + DIM_WIDTH'(SA_DIM)) >= cfg_C_mlp);
-            P_QKV_Q, P_QKV_K, P_QKV_V :
-                nl_out_row_wrap = ((nl_out_col + DIM_WIDTH'(SA_DIM)) >= cfg_C);
             P_V :
                 nl_out_row_wrap = ((nl_out_col + DIM_WIDTH'(SA_DIM)) >= cfg_head_dim_eff);
             default :

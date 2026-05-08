@@ -199,7 +199,6 @@ module processing_core #(
     logic        [AB_ADDR_W-1:0]   ab_rd_b_col_addr_int;
     logic        [AB_ADDR_W-1:0]   ab_rd_b_row_addr;
     logic        [AB_ADDR_W-1:0]   ab_rd_b_col_addr;
-    logic                          ab_rd_b_use_internal;
     logic                          ab_rd_b_mode_sel;
     logic signed [DATA_WIDTH-1:0]  nl_out_data       [SA_DIM];
     logic signed [ACC_WIDTH-1:0]   nl_src_data       [SA_DIM];
@@ -291,8 +290,6 @@ module processing_core #(
     end
 
     always_comb begin
-        ab_rd_b_use_internal = (ctrl_si_mode != 2'b00);
-
         if (ctrl_si_mode == 2'b10) begin
             ab_rd_b_base_addr = agu_rd_ab_base_b;
             ab_rd_b_row_addr  = ab_rd_b_row_addr_int;

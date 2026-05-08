@@ -37,9 +37,7 @@ module controller_phase_fsm (
             P_PROJ      : if (sa_phase_done && !sa_busy)                      next_state = P_NORM1;
             P_NORM1     : if (nl_phase_done && !nl_busy)                      next_state = norm_stage_is_mlp ? P_MLP_GEMM1 : P_QKV_Q;
             P_MLP_GEMM1 : if (sa_phase_done && !sa_busy && sa_writeback_done) next_state = P_MLP_GEMM2;
-            P_MLP_ACT   : if (nl_phase_done && !nl_busy)                      next_state = P_MLP_GEMM2;
             P_MLP_GEMM2 : if (sa_phase_done && !sa_busy && sa_writeback_done) next_state = P_WRITEBACK;
-            P_NORM2     : if (nl_phase_done && !nl_busy)                      next_state = P_WRITEBACK;
             P_WRITEBACK : if (writeback_done)                                 next_state = P_DONE;
             P_DONE      :                                                     next_state = P_IDLE;
             default     :                                                     next_state = P_IDLE;

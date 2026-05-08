@@ -33,9 +33,7 @@ module controller_phase_decode #(
     logic sa_post_writeback_active;
 
     assign sa_direct_active         = is_sa_direct_nl_phase(state);
-    assign sa_post_writeback_active = is_sa_writeback_phase(state)
-                                    && !is_sa_direct_nl_phase(state)
-                                    && sa_phase_done && !sa_busy;
+    assign sa_post_writeback_active = (state == P_V) && sa_phase_done && !sa_busy;
 
     always_comb begin
                 ctrl_ob_load_valid = pre_attn_ob_fill_active;
@@ -104,9 +102,6 @@ module controller_phase_decode #(
             P_MLP_GEMM1 : begin
                 ctrl_si_mode  = 2'b01;
                 ctrl_twa_mode = 2'b01;
-                ctrl_nl_mode  = cfg_use_relu ? 3'd2 : 3'd3;
-            end
-            P_MLP_ACT : begin
                 ctrl_nl_mode  = cfg_use_relu ? 3'd2 : 3'd3;
             end
             P_MLP_GEMM2 : begin
