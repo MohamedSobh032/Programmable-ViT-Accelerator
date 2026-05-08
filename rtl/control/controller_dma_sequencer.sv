@@ -86,38 +86,40 @@ module controller_dma_sequencer (
         endcase
     end
 
-        assign next_phase_prefetched    = prefetched_wt_valid
-                                                                     && (prefetched_wt_phase_q == next_state);
+        assign next_phase_prefetched      = prefetched_wt_valid
+                                                                            && (prefetched_wt_phase_q == next_state);
         assign next_phase_load_completing = mem_load_done
-                                                                         && needs_wt_load(next_state)
-                                                                         && (mem_target_phase == next_state);
-        assign phase_mem_req          = phase_change
-                                                                 && (needs_fmib_load(next_state)
-                                                                    || needs_wt_load(next_state)
-                                                                    || needs_ln_load(next_state)
-                                                                    || needs_writeback(next_state))
-                                                                 && !(needs_wt_load(next_state)
-                                                                     && (next_phase_prefetched || next_phase_load_completing));
-        assign prefetch_target_ready  = prefetched_wt_valid
-                                                                 && (prefetched_wt_phase_q == prefetch_target_phase);
-        assign prefetch_target_inflight = needs_wt_load(mem_target_phase)
-                                                                     && (mem_target_phase == prefetch_target_phase)
-                                                                     && (mem_state != MEM_IDLE)
-                                                                     && (mem_state != MEM_DONE);
+                                                                            && needs_wt_load(next_state)
+                                                                            && (mem_target_phase == next_state);
+        assign phase_mem_req              = phase_change
+                                                                            && (needs_fmib_load(next_state)
+                                                                             || needs_wt_load(next_state)
+                                                                             || needs_ln_load(next_state)
+                                                                             || needs_writeback(next_state))
+                                                                            && !(needs_wt_load(next_state)
+                                                                                && (next_phase_prefetched || next_phase_load_completing));
+        assign prefetch_target_ready      = prefetched_wt_valid
+                                                                            && (prefetched_wt_phase_q == prefetch_target_phase);
+        assign prefetch_target_inflight   = needs_wt_load(mem_target_phase)
+                                                                            && (mem_target_phase == prefetch_target_phase)
+                                                                            && (mem_state != MEM_IDLE)
+                                                                            && (mem_state != MEM_DONE);
         assign prefetch_target_completing = mem_load_done
-                                         && needs_wt_load(mem_target_phase)
-                                         && (mem_target_phase == prefetch_target_phase);
+                                                                            && needs_wt_load(mem_target_phase)
+                                                                            && (mem_target_phase == prefetch_target_phase);
     assign prefetch_mem_req      = prefetch_window_active
                                 && !phase_change
                                 && !prefetch_target_ready
                                 && !prefetch_target_inflight
                                 && !prefetch_target_completing;
-        assign mem_load_req         = phase_mem_req || prefetch_mem_req;
-        assign mem_accept_req       = mem_load_req
-                                                             && ((mem_state == MEM_IDLE) || (mem_state == MEM_DONE));
-        assign mem_request_phase    = phase_mem_req ? next_state : prefetch_target_phase;
+    assign mem_load_req             = phase_mem_req || prefetch_mem_req;
+    assign mem_accept_req           = mem_load_req
+                                    && ((mem_state == MEM_IDLE) || (mem_state == MEM_DONE));
+    assign mem_request_phase        = phase_mem_req ? next_state : prefetch_target_phase;
     assign mem_load_done       = (mem_state == MEM_DONE);
-    assign wt_load_done        = mem_load_done && needs_wt_load(mem_target_phase);
+    assign wt_load_done        = (mem_state == MEM_WT_WAIT)
+                              && xfer_done
+                              && needs_wt_load(mem_target_phase);
     assign ln_load_done        = mem_load_done && is_ln_dma_phase(mem_target_phase);
     assign fmib_load_done      = mem_load_done && needs_fmib_load(mem_target_phase);
     assign writeback_done      = mem_load_done && needs_writeback(mem_target_phase);

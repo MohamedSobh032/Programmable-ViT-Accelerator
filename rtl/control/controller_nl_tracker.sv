@@ -104,6 +104,7 @@ module controller_nl_tracker #(
     end
 
     assign pre_attn_ob_fill_last = pre_attn_ob_fill_active
+                                && ctrl_ob_load_valid
                                 && nl_in_row_wrap
                                 && (nl_in_row == (cfg_M - 1'b1));
     assign nl_in_beat            = ctrl_nl_valid || ctrl_ob_load_valid;

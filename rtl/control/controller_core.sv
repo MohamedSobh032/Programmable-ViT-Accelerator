@@ -74,7 +74,7 @@ module controller_core #(
     logic       sa_phase_done;
 
     logic       mem_load_done;     // 1-cycle pulse: any DMA load finished
-    logic       wt_load_done;      // 1-cycle pulse: WT (+ optional BIAS) load finished
+    logic       wt_load_done;      // 1-cycle pulse: WT matrix load finished
     logic       ln_load_done;      // 1-cycle pulse: LN-param load finished
     logic       fmib_load_done;    // 1-cycle pulse: FMIB preload finished
     logic       writeback_done;    // 1-cycle pulse: final AB->DRAM writeback finished
