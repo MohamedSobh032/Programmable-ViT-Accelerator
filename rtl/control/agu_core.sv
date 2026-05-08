@@ -156,7 +156,9 @@ module agu_core #(
             P_ATTN_SM : ab_dest_base_f = AB_ADDR_W'(AB_S_BASE);
             P_V       : ab_dest_base_f = AB_ADDR_W'(AB_Z_BASE);
             P_NORM1   : ab_dest_base_f = AB_ADDR_W'(AB_N1_BASE);
+            P_MLP_GEMM1 : ab_dest_base_f = AB_ADDR_W'(AB_H_BASE);
             P_MLP_ACT : ab_dest_base_f = AB_ADDR_W'(AB_H_BASE);
+            P_MLP_GEMM2 : ab_dest_base_f = AB_ADDR_W'(AB_OUT_BASE);
             P_NORM2   : ab_dest_base_f = AB_ADDR_W'(AB_OUT_BASE);
             default   : ab_dest_base_f = '0;
         endcase

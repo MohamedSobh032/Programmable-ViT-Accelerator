@@ -50,8 +50,22 @@ package controller_core_pkg;
                               || (phase == P_V);
     endfunction
 
+    function automatic logic is_sa_stream_nl_phase(input logic [3:0] phase);
+        is_sa_stream_nl_phase = is_sa_writeback_phase(phase)
+                              || (phase == P_MLP_GEMM1)
+                              || (phase == P_MLP_GEMM2);
+    endfunction
+
+    function automatic logic is_sa_direct_nl_phase(input logic [3:0] phase);
+        is_sa_direct_nl_phase =  (phase == P_QKV_Q)
+                              || (phase == P_QKV_K)
+                              || (phase == P_QKV_V)
+                              || (phase == P_MLP_GEMM1)
+                              || (phase == P_MLP_GEMM2);
+    endfunction
+
     function automatic logic uses_nl_counters(input logic [3:0] phase);
-        uses_nl_counters = is_nl_phase(phase) || is_sa_writeback_phase(phase);
+        uses_nl_counters = is_nl_phase(phase) || is_sa_stream_nl_phase(phase);
     endfunction
 
     function automatic logic needs_wt_load(input logic [3:0] phase);

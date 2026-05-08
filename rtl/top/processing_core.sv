@@ -187,6 +187,7 @@ module processing_core #(
     logic signed [DATA_WIDTH-1:0]  bias_rd_data      [SA_DIM];
     logic signed [DATA_WIDTH-1:0]  ab_rd_a_data      [SA_DIM];  // Port A (SA input A)
     logic signed [DATA_WIDTH-1:0]  ab_rd_b_data      [SA_DIM];  // Port B (SA input B)
+    logic signed [DATA_WIDTH-1:0]  ab_sa_a_data      [SA_DIM];
     logic        [FMIB_ADDR_W-1:0] fmib_rd_a_row_addr;
     logic        [FMIB_ADDR_W-1:0] fmib_rd_a_col_addr;
     logic        [FMIB_ADDR_W-1:0] fmib_rd_b_row_addr;
@@ -201,6 +202,9 @@ module processing_core #(
     logic                          ab_rd_b_use_internal;
     logic                          ab_rd_b_mode_sel;
     logic signed [DATA_WIDTH-1:0]  nl_out_data       [SA_DIM];
+    logic signed [ACC_WIDTH-1:0]   nl_src_data       [SA_DIM];
+    logic signed [ACC_WIDTH-1:0]   nl_twa_data_q     [SA_DIM];
+    logic                          nl_use_twa_q;
     logic [LN_CHUNK_CNT_W-1:0]     ln_param_rd_addr;
     logic signed [DATA_WIDTH-1:0]  ln_param_gamma    [SA_DIM];
     logic signed [DATA_WIDTH-1:0]  ln_param_beta     [SA_DIM];
@@ -232,8 +236,11 @@ module processing_core #(
             ob_prefill_base_qq <= '0;
             ob_prefill_row_addr_qq <= '0;
             ob_prefill_col_addr_qq <= '0;
+            nl_use_twa_q <= 1'b0;
             for (int i = 0; i < SA_DIM; i++)
                 ob_prefill_data_q[i] <= '0;
+            for (int i = 0; i < SA_DIM; i++)
+                nl_twa_data_q[i] <= '0;
         end else begin
             ctrl_nl_valid_q       <= ctrl_nl_valid;
             ctrl_ob_load_valid_q  <= ctrl_ob_load_valid;
@@ -247,6 +254,10 @@ module processing_core #(
             ob_prefill_col_addr_qq <= ob_prefill_col_addr_q;
             for (int i = 0; i < SA_DIM; i++)
                 ob_prefill_data_q[i] <= ACC_WIDTH'(fmib_resid_rd_data[i]);
+
+            nl_use_twa_q <= ctrl_nl_valid && sa_res_valid;
+            for (int i = 0; i < SA_DIM; i++)
+                nl_twa_data_q[i] <= twa_res_data[i];
         end
     end
 
@@ -268,7 +279,6 @@ module processing_core #(
 
     assign ab_rd_a_row_addr = AB_ADDR_W'(sa_a_row_addr);
     assign ab_rd_a_col_addr = AB_ADDR_W'(sa_a_col_addr) + agu_rd_ab_a_col_offset;
-    assign ab_rd_b_use_internal = (ctrl_si_mode == 2'b10);
 
     always_comb begin
         if (agu_rd_ab_b_transpose) begin
@@ -281,17 +291,29 @@ module processing_core #(
     end
 
     always_comb begin
-        if (ab_rd_b_use_internal) begin
+        ab_rd_b_use_internal = (ctrl_si_mode != 2'b00);
+
+        if (ctrl_si_mode == 2'b10) begin
             ab_rd_b_base_addr = agu_rd_ab_base_b;
             ab_rd_b_row_addr  = ab_rd_b_row_addr_int;
             ab_rd_b_col_addr  = ab_rd_b_col_addr_int;
             ab_rd_b_mode_sel  = agu_rd_ab_mode_b;
+        end else if (ctrl_si_mode == 2'b01) begin
+            ab_rd_b_base_addr = agu_rd_ab_base_a;
+            ab_rd_b_row_addr  = ab_rd_a_row_addr;
+            ab_rd_b_col_addr  = ab_rd_a_col_addr;
+            ab_rd_b_mode_sel  = agu_rd_ab_mode_a;
         end else begin
             ab_rd_b_base_addr = agu_rd_ab_out_base;
             ab_rd_b_row_addr  = agu_rd_ab_out_row;
             ab_rd_b_col_addr  = agu_rd_ab_out_col;
             ab_rd_b_mode_sel  = agu_rd_ab_out_mode;
         end
+    end
+
+    always_comb begin
+        for (int i = 0; i < SA_DIM; i++)
+            ab_sa_a_data[i] = (ctrl_si_mode == 2'b01) ? ab_rd_b_data[i] : ab_rd_a_data[i];
     end
 
     ln_param_buf #(
@@ -385,7 +407,7 @@ module processing_core #(
         .mode               (ctrl_si_mode),
         .fmib_input         (fmib_row_rd_data),
         .weights_input      (wt_row_rd_data),
-        .activation_input_1 (ab_rd_a_data),
+        .activation_input_1 (ab_sa_a_data),
         .activation_input_2 (ab_rd_b_data),
         .a_out              (sa_a_mux_data),
         .b_out              (sa_b_mux_data)
@@ -474,6 +496,16 @@ module processing_core #(
         ob_wr_col_addr  = ob_prefill_valid_qq ? ob_prefill_col_addr_qq : OB_ADDR_W'(sa_res_col_addr_q);
     end
 
+    always_comb begin
+        if (nl_use_twa_q) begin
+            for (int i = 0; i < SA_DIM; i++)
+                nl_src_data[i] = nl_twa_data_q[i];
+        end else begin
+            for (int i = 0; i < SA_DIM; i++)
+                nl_src_data[i] = ob_rd_a_data[i];
+        end
+    end
+
     bram_dp_top #(
         .DEPTH          (OB_DEPTH),
         .WIDTH_ELEMENTS (SA_DIM),
@@ -511,7 +543,7 @@ module processing_core #(
     ) u_nl_block (
         .clk                     (clk),
         .rst_n                   (rst_n),
-        .nl_src_data             (ob_rd_a_data),
+        .nl_src_data             (nl_src_data),
         .ctrl_nl_mode            (ctrl_nl_mode),
         .ctrl_nl_valid           (ctrl_nl_valid_q),
         .ctrl_requant_shift      (ctrl_requant_shift),

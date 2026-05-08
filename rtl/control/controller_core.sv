@@ -175,7 +175,7 @@ module controller_core #(
     // NL phase fully complete : all expected output beats captured AND the
     // NL block is no longer busy (drains stale work even after the last beat).
     assign nl_phase_done      = is_nl_phase(state) && nl_out_done && !nl_busy;
-    assign sa_writeback_done  = is_sa_writeback_phase(state) && nl_out_done && !nl_busy;
+    assign sa_writeback_done  = is_sa_stream_nl_phase(state) && nl_out_done && !nl_busy;
 
     controller_phase_decode #(
         .DIM_WIDTH (DIM_WIDTH)
@@ -188,6 +188,7 @@ module controller_core #(
         .cfg_use_relu             (cfg_use_relu),
         .sa_phase_done            (sa_phase_done),
         .sa_busy                  (sa_busy),
+        .sa_res_valid             (sa_res_valid),
         .nl_busy                  (nl_busy),
         .nl_in_done               (nl_in_done),
         .pre_attn_ob_fill_active  (pre_attn_ob_fill_active),

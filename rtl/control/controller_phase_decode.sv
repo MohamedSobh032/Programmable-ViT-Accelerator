@@ -11,6 +11,7 @@ module controller_phase_decode #(
     input  logic                      cfg_use_relu,
     input  logic                      sa_phase_done,
     input  logic                      sa_busy,
+    input  logic                      sa_res_valid,
     input  logic                      nl_busy,
     input  logic                      nl_in_done,
     input  logic                      pre_attn_ob_fill_active,
@@ -28,17 +29,23 @@ module controller_phase_decode #(
 
     import controller_core_pkg::*;
 
-    logic sa_writeback_active;
+    logic sa_direct_active;
+    logic sa_post_writeback_active;
 
-    assign sa_writeback_active = is_sa_writeback_phase(state) && sa_phase_done && !sa_busy;
+    assign sa_direct_active         = is_sa_direct_nl_phase(state);
+    assign sa_post_writeback_active = is_sa_writeback_phase(state)
+                                    && !is_sa_direct_nl_phase(state)
+                                    && sa_phase_done && !sa_busy;
 
     always_comb begin
-        ctrl_ob_load_valid = pre_attn_ob_fill_active;
-        ctrl_nl_valid      = (is_nl_phase(state) || sa_writeback_active)
-                          && !nl_busy && !nl_in_done
-                          && !pre_attn_ob_fill_active
-                          && (pre_attn_ob_fill_settle_ctr == 2'd0)
-                          && !ln_load_pending;
+                ctrl_ob_load_valid = pre_attn_ob_fill_active;
+                ctrl_nl_valid      = ((sa_direct_active && sa_res_valid)
+                                                     || sa_post_writeback_active
+                                                     || is_nl_phase(state))
+                                                    && !nl_busy && !nl_in_done
+                                                    && !pre_attn_ob_fill_active
+                                                    && (pre_attn_ob_fill_settle_ctr == 2'd0)
+                                                    && !ln_load_pending;
     end
 
     always_comb begin
@@ -97,6 +104,7 @@ module controller_phase_decode #(
             P_MLP_GEMM1 : begin
                 ctrl_si_mode  = 2'b01;
                 ctrl_twa_mode = 2'b01;
+                ctrl_nl_mode  = cfg_use_relu ? 3'd2 : 3'd3;
             end
             P_MLP_ACT : begin
                 ctrl_nl_mode  = cfg_use_relu ? 3'd2 : 3'd3;
