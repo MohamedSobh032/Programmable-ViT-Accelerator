@@ -36,6 +36,10 @@ module controller_phase_context #(
                                     && (((prefetched_wt_phase == next_state))
                                      || (wt_load_done && (wt_load_done_phase == next_state)));
     assign current_wt_load_done    = wt_load_done && needs_wt_load(state);
+    assign ctrl_sa_start           = (phase_change && is_sa_phase(next_state)
+                                   && (!needs_wt_load(next_state) || entering_loaded_wt_phase))
+                                  || current_wt_load_done;
+    assign ctrl_am_start_mat       = phase_change && (next_state == P_ATTN_SM);
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -95,24 +99,6 @@ module controller_phase_context #(
             pre_attn_ob_fill_settle_ctr <= 2'd2;
         end else if (pre_attn_ob_fill_settle_ctr != 2'd0) begin
             pre_attn_ob_fill_settle_ctr <= pre_attn_ob_fill_settle_ctr - 2'd1;
-        end
-    end
-
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
-            ctrl_sa_start <= 1'b0;
-        end else begin
-            ctrl_sa_start <= (phase_change && is_sa_phase(next_state)
-                           && (!needs_wt_load(next_state) || entering_loaded_wt_phase))
-                          || current_wt_load_done;
-        end
-    end
-
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
-            ctrl_am_start_mat <= 1'b0;
-        end else begin
-            ctrl_am_start_mat <= phase_change && (next_state == P_ATTN_SM);
         end
     end
 

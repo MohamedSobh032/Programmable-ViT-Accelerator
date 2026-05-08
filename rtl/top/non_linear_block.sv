@@ -240,7 +240,6 @@ module non_linear_block #(
     end
 
     logic                         am_row_valid_in;
-    logic signed [DATA_WIDTH-1:0] am_data_in   [SM_VECTOR_DIM];
     logic signed [DATA_WIDTH-1:0] am_data_out  [SM_VECTOR_DIM];
     logic [SM_VECTOR_DIM-1:0]     am_gating_mask;
     logic                         am_row_valid_out;
@@ -249,11 +248,6 @@ module non_linear_block #(
     // (no setup phase) since M and s are compile-time parameters.
     assign svb_dispatched  = svb_row_ready;
     assign am_row_valid_in = svb_dispatched;
-
-    always_comb begin
-        for (int i = 0; i < SM_VECTOR_DIM; i++)
-            am_data_in[i] = svb_buf[i];
-    end
 
     attnmask #(
         .VECTOR_SIZE   (SM_VECTOR_DIM),
@@ -268,7 +262,7 @@ module non_linear_block #(
         .is_last_row_win  (ctrl_am_is_last_row_win),
         .is_last_col_win  (ctrl_am_is_last_col_win),
         .row_valid_in     (am_row_valid_in),
-        .data_in          (am_data_in),
+        .data_in          (svb_buf),
         .data_out         (am_data_out),
         .gating_mask      (am_gating_mask),
         .row_valid_out    (am_row_valid_out)
@@ -276,11 +270,9 @@ module non_linear_block #(
 
     logic [DATA_WIDTH-1:0]        sm_out_unsigned [SM_VECTOR_DIM-1:0];
     logic                         sm_mask_in      [SM_VECTOR_DIM-1:0];
-    logic signed [DATA_WIDTH-1:0] sm_in_signed    [SM_VECTOR_DIM-1:0];
 
     always_comb begin
         for (int i = 0; i < SM_VECTOR_DIM; i++) begin
-            sm_in_signed[i] = am_data_out[i];
             // attnmask gating_mask: 1 = pass/valid; softmax_top mask: 1 = mask out.
             sm_mask_in[i]   = ~am_gating_mask[i];
         end
@@ -290,7 +282,7 @@ module non_linear_block #(
         .VECTOR_DIM (SM_VECTOR_DIM),
         .DATA_WIDTH (DATA_WIDTH)
     ) u_softmax (
-        .in_data  (sm_in_signed),
+        .in_data  (am_data_out),
         .mask     (sm_mask_in),
         .out_data (sm_out_unsigned)
     );
