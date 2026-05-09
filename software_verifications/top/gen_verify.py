@@ -5,7 +5,7 @@ via_top verification vector generator and golden model.
 The emitted files are consumed by tests/top/tb_via_top.sv.  Defaults model one
 Swin-T 7x7 window with C=96, 3 heads, head_dim=32, and MLP expansion C_mlp=384.
 Arithmetic mirrors the current RTL datapath: INT8 inputs/weights, INT32 matrix
-accumulators, a shared requantizer shift, LUT softmax, I-GELU, and bit-exact
+accumulators, a shared requantizer shift, LUT softmax, LUT GELU, and bit-exact
 LayerNorm through the existing software_verifications/layernorm reference.
 """
 
@@ -56,6 +56,15 @@ except ImportError:
     build_exp_lut = None
     build_sigma_lut = None
 
+try:
+    _gelu_lut = load_module(
+        "gen_gelu_lut",
+        REPO_ROOT / "software_verifications" / "gelu" / "gen_gelu_lut.py",
+    )
+    build_gelu_lut = _gelu_lut.build_gelu_lut
+except ImportError:
+    build_gelu_lut = None
+
 
 @dataclass(frozen=True)
 class Config:
@@ -72,7 +81,7 @@ class Config:
     head_dim: int = 32
     requant_shift: int = 8
     use_relu: int = 0
-    gelu_q_scale: int = 64
+    gelu_q_scale: int = 0
     ln_recip_c: int = 683
     am_is_last_row_win: int = 0
     am_is_last_col_win: int = 0
@@ -148,27 +157,42 @@ def add_residual(matrix: list[list[int]], residual: list[list[int]]) -> list[lis
     ]
 
 
-def i_gelu_int32(q_in: int, q_scale: int) -> int:
-    one_q16 = 65536
-    a_q16 = 18932
-    q_b = -453
-    q_upper = 453
+def load_gelu_lut(cfg: Config) -> list[int]:
+    lut_path = REPO_ROOT / "rtl" / "gelu" / "lut_based" / "gelu_lut.mem"
+    expected_depth = 1 << cfg.data_width
 
-    z = (q_in * q_scale) >> 8
-    z_abs = -z if z < 0 else z
-    z_clipped = min(z_abs, q_upper)
-    summed = z_clipped + q_b
-    poly_q16 = one_q16 - ((a_q16 * summed * summed) >> 16)
-    l_q16 = -poly_q16 if z < 0 else poly_q16
-    half_factor = one_q16 + l_q16
-    half_factor = min(one_q16 << 1, max(0, half_factor))
-    return (q_in * half_factor) >> 17
+    if lut_path.exists():
+        lut = []
+        for line in lut_path.read_text().splitlines():
+            text = line.strip()
+            if text:
+                lut.append(to_i8(int(text, 16)))
+        if len(lut) != expected_depth:
+            raise ValueError(
+                f"{lut_path} has {len(lut)} entries, expected {expected_depth} for data_width={cfg.data_width}"
+            )
+        return lut
+
+    if build_gelu_lut is not None:
+        return [to_i8(value) for value in build_gelu_lut(bits=cfg.data_width)]
+
+    raise FileNotFoundError(f"Could not find GELU LUT at {lut_path}")
+
+
+def gelu_lut_apply(q_in: int, gelu_lut: list[int], bits: int = 8) -> int:
+    addr_bias = 1 << (bits - 1)
+    addr_mask = (1 << bits) - 1
+    return gelu_lut[(q_in + addr_bias) & addr_mask]
 
 
 def activation(matrix: list[list[int]], cfg: Config) -> list[list[int]]:
     if cfg.use_relu:
         return [[max(0, requant(value, cfg.requant_shift)) for value in row] for row in matrix]
-    return [[requant(i_gelu_int32(value, cfg.gelu_q_scale), cfg.requant_shift) for value in row] for row in matrix]
+    gelu_lut = load_gelu_lut(cfg)
+    return [
+        [gelu_lut_apply(requant(value, cfg.requant_shift), gelu_lut, cfg.data_width) for value in row]
+        for row in matrix
+    ]
 
 
 def layer_norm_matrix(
@@ -335,12 +359,15 @@ def write_trace_set(out_dir: Path, name: str, matrix: list[list[int]]) -> None:
     write_i8_mem(out_dir / f"trace_{name}.mem", [to_i8(value) for value in flatten(matrix)])
 
 
-def copy_softmax_luts(out_dir: Path) -> None:
-    lut_dir = REPO_ROOT / "rtl" / "softmax" / "lut_based"
-    for file_name in ("exp_lut.mem", "sigma_lut.mem"):
-        src = lut_dir / file_name
+def copy_lookup_tables(out_dir: Path) -> None:
+    lut_files = (
+        REPO_ROOT / "rtl" / "softmax" / "lut_based" / "exp_lut.mem",
+        REPO_ROOT / "rtl" / "softmax" / "lut_based" / "sigma_lut.mem",
+        REPO_ROOT / "rtl" / "gelu" / "lut_based" / "gelu_lut.mem",
+    )
+    for src in lut_files:
         if src.exists():
-            shutil.copyfile(src, out_dir / file_name)
+            shutil.copyfile(src, out_dir / src.name)
 
 
 def run_model(cfg: Config) -> dict[str, object]:
@@ -472,7 +499,7 @@ def emit_vectors(model: dict[str, object], cfg: Config, out_dir: Path) -> None:
 
     words = make_config_words(cfg)
     write_config_words(out_dir / "config_words.mem", words)
-    copy_softmax_luts(out_dir)
+    copy_lookup_tables(out_dir)
 
     slot_words = cfg.m_dim * cfg.c_mlp_chunks
     manifest = {
@@ -523,7 +550,8 @@ def emit_vectors(model: dict[str, object], cfg: Config, out_dir: Path) -> None:
         "notes": [
             "FMIB preload image is column-vector-by-M-tile because processing_core writes FMIB in COL mode.",
             "Weights and biases are row-major byte streams; the TB maps them to SA_DIM-wide preload beats.",
-            "Softmax LUT files are copied beside vectors for simulator runs that need explicit ROM reloads.",
+            "Softmax and GELU LUT files are copied beside vectors for simulator runs that need explicit ROM reloads.",
+            "Config word 9 (GELU_Q_SCALE) is retained for register-map compatibility but ignored by the LUT GELU datapath.",
         ],
     }
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")

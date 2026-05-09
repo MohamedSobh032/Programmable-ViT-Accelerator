@@ -2,7 +2,7 @@
 //   3'd0 : Passthrough INT8   (requant->INT8, 1-cycle)
 //   3'd1 : LayerNorm          (requant->INT8 -> LN -> INT8, multi-cycle)
 //   3'd2 : ReLU               (requant->INT8 -> clamp -ve -> INT8, 1-cycle)
-//   3'd3 : GELU               (GELU on INT32 -> requant->INT8, 4-cycle)
+//   3'd3 : GELU               (requant->INT8 -> LUT GELU -> INT8, 2-cycle)
 //   3'd4 : SoftMax            (requant->INT8 -> AttnMask -> SoftMax, multi)
 // All outputs are INT8 (DATA_WIDTH). Latency is mode-dependent; nl_out_valid
 // tracks the active path.
@@ -40,6 +40,7 @@ module non_linear_block #(
     input  logic signed [DATA_WIDTH-1:0]     ln_param_beta  [SA_DIM],
 
     // ---- GELU runtime config ----
+    // Retained for register-map compatibility; LUT-based GELU ignores q_scale.
     input  logic signed [15:0]               ctrl_gelu_q_scale,
 
     // ---- AttnMask runtime config ----
@@ -112,39 +113,21 @@ module non_linear_block #(
 
     // --------------------------------------- GELU ---------------------------------------
     logic                         gelu_path_active;
-    logic signed [ACC_WIDTH-1:0]  gelu_raw_out [SA_DIM];
-    logic                         gelu_raw_valid;
-
-    assign gelu_path_active = ctrl_nl_valid && (ctrl_nl_mode == 3'd3);
-
-    i_gelu_vector #(
-        .VECTOR_SIZE (SA_DIM),
-        .DATA_W      (ACC_WIDTH)
-    ) u_gelu (
-        .clk       (clk),
-        .rst_n     (rst_n),
-        .q_scale   (ctrl_gelu_q_scale),
-        .valid_in  (gelu_path_active),
-        .data_in   (nl_src_data),
-        .data_out  (gelu_raw_out),
-        .valid_out (gelu_raw_valid)
-    );
-
     logic signed [DATA_WIDTH-1:0] gelu_out [SA_DIM];
     logic                         gelu_valid;
 
-    requantizer #(
-        .NUM_ELEMENTS (SA_DIM),
-        .IN_WIDTH     (ACC_WIDTH),
-        .OUT_WIDTH    (DATA_WIDTH)
-    ) u_gelu_requant (
-        .clk         (clk),
-        .rst_n       (rst_n),
-        .right_shift (ctrl_requant_shift),
-        .data_in     (gelu_raw_out),
-        .valid_in    (gelu_raw_valid),
-        .data_out    (gelu_out),
-        .valid_out   (gelu_valid)
+    assign gelu_path_active = requant8_valid && (ctrl_nl_mode == 3'd3);
+
+    gelu_vector #(
+        .VECTOR_SIZE (SA_DIM),
+        .DATA_WIDTH  (DATA_WIDTH)
+    ) u_gelu (
+        .clk       (clk),
+        .rst_n     (rst_n),
+        .valid_in  (gelu_path_active),
+        .data_in   (requant8_out),
+        .data_out  (gelu_out),
+        .valid_out (gelu_valid)
     );
     // ------------------------------------------------------------------------------------
 

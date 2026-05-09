@@ -32,8 +32,8 @@ vlog -sv ./rtl/sys_array/two_way_adder.sv
 # ── Non-linear blocks ─────────────────────────────────────────────────────────
 vlog -sv ./rtl/relu/base_relu.sv
 vlog -sv ./rtl/relu/relu_vector.sv
-vlog -sv ./rtl/gelu/i_gelu.sv
-vlog -sv ./rtl/gelu/i_gelu_vector.sv
+vlog -sv ./rtl/gelu/lut_based/gelu_lut_based.sv
+vlog -sv ./rtl/gelu/lut_based/gelu_vector.sv
 vlog -sv ./rtl/layer_norm/isqrt_lut.sv
 vlog -sv ./rtl/layer_norm/ln_param_buf.sv
 vlog -sv ./rtl/layer_norm/layer_norm.sv

@@ -56,8 +56,8 @@ vlog -sv ./rtl/memory/buffer_subsystem.sv
 # Activations
 vlog -sv ./rtl/relu/base_relu.sv
 vlog -sv ./rtl/relu/relu_vector.sv
-vlog -sv ./rtl/gelu/i_gelu.sv
-vlog -sv ./rtl/gelu/i_gelu_vector.sv
+vlog -sv ./rtl/gelu/lut_based/gelu_lut_based.sv
+vlog -sv ./rtl/gelu/lut_based/gelu_vector.sv
 
 # Top
 vlog -sv ./rtl/top/non_linear_block.sv
