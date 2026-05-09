@@ -37,7 +37,7 @@ module tb_system_via_top;
     localparam int FMIB_DEPTH = M_TILES * SA_DIM * C_CHUNKS;      // 384
     localparam int WT_DEPTH   = C_MLP_DIM * C_MLP_CHUNKS;          // 9216
     localparam int BIAS_DEPTH = 64;
-    localparam int OB_DEPTH   = M_DIM * C_MLP_CHUNKS;              // 1176
+    localparam int OB_DEPTH   = 2 * M_DIM * C_MLP_CHUNKS;          // 2352 — must hold both OB_BASE (0..1175) and OB_ATTN_BASE (1176..2351)
     localparam int AB_SLOT_WORDS = M_DIM * C_MLP_CHUNKS;           // 1176
     localparam int AB_DEPTH   = 8 * AB_SLOT_WORDS;                 // 9408
 
@@ -684,9 +684,9 @@ module tb_system_via_top;
         if (dut.u_via_top.u_processing_core.ctrl_nl_valid && ob_rd_dbg[cs] < 1) begin
             $display("[DBG] phase=%0d first NL src: ob_rd[0]=%0d [1]=%0d [15]=%0d",
                 cs,
-                dut.u_via_top.u_processing_core.ob_rd_data[0],
-                dut.u_via_top.u_processing_core.ob_rd_data[1],
-                dut.u_via_top.u_processing_core.ob_rd_data[15]);
+                dut.u_via_top.u_processing_core.ob_rd_a_data[0],
+                dut.u_via_top.u_processing_core.ob_rd_a_data[1],
+                dut.u_via_top.u_processing_core.ob_rd_a_data[15]);
             ob_rd_dbg[cs]++;
         end
     end
@@ -750,10 +750,10 @@ module tb_system_via_top;
                     dut.u_via_top.u_processing_core.nl_out_data[0],
                     dut.u_via_top.u_processing_core.nl_out_data[1],
                     dut.u_via_top.u_processing_core.nl_out_data[15]);
-                $display("[DBG]   ob_rd_data[0]=%0d [1]=%0d [15]=%0d",
-                    dut.u_via_top.u_processing_core.ob_rd_data[0],
-                    dut.u_via_top.u_processing_core.ob_rd_data[1],
-                    dut.u_via_top.u_processing_core.ob_rd_data[15]);
+                $display("[DBG]   ob_rd_a_data[0]=%0d [1]=%0d [15]=%0d",
+                    dut.u_via_top.u_processing_core.ob_rd_a_data[0],
+                    dut.u_via_top.u_processing_core.ob_rd_a_data[1],
+                    dut.u_via_top.u_processing_core.ob_rd_a_data[15]);
                 $display("[DBG]   ln_gamma[0]=%0d ln_beta[0]=%0d (rd_addr=%0d)",
                     dut.u_via_top.u_processing_core.ln_param_gamma[0],
                     dut.u_via_top.u_processing_core.ln_param_beta[0],
@@ -766,24 +766,24 @@ module tb_system_via_top;
             $display("[DBG] NORM2 done: nl_out_valid pulses=%0d", nl_norm2_writes);
             $display("[DBG] AB wr_ab_base during last NORM2 cycle was: %0d",
                 dut.u_via_top.agu_wr_ab_base);
-            $display("[DBG] mem_c[8232]: b0=%h b1=%h b2=%h b3=%h b4=%h b5=%h b6=%h b7=%h",
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_tp.g_bank[0].mem_c[8232],
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_tp.g_bank[1].mem_c[8232],
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_tp.g_bank[2].mem_c[8232],
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_tp.g_bank[3].mem_c[8232],
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_tp.g_bank[4].mem_c[8232],
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_tp.g_bank[5].mem_c[8232],
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_tp.g_bank[6].mem_c[8232],
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_tp.g_bank[7].mem_c[8232]);
-            $display("[DBG] mem_c[8232]: b8=%h b9=%h b10=%h b11=%h b12=%h b13=%h b14=%h b15=%h",
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_tp.g_bank[8].mem_c[8232],
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_tp.g_bank[9].mem_c[8232],
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_tp.g_bank[10].mem_c[8232],
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_tp.g_bank[11].mem_c[8232],
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_tp.g_bank[12].mem_c[8232],
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_tp.g_bank[13].mem_c[8232],
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_tp.g_bank[14].mem_c[8232],
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_tp.g_bank[15].mem_c[8232]);
+            $display("[DBG] mem[8232]: b0=%h b1=%h b2=%h b3=%h b4=%h b5=%h b6=%h b7=%h",
+                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[0].mem[8232],
+                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[1].mem[8232],
+                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[2].mem[8232],
+                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[3].mem[8232],
+                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[4].mem[8232],
+                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[5].mem[8232],
+                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[6].mem[8232],
+                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[7].mem[8232]);
+            $display("[DBG] mem[8232]: b8=%h b9=%h b10=%h b11=%h b12=%h b13=%h b14=%h b15=%h",
+                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[8].mem[8232],
+                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[9].mem[8232],
+                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[10].mem[8232],
+                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[11].mem[8232],
+                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[12].mem[8232],
+                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[13].mem[8232],
+                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[14].mem[8232],
+                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[15].mem[8232]);
         end
         prev_state <= cs;
     end
