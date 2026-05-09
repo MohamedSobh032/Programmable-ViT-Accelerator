@@ -70,6 +70,18 @@ module controller_dma_sequencer (
         prefetch_target_phase  = P_IDLE;
 
         unique case (state)
+            P_QKV_Q : begin
+                prefetch_window_active = 1'b1;
+                prefetch_target_phase  = P_QKV_K;
+            end
+            P_QKV_K : begin
+                prefetch_window_active = 1'b1;
+                prefetch_target_phase  = P_QKV_V;
+            end
+            P_QKV_V : begin
+                prefetch_window_active = 1'b1;
+                prefetch_target_phase  = P_PROJ;
+            end
             P_NORM1 : begin
                 prefetch_window_active = 1'b1;
                 prefetch_target_phase  = norm_stage_is_mlp ? P_MLP_GEMM1 : P_QKV_Q;

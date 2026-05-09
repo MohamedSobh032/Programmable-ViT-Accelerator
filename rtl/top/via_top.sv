@@ -49,11 +49,13 @@ module via_top #(
     // Feature Map Input Buffer
     parameter int FMIB_X_BASE     = 0,
 
-    // Weights Buffer banks (single slot, all bases are 0)
+    // Weights Buffer banks. Q/K/V/O occupy separate C-wide slots inside the
+    // existing Cx4C WT footprint; MLP matrices consume the full footprint.
+    parameter int WT_PROJ_SLOT_WORDS = (WT_ROW_STRIDE >= (4 * SA_DIM)) ? (WT_ROW_STRIDE / (4 * SA_DIM)) : 0,
     parameter int WT_Q_BASE       = 0,
-    parameter int WT_K_BASE       = 0,
-    parameter int WT_V_BASE       = 0,
-    parameter int WT_O_BASE       = 0,
+    parameter int WT_K_BASE       = WT_PROJ_SLOT_WORDS,
+    parameter int WT_V_BASE       = 2 * WT_PROJ_SLOT_WORDS,
+    parameter int WT_O_BASE       = 3 * WT_PROJ_SLOT_WORDS,
     parameter int WT_M1_BASE      = 0,
     parameter int WT_M2_BASE      = 0,
 
