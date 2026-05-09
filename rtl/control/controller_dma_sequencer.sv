@@ -108,7 +108,14 @@ module controller_dma_sequencer (
     assign mem_load_req = phase_mem_req || prefetch_mem_req;
     assign mem_accept_req = mem_load_req && ((mem_state == MEM_IDLE) || mem_xfer_done);
     assign mem_request_phase = phase_mem_req ? next_state : prefetch_target_phase;
-    assign wt_load_done = (mem_state == MEM_WT_WAIT) && xfer_done && needs_wt_load(mem_target_phase);
+    // wt_load_done semantically means "all preload DMAs for the current phase are done".
+    // For phases that need bias (Q/K/V/M1/M2) the sequence is WT_WAIT -> BIAS_ISSUE -> BIAS_WAIT,
+    // so we delay the pulse until BIAS_WAIT completes. For phases that only need WT (P_PROJ),
+    // we still pulse on WT_WAIT completion. Without this, in real-AXI conditions the SA pipeline
+    // can race ahead of the bias DMA and read X out of the bias BRAM during bias-add.
+    assign wt_load_done = (((mem_state == MEM_WT_WAIT)   && !sel_has_bias)
+                        ||  (mem_state == MEM_BIAS_WAIT))
+                        && xfer_done && needs_wt_load(mem_target_phase);
     assign ln_load_done         = mem_xfer_done && is_ln_dma_phase(mem_target_phase);
     assign fmib_load_done       = mem_xfer_done && needs_fmib_load(mem_target_phase);
     assign writeback_done       = mem_xfer_done && needs_writeback(mem_target_phase);

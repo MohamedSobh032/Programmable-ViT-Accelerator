@@ -198,6 +198,7 @@ module processing_core #(
     logic        [AB_ADDR_W-1:0]   ab_rd_b_row_addr;
     logic        [AB_ADDR_W-1:0]   ab_rd_b_col_addr;
     logic                          ab_rd_b_mode_sel;
+    logic                          sa_a_rd_en;
     logic signed [DATA_WIDTH-1:0]  nl_out_data       [SA_DIM];
     logic signed [ACC_WIDTH-1:0]   nl_src_data       [SA_DIM];
     logic signed [ACC_WIDTH-1:0]   nl_twa_data_q     [SA_DIM];
@@ -413,7 +414,7 @@ module processing_core #(
         .K_size       (ctrl_sa_k),
         .a_row_addr   (sa_a_row_addr),
         .a_col_addr   (sa_a_col_addr),
-        .a_rd_en      (),
+        .a_rd_en      (sa_a_rd_en),
         .a_row_data   (sa_a_mux_data),
         .b_row_addr   (sa_b_row_addr),
         .b_col_addr   (sa_b_col_addr),
