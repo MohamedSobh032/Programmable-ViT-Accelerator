@@ -5,6 +5,7 @@ module tb_via_top;
     localparam int ACC_WIDTH  = 32;
     localparam int DIM_WIDTH  = 16;
     localparam int SA_DIM     = 16;
+    localparam int AXI_BUS_BIT_DIM = 64;
 
     localparam int M_DIM        = 49;
     localparam int C_DIM        = 96;
@@ -22,6 +23,8 @@ module tb_via_top;
     localparam int LN_CHUNK_CNT_W = $clog2(LN_MAX_CHUNKS + 1);
     localparam int LN_PARAM_ADDR_W = $clog2(LN_MAX_CHUNKS);
     localparam int LN_PARAM_ROW_W  = 2 * SA_DIM * DATA_WIDTH;
+    localparam int XFER_CYCLES_PER_LINE = ((SA_DIM * DATA_WIDTH) + AXI_BUS_BIT_DIM - 1) / AXI_BUS_BIT_DIM;
+    localparam int LN_XFER_CYCLES_PER_ROW = (LN_PARAM_ROW_W + AXI_BUS_BIT_DIM - 1) / AXI_BUS_BIT_DIM;
 
     localparam int C_CHUNKS     = C_DIM / SA_DIM;
     localparam int C_MLP_CHUNKS = C_MLP_DIM / SA_DIM;
@@ -64,6 +67,7 @@ module tb_via_top;
     localparam int AB_N1_BASE  = 5 * AB_SLOT_WORDS;
     localparam int AB_H_BASE   = 6 * AB_SLOT_WORDS;
     localparam int AB_OUT_BASE = 7 * AB_SLOT_WORDS;
+    localparam int WRITEBACK_BEATS = M_DIM * C_CHUNKS;
 
     localparam logic [2:0] XFER_FMIB = 3'b000;
     localparam logic [2:0] XFER_WT   = 3'b001;
@@ -422,11 +426,22 @@ module tb_via_top;
         end
     endtask
 
+    task automatic idle_dma_bus(input int cycles);
+        for (int cyc = 0; cyc < cycles; cyc++) begin
+            @(negedge clk);
+            fmib_wr_en = 1'b0;
+            wt_wr_en = 1'b0;
+            bias_wr_en = 1'b0;
+            ln_param_wr_en = 1'b0;
+        end
+    endtask
+
     task automatic load_fmib_window();
         $display("[%0t] Mock DMA FMIB window (%0d M-tiles x %0d C)",
                  $time, M_TILES, C_DIM);
         for (int mt = 0; mt < M_TILES; mt++) begin
             for (int col = 0; col < C_DIM; col++) begin
+                idle_dma_bus(XFER_CYCLES_PER_LINE - 1);
                 @(negedge clk);
                 fmib_wr_en = 1'b1;
                 fmib_wr_row_addr = FMIB_ADDR_W'(mt * SA_DIM);
@@ -460,6 +475,7 @@ module tb_via_top;
         $display("[%0t] Mock DMA WT[%0d] %-5s rows=%0d cols=%0d", $time, sel, name, rows, cols);
         for (int row = 0; row < rows; row++) begin
             for (int chunk = 0; chunk < chunks; chunk++) begin
+                idle_dma_bus(XFER_CYCLES_PER_LINE - 1);
                 @(negedge clk);
                 wt_wr_en = 1'b1;
                 wt_wr_row_addr = WT_ADDR_W'(row);
@@ -484,6 +500,7 @@ module tb_via_top;
         chunks = (length + SA_DIM - 1) / SA_DIM;
         $display("[%0t] Mock DMA BIAS[%0d] %-5s length=%0d", $time, sel, name, length);
         for (int chunk = 0; chunk < chunks; chunk++) begin
+            idle_dma_bus(XFER_CYCLES_PER_LINE - 1);
             @(negedge clk);
             bias_wr_en = 1'b1;
             bias_wr_row_addr = '0;
@@ -505,6 +522,7 @@ module tb_via_top;
     task automatic load_ln_params(input int sel, input string name);
         $display("[%0t] Mock DMA LN[%0d] %-5s chunks=%0d", $time, sel, name, LN_NUM_CHUNKS);
         for (int chunk = 0; chunk < LN_NUM_CHUNKS; chunk++) begin
+            idle_dma_bus(LN_XFER_CYCLES_PER_ROW - 1);
             @(negedge clk);
             ln_param_wr_en = 1'b1;
             ln_param_wr_addr = LN_PARAM_ADDR_W'(chunk);
@@ -561,6 +579,7 @@ module tb_via_top;
 
     task automatic service_write_xfer();
         $display("[%0t] Mock DMA WRITEBACK from AB_OUT", $time);
+        idle_dma_bus(WRITEBACK_BEATS * XFER_CYCLES_PER_LINE);
         write_xfer_count++;
     endtask
 
@@ -719,6 +738,11 @@ module tb_via_top;
                  dut.u_processing_core.BIAS_ROW_STRIDE,
                  dut.u_processing_core.OB_ROW_STRIDE,
                  dut.u_processing_core.AB_ROW_STRIDE);
+        $display("[%0t] AXI model: bus_bits=%0d xfer_cycles_per_line=%0d ln_row_cycles=%0d",
+                 $time,
+                 AXI_BUS_BIT_DIM,
+                 XFER_CYCLES_PER_LINE,
+                 LN_XFER_CYCLES_PER_ROW);
         clear_drivers();
         rst_n = 1'b0;
         repeat (10) @(posedge clk);
