@@ -17,6 +17,12 @@ modelsim.ini
 vsim.wlf
 wlft*
 
+# Ignore generated Vivado project files
+.Xil
+via_zcu104_system
+vivado*.log
+vivado*.jou
+
 # Ignore log files and memory dumps
 *.mem
 *.txt
