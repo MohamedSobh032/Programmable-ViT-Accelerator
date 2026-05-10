@@ -161,6 +161,9 @@ module processing_core #(
 
     localparam logic MODE_ROW = 1'b0;
     localparam logic MODE_COL = 1'b1;
+    localparam int SM_SCORE_ROW_WORDS = (SM_VECTOR_DIM + SA_DIM - 1) / SA_DIM;
+    localparam int SM_SCORE_DEPTH     = SM_VECTOR_DIM * SM_SCORE_ROW_WORDS;
+    localparam int SM_SCORE_ADDR_W    = (SM_SCORE_DEPTH > 1) ? $clog2(SM_SCORE_DEPTH) : 1;
 
     // Internal Signals
     logic signed [DATA_WIDTH-1:0]  fmib_row_rd_data   [SA_DIM];
@@ -230,10 +233,11 @@ module processing_core #(
     logic        [OB_ADDR_W-1:0]   ob_wr_col_addr;
     logic        [AB_ADDR_W-1:0]   ab_wr_row_addr;
     logic        [AB_ADDR_W-1:0]   ab_wr_col_addr;
-    logic signed [DATA_WIDTH-1:0]  sm_score_buf [SM_VECTOR_DIM][SM_VECTOR_DIM];
     logic signed [DATA_WIDTH-1:0]  sm_score_rd_data_q [SA_DIM];
+    logic signed [DATA_WIDTH-1:0]  sm_score_rd_data_unused [SA_DIM];
     logic        [SM_ROW_LEN_W-1:0] sm_score_wr_row;
     logic        [SM_ROW_LEN_W-1:0] sm_score_wr_col;
+    logic                          sm_score_wr_en;
     logic                          ctrl_sm_buf_write_q;
     logic                          sm_output_active;
     logic                          ob_post_read_b;
@@ -595,7 +599,34 @@ module processing_core #(
     );
 
     assign sm_output_active = ctrl_sm_buf_write || ctrl_sm_buf_write_q;
+    assign sm_score_wr_en   = nl_out_valid_raw && sm_output_active && !sm_buf_full;
     assign nl_out_valid = nl_out_valid_raw && !sm_output_active;
+
+    bram_dp_top #(
+        .DEPTH          (SM_SCORE_DEPTH),
+        .WIDTH_ELEMENTS (SA_DIM),
+        .DATA_WIDTH     (DATA_WIDTH),
+        .ADDR_WIDTH     (SM_SCORE_ADDR_W),
+        .ROW_STRIDE     (SM_VECTOR_DIM)
+    ) u_sm_score_buf (
+        .clk             (clk),
+        .wr_en           (sm_score_wr_en),
+        .wr_mode         (MODE_ROW),
+        .base_wr_addr    ('0),
+        .row_wr_addr     (SM_SCORE_ADDR_W'(sm_score_wr_row)),
+        .col_wr_addr     (SM_SCORE_ADDR_W'(sm_score_wr_col)),
+        .wr_data         (nl_out_data),
+        .rd_a_mode       (MODE_ROW),
+        .base_rd_a_addr  ('0),
+        .row_rd_a_addr   ('0),
+        .col_rd_a_addr   ('0),
+        .rd_a_data       (sm_score_rd_data_unused),
+        .rd_b_mode       (MODE_COL),
+        .base_rd_b_addr  ('0),
+        .row_rd_b_addr   (SM_SCORE_ADDR_W'(sa_a_row_addr)),
+        .col_rd_b_addr   (SM_SCORE_ADDR_W'(sa_a_col_addr)),
+        .rd_b_data       (sm_score_rd_data_q)
+    );
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -603,14 +634,6 @@ module processing_core #(
             sm_score_wr_col          <= '0;
             sm_buf_first_tile_ready  <= 1'b0;
             sm_buf_full              <= 1'b0;
-            for (int i = 0; i < SA_DIM; i++) begin
-                sm_score_rd_data_q[i] <= '0;
-            end
-            for (int row = 0; row < SM_VECTOR_DIM; row++) begin
-                for (int col = 0; col < SM_VECTOR_DIM; col++) begin
-                    sm_score_buf[row][col] <= '0;
-                end
-            end
         end else begin
             if (ctrl_am_start_mat) begin
                 sm_score_wr_row         <= '0;
@@ -619,19 +642,7 @@ module processing_core #(
                 sm_buf_full             <= 1'b0;
             end
 
-            for (int i = 0; i < SA_DIM; i++) begin
-                if (ctrl_sm_buf_read_a && ((int'(sa_a_row_addr) + i) < SM_VECTOR_DIM) && (sa_a_col_addr < DIM_WIDTH'(SM_VECTOR_DIM)))
-                    sm_score_rd_data_q[i] <= sm_score_buf[int'(sa_a_row_addr) + i][int'(sa_a_col_addr)];
-                else
-                    sm_score_rd_data_q[i] <= '0;
-            end
-
-            if (nl_out_valid_raw && sm_output_active && !sm_buf_full) begin
-                for (int i = 0; i < SA_DIM; i++) begin
-                    if ((int'(sm_score_wr_col) + i) < SM_VECTOR_DIM)
-                        sm_score_buf[int'(sm_score_wr_row)][int'(sm_score_wr_col) + i] <= nl_out_data[i];
-                end
-
+            if (sm_score_wr_en) begin
                 if (sm_score_wr_col >= SM_ROW_LEN_W'(SM_VECTOR_DIM - SA_DIM)) begin
                     sm_score_wr_col <= '0;
                     if (sm_score_wr_row == SM_ROW_LEN_W'(SA_DIM - 1))

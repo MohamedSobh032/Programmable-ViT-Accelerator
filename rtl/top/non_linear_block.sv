@@ -178,7 +178,6 @@ module non_linear_block #(
 
 
     // -------------------------------- Attnmask & Softmax --------------------------------
-    logic signed [DATA_WIDTH-1:0] svb_buf [SM_VECTOR_DIM];
     logic signed [DATA_WIDTH-1:0] svb_dispatch_data [SM_VECTOR_DIM];
     logic [SM_ROW_LEN_W-1:0]      svb_count;
     logic                         svb_row_ready;
@@ -193,6 +192,8 @@ module non_linear_block #(
     localparam int SM_OUT_CHUNK_W = (SM_OUT_CHUNKS > 1) ? $clog2(SM_OUT_CHUNKS) : 1;
     localparam int SM_DIRECT_BANKS = (SM_VECTOR_DIM + SA_DIM - 1) / SA_DIM;
     localparam int SM_DIRECT_BANK_W = (SM_DIRECT_BANKS > 1) ? $clog2(SM_DIRECT_BANKS) : 1;
+    localparam logic [SM_ROW_LEN_W-1:0] SM_DIRECT_LAST_COL =
+        (SM_VECTOR_DIM > SA_DIM) ? SM_ROW_LEN_W'(SM_VECTOR_DIM - SA_DIM) : '0;
 
     logic [DATA_WIDTH-1:0]        sm_stream_buf [SM_VECTOR_DIM];
     logic [SM_OUT_CHUNK_W-1:0]    sm_stream_chunk;
@@ -204,43 +205,36 @@ module non_linear_block #(
     logic [SM_ROW_LEN_W-1:0]      softmax_row_q;
     logic [SM_ROW_LEN_W-1:0]      softmax_col_q;
     logic signed [DATA_WIDTH-1:0] svb_direct_buf [SM_DIRECT_BANKS][SA_DIM][SM_VECTOR_DIM];
-    logic [SM_ROW_LEN_W-1:0]      svb_direct_count [SM_DIRECT_BANKS][SA_DIM];
+    logic                         svb_direct_row_ready [SM_DIRECT_BANKS][SA_DIM];
     logic [SM_ROW_LEN_W-1:0]      svb_direct_dispatch_row;
     logic                         svb_direct_ready;
     logic                         svb_direct_input;
-    logic                         svb_row_input;
-    logic                         svb_row_dispatched;
     logic                         svb_direct_dispatched;
+    logic                         svb_direct_input_last_chunk;
     logic [SM_DIRECT_BANK_W-1:0]  svb_direct_write_bank;
     logic [SM_DIRECT_BANK_W-1:0]  svb_direct_dispatch_bank;
     logic [$clog2(SA_DIM)-1:0]    svb_direct_write_slot;
     logic [$clog2(SA_DIM)-1:0]    svb_direct_dispatch_slot;
-    logic [SM_ROW_LEN_W:0]        svb_direct_count_next;
 
     assign softmax_mode_active    = (ctrl_nl_mode == 3'd4);
-    assign svb_row_ready          = softmax_mode_active
-                                 && (svb_count == SM_VECTOR_DIM);
+    assign svb_count              = '0;
+    assign svb_row_ready          = 1'b0;
     assign sm_row_accept = !sm_stream_active && !sm_row_inflight;
     assign svb_direct_write_bank    = SM_DIRECT_BANK_W'(softmax_row_q >> $clog2(SA_DIM));
     assign svb_direct_dispatch_bank = SM_DIRECT_BANK_W'(svb_direct_dispatch_row >> $clog2(SA_DIM));
     assign svb_direct_write_slot    = softmax_row_q[$clog2(SA_DIM)-1:0];
     assign svb_direct_dispatch_slot = svb_direct_dispatch_row[$clog2(SA_DIM)-1:0];
+    assign svb_direct_input_last_chunk = (softmax_col_q >= SM_DIRECT_LAST_COL);
     assign svb_direct_ready         = softmax_mode_active
                                    && (svb_direct_dispatch_row < SM_ROW_LEN_W'(SM_VECTOR_DIM))
-                                   && (svb_direct_count[svb_direct_dispatch_bank][svb_direct_dispatch_slot] == SM_ROW_LEN_W'(SM_VECTOR_DIM));
+                                   && svb_direct_row_ready[svb_direct_dispatch_bank][svb_direct_dispatch_slot];
     assign svb_direct_input         = requant8_valid && softmax_direct_q && softmax_mode_active;
-    assign svb_row_input            = requant8_valid && !softmax_direct_q && softmax_mode_active;
-    assign svb_row_dispatched       = svb_dispatched && svb_row_ready;
     assign svb_direct_dispatched    = svb_dispatched && svb_direct_ready;
-    assign svb_dispatched           = sm_row_accept && (svb_row_ready || svb_direct_ready);
+    assign svb_dispatched           = sm_row_accept && svb_direct_ready;
 
     always_comb begin
-        for (int i = 0; i < SM_VECTOR_DIM; i++) begin
-            if (svb_direct_ready)
-                svb_dispatch_data[i] = svb_direct_buf[svb_direct_dispatch_bank][svb_direct_dispatch_slot][i];
-            else
-                svb_dispatch_data[i] = svb_buf[i];
-        end
+        for (int i = 0; i < SM_VECTOR_DIM; i++)
+            svb_dispatch_data[i] = svb_direct_buf[svb_direct_dispatch_bank][svb_direct_dispatch_slot][i];
     end
 
     always_ff @(posedge clk or negedge rst_n) begin
@@ -271,66 +265,33 @@ module non_linear_block #(
     // SVB accumulation: collect SA_DIM-wide beats into SM_VECTOR_DIM-wide row.
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            svb_count               <= '0;
             svb_direct_dispatch_row <= '0;
             for (int bank = 0; bank < SM_DIRECT_BANKS; bank++) begin
                 for (int row = 0; row < SA_DIM; row++) begin
-                    svb_direct_count[bank][row] <= '0;
+                    svb_direct_row_ready[bank][row] <= 1'b0;
                 end
             end
         end else if (softmax_mode_active) begin
             if (svb_direct_dispatched) begin
-                svb_direct_count[svb_direct_dispatch_bank][svb_direct_dispatch_slot] <= '0;
+                svb_direct_row_ready[svb_direct_dispatch_bank][svb_direct_dispatch_slot] <= 1'b0;
                 svb_direct_dispatch_row <= svb_direct_dispatch_row + SM_ROW_LEN_W'(1);
             end
 
             if (svb_direct_input) begin
-                svb_direct_count_next = {1'b0, svb_direct_count[svb_direct_write_bank][svb_direct_write_slot]};
                 for (int i = 0; i < SA_DIM; i++) begin
-                    if ((int'(softmax_col_q) + i) < SM_VECTOR_DIM) begin
+                    if ((int'(softmax_col_q) + i) < SM_VECTOR_DIM)
                         svb_direct_buf[svb_direct_write_bank][svb_direct_write_slot][int'(softmax_col_q) + i] <= requant8_out[i];
-                        if (svb_direct_count_next < (SM_ROW_LEN_W+1)'(SM_VECTOR_DIM))
-                            svb_direct_count_next = svb_direct_count_next + (SM_ROW_LEN_W+1)'(1);
-                    end
                 end
-                svb_direct_count[svb_direct_write_bank][svb_direct_write_slot] <= SM_ROW_LEN_W'(svb_direct_count_next);
-            end
 
-            if (svb_row_dispatched) begin
-                // Row dispatched to AttnMask. The next row can reuse the
-                // existing storage because svb_count gates when the buffer is
-                // considered full/valid.
-                if (svb_row_input) begin
-                    for (int i = 0; i < SA_DIM; i++) begin
-                        if (i < SM_VECTOR_DIM)
-                            svb_buf[i] <= requant8_out[i];
-                    end
-                    if (SA_DIM >= SM_VECTOR_DIM)
-                        svb_count <= SM_ROW_LEN_W'(SM_VECTOR_DIM);
-                    else
-                        svb_count <= SM_ROW_LEN_W'(SA_DIM);
-                end else begin
-                    svb_count <= '0;
-                end
-            end else if (svb_row_input && !svb_row_ready) begin
-                // Accumulate: write up to SA_DIM elements starting at svb_count.
-                // Partial last chunk handled by the (< ctrl_sm_row_len) guard.
-                for (int i = 0; i < SA_DIM; i++) begin
-                    if ((int'(svb_count) + i) < SM_VECTOR_DIM)
-                        svb_buf[int'(svb_count) + i] <= requant8_out[i];
-                end
-                if ((int'(svb_count) + SA_DIM) >= SM_VECTOR_DIM)
-                    svb_count <= SM_ROW_LEN_W'(SM_VECTOR_DIM);
-                else
-                    svb_count <= svb_count + SM_ROW_LEN_W'(SA_DIM);
+                if (svb_direct_input_last_chunk)
+                    svb_direct_row_ready[svb_direct_write_bank][svb_direct_write_slot] <= 1'b1;
             end
         end else begin
-            // Not in softmax mode — reset SVB.
-            svb_count               <= '0;
+            // Not in softmax mode — reset direct-row dispatch tracking.
             svb_direct_dispatch_row <= '0;
             for (int bank = 0; bank < SM_DIRECT_BANKS; bank++) begin
                 for (int row = 0; row < SA_DIM; row++) begin
-                    svb_direct_count[bank][row] <= '0;
+                    svb_direct_row_ready[bank][row] <= 1'b0;
                 end
             end
         end
