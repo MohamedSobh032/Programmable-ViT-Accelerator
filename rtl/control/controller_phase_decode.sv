@@ -32,24 +32,24 @@ module controller_phase_decode #(
     import controller_core_pkg::*;
 
     logic sa_direct_active;
-        logic sa_post_writeback_active;
+    logic sa_post_writeback_active;
     logic s_softmax_direct_active;
 
     assign sa_direct_active         = is_sa_direct_nl_phase(state);
-        assign sa_post_writeback_active = (state == P_V) && sm_buf_full && (sa_phase_done || sa_res_last);
+    assign sa_post_writeback_active = (state == P_V) && sm_buf_full && (sa_phase_done || sa_res_last);
     assign s_softmax_direct_active  = (state == P_S) && sa_res_valid;
 
     always_comb begin
-                ctrl_ob_load_valid = pre_attn_ob_fill_active;
-                                ctrl_nl_valid      = (s_softmax_direct_active
-                                                                                                         || (((sa_direct_active && sa_res_valid)
-                                                                                                             || sa_post_writeback_active
-                                                                                                             || is_nl_phase(state))
-                                                                                                            && !nl_in_done))
-                                                                                                        && !nl_busy
-                                                                                                        && !pre_attn_ob_fill_active
-                                                                                                        && (pre_attn_ob_fill_settle_ctr == 2'd0)
-                                                                                                        && !ln_load_pending;
+        ctrl_ob_load_valid = pre_attn_ob_fill_active;
+        ctrl_nl_valid      = (s_softmax_direct_active
+                           || (((sa_direct_active && sa_res_valid)
+                             || sa_post_writeback_active
+                             || is_nl_phase(state))
+                            && !nl_in_done))
+                          && !nl_busy
+                          && !pre_attn_ob_fill_active
+                          && (pre_attn_ob_fill_settle_ctr == 2'd0)
+                          && !ln_load_pending;
     end
 
     always_comb begin
