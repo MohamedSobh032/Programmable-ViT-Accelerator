@@ -641,7 +641,9 @@ module system_top #(
         .BUF_ADDR_W      (BUF_ADDR_W),
         .DIM_WIDTH       (DIM_WIDTH),
         .LN_CHUNK_CNT_W  (LN_CHUNK_CNT_W),
-        .SA_DIM          (SA_DIM)
+        .SA_DIM          (SA_DIM),
+        .DATA_WIDTH      (DATA_WIDTH),
+        .AXI_DATA_W      (AXI_DATA_W)
     ) u_dram_address_handler (
         .xfer_type         (via_xfer_type),
         .xfer_addr         (via_xfer_addr),

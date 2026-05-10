@@ -542,10 +542,10 @@ module tb_system_top;
                      dut.u_via_top.nl_busy,
                      dut.u_via_top.u_controller.nl_in_done,
                      dut.u_via_top.u_controller.nl_out_done,
-                     dut.u_via_top.u_controller.nl_in_row,
-                     dut.u_via_top.u_controller.nl_in_col,
-                     dut.u_via_top.u_controller.nl_out_row,
-                     dut.u_via_top.u_controller.nl_out_col);
+                     dut.u_via_top.u_controller.ctrl_nl_in_row,
+                     dut.u_via_top.u_controller.ctrl_nl_in_col,
+                     dut.u_via_top.u_controller.ctrl_nl_out_row,
+                     dut.u_via_top.u_controller.ctrl_nl_out_col);
             if (!rd_data[0]) begin
                 $display("[TB] PASS (fallback): STATUS.busy=0 (pipeline not stuck)");
             end else begin

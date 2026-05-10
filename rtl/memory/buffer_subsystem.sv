@@ -22,7 +22,8 @@
 //     000 → FMIB  (fmib_wr_*)
 //     001 → WT    (wt_wr_*)
 //     010 → BIAS  (bias_wr_*)
-//     011 → LN param buffer (2-beat assembly into γ+β chunks)
+//     011 → LN param buffer (BEATS_PER_ROW γ-beats then BEATS_PER_ROW β-beats
+//                            assembled into one (γ ‖ β) row)
 //
 // ── MWU Packer (Compute → DMA) ─────────────────────────────────────────────
 //
@@ -34,9 +35,9 @@
 //
 // ── LN Param Assembly ──────────────────────────────────────────────────────
 //
-//   When xfer_type=011, consecutive pairs of 128-bit beats are assembled
-//   into 256-bit LN parameter rows (γ chunk + β chunk). On the second beat,
-//   ln_param_wr_en pulses with the concatenated data.
+//   When xfer_type=011, BEATS_PER_ROW γ-beats are assembled into a γ chunk,
+//   then BEATS_PER_ROW β-beats into a β chunk; on the final β-beat
+//   ln_param_wr_en pulses with the concatenated (β ‖ γ) row.
 //
 // ── AGU/controller coexistence ─────────────────────────────────────────────
 //
@@ -130,10 +131,12 @@ module buffer_subsystem #(
     output logic [AB_ADDR_W-1:0]              ab_rd_col_c,
     input  logic signed [DATA_WIDTH-1:0]      ab_out_data [SA_DIM],
 
-    // ── LN parameter buffer write port (assembled from 2 beats per row) ──
+    // ── LN parameter buffer write port (assembled from 2*BEATS_PER_ROW beats) ──
+    // The buffer row is one full (γ chunk ‖ β chunk) = 2*SA_DIM*DATA_WIDTH bits,
+    // independent of AXI width. Upstream this matches LN_PARAM_ROW_W.
     output logic                              ln_param_wr_en,
     output logic [LN_PARAM_ADDR_W-1:0]        ln_param_wr_addr,
-    output logic [2*AXI_DATA_W-1:0]           ln_param_wr_data,
+    output logic [2*SA_DIM*DATA_WIDTH-1:0]    ln_param_wr_data,
 
     // Status (informational)
     output logic                              unpack_busy,
@@ -433,46 +436,100 @@ module buffer_subsystem #(
     end
 
     // =====================================================================
-    // ─────────────────────  LN PARAM 2-BEAT ASSEMBLER  ──────────────────
+    // ─────────────────────────  LN PARAM ASSEMBLER  ─────────────────────
     // When unpack_type_r=011, DMA beats target the LN parameter buffer
-    // (LN_MAX_CHUNKS × 32 B). Each row is delivered as 2 consecutive 16 B
-    // beats: beat 0 = γ chunk (16 B), beat 1 = β chunk (16 B). On beat 1
-    // we pulse ln_param_wr_en with the assembled 32 B and the current
-    // chunk index as the row address.
+    // (LN_MAX_CHUNKS rows of 2*SA_DIM*DATA_WIDTH bits). Each row holds
+    // (γ chunk ‖ β chunk) where each of γ, β is SA_DIM*DATA_WIDTH bits.
+    //
+    // One chunk takes BEATS_PER_ROW AXI beats. The assembler collects
+    // BEATS_PER_ROW γ-beats into ln_gamma_buf, then BEATS_PER_ROW β-beats;
+    // on the last β-beat it emits a single combined row write.
+    //
+    // For ZCU104 (AXI=128, BEATS_PER_ROW=1) this collapses to the original
+    // 2-beat assembler. For Zedboard (AXI=64, BEATS_PER_ROW=2) it performs
+    // the 4-beat assembly the LN buffer requires.
     // =====================================================================
 
-    logic                            ln_beat_phase;     // 0 = expect γ, 1 = expect β
+    localparam int LN_CHUNK_BITS = SA_DIM * DATA_WIDTH;
+
+    logic [$clog2(BEATS_PER_ROW > 1 ? BEATS_PER_ROW : 2)-1:0] ln_beat_in_chunk;
+    logic                            ln_chunk_phase;    // 0=γ, 1=β
     logic [LN_PARAM_ADDR_W-1:0]      ln_chunk_idx;
-    logic [AXI_DATA_W-1:0]           ln_gamma_buf;
+    logic [LN_CHUNK_BITS-1:0]        ln_gamma_buf;
+    logic [LN_CHUNK_BITS-1:0]        ln_beta_buf;
+
+    // Combinational view of the chunk after this beat is shifted in (used
+    // on the final beat to align the write pulse with the data).
+    logic [LN_CHUNK_BITS-1:0]        ln_gamma_next;
+    logic [LN_CHUNK_BITS-1:0]        ln_beta_next;
+    always_comb begin
+        ln_gamma_next = ln_gamma_buf;
+        ln_beta_next  = ln_beta_buf;
+        if (BEATS_PER_ROW == 1) begin
+            ln_gamma_next = LN_CHUNK_BITS'(dma_beat_data);
+            ln_beta_next  = LN_CHUNK_BITS'(dma_beat_data);
+        end else begin
+            // Insert this beat at slot ln_beat_in_chunk (slot 0 = LSBs).
+            for (int s = 0; s < BEATS_PER_ROW; s++) begin
+                if (s == ln_beat_in_chunk) begin
+                    ln_gamma_next[s*AXI_DATA_W +: AXI_DATA_W] = dma_beat_data;
+                    ln_beta_next [s*AXI_DATA_W +: AXI_DATA_W] = dma_beat_data;
+                end
+            end
+        end
+    end
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            ln_param_wr_en   <= 1'b0;
-            ln_param_wr_addr <= '0;
-            ln_param_wr_data <= '0;
-            ln_beat_phase    <= 1'b0;
-            ln_chunk_idx     <= '0;
-            ln_gamma_buf     <= '0;
+            ln_param_wr_en    <= 1'b0;
+            ln_param_wr_addr  <= '0;
+            ln_param_wr_data  <= '0;
+            ln_beat_in_chunk  <= '0;
+            ln_chunk_phase    <= 1'b0;
+            ln_chunk_idx      <= '0;
+            ln_gamma_buf      <= '0;
+            ln_beta_buf       <= '0;
         end else begin
-            ln_param_wr_en <= 1'b0;  // default
+            ln_param_wr_en <= 1'b0;  // default: pulse only on row commit
 
             if (unpack_start) begin
-                ln_beat_phase <= 1'b0;
-                ln_chunk_idx  <= '0;
-                ln_gamma_buf  <= '0;
+                ln_beat_in_chunk <= '0;
+                ln_chunk_phase   <= 1'b0;
+                ln_chunk_idx     <= '0;
+                ln_gamma_buf     <= '0;
+                ln_beta_buf      <= '0;
             end else if (dma_beat_valid && unpack_busy &&
                          unpack_type_r == 3'b011) begin
-                if (ln_beat_phase == 1'b0) begin
-                    // First beat: capture γ chunk.
-                    ln_gamma_buf  <= dma_beat_data;
-                    ln_beat_phase <= 1'b1;
+
+                if (ln_chunk_phase == 1'b0) begin
+                    // ── collecting γ chunk ──
+                    ln_gamma_buf <= ln_gamma_next;
+                    if (ln_beat_in_chunk == BEATS_PER_ROW - 1) begin
+                        ln_beat_in_chunk <= '0;
+                        ln_chunk_phase   <= 1'b1;
+                    end else begin
+                        ln_beat_in_chunk <= ln_beat_in_chunk + 1'b1;
+                    end
                 end else begin
-                    // Second beat: combine with γ and emit a 32 B row write.
-                    ln_param_wr_en   <= 1'b1;
-                    ln_param_wr_addr <= ln_chunk_idx;
-                    ln_param_wr_data <= {dma_beat_data, ln_gamma_buf};
-                    ln_chunk_idx     <= ln_chunk_idx + 1'b1;
-                    ln_beat_phase    <= 1'b0;
+                    // ── collecting β chunk ──
+                    ln_beta_buf <= ln_beta_next;
+                    if (ln_beat_in_chunk == BEATS_PER_ROW - 1) begin
+                        // Final β beat: emit the combined row write.
+                        // Use ln_beta_next so this beat's data is included
+                        // with no extra cycle of latency, and ln_gamma_buf
+                        // (already settled at end of γ phase). NOT
+                        // ln_gamma_next — that is combinational on the
+                        // current dma_beat_data and would inject β data
+                        // into the γ field.
+                        ln_param_wr_en   <= 1'b1;
+                        ln_param_wr_addr <= ln_chunk_idx;
+                        ln_param_wr_data <= {ln_beta_next, ln_gamma_buf};
+                        ln_chunk_idx     <= ln_chunk_idx + 1'b1;
+                        ln_chunk_phase   <= 1'b0;
+                        ln_beat_in_chunk <= '0;
+                    end else begin
+                        ln_beat_in_chunk <= ln_beat_in_chunk + 1'b1;
+                    end
                 end
             end
         end
@@ -538,6 +595,11 @@ module buffer_subsystem #(
     // Number of SA_DIM-wide chunks in one logical output row
     // (e.g. C_DIM=96, SA_DIM=16 → 6). Always ≥1.
     logic [DIM_W-1:0]                   chunks_per_row;
+    // Number of AXI beats in one logical output row =
+    //     chunks_per_row * BEATS_PER_ROW.
+    logic [DIM_W+$clog2(BEATS_PER_ROW > 1 ? BEATS_PER_ROW : 2):0]  beats_per_logical_row;
+    // Beat offset within the current logical row.
+    logic [DIM_W+$clog2(BEATS_PER_ROW > 1 ? BEATS_PER_ROW : 2):0]  intra_row_beats;
 
     logic [AXI_DATA_W-1:0]              comb_beat_slice;
 
@@ -546,18 +608,28 @@ module buffer_subsystem #(
         if (chunks_per_row == '0)
             chunks_per_row = DIM_W'(1);
 
+        beats_per_logical_row = (DIM_W+$clog2(BEATS_PER_ROW > 1 ? BEATS_PER_ROW : 2)+1)'(chunks_per_row)
+                              * (DIM_W+$clog2(BEATS_PER_ROW > 1 ? BEATS_PER_ROW : 2)+1)'(BEATS_PER_ROW);
+
         // Use latched base when loaded, otherwise track the live address.
         beat_offset = pack_base_loaded
                         ? (mwu_beat_idx - pack_base_beat)
                         : '0;
 
-        // Row-major (row, chunk) walk of AB_OUT:
-        //   row_off   = beat_offset / chunks_per_row
-        //   chunk_off = beat_offset % chunks_per_row
-        // Each beat is one SA_DIM-wide BRAM row at AB[row, chunk*SA_DIM].
-        row_off   = AB_ADDR_W'(beat_offset / BUF_ADDR_W'(chunks_per_row));
-        chunk_off = AB_ADDR_W'(beat_offset % BUF_ADDR_W'(chunks_per_row));
-        bir       = $clog2(BEATS_PER_ROW > 1 ? BEATS_PER_ROW : 2)'(0);
+        // Each logical SA_DIM-wide row of AB_OUT is delivered as
+        // chunks_per_row chunks of BEATS_PER_ROW beats each:
+        //   row_off    = beat_offset / beats_per_logical_row
+        //   intra_row  = beat_offset % beats_per_logical_row
+        //   chunk_off  = intra_row / BEATS_PER_ROW
+        //   bir        = intra_row % BEATS_PER_ROW
+        // For BEATS_PER_ROW=1 (ZCU104) this collapses to the previous
+        // (row, chunk) walk and bir == 0 always.
+        row_off         = AB_ADDR_W'(beat_offset / BUF_ADDR_W'(beats_per_logical_row));
+        intra_row_beats = (DIM_W+$clog2(BEATS_PER_ROW > 1 ? BEATS_PER_ROW : 2)+1)'(
+                              beat_offset % BUF_ADDR_W'(beats_per_logical_row));
+        chunk_off       = AB_ADDR_W'(intra_row_beats / (DIM_W+$clog2(BEATS_PER_ROW > 1 ? BEATS_PER_ROW : 2)+1)'(BEATS_PER_ROW));
+        bir             = $clog2(BEATS_PER_ROW > 1 ? BEATS_PER_ROW : 2)'(
+                              intra_row_beats % (DIM_W+$clog2(BEATS_PER_ROW > 1 ? BEATS_PER_ROW : 2)+1)'(BEATS_PER_ROW));
     end
 
 
