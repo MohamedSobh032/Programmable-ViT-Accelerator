@@ -101,73 +101,6 @@ module agu_core #(
     localparam logic MODE_ROW = 1'b0;
     localparam logic MODE_COL = 1'b1;
 
-    // ------------------------------------------------------------------
-    // Per-phase base-address ROMs
-    // ------------------------------------------------------------------
-    function automatic [WT_ADDR_W-1:0] wt_base_f(input logic [3:0] p);
-        unique case (p)
-            P_QKV_Q     : wt_base_f = WT_ADDR_W'(WT_Q_BASE);
-            P_QKV_K     : wt_base_f = WT_ADDR_W'(WT_K_BASE);
-            P_QKV_V     : wt_base_f = WT_ADDR_W'(WT_V_BASE);
-            P_PROJ      : wt_base_f = WT_ADDR_W'(WT_O_BASE);
-            P_MLP_GEMM1 : wt_base_f = WT_ADDR_W'(WT_M1_BASE);
-            P_MLP_GEMM2 : wt_base_f = WT_ADDR_W'(WT_M2_BASE);
-            default     : wt_base_f = '0;
-        endcase
-    endfunction
-
-    function automatic [BIAS_ADDR_W-1:0] bias_base_f(input logic [3:0] p);
-        unique case (p)
-            P_QKV_Q     : bias_base_f = BIAS_ADDR_W'(BIAS_Q_BASE);
-            P_QKV_K     : bias_base_f = BIAS_ADDR_W'(BIAS_K_BASE);
-            P_QKV_V     : bias_base_f = BIAS_ADDR_W'(BIAS_V_BASE);
-            P_MLP_GEMM1 : bias_base_f = BIAS_ADDR_W'(BIAS_M1_BASE);
-            P_MLP_GEMM2 : bias_base_f = BIAS_ADDR_W'(BIAS_M2_BASE);
-            default     : bias_base_f = '0;
-        endcase
-    endfunction
-
-    function automatic [AB_ADDR_W-1:0] ab_dest_base_f(input logic [3:0] p);
-        unique case (p)
-            P_QKV_Q   : ab_dest_base_f = AB_ADDR_W'(AB_Q_BASE);
-            P_QKV_K   : ab_dest_base_f = AB_ADDR_W'(AB_K_BASE);
-            P_QKV_V   : ab_dest_base_f = AB_ADDR_W'(AB_V_BASE);
-            P_S       : ab_dest_base_f = AB_ADDR_W'(AB_S_BASE);
-            P_V       : ab_dest_base_f = AB_ADDR_W'(AB_Z_BASE);
-            P_NORM1   : ab_dest_base_f = AB_ADDR_W'(AB_N1_BASE);
-            P_MLP_GEMM1 : ab_dest_base_f = AB_ADDR_W'(AB_H_BASE);
-            P_MLP_GEMM2 : ab_dest_base_f = AB_ADDR_W'(AB_OUT_BASE);
-            default   : ab_dest_base_f = '0;
-        endcase
-    endfunction
-
-    function automatic [AB_ADDR_W-1:0] ab_src_a_base_f(input logic [3:0] p);
-        unique case (p)
-            P_QKV_Q, P_QKV_K, P_QKV_V,
-            P_S         : ab_src_a_base_f = AB_ADDR_W'(AB_Q_BASE);
-            P_V         : ab_src_a_base_f = AB_ADDR_W'(AB_S_BASE);
-            P_PROJ      : ab_src_a_base_f = AB_ADDR_W'(AB_Z_BASE);
-            P_MLP_GEMM1 : ab_src_a_base_f = AB_ADDR_W'(AB_N1_BASE);
-            P_MLP_GEMM2 : ab_src_a_base_f = AB_ADDR_W'(AB_H_BASE);
-            default     : ab_src_a_base_f = '0;
-        endcase
-    endfunction
-
-    function automatic [AB_ADDR_W-1:0] ab_src_b_base_f(input logic [3:0] p);
-        unique case (p)
-            P_S         : ab_src_b_base_f = AB_ADDR_W'(AB_K_BASE);
-            P_V         : ab_src_b_base_f = AB_ADDR_W'(AB_V_BASE);
-            default     : ab_src_b_base_f = '0;
-        endcase
-    endfunction
-
-    function automatic logic ab_src_b_mode_f(input logic [3:0] p);
-        unique case (p)
-            P_S     : ab_src_b_mode_f = MODE_COL; // K is stored as K; SA B needs K^T rows.
-            default : ab_src_b_mode_f = MODE_ROW;
-        endcase
-    endfunction
-
     always_comb begin
         // FMIB read base : original X (used by the pre-attention OB prefill)
         // FMIB residual base : original X (used by TWA residual_1 in PROJ)
@@ -176,9 +109,9 @@ module agu_core #(
         agu_rd_fmib_mode       = MODE_ROW;
         agu_rd_fmib_resid_mode = MODE_ROW;
 
-        agu_rd_wt_base          = wt_base_f(phase_id);
+        agu_rd_wt_base          = '0;
         agu_rd_wt_mode          = MODE_ROW;
-        agu_rd_bias_base        = bias_base_f(phase_id);
+        agu_rd_bias_base        = '0;
         agu_rd_bias_row_addr    = '0;
         agu_rd_bias_mode        = MODE_ROW;
 
@@ -194,52 +127,116 @@ module agu_core #(
 
         // WT / BIAS write bases : mirror read bases so the DMA engine
         // writes the incoming matrix into the same slot the SA will read from.
-        agu_wr_wt_base   = wt_base_f(mem_target_phase);
-        agu_wr_bias_base = bias_base_f(mem_target_phase);
+        agu_wr_wt_base   = '0;
+        agu_wr_bias_base = '0;
         // FMIB write base : X is always stored at the single FMIB_X_BASE slot.
         agu_wr_fmib_base = FMIB_ADDR_W'(FMIB_X_BASE);
         // AB host-readback base : final block output always lives at AB_OUT_BASE.
         agu_rd_ab_out_base = AB_ADDR_W'(AB_OUT_BASE);
 
         // AB write : destination base + controller's output-side row/col.
-        agu_wr_ab_base = ab_dest_base_f(phase_id);
+        agu_wr_ab_base = '0;
         agu_wr_ab_row  = AB_ADDR_W'(nl_out_row);
         agu_wr_ab_col  = AB_ADDR_W'(nl_out_col);
 
         // AB read ports A/B : SA-fed with narrow head/transpose modifiers.
-        agu_rd_ab_base_a          = ab_src_a_base_f(phase_id);
-        agu_rd_ab_base_b          = ab_src_b_base_f(phase_id);
+        agu_rd_ab_base_a          = '0;
+        agu_rd_ab_base_b          = '0;
         agu_rd_ab_a_col_offset    = '0;
         agu_rd_ab_b_col_offset    = '0;
         agu_rd_ab_b_transpose     = 1'b0;
         agu_rd_ab_mode_a          = MODE_COL;
-        agu_rd_ab_mode_b          = ab_src_b_mode_f(phase_id);
+        agu_rd_ab_mode_b          = MODE_ROW;
 
         unique case (phase_id)
-            P_QKV_Q, P_QKV_K, P_QKV_V: begin
+            P_QKV_Q : begin
+                agu_rd_wt_base   = WT_ADDR_W'(WT_Q_BASE);
+                agu_rd_bias_base = BIAS_ADDR_W'(BIAS_Q_BASE);
+                agu_wr_ab_base   = AB_ADDR_W'(AB_Q_BASE);
                 agu_rd_ab_base_a = AB_ADDR_W'(AB_N1_BASE);
             end
-            P_S: begin
+            P_QKV_K : begin
+                agu_rd_wt_base   = WT_ADDR_W'(WT_K_BASE);
+                agu_rd_bias_base = BIAS_ADDR_W'(BIAS_K_BASE);
+                agu_wr_ab_base   = AB_ADDR_W'(AB_K_BASE);
+                agu_rd_ab_base_a = AB_ADDR_W'(AB_N1_BASE);
+            end
+            P_QKV_V : begin
+                agu_rd_wt_base   = WT_ADDR_W'(WT_V_BASE);
+                agu_rd_bias_base = BIAS_ADDR_W'(BIAS_V_BASE);
+                agu_wr_ab_base   = AB_ADDR_W'(AB_V_BASE);
+                agu_rd_ab_base_a = AB_ADDR_W'(AB_N1_BASE);
+            end
+            P_S : begin
+                agu_wr_ab_base        = AB_ADDR_W'(AB_S_BASE);
+                agu_rd_ab_base_a      = AB_ADDR_W'(AB_Q_BASE);
+                agu_rd_ab_base_b      = AB_ADDR_W'(AB_K_BASE);
                 agu_rd_ab_a_col_offset = AB_ADDR_W'(active_head_col);
                 agu_rd_ab_b_col_offset = AB_ADDR_W'(active_head_col);
                 agu_rd_ab_b_transpose  = 1'b1;
+                agu_rd_ab_mode_b       = MODE_COL;
             end
-            P_V: begin
+            P_V : begin
+                agu_wr_ab_base        = AB_ADDR_W'(AB_Z_BASE);
+                agu_wr_ab_col         = AB_ADDR_W'(active_head_col + nl_out_col);
+                agu_rd_ab_base_a      = AB_ADDR_W'(AB_S_BASE);
+                agu_rd_ab_base_b      = AB_ADDR_W'(AB_V_BASE);
                 agu_rd_ab_b_col_offset = AB_ADDR_W'(active_head_col);
-                agu_wr_ab_col          = AB_ADDR_W'(active_head_col + nl_out_col);
             end
-            P_PROJ: begin
-                agu_wr_ob_base = OB_ADDR_W'(OB_ATTN_BASE);
+            P_PROJ : begin
+                agu_rd_wt_base   = WT_ADDR_W'(WT_O_BASE);
+                agu_wr_ob_base    = OB_ADDR_W'(OB_ATTN_BASE);
+                agu_rd_ab_base_a = AB_ADDR_W'(AB_Z_BASE);
             end
-            P_NORM1: begin
+            P_NORM1 : begin
+                agu_wr_ab_base = AB_ADDR_W'(AB_N1_BASE);
                 if (norm_stage_is_mlp) begin
                     agu_rd_ob_base_addr = OB_ADDR_W'(OB_ATTN_BASE);
                 end
             end
-            P_MLP_GEMM2: begin
+            P_MLP_GEMM1 : begin
+                agu_rd_wt_base   = WT_ADDR_W'(WT_M1_BASE);
+                agu_rd_bias_base = BIAS_ADDR_W'(BIAS_M1_BASE);
+                agu_wr_ab_base   = AB_ADDR_W'(AB_H_BASE);
+                agu_rd_ab_base_a = AB_ADDR_W'(AB_N1_BASE);
+            end
+            P_MLP_GEMM2 : begin
+                agu_rd_wt_base       = WT_ADDR_W'(WT_M2_BASE);
+                agu_rd_bias_base     = BIAS_ADDR_W'(BIAS_M2_BASE);
+                agu_wr_ab_base       = AB_ADDR_W'(AB_OUT_BASE);
+                agu_rd_ab_base_a     = AB_ADDR_W'(AB_H_BASE);
                 agu_rd_ob_base_addr_b = OB_ADDR_W'(OB_ATTN_BASE);
             end
-            default: ;
+            default : begin
+            end
+        endcase
+
+        unique case (mem_target_phase)
+            P_QKV_Q : begin
+                agu_wr_wt_base   = WT_ADDR_W'(WT_Q_BASE);
+                agu_wr_bias_base = BIAS_ADDR_W'(BIAS_Q_BASE);
+            end
+            P_QKV_K : begin
+                agu_wr_wt_base   = WT_ADDR_W'(WT_K_BASE);
+                agu_wr_bias_base = BIAS_ADDR_W'(BIAS_K_BASE);
+            end
+            P_QKV_V : begin
+                agu_wr_wt_base   = WT_ADDR_W'(WT_V_BASE);
+                agu_wr_bias_base = BIAS_ADDR_W'(BIAS_V_BASE);
+            end
+            P_PROJ : begin
+                agu_wr_wt_base = WT_ADDR_W'(WT_O_BASE);
+            end
+            P_MLP_GEMM1 : begin
+                agu_wr_wt_base   = WT_ADDR_W'(WT_M1_BASE);
+                agu_wr_bias_base = BIAS_ADDR_W'(BIAS_M1_BASE);
+            end
+            P_MLP_GEMM2 : begin
+                agu_wr_wt_base   = WT_ADDR_W'(WT_M2_BASE);
+                agu_wr_bias_base = BIAS_ADDR_W'(BIAS_M2_BASE);
+            end
+            default : begin
+            end
         endcase
     end
 

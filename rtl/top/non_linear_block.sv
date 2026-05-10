@@ -410,11 +410,7 @@ module non_linear_block #(
 
     // ------------------------------------- Final MUX ------------------------------------
     always_comb begin
-        // Defaults
-        for (int i = 0; i < SA_DIM; i++) nl_out_data[i] = '0;
-        nl_out_valid = 1'b0;
-
-        case (ctrl_nl_mode)
+        unique case (ctrl_nl_mode)
             3'd0: begin                       // Passthrough INT8
                 for (int i = 0; i < SA_DIM; i++) nl_out_data[i] = requant8_out[i];
                 nl_out_valid = requant8_valid;
@@ -434,9 +430,10 @@ module non_linear_block #(
             3'd4: begin                       // SoftMax (via AttnMask)
                 for (int i = 0; i < SA_DIM; i++) begin
                     automatic int sm_idx = int'(sm_stream_chunk) * SA_DIM + i;
-                    nl_out_data[i] = '0;
                     if (sm_idx < SM_VECTOR_DIM)
                         nl_out_data[i] = DATA_WIDTH'(sm_stream_buf[sm_idx]);
+                    else
+                        nl_out_data[i] = '0;
                 end
                 nl_out_valid = sm_stream_active;
             end
