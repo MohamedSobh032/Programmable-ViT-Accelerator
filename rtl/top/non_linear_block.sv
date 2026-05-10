@@ -58,6 +58,24 @@ module non_linear_block #(
     output logic signed [DATA_WIDTH-1:0]     nl_out_data [SA_DIM]
 );
 
+    localparam logic [2:0] NL_MODE_PASSTHROUGH = 3'd0;
+    localparam logic [2:0] NL_MODE_LAYER_NORM  = 3'd1;
+    localparam logic [2:0] NL_MODE_RELU        = 3'd2;
+    localparam logic [2:0] NL_MODE_GELU        = 3'd3;
+    localparam logic [2:0] NL_MODE_SOFTMAX     = 3'd4;
+
+    logic mode_is_passthrough;
+    logic mode_is_ln;
+    logic mode_is_relu;
+    logic mode_is_gelu;
+    logic mode_is_softmax;
+
+    assign mode_is_passthrough = (ctrl_nl_mode == NL_MODE_PASSTHROUGH);
+    assign mode_is_ln          = (ctrl_nl_mode == NL_MODE_LAYER_NORM);
+    assign mode_is_relu        = (ctrl_nl_mode == NL_MODE_RELU);
+    assign mode_is_gelu        = (ctrl_nl_mode == NL_MODE_GELU);
+    assign mode_is_softmax     = (ctrl_nl_mode == NL_MODE_SOFTMAX);
+
     // Shared requantizers: INT32 -> INT8
     // Always-on (combinational valid_in feeds), output mux selects per mode.
     logic signed [DATA_WIDTH-1:0]    requant8_out  [SA_DIM];
@@ -119,7 +137,7 @@ module non_linear_block #(
     logic signed [DATA_WIDTH-1:0] gelu_out [SA_DIM];
     logic                         gelu_valid;
 
-    assign gelu_path_active = requant8_valid && (ctrl_nl_mode == 3'd3);
+    assign gelu_path_active = requant8_valid && mode_is_gelu;
 
     gelu_vector #(
         .VECTOR_SIZE (SA_DIM),
@@ -147,7 +165,7 @@ module non_linear_block #(
     logic                         ln_valid_out;
     logic signed [DATA_WIDTH-1:0] ln_out [SA_DIM];
 
-    assign ln_chunk_valid = requant8_valid && (ctrl_nl_mode == 3'd1);
+    assign ln_chunk_valid = requant8_valid && mode_is_ln;
 
     layer_norm #(
         .DATA_W      (DATA_WIDTH),
@@ -181,7 +199,6 @@ module non_linear_block #(
     logic signed [DATA_WIDTH-1:0] svb_dispatch_data [SM_VECTOR_DIM];
     logic [SM_ROW_LEN_W-1:0]      svb_count;
     logic                         svb_row_ready;
-    logic                         svb_dispatched;
     logic                         am_row_valid_in;
     logic signed [DATA_WIDTH-1:0] am_data_out  [SM_VECTOR_DIM];
     logic [SM_VECTOR_DIM-1:0]     am_gating_mask;
@@ -195,11 +212,19 @@ module non_linear_block #(
     localparam logic [SM_ROW_LEN_W-1:0] SM_DIRECT_LAST_COL =
         (SM_VECTOR_DIM > SA_DIM) ? SM_ROW_LEN_W'(SM_VECTOR_DIM - SA_DIM) : '0;
 
+    typedef enum logic [1:0] {
+        SOFTMAX_IDLE,
+        SOFTMAX_WAIT_ROW,
+        SOFTMAX_STREAM
+    } softmax_state_t;
+
     logic [DATA_WIDTH-1:0]        sm_stream_buf [SM_VECTOR_DIM];
     logic [SM_OUT_CHUNK_W-1:0]    sm_stream_chunk;
     logic                         sm_stream_active;
-    logic                         sm_row_inflight;
-    logic                         sm_row_accept;
+    softmax_state_t               softmax_state_q;
+    logic                         softmax_dispatch_ready;
+    logic                         softmax_last_chunk;
+    logic                         softmax_stream_active;
 
     logic                         softmax_direct_q;
     logic [SM_ROW_LEN_W-1:0]      softmax_row_q;
@@ -207,30 +232,29 @@ module non_linear_block #(
     logic signed [DATA_WIDTH-1:0] svb_direct_buf [SM_DIRECT_BANKS][SA_DIM][SM_VECTOR_DIM];
     logic                         svb_direct_row_ready [SM_DIRECT_BANKS][SA_DIM];
     logic [SM_ROW_LEN_W-1:0]      svb_direct_dispatch_row;
-    logic                         svb_direct_ready;
     logic                         svb_direct_input;
-    logic                         svb_direct_dispatched;
     logic                         svb_direct_input_last_chunk;
     logic [SM_DIRECT_BANK_W-1:0]  svb_direct_write_bank;
     logic [SM_DIRECT_BANK_W-1:0]  svb_direct_dispatch_bank;
     logic [$clog2(SA_DIM)-1:0]    svb_direct_write_slot;
     logic [$clog2(SA_DIM)-1:0]    svb_direct_dispatch_slot;
 
-    assign softmax_mode_active    = (ctrl_nl_mode == 3'd4);
-    assign svb_count              = '0;
-    assign svb_row_ready          = 1'b0;
-    assign sm_row_accept = !sm_stream_active && !sm_row_inflight;
+    assign softmax_mode_active      = mode_is_softmax;
+    assign softmax_stream_active    = (softmax_state_q == SOFTMAX_STREAM);
+    assign sm_stream_active         = softmax_stream_active;
+    assign softmax_last_chunk       = (sm_stream_chunk == SM_OUT_CHUNK_W'(SM_OUT_CHUNKS - 1));
+    assign svb_count                = '0;
+    assign svb_row_ready            = 1'b0;
     assign svb_direct_write_bank    = SM_DIRECT_BANK_W'(softmax_row_q >> $clog2(SA_DIM));
     assign svb_direct_dispatch_bank = SM_DIRECT_BANK_W'(svb_direct_dispatch_row >> $clog2(SA_DIM));
     assign svb_direct_write_slot    = softmax_row_q[$clog2(SA_DIM)-1:0];
     assign svb_direct_dispatch_slot = svb_direct_dispatch_row[$clog2(SA_DIM)-1:0];
     assign svb_direct_input_last_chunk = (softmax_col_q >= SM_DIRECT_LAST_COL);
-    assign svb_direct_ready         = softmax_mode_active
-                                   && (svb_direct_dispatch_row < SM_ROW_LEN_W'(SM_VECTOR_DIM))
-                                   && svb_direct_row_ready[svb_direct_dispatch_bank][svb_direct_dispatch_slot];
+    assign softmax_dispatch_ready = softmax_mode_active
+                                 && (softmax_state_q == SOFTMAX_IDLE)
+                                 && (svb_direct_dispatch_row < SM_ROW_LEN_W'(SM_VECTOR_DIM))
+                                 && svb_direct_row_ready[svb_direct_dispatch_bank][svb_direct_dispatch_slot];
     assign svb_direct_input         = requant8_valid && softmax_direct_q && softmax_mode_active;
-    assign svb_direct_dispatched    = svb_dispatched && svb_direct_ready;
-    assign svb_dispatched           = sm_row_accept && svb_direct_ready;
 
     always_comb begin
         for (int i = 0; i < SM_VECTOR_DIM; i++)
@@ -249,19 +273,6 @@ module non_linear_block #(
         end
     end
 
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
-            sm_row_inflight <= 1'b0;
-        end else if (!softmax_mode_active) begin
-            sm_row_inflight <= 1'b0;
-        end else begin
-            if (am_row_valid_out)
-                sm_row_inflight <= 1'b0;
-            if (svb_dispatched)
-                sm_row_inflight <= 1'b1;
-        end
-    end
-
     // SVB accumulation: collect SA_DIM-wide beats into SM_VECTOR_DIM-wide row.
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -272,7 +283,7 @@ module non_linear_block #(
                 end
             end
         end else if (softmax_mode_active) begin
-            if (svb_direct_dispatched) begin
+            if (softmax_dispatch_ready) begin
                 svb_direct_row_ready[svb_direct_dispatch_bank][svb_direct_dispatch_slot] <= 1'b0;
                 svb_direct_dispatch_row <= svb_direct_dispatch_row + SM_ROW_LEN_W'(1);
             end
@@ -299,7 +310,7 @@ module non_linear_block #(
 
     // SVB feeds attnmask when a full row is ready. Attnmask is always ready
     // (no setup phase) since M and s are compile-time parameters.
-    assign am_row_valid_in = svb_dispatched;
+    assign am_row_valid_in = softmax_dispatch_ready;
 
     attnmask #(
         .VECTOR_SIZE   (SM_VECTOR_DIM),
@@ -341,56 +352,63 @@ module non_linear_block #(
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            sm_stream_active <= 1'b0;
-            sm_stream_chunk  <= '0;
+            softmax_state_q <= SOFTMAX_IDLE;
+            sm_stream_chunk <= '0;
         end else if (!softmax_mode_active) begin
-            sm_stream_active <= 1'b0;
-            sm_stream_chunk  <= '0;
-        end else if (sm_stream_active) begin
-            if (sm_stream_chunk == SM_OUT_CHUNK_W'(SM_OUT_CHUNKS - 1)) begin
-                // Last chunk of current row: check if next row already valid
-                if (am_row_valid_out) begin
-                    // Immediately start next row — no idle gap
-                    sm_stream_active <= 1'b1;
-                    sm_stream_chunk  <= '0;
-                    for (int i = 0; i < SM_VECTOR_DIM; i++)
-                        sm_stream_buf[i] <= sm_out_unsigned[i];
-                end else begin
-                    sm_stream_active <= 1'b0;
-                    sm_stream_chunk  <= '0;
+            softmax_state_q <= SOFTMAX_IDLE;
+            sm_stream_chunk <= '0;
+        end else begin
+            unique case (softmax_state_q)
+                SOFTMAX_IDLE: begin
+                    sm_stream_chunk <= '0;
+                    if (softmax_dispatch_ready)
+                        softmax_state_q <= SOFTMAX_WAIT_ROW;
                 end
-            end else begin
-                sm_stream_chunk <= sm_stream_chunk + SM_OUT_CHUNK_W'(1);
-            end
-        end else if (am_row_valid_out) begin
-            sm_stream_active <= 1'b1;
-            sm_stream_chunk  <= '0;
-            for (int i = 0; i < SM_VECTOR_DIM; i++)
-                sm_stream_buf[i] <= sm_out_unsigned[i];
+                SOFTMAX_WAIT_ROW: begin
+                    sm_stream_chunk <= '0;
+                    if (am_row_valid_out) begin
+                        softmax_state_q <= SOFTMAX_STREAM;
+                        for (int i = 0; i < SM_VECTOR_DIM; i++)
+                            sm_stream_buf[i] <= sm_out_unsigned[i];
+                    end
+                end
+                SOFTMAX_STREAM: begin
+                    if (softmax_last_chunk) begin
+                        softmax_state_q <= SOFTMAX_IDLE;
+                        sm_stream_chunk <= '0;
+                    end else begin
+                        sm_stream_chunk <= sm_stream_chunk + SM_OUT_CHUNK_W'(1);
+                    end
+                end
+                default: begin
+                    softmax_state_q <= SOFTMAX_IDLE;
+                    sm_stream_chunk <= '0;
+                end
+            endcase
         end
     end
     // ------------------------------------------------------------------------------------
 
     // ------------------------------------- Final MUX ------------------------------------
     always_comb begin
-        unique case (ctrl_nl_mode)
-            3'd0: begin                       // Passthrough INT8
+        unique case (1'b1)
+            mode_is_passthrough: begin       // Passthrough INT8
                 for (int i = 0; i < SA_DIM; i++) nl_out_data[i] = requant8_out[i];
                 nl_out_valid = requant8_valid;
             end
-            3'd1: begin                       // LayerNorm
+            mode_is_ln: begin                 // LayerNorm
                 for (int i = 0; i < SA_DIM; i++) nl_out_data[i] = ln_out[i];
                 nl_out_valid = ln_valid_out;
             end
-            3'd2: begin                       // ReLU
+            mode_is_relu: begin               // ReLU
                 for (int i = 0; i < SA_DIM; i++) nl_out_data[i] = relu_out[i];
                 nl_out_valid = requant8_valid;
             end
-            3'd3: begin                       // GELU
+            mode_is_gelu: begin               // GELU
                 for (int i = 0; i < SA_DIM; i++) nl_out_data[i] = gelu_out[i];
                 nl_out_valid = gelu_valid;
             end
-            3'd4: begin                       // SoftMax (via AttnMask)
+            mode_is_softmax: begin            // SoftMax (via AttnMask)
                 for (int i = 0; i < SA_DIM; i++) begin
                     automatic int sm_idx = int'(sm_stream_chunk) * SA_DIM + i;
                     if (sm_idx < SM_VECTOR_DIM)
@@ -398,7 +416,7 @@ module non_linear_block #(
                     else
                         nl_out_data[i] = '0;
                 end
-                nl_out_valid = sm_stream_active;
+                nl_out_valid = softmax_stream_active;
             end
             default: begin
                 for (int i = 0; i < SA_DIM; i++) nl_out_data[i] = '0;
@@ -415,11 +433,7 @@ module non_linear_block #(
     // second of two pipeline cycles between the controller firing and LN
     // seeing data (first cycle covered by ctrl_nl_valid_q in processing_core).
     always_comb begin
-        case (ctrl_nl_mode)
-            3'd1:    nl_busy = ~ln_ready || requant8_valid;
-            3'd4:    nl_busy = 1'b0;
-            default: nl_busy = 1'b0;
-        endcase
+        nl_busy = mode_is_ln && (~ln_ready || requant8_valid);
     end
     // ------------------------------------------------------------------------------------
 

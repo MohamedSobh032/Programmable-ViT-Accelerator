@@ -221,10 +221,6 @@ module processing_core #(
     logic        [OB_ADDR_W-1:0]   ob_prefill_base_q;
     logic        [OB_ADDR_W-1:0]   ob_prefill_row_addr_q;
     logic        [OB_ADDR_W-1:0]   ob_prefill_col_addr_q;
-    logic                          ob_prefill_valid_qq;
-    logic        [OB_ADDR_W-1:0]   ob_prefill_base_qq;
-    logic        [OB_ADDR_W-1:0]   ob_prefill_row_addr_qq;
-    logic        [OB_ADDR_W-1:0]   ob_prefill_col_addr_qq;
     logic signed [ACC_WIDTH-1:0]   ob_prefill_data_q [SA_DIM];
     logic                          ob_wr_en;
     logic                          ab_wr_en;
@@ -238,7 +234,6 @@ module processing_core #(
     logic        [SM_ROW_LEN_W-1:0] sm_score_wr_row;
     logic        [SM_ROW_LEN_W-1:0] sm_score_wr_col;
     logic                          sm_score_wr_en;
-    logic                          ctrl_sm_buf_write_q;
     logic                          sm_output_active;
     logic                          ob_post_read_b;
     logic                          ob_post_read_b_q;
@@ -255,12 +250,10 @@ module processing_core #(
         if (!rst_n) begin
             ctrl_nl_valid_q      <= 1'b0;
             ctrl_ob_load_valid_q <= 1'b0;
-            ob_prefill_valid_qq  <= 1'b0;
             nl_use_twa_q         <= 1'b0;
             nl_direct_q          <= 1'b0;
             nl_row_q             <= '0;
             nl_col_q             <= '0;
-            ctrl_sm_buf_write_q  <= 1'b0;
             ob_post_read_b_q     <= 1'b0;
         end else begin
             ctrl_nl_valid_q       <= ctrl_nl_valid;
@@ -268,11 +261,6 @@ module processing_core #(
             ob_prefill_base_q     <= agu_wr_ob_base;
             ob_prefill_row_addr_q <= agu_rd_ob_row_addr;
             ob_prefill_col_addr_q <= agu_rd_ob_col_addr;
-
-            ob_prefill_valid_qq    <= ctrl_ob_load_valid_q;
-            ob_prefill_base_qq     <= ob_prefill_base_q;
-            ob_prefill_row_addr_qq <= ob_prefill_row_addr_q;
-            ob_prefill_col_addr_qq <= ob_prefill_col_addr_q;
             for (int i = 0; i < SA_DIM; i++)
                 ob_prefill_data_q[i] <= ACC_WIDTH'(fmib_resid_rd_data[i]);
 
@@ -280,7 +268,6 @@ module processing_core #(
             nl_direct_q  <= ctrl_nl_valid && sa_res_valid;
             nl_row_q     <= SM_ROW_LEN_W'(sa_res_row_addr_q);
             nl_col_q     <= SM_ROW_LEN_W'(sa_res_col_addr_q);
-            ctrl_sm_buf_write_q <= ctrl_sm_buf_write;
             ob_post_read_b_q <= ob_post_read_b;
             for (int i = 0; i < SA_DIM; i++)
                 nl_twa_data_q[i] <= twa_res_data[i];
@@ -504,7 +491,7 @@ module processing_core #(
     );
 
     always_comb begin
-        if (ob_prefill_valid_qq) begin
+        if (ctrl_ob_load_valid_q) begin
             for (int i = 0; i < SA_DIM; i++)
                 ob_wr_data[i] = ob_prefill_data_q[i];
         end else begin
@@ -514,10 +501,10 @@ module processing_core #(
     end
 
     always_comb begin
-        ob_wr_en        = sa_res_valid || ob_prefill_valid_qq;
-        ob_wr_base_addr = ob_prefill_valid_qq ? ob_prefill_base_qq : agu_wr_ob_base_q;
-        ob_wr_row_addr  = ob_prefill_valid_qq ? ob_prefill_row_addr_qq : OB_ADDR_W'(sa_res_row_addr_q);
-        ob_wr_col_addr  = ob_prefill_valid_qq ? ob_prefill_col_addr_qq : OB_ADDR_W'(sa_res_col_addr_q);
+        ob_wr_en        = sa_res_valid || ctrl_ob_load_valid_q;
+        ob_wr_base_addr = ctrl_ob_load_valid_q ? ob_prefill_base_q : agu_wr_ob_base_q;
+        ob_wr_row_addr  = ctrl_ob_load_valid_q ? ob_prefill_row_addr_q : OB_ADDR_W'(sa_res_row_addr_q);
+        ob_wr_col_addr  = ctrl_ob_load_valid_q ? ob_prefill_col_addr_q : OB_ADDR_W'(sa_res_col_addr_q);
     end
 
     assign ob_post_read_b = ctrl_sm_buf_read_a && !ctrl_sm_buf_write && ctrl_nl_valid;
@@ -598,7 +585,7 @@ module processing_core #(
         .nl_out_data             (nl_out_data)
     );
 
-    assign sm_output_active = ctrl_sm_buf_write || ctrl_sm_buf_write_q;
+    assign sm_output_active = ctrl_sm_buf_write;
     assign sm_score_wr_en   = nl_out_valid_raw && sm_output_active && !sm_buf_full;
     assign nl_out_valid = nl_out_valid_raw && !sm_output_active;
 
