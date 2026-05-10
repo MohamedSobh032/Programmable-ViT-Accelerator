@@ -132,6 +132,7 @@ module agu_core #(
             P_QKV_Q   : ab_dest_base_f = AB_ADDR_W'(AB_Q_BASE);
             P_QKV_K   : ab_dest_base_f = AB_ADDR_W'(AB_K_BASE);
             P_QKV_V   : ab_dest_base_f = AB_ADDR_W'(AB_V_BASE);
+            P_S,
             P_ATTN_SM : ab_dest_base_f = AB_ADDR_W'(AB_S_BASE);
             P_V       : ab_dest_base_f = AB_ADDR_W'(AB_Z_BASE);
             P_NORM1   : ab_dest_base_f = AB_ADDR_W'(AB_N1_BASE);

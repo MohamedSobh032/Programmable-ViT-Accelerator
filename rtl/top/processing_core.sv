@@ -128,6 +128,11 @@ module processing_core #(
     input  logic                             ctrl_ob_load_valid,        // FMIB->OB prefill beat valid
     input  logic [2:0]                       ctrl_nl_mode,              // Non-Linear Block mode (selects sub-function)
     input  logic                             ctrl_nl_valid,             // Handshake valid for NL
+    input  logic                             ctrl_sm_buf_write,         // Capture direct softmax rows locally instead of AB
+    input  logic                             ctrl_sm_buf_read_a,        // Feed SA input A from local softmax score buffer
+    input  logic [DIM_WIDTH-1:0]             ctrl_active_head_col,
+    output logic                             sm_buf_first_tile_ready,
+    output logic                             sm_buf_full,
 
     // ---- SA status (scheduling synchronisation) ----
     output logic                             sa_busy,
@@ -200,9 +205,13 @@ module processing_core #(
     logic                          ab_rd_b_mode_sel;
     logic                          sa_a_rd_en;
     logic signed [DATA_WIDTH-1:0]  nl_out_data       [SA_DIM];
+    logic                          nl_out_valid_raw;
     logic signed [ACC_WIDTH-1:0]   nl_src_data       [SA_DIM];
     logic signed [ACC_WIDTH-1:0]   nl_twa_data_q     [SA_DIM];
     logic                          nl_use_twa_q;
+    logic                          nl_direct_q;
+    logic        [SM_ROW_LEN_W-1:0] nl_row_q;
+    logic        [SM_ROW_LEN_W-1:0] nl_col_q;
     logic [LN_CHUNK_CNT_W-1:0]     ln_param_rd_addr;
     logic signed [DATA_WIDTH-1:0]  ln_param_gamma    [SA_DIM];
     logic signed [DATA_WIDTH-1:0]  ln_param_beta     [SA_DIM];
@@ -216,9 +225,22 @@ module processing_core #(
     logic        [OB_ADDR_W-1:0]   ob_prefill_col_addr_qq;
     logic signed [ACC_WIDTH-1:0]   ob_prefill_data_q [SA_DIM];
     logic                          ob_wr_en;
+    logic                          ab_wr_en;
     logic        [OB_ADDR_W-1:0]   ob_wr_base_addr;
     logic        [OB_ADDR_W-1:0]   ob_wr_row_addr;
     logic        [OB_ADDR_W-1:0]   ob_wr_col_addr;
+    logic        [AB_ADDR_W-1:0]   ab_wr_row_addr;
+    logic        [AB_ADDR_W-1:0]   ab_wr_col_addr;
+    logic signed [DATA_WIDTH-1:0]  sm_score_buf [SM_VECTOR_DIM][SM_VECTOR_DIM];
+    logic signed [DATA_WIDTH-1:0]  sm_score_rd_data_q [SA_DIM];
+    logic        [SM_ROW_LEN_W-1:0] sm_score_wr_row;
+    logic        [SM_ROW_LEN_W-1:0] sm_score_wr_col;
+    logic                          p_v_direct_meta_q;
+    logic                          p_v_direct_meta_qq;
+    logic        [DIM_WIDTH-1:0]   p_v_direct_row_q;
+    logic        [DIM_WIDTH-1:0]   p_v_direct_col_q;
+    logic        [DIM_WIDTH-1:0]   p_v_direct_row_qq;
+    logic        [DIM_WIDTH-1:0]   p_v_direct_col_qq;
     assign ab_out_data = ab_rd_b_data;
 
     // OB read latency alignment.
@@ -229,6 +251,15 @@ module processing_core #(
             ctrl_ob_load_valid_q <= 1'b0;
             ob_prefill_valid_qq  <= 1'b0;
             nl_use_twa_q         <= 1'b0;
+            nl_direct_q          <= 1'b0;
+            nl_row_q             <= '0;
+            nl_col_q             <= '0;
+            p_v_direct_meta_q    <= 1'b0;
+            p_v_direct_meta_qq   <= 1'b0;
+            p_v_direct_row_q     <= '0;
+            p_v_direct_col_q     <= '0;
+            p_v_direct_row_qq    <= '0;
+            p_v_direct_col_qq    <= '0;
         end else begin
             ctrl_nl_valid_q       <= ctrl_nl_valid;
             ctrl_ob_load_valid_q  <= ctrl_ob_load_valid;
@@ -244,6 +275,15 @@ module processing_core #(
                 ob_prefill_data_q[i] <= ACC_WIDTH'(fmib_resid_rd_data[i]);
 
             nl_use_twa_q <= ctrl_nl_valid && sa_res_valid;
+            nl_direct_q  <= ctrl_nl_valid && sa_res_valid;
+            nl_row_q     <= SM_ROW_LEN_W'(sa_res_row_addr_q);
+            nl_col_q     <= SM_ROW_LEN_W'(sa_res_col_addr_q);
+            p_v_direct_meta_q  <= ctrl_nl_valid && sa_res_valid && ctrl_sm_buf_read_a && (ctrl_nl_mode != 3'd4);
+            p_v_direct_meta_qq <= p_v_direct_meta_q;
+            p_v_direct_row_q   <= sa_res_row_addr_q;
+            p_v_direct_col_q   <= sa_res_col_addr_q;
+            p_v_direct_row_qq  <= p_v_direct_row_q;
+            p_v_direct_col_qq  <= p_v_direct_col_q;
             for (int i = 0; i < SA_DIM; i++)
                 nl_twa_data_q[i] <= twa_res_data[i];
         end
@@ -298,8 +338,13 @@ module processing_core #(
     end
 
     always_comb begin
-        for (int i = 0; i < SA_DIM; i++)
-            ab_sa_a_data[i] = (ctrl_si_mode == 2'b01) ? ab_rd_b_data[i] : ab_rd_a_data[i];
+        for (int i = 0; i < SA_DIM; i++) begin
+            if (ctrl_sm_buf_read_a) begin
+                ab_sa_a_data[i] = sm_score_rd_data_q[i];
+            end else begin
+                ab_sa_a_data[i] = (ctrl_si_mode == 2'b01) ? ab_rd_b_data[i] : ab_rd_a_data[i];
+            end
+        end
     end
 
     ln_param_buf #(
@@ -526,6 +571,9 @@ module processing_core #(
         .nl_src_data             (nl_src_data),
         .ctrl_nl_mode            (ctrl_nl_mode),
         .ctrl_nl_valid           (ctrl_nl_valid_q),
+        .ctrl_nl_direct          (nl_direct_q),
+        .ctrl_nl_row             (nl_row_q),
+        .ctrl_nl_col             (nl_col_q),
         .ctrl_requant_shift      (ctrl_requant_shift),
         .ctrl_ln_num_chunks      (ctrl_ln_num_chunks),
         .ctrl_ln_recip_c         (ctrl_ln_recip_c),
@@ -538,9 +586,66 @@ module processing_core #(
         .ctrl_am_is_last_row_win (ctrl_am_is_last_row_win),
         .ctrl_am_is_last_col_win (ctrl_am_is_last_col_win),
         .nl_busy                 (nl_busy_from_nlb),
-        .nl_out_valid            (nl_out_valid),
+        .nl_out_valid            (nl_out_valid_raw),
         .nl_out_data             (nl_out_data)
     );
+
+    assign nl_out_valid = nl_out_valid_raw && (ctrl_nl_mode != 3'd4);
+
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            sm_score_wr_row          <= '0;
+            sm_score_wr_col          <= '0;
+            sm_buf_first_tile_ready  <= 1'b0;
+            sm_buf_full              <= 1'b0;
+            for (int i = 0; i < SA_DIM; i++) begin
+                sm_score_rd_data_q[i] <= '0;
+            end
+            for (int row = 0; row < SM_VECTOR_DIM; row++) begin
+                for (int col = 0; col < SM_VECTOR_DIM; col++) begin
+                    sm_score_buf[row][col] <= '0;
+                end
+            end
+        end else begin
+            if (ctrl_am_start_mat) begin
+                sm_score_wr_row         <= '0;
+                sm_score_wr_col         <= '0;
+                sm_buf_first_tile_ready <= 1'b0;
+                sm_buf_full             <= 1'b0;
+            end
+
+            for (int i = 0; i < SA_DIM; i++) begin
+                if (ctrl_sm_buf_read_a && ((int'(sa_a_row_addr) + i) < SM_VECTOR_DIM) && (sa_a_col_addr < DIM_WIDTH'(SM_VECTOR_DIM)))
+                    sm_score_rd_data_q[i] <= sm_score_buf[int'(sa_a_row_addr) + i][int'(sa_a_col_addr)];
+                else
+                    sm_score_rd_data_q[i] <= '0;
+            end
+
+            if (nl_out_valid_raw && ctrl_sm_buf_write && !sm_buf_full) begin
+                for (int i = 0; i < SA_DIM; i++) begin
+                    if ((int'(sm_score_wr_col) + i) < SM_VECTOR_DIM)
+                        sm_score_buf[int'(sm_score_wr_row)][int'(sm_score_wr_col) + i] <= nl_out_data[i];
+                end
+
+                if (sm_score_wr_col >= SM_ROW_LEN_W'(SM_VECTOR_DIM - SA_DIM)) begin
+                    sm_score_wr_col <= '0;
+                    if (sm_score_wr_row == SM_ROW_LEN_W'(SA_DIM - 1))
+                        sm_buf_first_tile_ready <= 1'b1;
+                    if (sm_score_wr_row == SM_ROW_LEN_W'(SM_VECTOR_DIM - 1)) begin
+                        sm_buf_full <= 1'b1;
+                    end else begin
+                        sm_score_wr_row <= sm_score_wr_row + SM_ROW_LEN_W'(1);
+                    end
+                end else begin
+                    sm_score_wr_col <= sm_score_wr_col + SM_ROW_LEN_W'(SA_DIM);
+                end
+            end
+        end
+    end
+
+    assign ab_wr_en = nl_out_valid_raw && !ctrl_sm_buf_write;
+    assign ab_wr_row_addr = p_v_direct_meta_qq ? AB_ADDR_W'(p_v_direct_row_qq) : agu_wr_ab_row;
+    assign ab_wr_col_addr = p_v_direct_meta_qq ? AB_ADDR_W'(ctrl_active_head_col + p_v_direct_col_qq) : agu_wr_ab_col;
 
     bram_dp_top #(
         .DEPTH          (AB_DEPTH),
@@ -551,11 +656,11 @@ module processing_core #(
     ) u_act_buf (
         .clk             (clk),
         // Write port: NL block output → AB.
-        .wr_en           (nl_out_valid),
+        .wr_en           (ab_wr_en),
         .wr_mode         (MODE_ROW),
         .base_wr_addr    (agu_wr_ab_base),
-        .row_wr_addr     (agu_wr_ab_row),
-        .col_wr_addr     (agu_wr_ab_col),
+        .row_wr_addr     (ab_wr_row_addr),
+        .col_wr_addr     (ab_wr_col_addr),
         .wr_data         (nl_out_data),
         // Read Port A: SA input A.
         .rd_a_mode       (agu_rd_ab_mode_a),

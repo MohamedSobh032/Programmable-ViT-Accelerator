@@ -200,6 +200,13 @@ module via_top #(
     logic [DIM_WIDTH-1:0]             ctrl_nl_out_col;
     logic [DIM_WIDTH-1:0]             active_head_id;
     logic [DIM_WIDTH-1:0]             active_head_col;
+    logic                             ctrl_sm_buf_write;
+    logic                             ctrl_sm_buf_read_a;
+    logic                             sm_buf_first_tile_ready;
+    logic                             sm_buf_full;
+
+    assign ctrl_sm_buf_write = (ctrl_nl_mode == 3'd4);
+    assign ctrl_sm_buf_read_a = (phase_id == controller_core_pkg::P_V);
 
     // ------------------------------- controller -------------------------------
     controller_core #(
@@ -226,6 +233,8 @@ module via_top #(
         .sa_res_last             (sa_res_last),
         .nl_busy                 (nl_busy),
         .nl_out_valid            (nl_out_valid),
+        .sm_buf_first_tile_ready (sm_buf_first_tile_ready),
+        .sm_buf_full             (sm_buf_full),
         .phase_id                (phase_id),
         .active_head_id          (active_head_id),
         .active_head_col         (active_head_col),
@@ -417,6 +426,11 @@ module via_top #(
         .ctrl_ob_load_valid      (ctrl_ob_load_valid),
         .ctrl_nl_mode            (ctrl_nl_mode),
         .ctrl_nl_valid           (ctrl_nl_valid),
+        .ctrl_sm_buf_write       (ctrl_sm_buf_write),
+        .ctrl_sm_buf_read_a      (ctrl_sm_buf_read_a),
+        .ctrl_active_head_col    (active_head_col),
+        .sm_buf_first_tile_ready (sm_buf_first_tile_ready),
+        .sm_buf_full             (sm_buf_full),
 
         // Status back to controller
         .sa_busy                 (sa_busy),

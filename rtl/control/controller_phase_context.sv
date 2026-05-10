@@ -48,7 +48,7 @@ module controller_phase_context #(
     assign ctrl_sa_start           = (phase_change && is_sa_phase(next_state)
                                    && (!needs_wt_load(next_state) || entering_loaded_wt_phase))
                                   || current_wt_load_done;
-    assign ctrl_am_start_mat       = phase_change && (next_state == P_ATTN_SM);
+    assign ctrl_am_start_mat       = phase_change && (next_state == P_S);
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin

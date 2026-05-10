@@ -107,6 +107,7 @@ module controller_nl_tracker #(
         endcase
 
         unique case (phase_id)
+            P_S,
             P_ATTN_SM :
                 nl_out_row_wrap = (nl_out_col >= SM_STREAM_LAST_COL);
             P_NORM1 :
@@ -123,7 +124,7 @@ module controller_nl_tracker #(
                                 && nl_in_row_wrap
                                 && (nl_in_row == m_last_row);
     assign nl_in_beat            = ctrl_nl_valid || ctrl_ob_load_valid;
-    assign nl_out_beat           = nl_out_valid && uses_nl_counters(phase_id);
+    assign nl_out_beat           = nl_out_valid && (uses_nl_counters(phase_id) || (phase_id == P_S));
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin

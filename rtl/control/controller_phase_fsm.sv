@@ -10,6 +10,7 @@ module controller_phase_fsm (
     input  logic        sa_phase_done,
     input  logic        sa_writeback_done,
     input  logic        nl_phase_done,
+    input  logic        sm_buf_first_tile_ready,
     input  logic        last_head,
     input  logic        norm_stage_is_mlp,
     input  logic        writeback_done,
@@ -31,7 +32,7 @@ module controller_phase_fsm (
             P_QKV_Q     : if (sa_phase_done && !sa_busy && sa_writeback_done) next_state = P_QKV_K;
             P_QKV_K     : if (sa_phase_done && !sa_busy && sa_writeback_done) next_state = P_QKV_V;
             P_QKV_V     : if (sa_phase_done && !sa_busy && sa_writeback_done) next_state = P_S;
-            P_S         : if (sa_phase_done && !sa_busy)                      next_state = P_ATTN_SM;
+            P_S         : if (sa_phase_done && !sa_busy && sm_buf_first_tile_ready) next_state = P_V;
             P_ATTN_SM   : if (nl_phase_done && !nl_busy)                      next_state = P_V;
             P_V         : if (sa_phase_done && !sa_busy && sa_writeback_done) next_state = last_head ? P_PROJ : P_S;
             P_PROJ      : if (sa_phase_done && !sa_busy)                      next_state = P_NORM1;

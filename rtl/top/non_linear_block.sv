@@ -28,6 +28,9 @@ module non_linear_block #(
     input  logic signed [ACC_WIDTH-1:0]      nl_src_data [SA_DIM],
     input  logic                             ctrl_nl_valid,
     input  logic [2:0]                       ctrl_nl_mode,
+    input  logic                             ctrl_nl_direct,
+    input  logic [SM_ROW_LEN_W-1:0]          ctrl_nl_row,
+    input  logic [SM_ROW_LEN_W-1:0]          ctrl_nl_col,
 
     // ---- Quantization control (shared by both requant paths) ----
     input  logic [7:0]                       ctrl_requant_shift,
@@ -176,23 +179,126 @@ module non_linear_block #(
 
     // -------------------------------- Attnmask & Softmax --------------------------------
     logic signed [DATA_WIDTH-1:0] svb_buf [SM_VECTOR_DIM];
+    logic signed [DATA_WIDTH-1:0] svb_dispatch_data [SM_VECTOR_DIM];
     logic [SM_ROW_LEN_W-1:0]      svb_count;
     logic                         svb_row_ready;
     logic                         svb_dispatched;
+    logic                         am_row_valid_in;
+    logic signed [DATA_WIDTH-1:0] am_data_out  [SM_VECTOR_DIM];
+    logic [SM_VECTOR_DIM-1:0]     am_gating_mask;
+    logic                         am_row_valid_out;
+
+    localparam int SM_OUT_CHUNKS = (SM_VECTOR_DIM + SA_DIM - 1) / SA_DIM;
+    localparam int SM_OUT_CHUNK_W = (SM_OUT_CHUNKS > 1) ? $clog2(SM_OUT_CHUNKS) : 1;
+    localparam int SM_DIRECT_BANKS = (SM_VECTOR_DIM + SA_DIM - 1) / SA_DIM;
+    localparam int SM_DIRECT_BANK_W = (SM_DIRECT_BANKS > 1) ? $clog2(SM_DIRECT_BANKS) : 1;
+
+    logic [DATA_WIDTH-1:0]        sm_stream_buf [SM_VECTOR_DIM];
+    logic [SM_OUT_CHUNK_W-1:0]    sm_stream_chunk;
+    logic                         sm_stream_active;
+    logic                         sm_row_inflight;
+    logic                         sm_row_accept;
+
+    logic                         softmax_direct_q;
+    logic [SM_ROW_LEN_W-1:0]      softmax_row_q;
+    logic [SM_ROW_LEN_W-1:0]      softmax_col_q;
+    logic signed [DATA_WIDTH-1:0] svb_direct_buf [SM_DIRECT_BANKS][SA_DIM][SM_VECTOR_DIM];
+    logic [SM_ROW_LEN_W-1:0]      svb_direct_count [SM_DIRECT_BANKS][SA_DIM];
+    logic [SM_ROW_LEN_W-1:0]      svb_direct_dispatch_row;
+    logic                         svb_direct_ready;
+    logic                         svb_direct_input;
+    logic                         svb_row_input;
+    logic                         svb_row_dispatched;
+    logic                         svb_direct_dispatched;
+    logic [SM_DIRECT_BANK_W-1:0]  svb_direct_write_bank;
+    logic [SM_DIRECT_BANK_W-1:0]  svb_direct_dispatch_bank;
+    logic [$clog2(SA_DIM)-1:0]    svb_direct_write_slot;
+    logic [$clog2(SA_DIM)-1:0]    svb_direct_dispatch_slot;
+    logic [SM_ROW_LEN_W:0]        svb_direct_count_next;
 
     assign svb_row_ready  = (ctrl_nl_mode == 3'd4)
                           && (svb_count == SM_VECTOR_DIM);
+    assign sm_row_accept = !sm_stream_active && !sm_row_inflight;
+    assign svb_direct_write_bank    = SM_DIRECT_BANK_W'(softmax_row_q >> $clog2(SA_DIM));
+    assign svb_direct_dispatch_bank = SM_DIRECT_BANK_W'(svb_direct_dispatch_row >> $clog2(SA_DIM));
+    assign svb_direct_write_slot    = softmax_row_q[$clog2(SA_DIM)-1:0];
+    assign svb_direct_dispatch_slot = svb_direct_dispatch_row[$clog2(SA_DIM)-1:0];
+    assign svb_direct_ready         = (ctrl_nl_mode == 3'd4)
+                                   && (svb_direct_dispatch_row < SM_ROW_LEN_W'(SM_VECTOR_DIM))
+                                   && (svb_direct_count[svb_direct_dispatch_bank][svb_direct_dispatch_slot] == SM_ROW_LEN_W'(SM_VECTOR_DIM));
+    assign svb_direct_input         = requant8_valid && softmax_direct_q && (ctrl_nl_mode == 3'd4);
+    assign svb_row_input            = requant8_valid && !softmax_direct_q && (ctrl_nl_mode == 3'd4);
+    assign svb_row_dispatched       = svb_dispatched && svb_row_ready;
+    assign svb_direct_dispatched    = svb_dispatched && svb_direct_ready;
+    assign svb_dispatched           = sm_row_accept && (svb_row_ready || svb_direct_ready);
+
+    always_comb begin
+        for (int i = 0; i < SM_VECTOR_DIM; i++) begin
+            if (svb_direct_ready)
+                svb_dispatch_data[i] = svb_direct_buf[svb_direct_dispatch_bank][svb_direct_dispatch_slot][i];
+            else
+                svb_dispatch_data[i] = svb_buf[i];
+        end
+    end
+
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            softmax_direct_q <= 1'b0;
+            softmax_row_q    <= '0;
+            softmax_col_q    <= '0;
+        end else begin
+            softmax_direct_q <= ctrl_nl_valid && ctrl_nl_direct && (ctrl_nl_mode == 3'd4);
+            softmax_row_q    <= ctrl_nl_row;
+            softmax_col_q    <= ctrl_nl_col;
+        end
+    end
+
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            sm_row_inflight <= 1'b0;
+        end else if (ctrl_nl_mode != 3'd4) begin
+            sm_row_inflight <= 1'b0;
+        end else begin
+            if (am_row_valid_out)
+                sm_row_inflight <= 1'b0;
+            if (svb_dispatched)
+                sm_row_inflight <= 1'b1;
+        end
+    end
 
     // SVB accumulation: collect SA_DIM-wide beats into SM_VECTOR_DIM-wide row.
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            svb_count <= '0;
+            svb_count               <= '0;
+            svb_direct_dispatch_row <= '0;
+            for (int bank = 0; bank < SM_DIRECT_BANKS; bank++) begin
+                for (int row = 0; row < SA_DIM; row++) begin
+                    svb_direct_count[bank][row] <= '0;
+                end
+            end
         end else if (ctrl_nl_mode == 3'd4) begin
-            if (svb_dispatched) begin
+            if (svb_direct_dispatched) begin
+                svb_direct_count[svb_direct_dispatch_bank][svb_direct_dispatch_slot] <= '0;
+                svb_direct_dispatch_row <= svb_direct_dispatch_row + SM_ROW_LEN_W'(1);
+            end
+
+            if (svb_direct_input) begin
+                svb_direct_count_next = {1'b0, svb_direct_count[svb_direct_write_bank][svb_direct_write_slot]};
+                for (int i = 0; i < SA_DIM; i++) begin
+                    if ((int'(softmax_col_q) + i) < SM_VECTOR_DIM) begin
+                        svb_direct_buf[svb_direct_write_bank][svb_direct_write_slot][int'(softmax_col_q) + i] <= requant8_out[i];
+                        if (svb_direct_count_next < (SM_ROW_LEN_W+1)'(SM_VECTOR_DIM))
+                            svb_direct_count_next = svb_direct_count_next + (SM_ROW_LEN_W+1)'(1);
+                    end
+                end
+                svb_direct_count[svb_direct_write_bank][svb_direct_write_slot] <= SM_ROW_LEN_W'(svb_direct_count_next);
+            end
+
+            if (svb_row_dispatched) begin
                 // Row dispatched to AttnMask. The next row can reuse the
                 // existing storage because svb_count gates when the buffer is
                 // considered full/valid.
-                if (requant8_valid) begin
+                if (svb_row_input) begin
                     for (int i = 0; i < SA_DIM; i++) begin
                         if (i < SM_VECTOR_DIM)
                             svb_buf[i] <= requant8_out[i];
@@ -204,7 +310,7 @@ module non_linear_block #(
                 end else begin
                     svb_count <= '0;
                 end
-            end else if (requant8_valid && !svb_row_ready) begin
+            end else if (svb_row_input && !svb_row_ready) begin
                 // Accumulate: write up to SA_DIM elements starting at svb_count.
                 // Partial last chunk handled by the (< ctrl_sm_row_len) guard.
                 for (int i = 0; i < SA_DIM; i++) begin
@@ -218,18 +324,18 @@ module non_linear_block #(
             end
         end else begin
             // Not in softmax mode — reset SVB.
-            svb_count <= '0;
+            svb_count               <= '0;
+            svb_direct_dispatch_row <= '0;
+            for (int bank = 0; bank < SM_DIRECT_BANKS; bank++) begin
+                for (int row = 0; row < SA_DIM; row++) begin
+                    svb_direct_count[bank][row] <= '0;
+                end
+            end
         end
     end
 
-    logic                         am_row_valid_in;
-    logic signed [DATA_WIDTH-1:0] am_data_out  [SM_VECTOR_DIM];
-    logic [SM_VECTOR_DIM-1:0]     am_gating_mask;
-    logic                         am_row_valid_out;
-
     // SVB feeds attnmask when a full row is ready. Attnmask is always ready
     // (no setup phase) since M and s are compile-time parameters.
-    assign svb_dispatched  = svb_row_ready;
     assign am_row_valid_in = svb_dispatched;
 
     attnmask #(
@@ -245,7 +351,7 @@ module non_linear_block #(
         .is_last_row_win  (ctrl_am_is_last_row_win),
         .is_last_col_win  (ctrl_am_is_last_col_win),
         .row_valid_in     (am_row_valid_in),
-        .data_in          (svb_buf),
+        .data_in          (svb_dispatch_data),
         .data_out         (am_data_out),
         .gating_mask      (am_gating_mask),
         .row_valid_out    (am_row_valid_out)
@@ -269,13 +375,6 @@ module non_linear_block #(
         .mask     (sm_mask_in),
         .out_data (sm_out_unsigned)
     );
-
-    localparam int SM_OUT_CHUNKS = (SM_VECTOR_DIM + SA_DIM - 1) / SA_DIM;
-    localparam int SM_OUT_CHUNK_W = (SM_OUT_CHUNKS > 1) ? $clog2(SM_OUT_CHUNKS) : 1;
-
-    logic [DATA_WIDTH-1:0] sm_stream_buf [SM_VECTOR_DIM];
-    logic [SM_OUT_CHUNK_W-1:0] sm_stream_chunk;
-    logic sm_stream_active;
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin

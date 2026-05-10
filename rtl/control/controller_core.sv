@@ -28,6 +28,8 @@ module controller_core #(
     input  logic                          sa_res_last,
     input  logic                          nl_busy,
     input  logic                          nl_out_valid,
+    input  logic                          sm_buf_first_tile_ready,
+    input  logic                          sm_buf_full,
 
     // ---- Phase id exposed to AGU ----
     output logic [3:0]                    phase_id,
@@ -111,6 +113,7 @@ module controller_core #(
         .sa_phase_done     (sa_phase_done),
         .sa_writeback_done (sa_writeback_done),
         .nl_phase_done     (nl_phase_done),
+        .sm_buf_first_tile_ready(sm_buf_first_tile_ready),
         .last_head         (last_head),
         .norm_stage_is_mlp (norm_stage_is_mlp),
         .writeback_done    (writeback_done),
@@ -180,7 +183,8 @@ module controller_core #(
     // NL phase fully complete : all expected output beats captured AND the
     // NL block is no longer busy (drains stale work even after the last beat).
     assign nl_phase_done      = is_nl_phase(state) && nl_out_done && !nl_busy;
-    assign sa_writeback_done  = is_sa_stream_nl_phase(state) && nl_out_done && !nl_busy;
+    assign sa_writeback_done  = (is_sa_stream_nl_phase(state) || (state == P_S))
+                              && nl_out_done && !nl_busy;
 
     controller_phase_decode #(
         .DIM_WIDTH (DIM_WIDTH)
@@ -195,6 +199,7 @@ module controller_core #(
         .sa_busy                  (sa_busy),
         .sa_res_valid             (sa_res_valid),
         .nl_busy                  (nl_busy),
+        .sm_buf_full              (sm_buf_full),
         .nl_in_done               (nl_in_done),
         .pre_attn_ob_fill_active  (pre_attn_ob_fill_active),
         .pre_attn_ob_fill_settle_ctr(pre_attn_ob_fill_settle_ctr),
