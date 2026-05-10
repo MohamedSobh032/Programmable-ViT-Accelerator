@@ -60,6 +60,14 @@ module controller_dma_sequencer (
     logic       mem_xfer_done;
     logic       writeback_started_q;
     logic       writeback_done_q;
+    logic       mem_state_is_idle;
+    logic       mem_state_is_issue;
+    logic       mem_state_is_wait;
+    logic       mem_state_is_wt_wait;
+    logic       mem_state_is_bias_wait;
+    logic [3:0] mem_wait_state;
+    logic [3:0] mem_resume_state;
+    logic [2:0] mem_issue_xfer_type;
 
     function automatic logic [3:0] first_mem_state(input logic [3:0] requested_phase);
         if (needs_fmib_load(requested_phase)) begin
@@ -71,6 +79,27 @@ module controller_dma_sequencer (
         end else begin
             first_mem_state = MEM_WT_ISSUE;
         end
+    endfunction
+
+    function automatic logic [3:0] issue_wait_state(input logic [3:0] current_state);
+        unique case (current_state)
+            MEM_FMIB_ISSUE : issue_wait_state = MEM_FMIB_WAIT;
+            MEM_WT_ISSUE   : issue_wait_state = MEM_WT_WAIT;
+            MEM_BIAS_ISSUE : issue_wait_state = MEM_BIAS_WAIT;
+            MEM_LN_ISSUE   : issue_wait_state = MEM_LN_WAIT;
+            MEM_WB_ISSUE   : issue_wait_state = MEM_WB_WAIT;
+            default        : issue_wait_state = MEM_IDLE;
+        endcase
+    endfunction
+
+    function automatic logic [2:0] issue_xfer_type(input logic [3:0] current_state);
+        unique case (current_state)
+            MEM_WT_ISSUE   : issue_xfer_type = XFER_WT;
+            MEM_BIAS_ISSUE : issue_xfer_type = XFER_BIAS;
+            MEM_LN_ISSUE   : issue_xfer_type = XFER_LN_PARAMS;
+            MEM_WB_ISSUE   : issue_xfer_type = XFER_WRITEBACK;
+            default        : issue_xfer_type = XFER_FMIB;
+        endcase
     endfunction
 
     always_comb begin
@@ -107,51 +136,63 @@ module controller_dma_sequencer (
         endcase
     end
 
-    assign mem_xfer_done = ((mem_state == MEM_FMIB_WAIT)
-                         || (mem_state == MEM_WT_WAIT)
-                         || (mem_state == MEM_BIAS_WAIT)
-                         || (mem_state == MEM_LN_WAIT)
-                         || (mem_state == MEM_WB_WAIT))
-                         && xfer_done;
-        assign prefetch_effective_phase = (prefetch_target_phase == P_NORM1 && state == P_PROJ)
-                                                                        ? P_NORM2
-                                                                        : prefetch_target_phase;
-        assign next_ln_target_phase = (next_state == P_NORM1 && state == P_PROJ)
-                                                                ? P_NORM2
-                                                                : P_NORM1;
-        assign next_phase_prefetched = (prefetched_wt_phase_q == next_state);
-        assign next_phase_load_completing = wt_load_done && (mem_target_phase == next_state);
-        assign next_phase_ln_prefetched = (prefetched_ln_phase_q == next_ln_target_phase);
-        assign next_phase_ln_completing = ln_load_done && (mem_target_phase == next_ln_target_phase);
-        assign phase_mem_req = phase_change
-                                                && (needs_fmib_load(next_state)
-                                                 || (needs_wt_load(next_state) && !(next_phase_prefetched || next_phase_load_completing))
-                                                 || (needs_ln_load(next_state) && !(next_phase_ln_prefetched || next_phase_ln_completing))
-                             || (needs_writeback(next_state) && !writeback_started_q && !writeback_done_q));
-        assign prefetch_target_ready = needs_ln_load(prefetch_target_phase)
-                                                                 ? (prefetched_ln_phase_q == prefetch_effective_phase)
-                                                                 : (prefetched_wt_phase_q == prefetch_target_phase);
-        assign prefetch_target_inflight = (((needs_wt_load(prefetch_target_phase)
-                                                                            && needs_wt_load(mem_target_phase)
-                                                                            && (mem_target_phase == prefetch_target_phase))
-                                                                     || (needs_ln_load(prefetch_target_phase)
-                                                                            && is_ln_dma_phase(mem_target_phase)
-                                                                            && (mem_target_phase == prefetch_effective_phase)))
-                                                                        && (mem_state != MEM_IDLE)
-                                                                        && !mem_xfer_done);
-        assign prefetch_target_completing = (needs_wt_load(prefetch_target_phase)
-                                                                            && wt_load_done
-                                                                            && (mem_target_phase == prefetch_target_phase))
-                                                                        || (needs_ln_load(prefetch_target_phase)
-                                                                            && ln_load_done
-                                                                            && (mem_target_phase == prefetch_effective_phase));
+    assign mem_state_is_idle      = (mem_state == MEM_IDLE);
+    assign mem_state_is_issue     = (mem_state == MEM_FMIB_ISSUE)
+                                 || (mem_state == MEM_WT_ISSUE)
+                                 || (mem_state == MEM_BIAS_ISSUE)
+                                 || (mem_state == MEM_LN_ISSUE)
+                                 || (mem_state == MEM_WB_ISSUE);
+    assign mem_state_is_wait      = (mem_state == MEM_FMIB_WAIT)
+                                 || (mem_state == MEM_WT_WAIT)
+                                 || (mem_state == MEM_BIAS_WAIT)
+                                 || (mem_state == MEM_LN_WAIT)
+                                 || (mem_state == MEM_WB_WAIT);
+    assign mem_state_is_wt_wait   = (mem_state == MEM_WT_WAIT);
+    assign mem_state_is_bias_wait = (mem_state == MEM_BIAS_WAIT);
+    assign mem_wait_state         = issue_wait_state(mem_state);
+    assign mem_resume_state       = mem_load_req ? first_mem_state(mem_request_phase)
+                                                 : MEM_IDLE;
+    assign mem_issue_xfer_type    = issue_xfer_type(mem_state);
+    assign mem_xfer_done          = mem_state_is_wait && xfer_done;
+    assign prefetch_effective_phase = (prefetch_target_phase == P_NORM1 && state == P_PROJ)
+                                    ? P_NORM2
+                                    : prefetch_target_phase;
+    assign next_ln_target_phase     = (next_state == P_NORM1 && state == P_PROJ)
+                                    ? P_NORM2
+                                    : P_NORM1;
+    assign next_phase_prefetched      = (prefetched_wt_phase_q == next_state);
+    assign next_phase_load_completing = wt_load_done && (mem_target_phase == next_state);
+    assign next_phase_ln_prefetched   = (prefetched_ln_phase_q == next_ln_target_phase);
+    assign next_phase_ln_completing   = ln_load_done && (mem_target_phase == next_ln_target_phase);
+    assign phase_mem_req = phase_change
+                        && (needs_fmib_load(next_state)
+                         || (needs_wt_load(next_state) && !(next_phase_prefetched || next_phase_load_completing))
+                         || (needs_ln_load(next_state) && !(next_phase_ln_prefetched || next_phase_ln_completing))
+                         || (needs_writeback(next_state) && !writeback_started_q && !writeback_done_q));
+    assign prefetch_target_ready = needs_ln_load(prefetch_target_phase)
+                                 ? (prefetched_ln_phase_q == prefetch_effective_phase)
+                                 : (prefetched_wt_phase_q == prefetch_target_phase);
+    assign prefetch_target_inflight = (((needs_wt_load(prefetch_target_phase)
+                                     && needs_wt_load(mem_target_phase)
+                                     && (mem_target_phase == prefetch_target_phase))
+                                  || (needs_ln_load(prefetch_target_phase)
+                                     && is_ln_dma_phase(mem_target_phase)
+                                     && (mem_target_phase == prefetch_effective_phase)))
+                                 && !mem_state_is_idle
+                                 && !mem_xfer_done);
+    assign prefetch_target_completing = (needs_wt_load(prefetch_target_phase)
+                                      && wt_load_done
+                                      && (mem_target_phase == prefetch_target_phase))
+                                     || (needs_ln_load(prefetch_target_phase)
+                                      && ln_load_done
+                                      && (mem_target_phase == prefetch_effective_phase));
     assign prefetch_mem_req = prefetch_window_active
                             && !phase_change
                             && !prefetch_target_ready
                             && !prefetch_target_inflight
                             && !prefetch_target_completing;
     assign mem_load_req = phase_mem_req || prefetch_mem_req;
-    assign mem_accept_req = mem_load_req && ((mem_state == MEM_IDLE) || mem_xfer_done);
+    assign mem_accept_req = mem_load_req && (mem_state_is_idle || mem_xfer_done);
     assign mem_request_phase = phase_mem_req ? next_state
                              : prefetch_target_phase;
     // wt_load_done semantically means "all preload DMAs for the current phase are done".
@@ -159,8 +200,8 @@ module controller_dma_sequencer (
     // so we delay the pulse until BIAS_WAIT completes. For phases that only need WT (P_PROJ),
     // we still pulse on WT_WAIT completion. Without this, in real-AXI conditions the SA pipeline
     // can race ahead of the bias DMA and read X out of the bias BRAM during bias-add.
-    assign wt_load_done = (((mem_state == MEM_WT_WAIT)   && !sel_has_bias)
-                        ||  (mem_state == MEM_BIAS_WAIT))
+    assign wt_load_done = ((mem_state_is_wt_wait && !sel_has_bias)
+                        ||  mem_state_is_bias_wait)
                         && xfer_done && needs_wt_load(mem_target_phase);
     assign ln_load_done         = mem_xfer_done && is_ln_dma_phase(mem_target_phase);
     assign fmib_load_done       = mem_xfer_done && needs_fmib_load(mem_target_phase);
@@ -236,75 +277,25 @@ module controller_dma_sequencer (
     always_comb begin
         mem_next_state = mem_state;
 
-        unique case (mem_state)
-            MEM_IDLE : begin
-                if (mem_load_req) begin
-                    mem_next_state = first_mem_state(mem_request_phase);
+        if (mem_state_is_idle) begin
+            if (mem_load_req) begin
+                mem_next_state = first_mem_state(mem_request_phase);
+            end
+        end else if (mem_state_is_issue) begin
+            if (!xfer_busy) begin
+                mem_next_state = mem_wait_state;
+            end
+        end else if (mem_state_is_wait) begin
+            if (xfer_done) begin
+                if (mem_state_is_wt_wait && sel_has_bias) begin
+                    mem_next_state = MEM_BIAS_ISSUE;
+                end else begin
+                    mem_next_state = mem_resume_state;
                 end
             end
-            MEM_FMIB_ISSUE : begin
-                if (!xfer_busy) begin
-                    mem_next_state = MEM_FMIB_WAIT;
-                end
-            end
-            MEM_FMIB_WAIT : begin
-                if (xfer_done) begin
-                    mem_next_state = mem_load_req ? first_mem_state(mem_request_phase)
-                                                  : MEM_IDLE;
-                end
-            end
-            MEM_WT_ISSUE : begin
-                if (!xfer_busy) begin
-                    mem_next_state = MEM_WT_WAIT;
-                end
-            end
-            MEM_WT_WAIT : begin
-                if (xfer_done) begin
-                    if (sel_has_bias) begin
-                        mem_next_state = MEM_BIAS_ISSUE;
-                    end else begin
-                        mem_next_state = mem_load_req ? first_mem_state(mem_request_phase)
-                                                      : MEM_IDLE;
-                    end
-                end
-            end
-            MEM_BIAS_ISSUE : begin
-                if (!xfer_busy) begin
-                    mem_next_state = MEM_BIAS_WAIT;
-                end
-            end
-            MEM_BIAS_WAIT : begin
-                if (xfer_done) begin
-                    mem_next_state = mem_load_req ? first_mem_state(mem_request_phase)
-                                                  : MEM_IDLE;
-                end
-            end
-            MEM_LN_ISSUE : begin
-                if (!xfer_busy) begin
-                    mem_next_state = MEM_LN_WAIT;
-                end
-            end
-            MEM_LN_WAIT : begin
-                if (xfer_done) begin
-                    mem_next_state = mem_load_req ? first_mem_state(mem_request_phase)
-                                                  : MEM_IDLE;
-                end
-            end
-            MEM_WB_ISSUE : begin
-                if (!xfer_busy) begin
-                    mem_next_state = MEM_WB_WAIT;
-                end
-            end
-            MEM_WB_WAIT : begin
-                if (xfer_done) begin
-                    mem_next_state = mem_load_req ? first_mem_state(mem_request_phase)
-                                                  : MEM_IDLE;
-                end
-            end
-            default : begin
-                mem_next_state = MEM_IDLE;
-            end
-        endcase
+        end else begin
+            mem_next_state = MEM_IDLE;
+        end
     end
 
     always_ff @(posedge clk or negedge rst_n) begin
@@ -316,33 +307,8 @@ module controller_dma_sequencer (
     end
 
     always_comb begin
-        xfer_start = 1'b0;
-        xfer_type  = XFER_FMIB;
-
-        unique case (mem_state)
-            MEM_FMIB_ISSUE : begin
-                xfer_start = !xfer_busy;
-                xfer_type  = XFER_FMIB;
-            end
-            MEM_WT_ISSUE : begin
-                xfer_start = !xfer_busy;
-                xfer_type  = XFER_WT;
-            end
-            MEM_BIAS_ISSUE : begin
-                xfer_start = !xfer_busy;
-                xfer_type  = XFER_BIAS;
-            end
-            MEM_LN_ISSUE : begin
-                xfer_start = !xfer_busy;
-                xfer_type  = XFER_LN_PARAMS;
-            end
-            MEM_WB_ISSUE : begin
-                xfer_start = !xfer_busy;
-                xfer_type  = XFER_WRITEBACK;
-            end
-            default : begin
-            end
-        endcase
+        xfer_start = mem_state_is_issue && !xfer_busy;
+        xfer_type  = mem_issue_xfer_type;
     end
 
 endmodule

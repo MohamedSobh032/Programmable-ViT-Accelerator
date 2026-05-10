@@ -187,6 +187,7 @@ module non_linear_block #(
     logic signed [DATA_WIDTH-1:0] am_data_out  [SM_VECTOR_DIM];
     logic [SM_VECTOR_DIM-1:0]     am_gating_mask;
     logic                         am_row_valid_out;
+    logic                         softmax_mode_active;
 
     localparam int SM_OUT_CHUNKS = (SM_VECTOR_DIM + SA_DIM - 1) / SA_DIM;
     localparam int SM_OUT_CHUNK_W = (SM_OUT_CHUNKS > 1) ? $clog2(SM_OUT_CHUNKS) : 1;
@@ -216,18 +217,19 @@ module non_linear_block #(
     logic [$clog2(SA_DIM)-1:0]    svb_direct_dispatch_slot;
     logic [SM_ROW_LEN_W:0]        svb_direct_count_next;
 
-    assign svb_row_ready  = (ctrl_nl_mode == 3'd4)
-                          && (svb_count == SM_VECTOR_DIM);
+    assign softmax_mode_active    = (ctrl_nl_mode == 3'd4);
+    assign svb_row_ready          = softmax_mode_active
+                                 && (svb_count == SM_VECTOR_DIM);
     assign sm_row_accept = !sm_stream_active && !sm_row_inflight;
     assign svb_direct_write_bank    = SM_DIRECT_BANK_W'(softmax_row_q >> $clog2(SA_DIM));
     assign svb_direct_dispatch_bank = SM_DIRECT_BANK_W'(svb_direct_dispatch_row >> $clog2(SA_DIM));
     assign svb_direct_write_slot    = softmax_row_q[$clog2(SA_DIM)-1:0];
     assign svb_direct_dispatch_slot = svb_direct_dispatch_row[$clog2(SA_DIM)-1:0];
-    assign svb_direct_ready         = (ctrl_nl_mode == 3'd4)
+    assign svb_direct_ready         = softmax_mode_active
                                    && (svb_direct_dispatch_row < SM_ROW_LEN_W'(SM_VECTOR_DIM))
                                    && (svb_direct_count[svb_direct_dispatch_bank][svb_direct_dispatch_slot] == SM_ROW_LEN_W'(SM_VECTOR_DIM));
-    assign svb_direct_input         = requant8_valid && softmax_direct_q && (ctrl_nl_mode == 3'd4);
-    assign svb_row_input            = requant8_valid && !softmax_direct_q && (ctrl_nl_mode == 3'd4);
+    assign svb_direct_input         = requant8_valid && softmax_direct_q && softmax_mode_active;
+    assign svb_row_input            = requant8_valid && !softmax_direct_q && softmax_mode_active;
     assign svb_row_dispatched       = svb_dispatched && svb_row_ready;
     assign svb_direct_dispatched    = svb_dispatched && svb_direct_ready;
     assign svb_dispatched           = sm_row_accept && (svb_row_ready || svb_direct_ready);
@@ -247,7 +249,7 @@ module non_linear_block #(
             softmax_row_q    <= '0;
             softmax_col_q    <= '0;
         end else begin
-            softmax_direct_q <= ctrl_nl_valid && ctrl_nl_direct && (ctrl_nl_mode == 3'd4);
+            softmax_direct_q <= ctrl_nl_valid && ctrl_nl_direct && softmax_mode_active;
             softmax_row_q    <= ctrl_nl_row;
             softmax_col_q    <= ctrl_nl_col;
         end
@@ -256,7 +258,7 @@ module non_linear_block #(
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             sm_row_inflight <= 1'b0;
-        end else if (ctrl_nl_mode != 3'd4) begin
+        end else if (!softmax_mode_active) begin
             sm_row_inflight <= 1'b0;
         end else begin
             if (am_row_valid_out)
@@ -276,7 +278,7 @@ module non_linear_block #(
                     svb_direct_count[bank][row] <= '0;
                 end
             end
-        end else if (ctrl_nl_mode == 3'd4) begin
+        end else if (softmax_mode_active) begin
             if (svb_direct_dispatched) begin
                 svb_direct_count[svb_direct_dispatch_bank][svb_direct_dispatch_slot] <= '0;
                 svb_direct_dispatch_row <= svb_direct_dispatch_row + SM_ROW_LEN_W'(1);
@@ -380,7 +382,7 @@ module non_linear_block #(
         if (!rst_n) begin
             sm_stream_active <= 1'b0;
             sm_stream_chunk  <= '0;
-        end else if (ctrl_nl_mode != 3'd4) begin
+        end else if (!softmax_mode_active) begin
             sm_stream_active <= 1'b0;
             sm_stream_chunk  <= '0;
         end else if (sm_stream_active) begin

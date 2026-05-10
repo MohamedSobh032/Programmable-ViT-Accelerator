@@ -242,6 +242,7 @@ module processing_core #(
     logic        [OB_ADDR_W-1:0]   ob_rd_b_row_addr_sel;
     logic        [OB_ADDR_W-1:0]   ob_rd_b_col_addr_sel;
     logic                          ob_rd_b_mode_sel;
+    logic                          nl_ln_mode;
     assign ab_out_data = ab_rd_b_data;
 
     // OB read latency alignment.
@@ -271,7 +272,7 @@ module processing_core #(
             for (int i = 0; i < SA_DIM; i++)
                 ob_prefill_data_q[i] <= ACC_WIDTH'(fmib_resid_rd_data[i]);
 
-            nl_use_twa_q <= ctrl_nl_valid && sa_res_valid && !(ctrl_sm_buf_read_a && (ctrl_nl_mode != 3'd4));
+            nl_use_twa_q <= ctrl_nl_valid && sa_res_valid && (!ctrl_sm_buf_read_a || ctrl_sm_buf_write);
             nl_direct_q  <= ctrl_nl_valid && sa_res_valid;
             nl_row_q     <= SM_ROW_LEN_W'(sa_res_row_addr_q);
             nl_col_q     <= SM_ROW_LEN_W'(sa_res_col_addr_q);
@@ -287,7 +288,8 @@ module processing_core #(
     // (via ctrl_nl_valid_q). OR in ctrl_nl_valid_q for mode 1 so the controller
     // sees back-pressure the same cycle the beat enters the pipeline.
     logic nl_busy_from_nlb;
-    assign nl_busy = nl_busy_from_nlb || (ctrl_nl_mode == 3'd1 && ctrl_nl_valid_q);
+    assign nl_ln_mode = (ctrl_nl_mode == 3'd1);
+    assign nl_busy    = nl_busy_from_nlb || (nl_ln_mode && ctrl_nl_valid_q);
 
     assign fmib_rd_a_row_addr = ctrl_ob_load_valid ? FMIB_ADDR_W'(agu_rd_ob_row_addr)
                                                    : FMIB_ADDR_W'(sa_a_row_addr);
@@ -514,7 +516,7 @@ module processing_core #(
         ob_wr_col_addr  = ob_prefill_valid_qq ? ob_prefill_col_addr_qq : OB_ADDR_W'(sa_res_col_addr_q);
     end
 
-    assign ob_post_read_b = ctrl_sm_buf_read_a && (ctrl_nl_mode != 3'd4) && ctrl_nl_valid;
+    assign ob_post_read_b = ctrl_sm_buf_read_a && !ctrl_sm_buf_write && ctrl_nl_valid;
     assign ob_rd_b_base_addr_sel = ob_post_read_b ? agu_rd_ob_base_addr : agu_rd_ob_base_addr_b;
     assign ob_rd_b_row_addr_sel  = ob_post_read_b ? agu_rd_ob_row_addr  : OB_ADDR_W'(sa_res_row_addr);
     assign ob_rd_b_col_addr_sel  = ob_post_read_b ? agu_rd_ob_col_addr  : OB_ADDR_W'(sa_res_col_addr);

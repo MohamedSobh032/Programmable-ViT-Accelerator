@@ -34,18 +34,23 @@ module controller_phase_decode #(
     logic sa_direct_active;
     logic sa_post_writeback_active;
     logic s_softmax_direct_active;
+        logic nl_input_source_active;
+        logic nl_input_path_ready;
+
+        assign nl_input_source_active = s_softmax_direct_active
+                                                                 || (sa_direct_active && sa_res_valid)
+                                                                 || sa_post_writeback_active
+                                                                 || is_nl_phase(state);
+        assign nl_input_path_ready    = !nl_busy
+                                                                 && !pre_attn_ob_fill_active
+                                                                 && (pre_attn_ob_fill_settle_ctr == 2'd0)
+                                                                 && !ln_load_pending;
 
     always_comb begin
         ctrl_ob_load_valid = pre_attn_ob_fill_active;
-        ctrl_nl_valid      = (s_softmax_direct_active
-                           || (((sa_direct_active && sa_res_valid)
-                             || sa_post_writeback_active
-                             || is_nl_phase(state))
-                            && !nl_in_done))
-                          && !nl_busy
-                          && !pre_attn_ob_fill_active
-                          && (pre_attn_ob_fill_settle_ctr == 2'd0)
-                          && !ln_load_pending;
+                ctrl_nl_valid      = nl_input_source_active
+                                                    && !nl_in_done
+                                                    && nl_input_path_ready;
     end
 
     always_comb begin
