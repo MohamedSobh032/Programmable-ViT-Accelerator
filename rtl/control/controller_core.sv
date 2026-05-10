@@ -222,7 +222,7 @@ module controller_core #(
         .state                (state),
         .next_state           (next_state),
         .norm_stage_is_mlp    (norm_stage_is_mlp),
-        .writeback_prefetch_req((state == P_MLP_GEMM2) && nl_out_valid),
+        .writeback_prefetch_req(1'b0),
         .xfer_done            (xfer_done),
         .xfer_busy            (xfer_busy),
         .xfer_start           (xfer_start),
