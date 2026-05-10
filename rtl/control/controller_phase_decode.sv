@@ -10,6 +10,7 @@ module controller_phase_decode #(
     input  logic [DIM_WIDTH-1:0]      cfg_head_dim_eff,
     input  logic                      cfg_use_relu,
     input  logic                      sa_phase_done,
+    input  logic                      sa_res_last,
     input  logic                      sa_busy,
     input  logic                      sa_res_valid,
     input  logic                      nl_busy,
@@ -35,7 +36,7 @@ module controller_phase_decode #(
     logic s_softmax_direct_active;
 
     assign sa_direct_active         = is_sa_direct_nl_phase(state);
-        assign sa_post_writeback_active = (state == P_V) && sm_buf_full && sa_phase_done;
+        assign sa_post_writeback_active = (state == P_V) && sm_buf_full && (sa_phase_done || sa_res_last);
     assign s_softmax_direct_active  = (state == P_S) && sa_res_valid;
 
     always_comb begin

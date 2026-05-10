@@ -196,6 +196,7 @@ module controller_core #(
         .cfg_head_dim_eff         (cfg_head_dim_eff),
         .cfg_use_relu             (cfg_use_relu),
         .sa_phase_done            (sa_phase_done),
+        .sa_res_last              (sa_res_last),
         .sa_busy                  (sa_busy),
         .sa_res_valid             (sa_res_valid),
         .nl_busy                  (nl_busy),

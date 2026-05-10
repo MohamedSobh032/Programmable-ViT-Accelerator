@@ -428,7 +428,6 @@ module via_top #(
         .ctrl_nl_valid           (ctrl_nl_valid),
         .ctrl_sm_buf_write       (ctrl_sm_buf_write),
         .ctrl_sm_buf_read_a      (ctrl_sm_buf_read_a),
-        .ctrl_active_head_col    (active_head_col),
         .sm_buf_first_tile_ready (sm_buf_first_tile_ready),
         .sm_buf_full             (sm_buf_full),
 
