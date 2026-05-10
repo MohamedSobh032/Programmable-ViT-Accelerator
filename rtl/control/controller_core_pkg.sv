@@ -7,7 +7,6 @@ package controller_core_pkg;
     localparam logic [3:0] P_QKV_K     = 4'd2;
     localparam logic [3:0] P_QKV_V     = 4'd3;
     localparam logic [3:0] P_S         = 4'd4;
-    localparam logic [3:0] P_ATTN_SM   = 4'd5;
     localparam logic [3:0] P_V         = 4'd6;
     localparam logic [3:0] P_PROJ      = 4'd7;
     localparam logic [3:0] P_NORM1     = 4'd8;
@@ -36,8 +35,7 @@ package controller_core_pkg;
     endfunction
 
     function automatic logic is_nl_phase(input logic [3:0] phase);
-        is_nl_phase =  (phase == P_ATTN_SM)
-                    || (phase == P_NORM1);
+        is_nl_phase = (phase == P_NORM1);
     endfunction
 
     function automatic logic is_sa_writeback_phase(input logic [3:0] phase);

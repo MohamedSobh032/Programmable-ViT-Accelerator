@@ -98,8 +98,6 @@ module controller_nl_tracker #(
         unique case (phase_id)
             P_NORM1 :
                 nl_in_row_wrap = (nl_in_col >= ln_stream_last_col);
-            P_ATTN_SM :
-                nl_in_row_wrap = (nl_in_col >= SM_STREAM_LAST_COL);
             P_V :
                 nl_in_row_wrap = (nl_in_col >= head_stream_last_col);
             default :
@@ -107,8 +105,7 @@ module controller_nl_tracker #(
         endcase
 
         unique case (phase_id)
-            P_S,
-            P_ATTN_SM :
+            P_S :
                 nl_out_row_wrap = (nl_out_col >= SM_STREAM_LAST_COL);
             P_NORM1 :
                 nl_out_row_wrap = (nl_out_col >= ln_stream_last_col);

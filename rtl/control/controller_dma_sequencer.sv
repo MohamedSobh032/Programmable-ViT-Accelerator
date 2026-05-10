@@ -7,7 +7,6 @@ module controller_dma_sequencer (
     input  logic [3:0]  state,
     input  logic [3:0]  next_state,
     input  logic        norm_stage_is_mlp,
-    input  logic        writeback_prefetch_req,
     input  logic        xfer_done,
     input  logic        xfer_busy,
     output logic        xfer_start,
@@ -41,7 +40,6 @@ module controller_dma_sequencer (
     logic [3:0] mem_target_phase;
     logic       phase_mem_req;
     logic       prefetch_mem_req;
-    logic       writeback_mem_req;
     logic       mem_load_req;
     logic       mem_accept_req;
     logic [3:0] mem_request_phase;
@@ -62,7 +60,6 @@ module controller_dma_sequencer (
     logic       mem_xfer_done;
     logic       writeback_started_q;
     logic       writeback_done_q;
-    logic       writeback_prefetch_pending_q;
 
     function automatic logic [3:0] first_mem_state(input logic [3:0] requested_phase);
         if (needs_fmib_load(requested_phase)) begin
@@ -97,7 +94,7 @@ module controller_dma_sequencer (
                 prefetch_window_active = 1'b1;
                 prefetch_target_phase  = norm_stage_is_mlp ? P_MLP_GEMM1 : P_QKV_Q;
             end
-            P_S, P_ATTN_SM, P_V : begin
+            P_S, P_V : begin
                 prefetch_window_active = 1'b1;
                 prefetch_target_phase  = P_PROJ;
             end
@@ -153,13 +150,9 @@ module controller_dma_sequencer (
                             && !prefetch_target_ready
                             && !prefetch_target_inflight
                             && !prefetch_target_completing;
-    assign writeback_mem_req = (writeback_prefetch_req || writeback_prefetch_pending_q)
-                             && !writeback_started_q
-                             && !writeback_done_q;
-    assign mem_load_req = phase_mem_req || writeback_mem_req || prefetch_mem_req;
+    assign mem_load_req = phase_mem_req || prefetch_mem_req;
     assign mem_accept_req = mem_load_req && ((mem_state == MEM_IDLE) || mem_xfer_done);
     assign mem_request_phase = phase_mem_req ? next_state
-                             : writeback_mem_req ? P_WRITEBACK
                              : prefetch_target_phase;
     // wt_load_done semantically means "all preload DMAs for the current phase are done".
     // For phases that need bias (Q/K/V/M1/M2) the sequence is WT_WAIT -> BIAS_ISSUE -> BIAS_WAIT,
@@ -224,20 +217,13 @@ module controller_dma_sequencer (
         if (!rst_n) begin
             writeback_started_q          <= 1'b0;
             writeback_done_q             <= 1'b0;
-            writeback_prefetch_pending_q <= 1'b0;
         end else begin
             if (next_state == P_IDLE) begin
                 writeback_started_q          <= 1'b0;
                 writeback_done_q             <= 1'b0;
-                writeback_prefetch_pending_q <= 1'b0;
             end else begin
-                if (writeback_prefetch_req && !writeback_started_q && !writeback_done_q) begin
-                    writeback_prefetch_pending_q <= 1'b1;
-                end
-
                 if (mem_accept_req && (mem_request_phase == P_WRITEBACK)) begin
                     writeback_started_q          <= 1'b1;
-                    writeback_prefetch_pending_q <= 1'b0;
                 end
 
                 if (mem_xfer_done && needs_writeback(mem_target_phase)) begin

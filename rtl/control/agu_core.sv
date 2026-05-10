@@ -37,9 +37,9 @@ module agu_core #(
     parameter int AB_V_BASE      = 98,
     parameter int AB_S_BASE      = 147,    // softmax scores
     parameter int AB_Z_BASE      = 196,    // attention V output
-    parameter int AB_N1_BASE     = 245,    // post-norm 1
+    parameter int AB_N1_BASE     = 245,    // pre-attention normalized activations
     parameter int AB_H_BASE      = 294,    // MLP hidden
-    parameter int AB_OUT_BASE    = 678     // post-norm 2 (final block output)
+    parameter int AB_OUT_BASE    = 678     // final block output
 ) (
     // Phase id (mirrors controller_core encoding)
     input  logic [3:0]                 phase_id,
@@ -132,8 +132,7 @@ module agu_core #(
             P_QKV_Q   : ab_dest_base_f = AB_ADDR_W'(AB_Q_BASE);
             P_QKV_K   : ab_dest_base_f = AB_ADDR_W'(AB_K_BASE);
             P_QKV_V   : ab_dest_base_f = AB_ADDR_W'(AB_V_BASE);
-            P_S,
-            P_ATTN_SM : ab_dest_base_f = AB_ADDR_W'(AB_S_BASE);
+            P_S       : ab_dest_base_f = AB_ADDR_W'(AB_S_BASE);
             P_V       : ab_dest_base_f = AB_ADDR_W'(AB_Z_BASE);
             P_NORM1   : ab_dest_base_f = AB_ADDR_W'(AB_N1_BASE);
             P_MLP_GEMM1 : ab_dest_base_f = AB_ADDR_W'(AB_H_BASE);

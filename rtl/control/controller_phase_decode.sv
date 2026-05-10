@@ -93,9 +93,6 @@ module controller_phase_decode #(
                 ctrl_si_mode  = 2'b10;
                 ctrl_nl_mode  = 3'd4;
             end
-            P_ATTN_SM : begin
-                ctrl_nl_mode  = 3'd4;
-            end
             P_V : begin
                 ctrl_si_mode  = 2'b10;
                 if (!sm_buf_full)
