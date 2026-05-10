@@ -81,6 +81,7 @@ module controller_core #(
     logic       nl_phase_done;
     logic       sa_writeback_done;
     logic [3:0] prefetched_wt_phase;
+    logic [3:0] prefetched_ln_phase;
 
     logic [DIM_WIDTH-1:0] cfg_num_heads_eff;
     logic [DIM_WIDTH-1:0] cfg_head_dim_eff;
@@ -133,6 +134,8 @@ module controller_core #(
         .wt_load_done_phase       (mem_target_phase_out),
         .prefetched_wt_phase      (prefetched_wt_phase),
         .ln_load_done             (ln_load_done),
+        .ln_load_done_phase       (mem_target_phase_out),
+        .prefetched_ln_phase      (prefetched_ln_phase),
         .cfg_head_dim_eff         (cfg_head_dim_eff),
         .pre_attn_ob_fill_last    (pre_attn_ob_fill_last),
         .sa_phase_done            (sa_phase_done),
@@ -213,6 +216,7 @@ module controller_core #(
         .state                (state),
         .next_state           (next_state),
         .norm_stage_is_mlp    (norm_stage_is_mlp),
+        .writeback_prefetch_req((state == P_MLP_GEMM2) && nl_out_valid),
         .xfer_done            (xfer_done),
         .xfer_busy            (xfer_busy),
         .xfer_start           (xfer_start),
@@ -222,6 +226,7 @@ module controller_core #(
         .fmib_load_done       (fmib_load_done),
         .writeback_done       (writeback_done),
         .prefetched_wt_phase  (prefetched_wt_phase),
+        .prefetched_ln_phase  (prefetched_ln_phase),
         .mem_state_dbg        (mem_state),
         .mem_target_phase_out (mem_target_phase_out)
     );
