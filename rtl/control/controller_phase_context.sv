@@ -11,7 +11,6 @@ module controller_phase_context #(
     input  logic                      sa_res_last,
     input  logic                      wt_load_done,
     input  logic [3:0]                wt_load_done_phase,
-    input  logic [3:0]                prefetched_wt_phase,
     input  logic                      ln_load_done,
     input  logic [3:0]                ln_load_done_phase,
     input  logic [3:0]                prefetched_ln_phase,
@@ -50,8 +49,8 @@ module controller_phase_context #(
     assign advance_head_tracking    = phase_change && (state == P_V) && (next_state == P_S);
     assign entering_loaded_wt_phase = phase_change
                                     && needs_wt_load(next_state)
-                                    && (((prefetched_wt_phase == next_state))
-                                     || (wt_load_done && (wt_load_done_phase == next_state)));
+                                    && wt_load_done
+                                    && (wt_load_done_phase == next_state);
     assign current_wt_load_done    = wt_load_done && needs_wt_load(state);
     assign entering_ln_phase       = entering_norm1_from_proj ? P_NORM2 : P_NORM1;
     assign entering_loaded_ln_phase = phase_change

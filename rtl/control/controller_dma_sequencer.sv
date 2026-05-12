@@ -9,12 +9,10 @@ module controller_dma_sequencer #(
     input  logic        phase_change,
     input  logic [3:0]  state,
     input  logic [3:0]  next_state,
-    input  logic        norm_stage_is_mlp,
     input  logic [DIM_WIDTH-1:0] cfg_C,
     input  logic [DIM_WIDTH-1:0] cfg_C_mlp,
     input  logic        wt_read_slot,
     input  logic        wt_read_active,
-    input  logic [DIM_WIDTH-1:0] wt_read_col,
     input  logic        xfer_done,
     input  logic        xfer_busy,
     output logic        xfer_start,
@@ -23,7 +21,6 @@ module controller_dma_sequencer #(
     output logic        ln_load_done,
     output logic        fmib_load_done,
     output logic        writeback_done,
-    output logic [3:0]  prefetched_wt_phase,
     output logic [3:0]  prefetched_ln_phase,
     output logic [1:0]  wt_slot_valid,
     output logic [DIM_WIDTH-1:0] wt_slot0_col,
@@ -60,16 +57,12 @@ module controller_dma_sequencer #(
     logic [3:0] prefetch_effective_phase;
     logic [3:0] next_ln_target_phase;
     logic       prefetch_window_active;
-    logic [3:0] prefetched_wt_phase_q;
     logic [3:0] prefetched_ln_phase_q;
-    logic       next_phase_prefetched;
-    logic       next_phase_load_completing;
     logic       next_phase_ln_prefetched;
     logic       next_phase_ln_completing;
     logic       prefetch_target_ready;
     logic       prefetch_target_inflight;
     logic       prefetch_target_completing;
-    logic       sel_has_bias;
     logic       mem_xfer_done;
     logic       writeback_started_q;
     logic       writeback_done_q;
@@ -82,7 +75,6 @@ module controller_dma_sequencer #(
     logic [3:0] mem_resume_state;
     logic [2:0] mem_issue_xfer_type;
     logic       wt_tile_mem_req;
-    logic       wt_request_is_tile;
     logic       wt_request_slot;
     logic       wt_request_slot_free;
     logic       wt_target_is_first_tile;
@@ -90,7 +82,6 @@ module controller_dma_sequencer #(
     logic       wt_tile_xfer_done;
     logic       wt_phase_ready_done;
     logic [DIM_WIDTH-1:0] wt_next_tile_col;
-    logic [DIM_WIDTH-1:0] wt_request_tile_col;
     logic [DIM_WIDTH-1:0] mem_target_wt_tile_col;
     logic                 mem_target_wt_slot;
     logic [1:0]           wt_slot_valid_q;
@@ -144,37 +135,8 @@ module controller_dma_sequencer #(
     endfunction
 
     always_comb begin
-        prefetch_window_active = 1'b0;
-        prefetch_target_phase  = P_IDLE;
-
-        unique case (state)
-            P_QKV_Q : begin
-                prefetch_window_active = 1'b1;
-                prefetch_target_phase  = P_QKV_K;
-            end
-            P_QKV_K : begin
-                prefetch_window_active = 1'b1;
-                prefetch_target_phase  = P_QKV_V;
-            end
-            P_QKV_V : begin
-                prefetch_window_active = 1'b1;
-                prefetch_target_phase  = P_PROJ;
-            end
-            P_NORM1 : begin
-                prefetch_window_active = 1'b1;
-                prefetch_target_phase  = norm_stage_is_mlp ? P_MLP_GEMM1 : P_QKV_Q;
-            end
-            P_S, P_V : begin
-                prefetch_window_active = 1'b1;
-                prefetch_target_phase  = P_PROJ;
-            end
-            P_PROJ : begin
-                prefetch_window_active = 1'b1;
-                prefetch_target_phase  = P_NORM1;
-            end
-            default : begin
-            end
-        endcase
+        prefetch_window_active = (state == P_PROJ);
+        prefetch_target_phase  = P_NORM1;
     end
 
     assign mem_state_is_idle      = (mem_state == MEM_IDLE);
@@ -201,8 +163,6 @@ module controller_dma_sequencer #(
     assign next_ln_target_phase     = (next_state == P_NORM1 && state == P_PROJ)
                                     ? P_NORM2
                                     : P_NORM1;
-    assign next_phase_prefetched      = 1'b0;
-    assign next_phase_load_completing = 1'b0;
     assign next_phase_ln_prefetched   = (prefetched_ln_phase_q == next_ln_target_phase);
     assign next_phase_ln_completing   = ln_load_done && (mem_target_phase == next_ln_target_phase);
     assign phase_mem_req = phase_change
@@ -234,12 +194,10 @@ module controller_dma_sequencer #(
     assign mem_load_req = phase_mem_req || wt_tile_mem_req || prefetch_mem_req;
     assign mem_accept_req = mem_load_req
                           && (mem_state_is_idle
-                           || (mem_xfer_done && !(mem_state_is_wt_wait && sel_has_bias)));
+                           || (mem_xfer_done && !(mem_state_is_wt_wait && wt_target_needs_bias)));
     assign mem_request_phase = phase_mem_req ? next_state
                              : wt_tile_mem_req ? state
                              : prefetch_target_phase;
-    assign wt_request_is_tile   = wt_tile_mem_req && !phase_mem_req;
-    assign wt_request_tile_col  = wt_next_tile_col;
     assign wt_target_is_first_tile = (mem_target_wt_tile_col == '0);
     assign wt_target_needs_bias = needs_bias_load(mem_target_phase) && wt_target_is_first_tile;
     assign wt_tile_xfer_done    = mem_state_is_wt_wait && xfer_done && needs_wt_load(mem_target_phase);
@@ -255,9 +213,7 @@ module controller_dma_sequencer #(
                                || (writeback_done_q && (state == P_WRITEBACK));
     assign mem_state_dbg        = mem_state;
     assign mem_target_phase_out = mem_target_phase;
-    assign prefetched_wt_phase  = prefetched_wt_phase_q;
     assign prefetched_ln_phase  = prefetched_ln_phase_q;
-    assign sel_has_bias         = wt_target_needs_bias;
     assign wt_slot_valid        = wt_slot_valid_q;
     assign wt_slot0_col         = wt_slot0_col_q;
     assign wt_slot1_col         = wt_slot1_col_q;
@@ -283,16 +239,14 @@ module controller_dma_sequencer #(
             mem_target_wt_slot     <= 1'b0;
             wt_next_tile_col       <= '0;
         end else begin
-            if (phase_change && needs_wt_load(next_state)) begin
-                wt_next_tile_col <= '0;
-            end else if (phase_change && !needs_wt_load(next_state)) begin
+            if (phase_change) begin
                 wt_next_tile_col <= '0;
             end
 
-            if (mem_accept_req && wt_request_is_tile) begin
-                mem_target_wt_tile_col <= wt_request_tile_col;
+            if (mem_accept_req && wt_tile_mem_req) begin
+                mem_target_wt_tile_col <= wt_next_tile_col;
                 mem_target_wt_slot     <= wt_request_slot;
-                wt_next_tile_col       <= wt_request_tile_col + DIM_WIDTH'(SA_DIM);
+                wt_next_tile_col       <= wt_next_tile_col + DIM_WIDTH'(SA_DIM);
             end else if (mem_accept_req && !needs_wt_load(mem_request_phase)) begin
                 mem_target_wt_tile_col <= '0;
                 mem_target_wt_slot     <= 1'b0;
@@ -312,7 +266,7 @@ module controller_dma_sequencer #(
                 wt_slot1_col_q  <= '0;
             end
 
-            if (mem_accept_req && wt_request_is_tile) begin
+            if (mem_accept_req && wt_tile_mem_req) begin
                 wt_slot_valid_q[wt_request_slot] <= 1'b0;
             end
 
@@ -323,20 +277,6 @@ module controller_dma_sequencer #(
                 end else begin
                     wt_slot0_col_q <= mem_target_wt_tile_col;
                 end
-            end
-        end
-    end
-
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
-            prefetched_wt_phase_q <= P_IDLE;
-        end else begin
-            if ((state == prefetched_wt_phase_q) || (next_state == P_IDLE)) begin
-                prefetched_wt_phase_q <= P_IDLE;
-            end
-
-            if (wt_load_done && (state != mem_target_phase)) begin
-                prefetched_wt_phase_q <= mem_target_phase;
             end
         end
     end
@@ -388,7 +328,7 @@ module controller_dma_sequencer #(
             end
         end else if (mem_state_is_wait) begin
             if (xfer_done) begin
-                if (mem_state_is_wt_wait && sel_has_bias) begin
+                if (mem_state_is_wt_wait && wt_target_needs_bias) begin
                     mem_next_state = MEM_BIAS_ISSUE;
                 end else begin
                     mem_next_state = mem_resume_state;

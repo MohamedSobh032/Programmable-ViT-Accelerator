@@ -328,7 +328,6 @@ module buffer_subsystem #(
     //   BIAS: N_out = cfg_c_mlp_dim for P_MLP_GEMM1, else cfg_c_dim.
     //         Since the AGU always reads bias at row=0, BIAS never wraps
     //         the row counter — col simply increments to N_out and stops.
-    localparam logic [3:0] PH_MLP_GEMM1_DUP_UNUSED = 4'd9;
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             unpack_phase_q  <= '0;

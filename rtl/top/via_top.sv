@@ -49,16 +49,6 @@ module via_top #(
     // Feature Map Input Buffer
     parameter int FMIB_X_BASE     = 0,
 
-    // Weights Buffer banks. Q/K/V/O occupy separate C-wide slots inside the
-    // existing Cx4C WT footprint; MLP matrices consume the full footprint.
-    parameter int WT_PROJ_SLOT_WORDS = (WT_ROW_STRIDE >= (4 * SA_DIM)) ? (WT_ROW_STRIDE / (4 * SA_DIM)) : 0,
-    parameter int WT_Q_BASE       = 0,
-    parameter int WT_K_BASE       = WT_PROJ_SLOT_WORDS,
-    parameter int WT_V_BASE       = 2 * WT_PROJ_SLOT_WORDS,
-    parameter int WT_O_BASE       = 3 * WT_PROJ_SLOT_WORDS,
-    parameter int WT_M1_BASE      = 0,
-    parameter int WT_M2_BASE      = 0,
-
     // Bias Buffer banks
     parameter int BIAS_Q_BASE     = 0,
     parameter int BIAS_K_BASE     = 1,
@@ -211,7 +201,6 @@ module via_top #(
     logic                             ctrl_wt_wr_slot;
     logic                             wt_read_slot;
     logic                             wt_read_active;
-    logic [DIM_WIDTH-1:0]             wt_read_col;
 
     assign ctrl_sm_buf_write = (ctrl_nl_mode == 3'd4);
     assign ctrl_sm_buf_read_a = (phase_id == controller_core_pkg::P_V);
@@ -245,7 +234,6 @@ module via_top #(
         .sm_buf_full             (sm_buf_full),
         .wt_read_slot            (wt_read_slot),
         .wt_read_active          (wt_read_active),
-        .wt_read_col             (wt_read_col),
         .phase_id                (phase_id),
         .active_head_id          (active_head_id),
         .active_head_col         (active_head_col),
@@ -287,12 +275,6 @@ module via_top #(
         .SA_DIM      (SA_DIM),
         .FMIB_X_BASE (FMIB_X_BASE),
         .WT_SLOT_DEPTH(WT_DEPTH / 2),
-        .WT_Q_BASE   (WT_Q_BASE),
-        .WT_K_BASE   (WT_K_BASE),
-        .WT_V_BASE   (WT_V_BASE),
-        .WT_O_BASE   (WT_O_BASE),
-        .WT_M1_BASE  (WT_M1_BASE),
-        .WT_M2_BASE  (WT_M2_BASE),
         .BIAS_Q_BASE (BIAS_Q_BASE),
         .BIAS_K_BASE (BIAS_K_BASE),
         .BIAS_V_BASE (BIAS_V_BASE),
@@ -452,7 +434,6 @@ module via_top #(
         .ctrl_wt_slot1_col       (ctrl_wt_slot1_col),
         .wt_read_slot            (wt_read_slot),
         .wt_read_active          (wt_read_active),
-        .wt_read_col             (wt_read_col),
         .sm_buf_first_tile_ready (sm_buf_first_tile_ready),
         .sm_buf_full             (sm_buf_full),
 

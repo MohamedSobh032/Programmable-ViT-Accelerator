@@ -32,7 +32,6 @@ module controller_core #(
     input  logic                          sm_buf_full,
     input  logic                          wt_read_slot,
     input  logic                          wt_read_active,
-    input  logic [DIM_WIDTH-1:0]          wt_read_col,
 
     // ---- Phase id exposed to AGU ----
     output logic [3:0]                    phase_id,
@@ -90,7 +89,6 @@ module controller_core #(
     logic       ln_load_pending;
     logic       nl_phase_done;
     logic       sa_writeback_done;
-    logic [3:0] prefetched_wt_phase;
     logic [3:0] prefetched_ln_phase;
 
     logic [DIM_WIDTH-1:0] cfg_num_heads_eff;
@@ -143,7 +141,6 @@ module controller_core #(
         .sa_res_last              (sa_res_last),
         .wt_load_done             (wt_load_done),
         .wt_load_done_phase       (mem_target_phase_out),
-        .prefetched_wt_phase      (prefetched_wt_phase),
         .ln_load_done             (ln_load_done),
         .ln_load_done_phase       (mem_target_phase_out),
         .prefetched_ln_phase      (prefetched_ln_phase),
@@ -232,12 +229,10 @@ module controller_core #(
         .phase_change         (phase_change),
         .state                (state),
         .next_state           (next_state),
-        .norm_stage_is_mlp    (norm_stage_is_mlp),
         .cfg_C                (cfg_C),
         .cfg_C_mlp            (cfg_C_mlp),
         .wt_read_slot         (wt_read_slot),
         .wt_read_active       (wt_read_active),
-        .wt_read_col          (wt_read_col),
         .xfer_done            (xfer_done),
         .xfer_busy            (xfer_busy),
         .xfer_start           (xfer_start),
@@ -246,7 +241,6 @@ module controller_core #(
         .ln_load_done         (ln_load_done),
         .fmib_load_done       (fmib_load_done),
         .writeback_done       (writeback_done),
-        .prefetched_wt_phase  (prefetched_wt_phase),
         .prefetched_ln_phase  (prefetched_ln_phase),
         .wt_slot_valid        (ctrl_wt_slot_valid),
         .wt_slot0_col         (ctrl_wt_slot0_col),

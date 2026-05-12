@@ -135,7 +135,6 @@ module processing_core #(
     input  logic [DIM_WIDTH-1:0]             ctrl_wt_slot1_col,
     output logic                             wt_read_slot,
     output logic                             wt_read_active,
-    output logic [DIM_WIDTH-1:0]             wt_read_col,
     output logic                             sm_buf_first_tile_ready,
     output logic                             sm_buf_full,
 
@@ -244,7 +243,6 @@ module processing_core #(
     logic        [AB_ADDR_W-1:0]   ab_wr_row_addr;
     logic        [AB_ADDR_W-1:0]   ab_wr_col_addr;
     logic signed [DATA_WIDTH-1:0]  sm_score_rd_data_q [SA_DIM];
-    logic signed [DATA_WIDTH-1:0]  sm_score_rd_data_unused [SA_DIM];
     logic        [SM_ROW_LEN_W-1:0] sm_score_wr_row;
     logic        [SM_ROW_LEN_W-1:0] sm_score_wr_col;
     logic                          sm_score_wr_en;
@@ -356,7 +354,6 @@ module processing_core #(
     assign wt_feed_valid      = !wt_phase_active || wt_req_ready;
     assign wt_read_slot       = wt_rd_slot1_hit && !wt_rd_slot0_hit;
     assign wt_read_active     = sa_busy && wt_phase_active;
-    assign wt_read_col        = sa_b_col_addr;
 
     ln_param_buf #(
         .DATA_W     (DATA_WIDTH),
@@ -635,7 +632,7 @@ module processing_core #(
         .base_rd_a_addr  ('0),
         .row_rd_a_addr   ('0),
         .col_rd_a_addr   ('0),
-        .rd_a_data       (sm_score_rd_data_unused),
+        .rd_a_data       (),
         .rd_b_mode       (MODE_COL),
         .base_rd_b_addr  ('0),
         .row_rd_b_addr   (SM_SCORE_ADDR_W'(sa_a_row_addr)),

@@ -226,7 +226,6 @@ module log_int_softmax #(
     reg                         exp_valid_i;
     reg  signed [DATA_W-1:0]    exp_q_in;
     wire signed [QEXP_W-1:0]    exp_qout;
-    wire [31:0]                 exp_sout_w;    // unused constant
     wire                        exp_valid_o;
 
     i_exp #(
@@ -244,7 +243,7 @@ module log_int_softmax #(
         .valid_i (exp_valid_i),
         .q_in    (exp_q_in   ),
         .qout    (exp_qout   ),
-        .sout    (exp_sout_w ),
+        .sout    (           ),
         .valid_o (exp_valid_o)
     );
 
