@@ -30,8 +30,7 @@ module controller_nl_tracker #(
 
     import controller_core_pkg::*;
 
-    localparam logic [DIM_WIDTH-1:0] SM_STREAM_LAST_COL =
-        (SM_VECTOR_DIM > SA_DIM) ? DIM_WIDTH'(SM_VECTOR_DIM - SA_DIM) : '0;
+    localparam logic [DIM_WIDTH-1:0] SM_STREAM_LAST_COL = (SM_VECTOR_DIM > SA_DIM) ? DIM_WIDTH'(SM_VECTOR_DIM - SA_DIM) : '0;
 
     function automatic logic [DIM_WIDTH-1:0] last_col_start(input logic [DIM_WIDTH-1:0] width);
         if (width > DIM_WIDTH'(SA_DIM)) begin
@@ -86,8 +85,8 @@ module controller_nl_tracker #(
                                   || (nl_in_row == nl_in_tile_last_row));
     assign nl_in_stream_last_col  = (nl_in_col >= sa_stream_last_col);
     assign nl_in_stream_last      = nl_in_stream_last_row
-                                 && nl_in_stream_last_col
-                                 && (sa_stream_order || (nl_in_tile_last_row >= m_last_row));
+                                  && nl_in_stream_last_col
+                                  && (sa_stream_order || (nl_in_tile_last_row >= m_last_row));
 
     assign nl_out_stream_last_row = sa_stream_order
                                   ? (nl_out_row == m_last_row)
@@ -95,8 +94,8 @@ module controller_nl_tracker #(
                                   || (nl_out_row == nl_out_tile_last_row));
     assign nl_out_stream_last_col = (nl_out_col >= sa_stream_last_col);
     assign nl_out_stream_last     = nl_out_stream_last_row
-                                 && nl_out_stream_last_col
-                                 && (sa_stream_order || (nl_out_tile_last_row >= m_last_row));
+                                  && nl_out_stream_last_col
+                                  && (sa_stream_order || (nl_out_tile_last_row >= m_last_row));
 
     always_comb begin
         unique case (phase_id)

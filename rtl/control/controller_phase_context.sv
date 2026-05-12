@@ -43,7 +43,7 @@ module controller_phase_context #(
     assign entering_norm1_from_proj = phase_change && (state == P_PROJ) && (next_state == P_NORM1);
     assign leaving_to_idle          = phase_change && (next_state == P_IDLE);
     assign reset_head_tracking      = phase_change
-                                   && (((state == P_NORM1) && (next_state == P_QKV_Q))
+                                    && (((state == P_NORM1) && (next_state == P_QKV_Q))
                                     || ((state == P_QKV_V) && (next_state == P_S))
                                     || (next_state == P_IDLE));
     assign advance_head_tracking    = phase_change && (state == P_V) && (next_state == P_S);
@@ -51,16 +51,16 @@ module controller_phase_context #(
                                     && needs_wt_load(next_state)
                                     && wt_load_done
                                     && (wt_load_done_phase == next_state);
-    assign current_wt_load_done    = wt_load_done && needs_wt_load(state);
-    assign entering_ln_phase       = entering_norm1_from_proj ? P_NORM2 : P_NORM1;
+    assign current_wt_load_done     = wt_load_done && needs_wt_load(state);
+    assign entering_ln_phase        = entering_norm1_from_proj ? P_NORM2 : P_NORM1;
     assign entering_loaded_ln_phase = phase_change
                                     && needs_ln_load(next_state)
                                     && ((prefetched_ln_phase == entering_ln_phase)
-                                     || (ln_load_done && (ln_load_done_phase == entering_ln_phase)));
-    assign ctrl_sa_start           = (phase_change && is_sa_phase(next_state)
-                                   && (!needs_wt_load(next_state) || entering_loaded_wt_phase))
-                                  || current_wt_load_done;
-    assign ctrl_am_start_mat       = phase_change && (next_state == P_S);
+                                    || (ln_load_done && (ln_load_done_phase == entering_ln_phase)));
+    assign ctrl_sa_start            = (phase_change && is_sa_phase(next_state)
+                                    && (!needs_wt_load(next_state) || entering_loaded_wt_phase))
+                                    || current_wt_load_done;
+    assign ctrl_am_start_mat        = phase_change && (next_state == P_S);
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
