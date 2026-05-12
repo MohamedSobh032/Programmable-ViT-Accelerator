@@ -86,6 +86,7 @@ module buffer_subsystem #(
     input  logic                              pack_start,    // MWU xfer begins (compute→DMA)
     input  logic [2:0]                        unpack_type,   // 000/001/010/011 selector
     input  logic [3:0]                        unpack_target_phase, // controller P_* phase id (live)
+    input  logic [DIM_W-1:0]                  unpack_wt_tile_col,
 
     // ── DMA side: from mem_controller ────────────────────────────────────
     input  logic                              buf_act_a_wr_en,
@@ -244,6 +245,7 @@ module buffer_subsystem #(
     // dimension per channel. Driven by the unpack_phase_q latch logic.
     localparam logic [3:0] PH_MLP_GEMM1 = 4'd9;
     logic [3:0]            unpack_phase_q;
+    logic [DIM_W-1:0]      wt_tile_col_q;
     logic [DIM_W-1:0]      wt_n_out;
     logic [DIM_W-1:0]      bias_n_out;
     assign wt_n_out   = (unpack_phase_q == PH_MLP_GEMM1) ? cfg_c_mlp_dim : cfg_c_dim;
@@ -283,7 +285,7 @@ module buffer_subsystem #(
     always_comb begin
         unique case (commit_type)
             3'b000:  begin commit_axis_off = DIM_W'(fmib_row_q); commit_wrap_dim = cfg_m_dim;    end
-            3'b001:  begin commit_axis_off = DIM_W'(wt_col_q);   commit_wrap_dim = wt_n_out;     end
+            3'b001:  begin commit_axis_off = wt_tile_col_q;       commit_wrap_dim = wt_n_out;     end
             3'b010:  begin commit_axis_off = DIM_W'(bias_col_q); commit_wrap_dim = bias_n_out;   end
             default: begin commit_axis_off = '0;                 commit_wrap_dim = cfg_m_dim;    end
         endcase
@@ -328,8 +330,13 @@ module buffer_subsystem #(
     //         the row counter — col simply increments to N_out and stops.
     localparam logic [3:0] PH_MLP_GEMM1_DUP_UNUSED = 4'd9;
     always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n)              unpack_phase_q <= '0;
-        else if (unpack_start)   unpack_phase_q <= unpack_target_phase;
+        if (!rst_n) begin
+            unpack_phase_q  <= '0;
+            wt_tile_col_q   <= '0;
+        end else if (unpack_start) begin
+            unpack_phase_q  <= unpack_target_phase;
+            wt_tile_col_q   <= unpack_wt_tile_col;
+        end
     end
 
     always_ff @(posedge clk or negedge rst_n) begin
@@ -362,13 +369,9 @@ module buffer_subsystem #(
                             fmib_row_q <= fmib_row_q + SA_DIM;
                         end
                     end
-                    3'b001: begin // WT — MODE_ROW: col += SA_DIM, wrap on N_out
-                        if ((wt_col_q + SA_DIM) >= wt_n_out) begin
-                            wt_col_q <= '0;
-                            wt_row_q <= wt_row_q + 1'b1;
-                        end else begin
-                            wt_col_q <= wt_col_q + SA_DIM;
-                        end
+                    3'b001: begin // WT tile — one SA_DIM-wide column tile, row-major within the tile
+                        wt_row_q <= wt_row_q + 1'b1;
+                        wt_col_q <= '0;
                     end
                     3'b010: begin // BIAS — MODE_ROW vector: col += SA_DIM, row stays 0
                         // AGU always reads bias at row=0, so we keep row=0
@@ -418,7 +421,7 @@ module buffer_subsystem #(
                 3'b001: begin  // → WT (MODE_ROW)
                     wt_wr_en        = 1'b1;
                     wt_wr_row_addr  = wt_row_q;
-                    wt_wr_col_addr  = wt_col_q;
+                    wt_wr_col_addr  = '0;
                     wt_wr_data      = commit_row_elems;
                 end
                 3'b010: begin  // → BIAS (MODE_ROW)

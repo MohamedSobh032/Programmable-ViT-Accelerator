@@ -36,7 +36,7 @@ module system_top #(
 
     // ── via_top BRAM depths (must match processing_core) ────────────────────
     parameter int FMIB_DEPTH      = 384,
-    parameter int WT_DEPTH        = 576,
+    parameter int WT_DEPTH        = 768,
     parameter int BIAS_DEPTH      = 96,
     parameter int OB_DEPTH        = 294,
     parameter int AB_DEPTH        = 882,
@@ -264,6 +264,7 @@ module system_top #(
     logic [AXI_ADDR_W-1:0]      via_xfer_addr;
     logic [BUF_ADDR_W-1:0]      via_xfer_len;
     logic [3:0]                 via_xfer_mem_phase;
+    logic [DIM_WIDTH-1:0]       via_xfer_wt_tile_col;
 
     // =========================================================================
     // ── Reset combine: external + soft reset ────────────────────────────────
@@ -482,6 +483,7 @@ module system_top #(
         .pack_start   (pack_start),
         .unpack_type  (unpack_type),
         .unpack_target_phase (via_xfer_mem_phase),
+        .unpack_wt_tile_col (via_xfer_wt_tile_col),
 
         // From mem_controller (DMA write fanout)
         .buf_act_a_wr_en   (buf_act_a_wr_en),
@@ -630,7 +632,8 @@ module system_top #(
         .xfer_type              (via_xfer_type),
         .xfer_done              (xfer_done),
         .xfer_busy              (xfer_busy),
-        .ctrl_mem_target_phase  (via_xfer_mem_phase)
+        .ctrl_mem_target_phase  (via_xfer_mem_phase),
+        .ctrl_mem_wt_tile_col   (via_xfer_wt_tile_col)
     );
 
     // =========================================================================
@@ -668,6 +671,7 @@ module system_top #(
         .cfg_dram_ln_norm1 (cfg_dram_ln_norm1),
         .cfg_dram_ln_norm2 (cfg_dram_ln_norm2),
 
-        .mem_target_phase  (via_xfer_mem_phase)
+        .mem_target_phase  (via_xfer_mem_phase),
+        .mem_wt_tile_col   (via_xfer_wt_tile_col)
     );
 endmodule

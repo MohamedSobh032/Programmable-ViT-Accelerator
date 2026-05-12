@@ -30,6 +30,9 @@ module controller_core #(
     input  logic                          nl_out_valid,
     input  logic                          sm_buf_first_tile_ready,
     input  logic                          sm_buf_full,
+    input  logic                          wt_read_slot,
+    input  logic                          wt_read_active,
+    input  logic [DIM_WIDTH-1:0]          wt_read_col,
 
     // ---- Phase id exposed to AGU ----
     output logic [3:0]                    phase_id,
@@ -56,6 +59,11 @@ module controller_core #(
     output logic [2:0]                    ctrl_nl_mode,
     output logic                          ctrl_nl_valid,
     output logic                          ctrl_am_start_mat,
+    output logic [1:0]                    ctrl_wt_slot_valid,
+    output logic [DIM_WIDTH-1:0]          ctrl_wt_slot0_col,
+    output logic [DIM_WIDTH-1:0]          ctrl_wt_slot1_col,
+    output logic                          ctrl_wt_wr_slot,
+    output logic [DIM_WIDTH-1:0]          ctrl_mem_wt_tile_col,
 
     // ---- Memory controller interface ----
     // Outputs: commands issued to mem_controller for FMIB / WT / BIAS / LN / final writeback DMA.
@@ -215,13 +223,21 @@ module controller_core #(
         .ctrl_nl_mode             (ctrl_nl_mode)
     );
 
-    controller_dma_sequencer u_dma_sequencer (
+    controller_dma_sequencer #(
+        .DIM_WIDTH (DIM_WIDTH),
+        .SA_DIM    (SA_DIM)
+    ) u_dma_sequencer (
         .clk                  (clk),
         .rst_n                (rst_n),
         .phase_change         (phase_change),
         .state                (state),
         .next_state           (next_state),
         .norm_stage_is_mlp    (norm_stage_is_mlp),
+        .cfg_C                (cfg_C),
+        .cfg_C_mlp            (cfg_C_mlp),
+        .wt_read_slot         (wt_read_slot),
+        .wt_read_active       (wt_read_active),
+        .wt_read_col          (wt_read_col),
         .xfer_done            (xfer_done),
         .xfer_busy            (xfer_busy),
         .xfer_start           (xfer_start),
@@ -232,6 +248,11 @@ module controller_core #(
         .writeback_done       (writeback_done),
         .prefetched_wt_phase  (prefetched_wt_phase),
         .prefetched_ln_phase  (prefetched_ln_phase),
+        .wt_slot_valid        (ctrl_wt_slot_valid),
+        .wt_slot0_col         (ctrl_wt_slot0_col),
+        .wt_slot1_col         (ctrl_wt_slot1_col),
+        .wt_wr_slot           (ctrl_wt_wr_slot),
+        .mem_wt_tile_col      (ctrl_mem_wt_tile_col),
         .mem_state_dbg        (mem_state),
         .mem_target_phase_out (mem_target_phase_out)
     );

@@ -13,6 +13,7 @@ module agu_core #(
     parameter int FMIB_X_BASE    = 0,
 
     // Weights Buffer banks (only one weight matrix resides in the buffer at a time)
+    parameter int WT_SLOT_DEPTH = 0,
     parameter int WT_Q_BASE      = 0,
     parameter int WT_K_BASE      = 0,
     parameter int WT_V_BASE      = 0,
@@ -44,6 +45,8 @@ module agu_core #(
     // Phase id (mirrors controller_core encoding)
     input  logic [3:0]                 phase_id,
     input  logic [3:0]                 mem_target_phase,
+    input  logic                       wt_rd_slot,
+    input  logic                       wt_wr_slot,
     input  logic [DIM_WIDTH-1:0]       active_head_col,
     input  logic                       norm_stage_is_mlp,
 
@@ -109,7 +112,7 @@ module agu_core #(
         agu_rd_fmib_mode       = MODE_ROW;
         agu_rd_fmib_resid_mode = MODE_ROW;
 
-        agu_rd_wt_base          = '0;
+        agu_rd_wt_base          = wt_rd_slot ? WT_ADDR_W'(WT_SLOT_DEPTH) : '0;
         agu_rd_wt_mode          = MODE_ROW;
         agu_rd_bias_base        = '0;
         agu_rd_bias_row_addr    = '0;
@@ -127,7 +130,7 @@ module agu_core #(
 
         // WT / BIAS write bases : mirror read bases so the DMA engine
         // writes the incoming matrix into the same slot the SA will read from.
-        agu_wr_wt_base   = '0;
+        agu_wr_wt_base   = wt_wr_slot ? WT_ADDR_W'(WT_SLOT_DEPTH) : '0;
         agu_wr_bias_base = '0;
         // FMIB write base : X is always stored at the single FMIB_X_BASE slot.
         agu_wr_fmib_base = FMIB_ADDR_W'(FMIB_X_BASE);
@@ -150,19 +153,16 @@ module agu_core #(
 
         unique case (phase_id)
             P_QKV_Q : begin
-                agu_rd_wt_base   = WT_ADDR_W'(WT_Q_BASE);
                 agu_rd_bias_base = BIAS_ADDR_W'(BIAS_Q_BASE);
                 agu_wr_ab_base   = AB_ADDR_W'(AB_Q_BASE);
                 agu_rd_ab_base_a = AB_ADDR_W'(AB_N1_BASE);
             end
             P_QKV_K : begin
-                agu_rd_wt_base   = WT_ADDR_W'(WT_K_BASE);
                 agu_rd_bias_base = BIAS_ADDR_W'(BIAS_K_BASE);
                 agu_wr_ab_base   = AB_ADDR_W'(AB_K_BASE);
                 agu_rd_ab_base_a = AB_ADDR_W'(AB_N1_BASE);
             end
             P_QKV_V : begin
-                agu_rd_wt_base   = WT_ADDR_W'(WT_V_BASE);
                 agu_rd_bias_base = BIAS_ADDR_W'(BIAS_V_BASE);
                 agu_wr_ab_base   = AB_ADDR_W'(AB_V_BASE);
                 agu_rd_ab_base_a = AB_ADDR_W'(AB_N1_BASE);
@@ -184,7 +184,6 @@ module agu_core #(
                 agu_rd_ab_b_col_offset = AB_ADDR_W'(active_head_col);
             end
             P_PROJ : begin
-                agu_rd_wt_base   = WT_ADDR_W'(WT_O_BASE);
                 agu_wr_ob_base    = OB_ADDR_W'(OB_ATTN_BASE);
                 agu_rd_ab_base_a = AB_ADDR_W'(AB_Z_BASE);
             end
@@ -195,13 +194,11 @@ module agu_core #(
                 end
             end
             P_MLP_GEMM1 : begin
-                agu_rd_wt_base   = WT_ADDR_W'(WT_M1_BASE);
                 agu_rd_bias_base = BIAS_ADDR_W'(BIAS_M1_BASE);
                 agu_wr_ab_base   = AB_ADDR_W'(AB_H_BASE);
                 agu_rd_ab_base_a = AB_ADDR_W'(AB_N1_BASE);
             end
             P_MLP_GEMM2 : begin
-                agu_rd_wt_base       = WT_ADDR_W'(WT_M2_BASE);
                 agu_rd_bias_base     = BIAS_ADDR_W'(BIAS_M2_BASE);
                 agu_wr_ab_base       = AB_ADDR_W'(AB_OUT_BASE);
                 agu_rd_ab_base_a     = AB_ADDR_W'(AB_H_BASE);
@@ -213,26 +210,20 @@ module agu_core #(
 
         unique case (mem_target_phase)
             P_QKV_Q : begin
-                agu_wr_wt_base   = WT_ADDR_W'(WT_Q_BASE);
                 agu_wr_bias_base = BIAS_ADDR_W'(BIAS_Q_BASE);
             end
             P_QKV_K : begin
-                agu_wr_wt_base   = WT_ADDR_W'(WT_K_BASE);
                 agu_wr_bias_base = BIAS_ADDR_W'(BIAS_K_BASE);
             end
             P_QKV_V : begin
-                agu_wr_wt_base   = WT_ADDR_W'(WT_V_BASE);
                 agu_wr_bias_base = BIAS_ADDR_W'(BIAS_V_BASE);
             end
             P_PROJ : begin
-                agu_wr_wt_base = WT_ADDR_W'(WT_O_BASE);
             end
             P_MLP_GEMM1 : begin
-                agu_wr_wt_base   = WT_ADDR_W'(WT_M1_BASE);
                 agu_wr_bias_base = BIAS_ADDR_W'(BIAS_M1_BASE);
             end
             P_MLP_GEMM2 : begin
-                agu_wr_wt_base   = WT_ADDR_W'(WT_M2_BASE);
                 agu_wr_bias_base = BIAS_ADDR_W'(BIAS_M2_BASE);
             end
             default : begin

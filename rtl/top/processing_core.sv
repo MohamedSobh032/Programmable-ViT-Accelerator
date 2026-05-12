@@ -130,6 +130,12 @@ module processing_core #(
     input  logic                             ctrl_nl_valid,             // Handshake valid for NL
     input  logic                             ctrl_sm_buf_write,         // Capture direct softmax rows locally instead of AB
     input  logic                             ctrl_sm_buf_read_a,        // Feed SA input A from local softmax score buffer
+    input  logic [1:0]                       ctrl_wt_slot_valid,
+    input  logic [DIM_WIDTH-1:0]             ctrl_wt_slot0_col,
+    input  logic [DIM_WIDTH-1:0]             ctrl_wt_slot1_col,
+    output logic                             wt_read_slot,
+    output logic                             wt_read_active,
+    output logic [DIM_WIDTH-1:0]             wt_read_col,
     output logic                             sm_buf_first_tile_ready,
     output logic                             sm_buf_full,
 
@@ -175,6 +181,7 @@ module processing_core #(
     logic        [DIM_WIDTH-1:0]   sa_a_col_addr;
     logic        [DIM_WIDTH-1:0]   sa_b_row_addr;
     logic        [DIM_WIDTH-1:0]   sa_b_col_addr;
+    logic        [DIM_WIDTH-1:0]   sa_b_req_col_addr;
     logic        [DIM_WIDTH-1:0]   sa_res_row_addr;
     logic        [DIM_WIDTH-1:0]   sa_res_col_addr;
     logic signed [ACC_WIDTH-1:0]   sa_res_data       [SA_DIM];
@@ -206,6 +213,13 @@ module processing_core #(
     logic        [AB_ADDR_W-1:0]   ab_rd_b_col_addr;
     logic                          ab_rd_b_mode_sel;
     logic                          sa_a_rd_en;
+    logic                          wt_phase_active;
+    logic                          wt_req_slot0_ready;
+    logic                          wt_req_slot1_ready;
+    logic                          wt_req_ready;
+    logic                          wt_rd_slot0_hit;
+    logic                          wt_rd_slot1_hit;
+    logic                          wt_feed_valid;
     logic signed [DATA_WIDTH-1:0]  nl_out_data       [SA_DIM];
     logic                          nl_out_valid_raw;
     logic signed [ACC_WIDTH-1:0]   nl_src_data       [SA_DIM];
@@ -333,6 +347,17 @@ module processing_core #(
         end
     end
 
+    assign wt_phase_active    = (ctrl_si_mode == 2'b01) && !ctrl_sm_buf_read_a;
+    assign wt_req_slot0_ready = ctrl_wt_slot_valid[0] && (ctrl_wt_slot0_col == sa_b_req_col_addr);
+    assign wt_req_slot1_ready = ctrl_wt_slot_valid[1] && (ctrl_wt_slot1_col == sa_b_req_col_addr);
+    assign wt_req_ready       = wt_req_slot0_ready || wt_req_slot1_ready;
+    assign wt_rd_slot0_hit    = ctrl_wt_slot_valid[0] && (ctrl_wt_slot0_col == sa_b_col_addr);
+    assign wt_rd_slot1_hit    = ctrl_wt_slot_valid[1] && (ctrl_wt_slot1_col == sa_b_col_addr);
+    assign wt_feed_valid      = !wt_phase_active || wt_req_ready;
+    assign wt_read_slot       = wt_rd_slot1_hit && !wt_rd_slot0_hit;
+    assign wt_read_active     = sa_busy && wt_phase_active;
+    assign wt_read_col        = sa_b_col_addr;
+
     ln_param_buf #(
         .DATA_W     (DATA_WIDTH),
         .CHUNK_SIZE (SA_DIM),
@@ -392,7 +417,7 @@ module processing_core #(
         .rd_mode      (agu_rd_wt_mode),
         .base_rd_addr (agu_rd_wt_base),
         .row_rd_addr  (WT_ADDR_W'(sa_b_row_addr)),
-        .col_rd_addr  (WT_ADDR_W'(sa_b_col_addr)),
+        .col_rd_addr  ('0),
         .rd_data      (wt_row_rd_data)
     );
 
@@ -443,12 +468,15 @@ module processing_core #(
         .M_size       (ctrl_sa_m),
         .N_size       (ctrl_sa_n),
         .K_size       (ctrl_sa_k),
+        .feed_valid   (wt_feed_valid),
+        .n_major_order(wt_phase_active),
         .a_row_addr   (sa_a_row_addr),
         .a_col_addr   (sa_a_col_addr),
         .a_rd_en      (sa_a_rd_en),
         .a_row_data   (sa_a_mux_data),
         .b_row_addr   (sa_b_row_addr),
         .b_col_addr   (sa_b_col_addr),
+        .b_req_col_addr(sa_b_req_col_addr),
         .b_rd_en      (),
         .b_col_data   (sa_b_mux_data),
         .res_row_addr (sa_res_row_addr),

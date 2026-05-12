@@ -10,9 +10,12 @@ module systolic_array_controller #(
     input  logic [DIM_WIDTH-1:0]    N_size,
     input  logic [DIM_WIDTH-1:0]    K_size,
     input  logic [ROW-1:0]          row_done,
+    input  logic                    feed_ready,
+    input  logic                    n_major_order,
 
     output logic [DIM_WIDTH-1:0]    feed_m_offset,
     output logic [DIM_WIDTH-1:0]    feed_n_offset,
+    output logic [DIM_WIDTH-1:0]    feed_req_n_offset,
     output logic [DIM_WIDTH-1:0]    feed_count,
     output logic [DIM_WIDTH-1:0]    drain_m_offset,
     output logic [DIM_WIDTH-1:0]    drain_n_offset,
@@ -75,6 +78,8 @@ module systolic_array_controller #(
     logic [DIM_WIDTH-1:0] issue_advance_n_offset;
     logic                 issue_advance_valid;
     logic [DIM_WIDTH-1:0] drain_row_limit;
+    logic [DIM_WIDTH-1:0] retire_wait_row_limit;
+    logic                 retire_wait_done;
     logic                 feed_last_beat;
     logic                 drain_last_row;
     logic                 launch_path_available;
@@ -89,14 +94,33 @@ module systolic_array_controller #(
         issue_advance_valid    = next_issue_valid;
 
         if (next_issue_valid) begin
-            if (next_issue_n_offset + DIM_WIDTH'(COL) < N_size) begin
-                issue_advance_n_offset = next_issue_n_offset + DIM_WIDTH'(COL);
-            end else if (next_issue_m_offset + DIM_WIDTH'(ROW) < M_size) begin
-                issue_advance_m_offset = next_issue_m_offset + DIM_WIDTH'(ROW);
-                issue_advance_n_offset = '0;
+            if (n_major_order) begin
+                if (next_issue_m_offset + DIM_WIDTH'(ROW) < M_size) begin
+                    issue_advance_m_offset = next_issue_m_offset + DIM_WIDTH'(ROW);
+                end else if (next_issue_n_offset + DIM_WIDTH'(COL) < N_size) begin
+                    issue_advance_m_offset = '0;
+                    issue_advance_n_offset = next_issue_n_offset + DIM_WIDTH'(COL);
+                end else begin
+                    issue_advance_valid = 1'b0;
+                end
             end else begin
-                issue_advance_valid = 1'b0;
+                if (next_issue_n_offset + DIM_WIDTH'(COL) < N_size) begin
+                    issue_advance_n_offset = next_issue_n_offset + DIM_WIDTH'(COL);
+                end else if (next_issue_m_offset + DIM_WIDTH'(ROW) < M_size) begin
+                    issue_advance_m_offset = next_issue_m_offset + DIM_WIDTH'(ROW);
+                    issue_advance_n_offset = '0;
+                end else begin
+                    issue_advance_valid = 1'b0;
+                end
             end
+        end
+    end
+
+    always_comb begin
+        feed_req_n_offset = next_issue_n_offset;
+
+        if (!next_issue_valid) begin
+            feed_req_n_offset = feed_n_offset;
         end
     end
 
@@ -107,13 +131,36 @@ module systolic_array_controller #(
             drain_row_limit = M_size - drain_m_offset;
     end
 
+    always_comb begin
+        if (retire_wait_m_offset + DIM_WIDTH'(ROW) < M_size)
+            retire_wait_row_limit = DIM_WIDTH'(ROW);
+        else
+            retire_wait_row_limit = M_size - retire_wait_m_offset;
+    end
+
+    always_comb begin
+        retire_wait_done = 1'b0;
+
+        if (retire_wait_valid) begin
+            if (n_major_order) begin
+                for (int r = 0; r < ROW; r++) begin
+                    if (retire_wait_row_limit == DIM_WIDTH'(r + 1))
+                        retire_wait_done = row_done[r];
+                end
+            end else begin
+                retire_wait_done = row_done[0];
+            end
+        end
+    end
+
     assign feed_last_beat        = feed_active && (K_size != '0) && (feed_count == K_size - 1'b1);
     assign drain_last_row        = drain_active && (write_row + 1'b1 >= drain_row_limit);
     assign launch_path_available = !drain_active || drain_last_row || (K_size >= DIM_WIDTH'(COL));
     assign can_launch_idle       = run_active && !clear_pending && !feed_active && next_issue_valid
-                                 && !retire_wait_valid && !ready_queue_valid && launch_path_available;
+                                 && !retire_wait_valid && !ready_queue_valid && launch_path_available
+                                 && feed_ready;
     assign can_launch_follow     = next_issue_valid && !retire_wait_valid && !ready_queue_valid
-                                 && launch_path_available;
+                                 && launch_path_available && feed_ready;
     assign current_feed_bank     = ~next_launch_bank;
     assign current_feed_last_tile = !next_issue_valid;
 
@@ -238,7 +285,7 @@ module systolic_array_controller #(
                 end
             end
 
-            if (retire_wait_valid && row_done[0]) begin
+            if (retire_wait_valid && retire_wait_done) begin
                 if ((!drain_active || drain_last_row) && !ready_queue_valid) begin
                     drain_active_n    = 1'b1;
                     drain_m_offset_n  = retire_wait_m_offset;

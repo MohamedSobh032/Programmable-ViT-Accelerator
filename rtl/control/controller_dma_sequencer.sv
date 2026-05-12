@@ -1,12 +1,20 @@
 // Dedicated DMA sequencer for controller-managed transfers.
 // Handles FMIB, WT, BIAS, LN-parameter, and final writeback load ordering.
-module controller_dma_sequencer (
+module controller_dma_sequencer #(
+    parameter int DIM_WIDTH = 16,
+    parameter int SA_DIM    = 16
+) (
     input  logic        clk,
     input  logic        rst_n,
     input  logic        phase_change,
     input  logic [3:0]  state,
     input  logic [3:0]  next_state,
     input  logic        norm_stage_is_mlp,
+    input  logic [DIM_WIDTH-1:0] cfg_C,
+    input  logic [DIM_WIDTH-1:0] cfg_C_mlp,
+    input  logic        wt_read_slot,
+    input  logic        wt_read_active,
+    input  logic [DIM_WIDTH-1:0] wt_read_col,
     input  logic        xfer_done,
     input  logic        xfer_busy,
     output logic        xfer_start,
@@ -17,6 +25,11 @@ module controller_dma_sequencer (
     output logic        writeback_done,
     output logic [3:0]  prefetched_wt_phase,
     output logic [3:0]  prefetched_ln_phase,
+    output logic [1:0]  wt_slot_valid,
+    output logic [DIM_WIDTH-1:0] wt_slot0_col,
+    output logic [DIM_WIDTH-1:0] wt_slot1_col,
+    output logic        wt_wr_slot,
+    output logic [DIM_WIDTH-1:0] mem_wt_tile_col,
     output logic [3:0]  mem_state_dbg,
     output logic [3:0]  mem_target_phase_out
 );
@@ -68,6 +81,34 @@ module controller_dma_sequencer (
     logic [3:0] mem_wait_state;
     logic [3:0] mem_resume_state;
     logic [2:0] mem_issue_xfer_type;
+    logic       wt_tile_mem_req;
+    logic       wt_request_is_tile;
+    logic       wt_request_slot;
+    logic       wt_request_slot_free;
+    logic       wt_target_is_first_tile;
+    logic       wt_target_needs_bias;
+    logic       wt_tile_xfer_done;
+    logic       wt_phase_ready_done;
+    logic [DIM_WIDTH-1:0] wt_next_tile_col;
+    logic [DIM_WIDTH-1:0] wt_request_tile_col;
+    logic [DIM_WIDTH-1:0] mem_target_wt_tile_col;
+    logic                 mem_target_wt_slot;
+    logic [1:0]           wt_slot_valid_q;
+    logic [DIM_WIDTH-1:0] wt_slot0_col_q;
+    logic [DIM_WIDTH-1:0] wt_slot1_col_q;
+
+    localparam int WT_TILE_SHIFT = $clog2(SA_DIM);
+
+    function automatic logic [DIM_WIDTH-1:0] wt_n_out(input logic [3:0] requested_phase);
+        unique case (requested_phase)
+            P_MLP_GEMM1: wt_n_out = cfg_C_mlp;
+            default    : wt_n_out = cfg_C;
+        endcase
+    endfunction
+
+    function automatic logic wt_slot_for_col(input logic [DIM_WIDTH-1:0] tile_col);
+        wt_slot_for_col = tile_col[WT_TILE_SHIFT];
+    endfunction
 
     function automatic logic [3:0] first_mem_state(input logic [3:0] requested_phase);
         if (needs_fmib_load(requested_phase)) begin
@@ -160,49 +201,54 @@ module controller_dma_sequencer (
     assign next_ln_target_phase     = (next_state == P_NORM1 && state == P_PROJ)
                                     ? P_NORM2
                                     : P_NORM1;
-    assign next_phase_prefetched      = (prefetched_wt_phase_q == next_state);
-    assign next_phase_load_completing = wt_load_done && (mem_target_phase == next_state);
+    assign next_phase_prefetched      = 1'b0;
+    assign next_phase_load_completing = 1'b0;
     assign next_phase_ln_prefetched   = (prefetched_ln_phase_q == next_ln_target_phase);
     assign next_phase_ln_completing   = ln_load_done && (mem_target_phase == next_ln_target_phase);
     assign phase_mem_req = phase_change
                         && (needs_fmib_load(next_state)
-                         || (needs_wt_load(next_state) && !(next_phase_prefetched || next_phase_load_completing))
                          || (needs_ln_load(next_state) && !(next_phase_ln_prefetched || next_phase_ln_completing))
                          || (needs_writeback(next_state) && !writeback_started_q && !writeback_done_q));
     assign prefetch_target_ready = needs_ln_load(prefetch_target_phase)
-                                 ? (prefetched_ln_phase_q == prefetch_effective_phase)
-                                 : (prefetched_wt_phase_q == prefetch_target_phase);
-    assign prefetch_target_inflight = (((needs_wt_load(prefetch_target_phase)
-                                     && needs_wt_load(mem_target_phase)
-                                     && (mem_target_phase == prefetch_target_phase))
-                                  || (needs_ln_load(prefetch_target_phase)
+                                 && (prefetched_ln_phase_q == prefetch_effective_phase);
+    assign prefetch_target_inflight = needs_ln_load(prefetch_target_phase)
                                      && is_ln_dma_phase(mem_target_phase)
-                                     && (mem_target_phase == prefetch_effective_phase)))
+                                     && (mem_target_phase == prefetch_effective_phase)
                                  && !mem_state_is_idle
-                                 && !mem_xfer_done);
-    assign prefetch_target_completing = (needs_wt_load(prefetch_target_phase)
-                                      && wt_load_done
-                                      && (mem_target_phase == prefetch_target_phase))
-                                     || (needs_ln_load(prefetch_target_phase)
+                                 && !mem_xfer_done;
+    assign prefetch_target_completing = needs_ln_load(prefetch_target_phase)
                                       && ln_load_done
-                                      && (mem_target_phase == prefetch_effective_phase));
+                                      && (mem_target_phase == prefetch_effective_phase);
     assign prefetch_mem_req = prefetch_window_active
                             && !phase_change
+                            && needs_ln_load(prefetch_target_phase)
                             && !prefetch_target_ready
                             && !prefetch_target_inflight
                             && !prefetch_target_completing;
-    assign mem_load_req = phase_mem_req || prefetch_mem_req;
-    assign mem_accept_req = mem_load_req && (mem_state_is_idle || mem_xfer_done);
+    assign wt_request_slot      = wt_slot_for_col(wt_next_tile_col);
+    assign wt_request_slot_free = !wt_read_active || (wt_read_slot != wt_request_slot);
+    assign wt_tile_mem_req      = needs_wt_load(state)
+                               && !phase_change
+                               && (wt_next_tile_col < wt_n_out(state))
+                               && wt_request_slot_free;
+    assign mem_load_req = phase_mem_req || wt_tile_mem_req || prefetch_mem_req;
+    assign mem_accept_req = mem_load_req
+                          && (mem_state_is_idle
+                           || (mem_xfer_done && !(mem_state_is_wt_wait && sel_has_bias)));
     assign mem_request_phase = phase_mem_req ? next_state
+                             : wt_tile_mem_req ? state
                              : prefetch_target_phase;
-    // wt_load_done semantically means "all preload DMAs for the current phase are done".
-    // For phases that need bias (Q/K/V/M1/M2) the sequence is WT_WAIT -> BIAS_ISSUE -> BIAS_WAIT,
-    // so we delay the pulse until BIAS_WAIT completes. For phases that only need WT (P_PROJ),
-    // we still pulse on WT_WAIT completion. Without this, in real-AXI conditions the SA pipeline
-    // can race ahead of the bias DMA and read X out of the bias BRAM during bias-add.
-    assign wt_load_done = ((mem_state_is_wt_wait && !sel_has_bias)
-                        ||  mem_state_is_bias_wait)
-                        && xfer_done && needs_wt_load(mem_target_phase);
+    assign wt_request_is_tile   = wt_tile_mem_req && !phase_mem_req;
+    assign wt_request_tile_col  = wt_next_tile_col;
+    assign wt_target_is_first_tile = (mem_target_wt_tile_col == '0);
+    assign wt_target_needs_bias = needs_bias_load(mem_target_phase) && wt_target_is_first_tile;
+    assign wt_tile_xfer_done    = mem_state_is_wt_wait && xfer_done && needs_wt_load(mem_target_phase);
+    assign wt_phase_ready_done  = wt_target_is_first_tile
+                               && ((mem_state_is_wt_wait && !wt_target_needs_bias)
+                                ||  mem_state_is_bias_wait)
+                               && xfer_done
+                               && needs_wt_load(mem_target_phase);
+    assign wt_load_done = wt_phase_ready_done;
     assign ln_load_done         = mem_xfer_done && is_ln_dma_phase(mem_target_phase);
     assign fmib_load_done       = mem_xfer_done && needs_fmib_load(mem_target_phase);
     assign writeback_done       = (mem_xfer_done && needs_writeback(mem_target_phase))
@@ -211,7 +257,12 @@ module controller_dma_sequencer (
     assign mem_target_phase_out = mem_target_phase;
     assign prefetched_wt_phase  = prefetched_wt_phase_q;
     assign prefetched_ln_phase  = prefetched_ln_phase_q;
-    assign sel_has_bias         = needs_bias_load(mem_target_phase);
+    assign sel_has_bias         = wt_target_needs_bias;
+    assign wt_slot_valid        = wt_slot_valid_q;
+    assign wt_slot0_col         = wt_slot0_col_q;
+    assign wt_slot1_col         = wt_slot1_col_q;
+    assign wt_wr_slot           = mem_target_wt_slot;
+    assign mem_wt_tile_col      = mem_target_wt_tile_col;
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -222,6 +273,56 @@ module controller_dma_sequencer (
                 mem_target_phase <= (state == P_PROJ) ? P_NORM2 : P_NORM1;
             end else begin
                 mem_target_phase <= mem_request_phase;
+            end
+        end
+    end
+
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            mem_target_wt_tile_col <= '0;
+            mem_target_wt_slot     <= 1'b0;
+            wt_next_tile_col       <= '0;
+        end else begin
+            if (phase_change && needs_wt_load(next_state)) begin
+                wt_next_tile_col <= '0;
+            end else if (phase_change && !needs_wt_load(next_state)) begin
+                wt_next_tile_col <= '0;
+            end
+
+            if (mem_accept_req && wt_request_is_tile) begin
+                mem_target_wt_tile_col <= wt_request_tile_col;
+                mem_target_wt_slot     <= wt_request_slot;
+                wt_next_tile_col       <= wt_request_tile_col + DIM_WIDTH'(SA_DIM);
+            end else if (mem_accept_req && !needs_wt_load(mem_request_phase)) begin
+                mem_target_wt_tile_col <= '0;
+                mem_target_wt_slot     <= 1'b0;
+            end
+        end
+    end
+
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            wt_slot_valid_q <= '0;
+            wt_slot0_col_q  <= '0;
+            wt_slot1_col_q  <= '0;
+        end else begin
+            if (phase_change && (needs_wt_load(next_state) || (next_state == P_IDLE))) begin
+                wt_slot_valid_q <= '0;
+                wt_slot0_col_q  <= '0;
+                wt_slot1_col_q  <= '0;
+            end
+
+            if (mem_accept_req && wt_request_is_tile) begin
+                wt_slot_valid_q[wt_request_slot] <= 1'b0;
+            end
+
+            if (wt_tile_xfer_done) begin
+                wt_slot_valid_q[mem_target_wt_slot] <= 1'b1;
+                if (mem_target_wt_slot) begin
+                    wt_slot1_col_q <= mem_target_wt_tile_col;
+                end else begin
+                    wt_slot0_col_q <= mem_target_wt_tile_col;
+                end
             end
         end
     end

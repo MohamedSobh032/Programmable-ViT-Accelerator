@@ -29,13 +29,13 @@ module tb_system_via_top;
 
     // Memory layout — must match tb_via_top exactly
     localparam int FMIB_ROW_STRIDE = C_DIM;              // 96
-    localparam int WT_ROW_STRIDE   = C_MLP_DIM;          // 384
+    localparam int WT_ROW_STRIDE   = SA_DIM;             // PIPO tile-local row stride
     localparam int BIAS_ROW_STRIDE = C_MLP_DIM;          // 384
     localparam int OB_ROW_STRIDE   = C_MLP_DIM;          // 384
     localparam int AB_ROW_STRIDE   = C_MLP_DIM;          // 384
 
     localparam int FMIB_DEPTH = M_TILES * SA_DIM * C_CHUNKS;      // 384
-    localparam int WT_DEPTH   = C_MLP_DIM * C_MLP_CHUNKS;          // 9216
+    localparam int WT_DEPTH   = 2 * C_MLP_DIM;                     // two PIPO slots, max K=C_MLP
     localparam int BIAS_DEPTH = 64;
     localparam int OB_DEPTH   = 2 * M_DIM * C_MLP_CHUNKS;          // 2352 — must hold both OB_BASE (0..1175) and OB_ATTN_BASE (1176..2351)
     localparam int AB_SLOT_WORDS = M_DIM * C_MLP_CHUNKS;           // 1176
@@ -469,8 +469,8 @@ module tb_system_via_top;
         $display("[TB] Packed FMIB: %0d beats at 0x%08h", beat_idx, DRAM_ACT);
     endtask
 
-    // Pack weight matrix (row-major) into DRAM.
-    // buffer_subsystem MODE_ROW: for each row, chunks of SA_DIM cols.
+    // Pack weight matrix tile-major into DRAM.
+    // Layout: for each output-column tile, K rows of one SA_DIM-wide beat.
     task automatic pack_weight_to_dram(
         input logic [31:0] base_addr,
         input int rows, input int cols,
@@ -481,8 +481,8 @@ module tb_system_via_top;
         int chunks;
         chunks = (cols + SA_DIM - 1) / SA_DIM;
         beat_idx = 0;
-        for (int row = 0; row < rows; row++) begin
-            for (int ch = 0; ch < chunks; ch++) begin
+        for (int ch = 0; ch < chunks; ch++) begin
+            for (int row = 0; row < rows; row++) begin
                 logic [AXI_DATA_W-1:0] word;
                 word = '0;
                 for (int b = 0; b < SA_DIM; b++) begin

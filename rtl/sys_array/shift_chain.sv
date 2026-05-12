@@ -4,6 +4,7 @@ module shift_chain #(
 ) (
     input logic                          clk,
     input logic                          rst_n,
+    input logic                          clear,
 
     input logic signed [DATA_WIDTH-1:0]  data_in,
     input logic                          valid_in,
@@ -14,8 +15,8 @@ module shift_chain #(
 
 generate
     if (CHAIN_LEN == 0) begin : passthrough
-        assign data_out  = data_in;
-        assign valid_out = valid_in;
+        assign data_out  = clear ? '0 : data_in;
+        assign valid_out = clear ? 1'b0 : valid_in;
 
     end else begin : shift_chain
         logic signed [DATA_WIDTH-1:0] shift_data [CHAIN_LEN-1:0];
@@ -23,7 +24,7 @@ generate
 
         always_ff @(posedge clk or negedge rst_n) begin
             integer i;
-            if (!rst_n) begin
+            if (!rst_n || clear) begin
                 for (i = 0; i < CHAIN_LEN; i++) begin
                     shift_data[i]  <= '0;
                     shift_valid[i] <= 1'b0;

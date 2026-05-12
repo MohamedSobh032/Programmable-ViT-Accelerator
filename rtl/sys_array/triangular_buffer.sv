@@ -4,6 +4,7 @@ module triangular_buffer #(
 ) (
     input logic                          clk,
     input logic                          rst_n,
+    input logic                          clear,
 
     input logic signed [DATA_WIDTH-1:0]  data_in[TRIANGULAR_DIM],
     input logic [TRIANGULAR_DIM-1:0]     valid_in,
@@ -20,6 +21,7 @@ generate
         ) shift_chain_inst (
             .clk       (clk),
             .rst_n     (rst_n),
+            .clear     (clear),
             .data_in   (data_in[i]),
             .valid_in  (valid_in[i]),
             .data_out  (data_out[i]),

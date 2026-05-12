@@ -20,7 +20,7 @@ module via_top #(
     parameter int SM_ROW_LEN_W    = $clog2(SM_VECTOR_DIM + 1),
 
     parameter int FMIB_DEPTH      = 384,
-    parameter int WT_DEPTH        = 576,
+    parameter int WT_DEPTH        = 768,
     parameter int BIAS_DEPTH      = 96,
     parameter int OB_DEPTH        = 2352,
     parameter int AB_DEPTH        = 882,
@@ -136,7 +136,8 @@ module via_top #(
     output logic [2:0]                        xfer_type,
     input  logic                              xfer_done,
     input  logic                              xfer_busy,
-    output logic [3:0]                        ctrl_mem_target_phase
+    output logic [3:0]                        ctrl_mem_target_phase,
+    output logic [DIM_WIDTH-1:0]              ctrl_mem_wt_tile_col
 );
 
     // ------------------------------- internal nets -------------------------------
@@ -204,6 +205,13 @@ module via_top #(
     logic                             ctrl_sm_buf_read_a;
     logic                             sm_buf_first_tile_ready;
     logic                             sm_buf_full;
+    logic [1:0]                       ctrl_wt_slot_valid;
+    logic [DIM_WIDTH-1:0]             ctrl_wt_slot0_col;
+    logic [DIM_WIDTH-1:0]             ctrl_wt_slot1_col;
+    logic                             ctrl_wt_wr_slot;
+    logic                             wt_read_slot;
+    logic                             wt_read_active;
+    logic [DIM_WIDTH-1:0]             wt_read_col;
 
     assign ctrl_sm_buf_write = (ctrl_nl_mode == 3'd4);
     assign ctrl_sm_buf_read_a = (phase_id == controller_core_pkg::P_V);
@@ -235,6 +243,9 @@ module via_top #(
         .nl_out_valid            (nl_out_valid),
         .sm_buf_first_tile_ready (sm_buf_first_tile_ready),
         .sm_buf_full             (sm_buf_full),
+        .wt_read_slot            (wt_read_slot),
+        .wt_read_active          (wt_read_active),
+        .wt_read_col             (wt_read_col),
         .phase_id                (phase_id),
         .active_head_id          (active_head_id),
         .active_head_col         (active_head_col),
@@ -253,6 +264,11 @@ module via_top #(
         .ctrl_nl_mode            (ctrl_nl_mode),
         .ctrl_nl_valid           (ctrl_nl_valid),
         .ctrl_am_start_mat       (ctrl_am_start_mat),
+        .ctrl_wt_slot_valid      (ctrl_wt_slot_valid),
+        .ctrl_wt_slot0_col       (ctrl_wt_slot0_col),
+        .ctrl_wt_slot1_col       (ctrl_wt_slot1_col),
+        .ctrl_wt_wr_slot         (ctrl_wt_wr_slot),
+        .ctrl_mem_wt_tile_col    (ctrl_mem_wt_tile_col),
         .xfer_start              (xfer_start),
         .xfer_type               (xfer_type),
         .xfer_done               (xfer_done),
@@ -270,6 +286,7 @@ module via_top #(
         .DIM_WIDTH   (DIM_WIDTH),
         .SA_DIM      (SA_DIM),
         .FMIB_X_BASE (FMIB_X_BASE),
+        .WT_SLOT_DEPTH(WT_DEPTH / 2),
         .WT_Q_BASE   (WT_Q_BASE),
         .WT_K_BASE   (WT_K_BASE),
         .WT_V_BASE   (WT_V_BASE),
@@ -294,6 +311,8 @@ module via_top #(
     ) u_agu (
         .phase_id               (phase_id),
         .mem_target_phase       (ctrl_mem_target_phase),
+        .wt_rd_slot             (wt_read_slot),
+        .wt_wr_slot             (ctrl_wt_wr_slot),
         .active_head_col        (active_head_col),
         .norm_stage_is_mlp      (ctrl_norm_stage_is_mlp),
         .nl_in_row              (ctrl_nl_in_row),
@@ -428,6 +447,12 @@ module via_top #(
         .ctrl_nl_valid           (ctrl_nl_valid),
         .ctrl_sm_buf_write       (ctrl_sm_buf_write),
         .ctrl_sm_buf_read_a      (ctrl_sm_buf_read_a),
+        .ctrl_wt_slot_valid      (ctrl_wt_slot_valid),
+        .ctrl_wt_slot0_col       (ctrl_wt_slot0_col),
+        .ctrl_wt_slot1_col       (ctrl_wt_slot1_col),
+        .wt_read_slot            (wt_read_slot),
+        .wt_read_active          (wt_read_active),
+        .wt_read_col             (wt_read_col),
         .sm_buf_first_tile_ready (sm_buf_first_tile_ready),
         .sm_buf_full             (sm_buf_full),
 

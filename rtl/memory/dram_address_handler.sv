@@ -34,14 +34,18 @@ module dram_address_handler #(
     input  logic [AXI_ADDR_W-1:0]             cfg_dram_ln_norm2,
 
     // ---- MEM-FSM phase tracking (routed from controller_core) ----
-    input logic [3:0]                         mem_target_phase
+    input logic [3:0]                         mem_target_phase,
+    input logic [DIM_WIDTH-1:0]               mem_wt_tile_col
 );
 
     // ---- xfer_addr / xfer_len computation intermediate ----
     // via_xfer_len_wide holds the 32-bit beat count; xfer_len truncates to BUF_ADDR_W.
     // Length formula: total_elements / SA_DIM (INT8, 128-bit beats → 16 elems/beat = SA_DIM).
     logic [31:0]                      via_xfer_len_wide;
+    logic [31:0]                      wt_tile_idx;
+    logic [31:0]                      wt_tile_byte_offset;
     assign xfer_len = BUF_ADDR_W'(via_xfer_len_wide);
+    assign wt_tile_idx = 32'(mem_wt_tile_col) / 32'(SA_DIM);
 
     // Phase encoding — must match controller_core localparams exactly.
     localparam logic [3:0] VT_P_IDLE       = 4'd0;
@@ -78,6 +82,7 @@ module dram_address_handler #(
     always_comb begin
         xfer_addr         = '0;
         via_xfer_len_wide = '0;
+        wt_tile_byte_offset = '0;
 
         case (xfer_type)
 
@@ -91,32 +96,39 @@ module dram_address_handler #(
             end
 
             // ---- WT: load weight matrix for the upcoming SA phase ------------------------
-            // Shape [C_in × C_out] stored row-major; total elements / SA_DIM = beats.
+            // Tile-major layout: for each output-column tile, K rows of one
+            // SA_DIM-wide beat. Each WT transfer fetches one tile into a PIPO slot.
             3'b001: begin
                 case (mem_target_phase)
                     VT_P_QKV_Q: begin
-                        xfer_addr         = cfg_dram_wt_q;
-                        via_xfer_len_wide = (32'(cfg_C) * 32'(cfg_C)) / 32'(SA_DIM);
+                        wt_tile_byte_offset = wt_tile_idx * 32'(cfg_C) * 32'(SA_DIM);
+                        xfer_addr         = cfg_dram_wt_q + AXI_ADDR_W'(wt_tile_byte_offset);
+                        via_xfer_len_wide = 32'(cfg_C);
                     end
                     VT_P_QKV_K: begin
-                        xfer_addr         = cfg_dram_wt_k;
-                        via_xfer_len_wide = (32'(cfg_C) * 32'(cfg_C)) / 32'(SA_DIM);
+                        wt_tile_byte_offset = wt_tile_idx * 32'(cfg_C) * 32'(SA_DIM);
+                        xfer_addr         = cfg_dram_wt_k + AXI_ADDR_W'(wt_tile_byte_offset);
+                        via_xfer_len_wide = 32'(cfg_C);
                     end
                     VT_P_QKV_V: begin
-                        xfer_addr         = cfg_dram_wt_v;
-                        via_xfer_len_wide = (32'(cfg_C) * 32'(cfg_C)) / 32'(SA_DIM);
+                        wt_tile_byte_offset = wt_tile_idx * 32'(cfg_C) * 32'(SA_DIM);
+                        xfer_addr         = cfg_dram_wt_v + AXI_ADDR_W'(wt_tile_byte_offset);
+                        via_xfer_len_wide = 32'(cfg_C);
                     end
                     VT_P_PROJ: begin
-                        xfer_addr         = cfg_dram_wt_proj;
-                        via_xfer_len_wide = (32'(cfg_C) * 32'(cfg_C)) / 32'(SA_DIM);
+                        wt_tile_byte_offset = wt_tile_idx * 32'(cfg_C) * 32'(SA_DIM);
+                        xfer_addr         = cfg_dram_wt_proj + AXI_ADDR_W'(wt_tile_byte_offset);
+                        via_xfer_len_wide = 32'(cfg_C);
                     end
                     VT_P_MLP_GEMM1: begin
-                        xfer_addr         = cfg_dram_wt_m1;
-                        via_xfer_len_wide = (32'(cfg_C) * 32'(cfg_C_mlp)) / 32'(SA_DIM);
+                        wt_tile_byte_offset = wt_tile_idx * 32'(cfg_C) * 32'(SA_DIM);
+                        xfer_addr         = cfg_dram_wt_m1 + AXI_ADDR_W'(wt_tile_byte_offset);
+                        via_xfer_len_wide = 32'(cfg_C);
                     end
                     VT_P_MLP_GEMM2: begin
-                        xfer_addr         = cfg_dram_wt_m2;
-                        via_xfer_len_wide = (32'(cfg_C_mlp) * 32'(cfg_C)) / 32'(SA_DIM);
+                        wt_tile_byte_offset = wt_tile_idx * 32'(cfg_C_mlp) * 32'(SA_DIM);
+                        xfer_addr         = cfg_dram_wt_m2 + AXI_ADDR_W'(wt_tile_byte_offset);
+                        via_xfer_len_wide = 32'(cfg_C_mlp);
                     end
                     default: begin
                         xfer_addr         = '0;

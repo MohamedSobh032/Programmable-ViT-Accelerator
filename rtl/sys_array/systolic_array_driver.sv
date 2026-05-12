@@ -23,6 +23,8 @@ module systolic_array_driver #(
     input  logic [DIM_WIDTH-1:0]         M_size,
     input  logic [DIM_WIDTH-1:0]         N_size,
     input  logic [DIM_WIDTH-1:0]         K_size,
+    input  logic                         feed_valid,
+    input  logic                         n_major_order,
 
     // A-matrix read port
     output logic [DIM_WIDTH-1:0]         a_row_addr,
@@ -33,6 +35,7 @@ module systolic_array_driver #(
     // B-matrix read port
     output logic [DIM_WIDTH-1:0]         b_row_addr,
     output logic [DIM_WIDTH-1:0]         b_col_addr,
+    output logic [DIM_WIDTH-1:0]         b_req_col_addr,
     output logic                         b_rd_en,
     input  logic signed [DATA_WIDTH-1:0] b_col_data [COL],
 
@@ -49,12 +52,13 @@ module systolic_array_driver #(
 
     logic [DIM_WIDTH-1:0]              feed_m_offset;
     logic [DIM_WIDTH-1:0]              feed_n_offset;
+    logic [DIM_WIDTH-1:0]              feed_req_n_offset;
     logic [DIM_WIDTH-1:0]              feed_count;
     logic [DIM_WIDTH-1:0]              drain_m_offset;
     logic [DIM_WIDTH-1:0]              drain_n_offset;
     logic [DIM_WIDTH-1:0]              write_row;
     logic                              drain_bank;
-    logic                              feed_valid;
+    logic                              feed_issue_valid;
     logic                              feed_valid_q;
     logic [ROW-1:0]                    row_active_issue;
     logic [COL-1:0]                    col_active_issue;
@@ -76,12 +80,13 @@ module systolic_array_driver #(
     end
 
     always_comb begin
-        a_rd_en    = feed_valid;
-        b_rd_en    = feed_valid;
+        a_rd_en    = feed_issue_valid;
+        b_rd_en    = feed_issue_valid;
         a_row_addr = feed_m_offset;
         a_col_addr = feed_count;
         b_row_addr = feed_count;
         b_col_addr = feed_n_offset;
+        b_req_col_addr = feed_req_n_offset;
     end
 
     always_comb begin
@@ -115,15 +120,18 @@ module systolic_array_driver #(
         .N_size          (N_size),
         .K_size          (K_size),
         .row_done        (row_done),
+        .feed_ready      (feed_valid),
+        .n_major_order   (n_major_order),
         .feed_m_offset   (feed_m_offset),
         .feed_n_offset   (feed_n_offset),
+        .feed_req_n_offset(feed_req_n_offset),
         .feed_count      (feed_count),
         .drain_m_offset  (drain_m_offset),
         .drain_n_offset  (drain_n_offset),
         .write_row       (write_row),
         .drain_bank      (drain_bank),
         .done_col_active (done_col_active),
-        .feed_valid      (feed_valid),
+        .feed_valid      (feed_issue_valid),
         .clear_acc       (clear_acc),
         .res_valid       (res_valid),
         .res_last        (res_last),
@@ -136,7 +144,7 @@ module systolic_array_driver #(
             row_active_q <= '0;
             col_active_q <= '0;
         end else begin
-            feed_valid_q <= feed_valid;
+            feed_valid_q <= feed_issue_valid;
             row_active_q <= row_active_issue;
             col_active_q <= col_active_issue;
         end

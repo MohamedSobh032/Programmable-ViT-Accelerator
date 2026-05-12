@@ -31,13 +31,13 @@ module tb_via_top;
     localparam int M_TILES      = (M_DIM + SA_DIM - 1) / SA_DIM;
 
     localparam int FMIB_ROW_STRIDE = C_DIM;
-    localparam int WT_ROW_STRIDE   = C_MLP_DIM;
+    localparam int WT_ROW_STRIDE   = SA_DIM;
     localparam int BIAS_ROW_STRIDE = C_MLP_DIM;
     localparam int OB_ROW_STRIDE   = C_MLP_DIM;
     localparam int AB_ROW_STRIDE   = C_MLP_DIM;
 
     localparam int FMIB_DEPTH = M_TILES * SA_DIM * C_CHUNKS;
-    localparam int WT_DEPTH   = C_MLP_DIM * C_MLP_CHUNKS;
+    localparam int WT_DEPTH   = 2 * C_MLP_DIM;
     localparam int BIAS_DEPTH = 64;
     localparam int OB_ROW_WORDS = OB_ROW_STRIDE / SA_DIM;
     localparam int OB_ATTN_WORDS = M_DIM * OB_ROW_WORDS;
@@ -136,6 +136,7 @@ module tb_via_top;
     logic xfer_done;
     logic xfer_busy;
     logic [3:0] ctrl_mem_target_phase;
+    logic [DIM_WIDTH-1:0] ctrl_mem_wt_tile_col;
 
     via_top #(
         .DATA_WIDTH(DATA_WIDTH),
@@ -219,7 +220,8 @@ module tb_via_top;
         .xfer_type(xfer_type),
         .xfer_done(xfer_done),
         .xfer_busy(xfer_busy),
-        .ctrl_mem_target_phase(ctrl_mem_target_phase)
+        .ctrl_mem_target_phase(ctrl_mem_target_phase),
+        .ctrl_mem_wt_tile_col(ctrl_mem_wt_tile_col)
     );
 
     logic [31:0] cfg_words [0:31];
@@ -469,22 +471,18 @@ module tb_via_top;
         fmib_xfer_idx++;
     endtask
 
-    task automatic load_weight_matrix(input int sel, input int rows, input int cols, input string name);
-        int chunks;
-        chunks = (cols + SA_DIM - 1) / SA_DIM;
-        $display("[%0t] Mock DMA WT[%0d] %-5s rows=%0d cols=%0d", $time, sel, name, rows, cols);
+    task automatic load_weight_tile(input int sel, input int rows, input int cols, input string name, input int tile_col);
+        $display("[%0t] Mock DMA WT[%0d] %-5s tile_col=%0d rows=%0d cols=%0d", $time, sel, name, tile_col, rows, cols);
         for (int row = 0; row < rows; row++) begin
-            for (int chunk = 0; chunk < chunks; chunk++) begin
-                idle_dma_bus(XFER_CYCLES_PER_LINE - 1);
-                @(negedge clk);
-                wt_wr_en = 1'b1;
-                wt_wr_row_addr = WT_ADDR_W'(row);
-                wt_wr_col_addr = WT_ADDR_W'(chunk * SA_DIM);
-                for (int lane = 0; lane < SA_DIM; lane++) begin
-                    int col;
-                    col = chunk * SA_DIM + lane;
-                    wt_wr_data[lane] = (col < cols) ? wt_byte(sel, row*cols + col) : '0;
-                end
+            idle_dma_bus(XFER_CYCLES_PER_LINE - 1);
+            @(negedge clk);
+            wt_wr_en = 1'b1;
+            wt_wr_row_addr = WT_ADDR_W'(row);
+            wt_wr_col_addr = '0;
+            for (int lane = 0; lane < SA_DIM; lane++) begin
+                int col;
+                col = tile_col + lane;
+                wt_wr_data[lane] = (col < cols) ? wt_byte(sel, row*cols + col) : '0;
             end
         end
         @(negedge clk);
@@ -535,15 +533,15 @@ module tb_via_top;
     endtask
 
     task automatic service_weight_xfer();
-        case (wt_xfer_idx)
-            0: load_weight_matrix(0, C_DIM, C_DIM, "Q");
-            1: load_weight_matrix(1, C_DIM, C_DIM, "K");
-            2: load_weight_matrix(2, C_DIM, C_DIM, "V");
-            3: load_weight_matrix(3, C_DIM, C_DIM, "O");
-            4: load_weight_matrix(4, C_DIM, C_MLP_DIM, "MLP1");
-            5: load_weight_matrix(5, C_MLP_DIM, C_DIM, "MLP2");
+        case (ctrl_mem_target_phase)
+            4'd1:  load_weight_tile(0, C_DIM,     C_DIM,     "Q",    int'(ctrl_mem_wt_tile_col));
+            4'd2:  load_weight_tile(1, C_DIM,     C_DIM,     "K",    int'(ctrl_mem_wt_tile_col));
+            4'd3:  load_weight_tile(2, C_DIM,     C_DIM,     "V",    int'(ctrl_mem_wt_tile_col));
+            4'd7:  load_weight_tile(3, C_DIM,     C_DIM,     "O",    int'(ctrl_mem_wt_tile_col));
+            4'd9:  load_weight_tile(4, C_DIM,     C_MLP_DIM, "MLP1", int'(ctrl_mem_wt_tile_col));
+            4'd11: load_weight_tile(5, C_MLP_DIM, C_DIM,     "MLP2", int'(ctrl_mem_wt_tile_col));
             default: begin
-                $display("[%0t] ERROR: unexpected WT xfer index %0d", $time, wt_xfer_idx);
+                $display("[%0t] ERROR: unexpected WT target phase %0d tile_col=%0d", $time, ctrl_mem_target_phase, ctrl_mem_wt_tile_col);
                 $finish;
             end
         endcase

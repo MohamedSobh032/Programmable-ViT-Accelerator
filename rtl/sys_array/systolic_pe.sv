@@ -68,6 +68,16 @@ module systolic_pe #(
             active_bank <= 1'b0;
             mac_count   <= '0;
             tile_done   <= 1'b0;
+        end else if (clear_acc) begin
+            a_out       <= '0;
+            b_out       <= '0;
+            a_valid_out <= 1'b0;
+            b_valid_out <= 1'b0;
+            acc_bank0   <= '0;
+            acc_bank1   <= '0;
+            active_bank <= 1'b0;
+            mac_count   <= '0;
+            tile_done   <= 1'b0;
         end else begin
             a_out       <= a_in;
             b_out       <= b_in;
@@ -75,12 +85,7 @@ module systolic_pe #(
             b_valid_out <= b_valid_in;
             tile_done   <= 1'b0;
 
-            if (clear_acc) begin
-                acc_bank0   <= '0;
-                acc_bank1   <= '0;
-                active_bank <= 1'b0;
-                mac_count   <= '0;
-            end else if (a_valid_in) begin
+            if (a_valid_in) begin
                 if (local_valid) begin
                     if (!active_bank)
                         acc_bank0 <= acc_sum;
