@@ -44,7 +44,7 @@ module tb_via_top;
     localparam int OB_DEPTH   = M_DIM * C_MLP_CHUNKS + OB_ATTN_WORDS;
     localparam int OB_ATTN_BASE = M_DIM * C_MLP_CHUNKS;
     localparam int AB_SLOT_WORDS = M_DIM * C_MLP_CHUNKS;
-    localparam int AB_DEPTH   = 8 * AB_SLOT_WORDS;
+    localparam int AB_DEPTH   = 4 * AB_SLOT_WORDS;
 
     localparam int FMIB_ADDR_W = $clog2(FMIB_DEPTH);
     localparam int WT_ADDR_W   = $clog2(WT_DEPTH);
@@ -62,11 +62,12 @@ module tb_via_top;
     localparam int AB_Q_BASE   = 0;
     localparam int AB_K_BASE   = 1 * AB_SLOT_WORDS;
     localparam int AB_V_BASE   = 2 * AB_SLOT_WORDS;
-    localparam int AB_S_BASE   = 3 * AB_SLOT_WORDS;
-    localparam int AB_Z_BASE   = 4 * AB_SLOT_WORDS;
-    localparam int AB_N1_BASE  = 5 * AB_SLOT_WORDS;
-    localparam int AB_H_BASE   = 6 * AB_SLOT_WORDS;
-    localparam int AB_OUT_BASE = 7 * AB_SLOT_WORDS;
+    localparam int AB_REUSE_BASE = 3 * AB_SLOT_WORDS;
+    localparam int AB_S_BASE   = AB_REUSE_BASE;
+    localparam int AB_Z_BASE   = AB_REUSE_BASE;
+    localparam int AB_N1_BASE  = AB_REUSE_BASE;
+    localparam int AB_H_BASE   = AB_Q_BASE;
+    localparam int AB_OUT_BASE = AB_REUSE_BASE;
     localparam int WRITEBACK_BEATS = M_DIM * C_CHUNKS;
 
     localparam logic [2:0] XFER_FMIB = 3'b000;

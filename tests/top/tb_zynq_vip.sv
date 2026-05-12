@@ -40,7 +40,7 @@ module tb_zynq_vip;
     localparam int BIAS_DEPTH = 64;
     localparam int OB_DEPTH   = 2 * M_DIM * C_MLP_CHUNKS;          // 2352 — must hold both OB_BASE (0..1175) and OB_ATTN_BASE (1176..2351)
     localparam int AB_SLOT_WORDS = M_DIM * C_MLP_CHUNKS;           // 1176
-    localparam int AB_DEPTH   = 8 * AB_SLOT_WORDS;                 // 9408
+    localparam int AB_DEPTH   = 4 * AB_SLOT_WORDS;                 // 4704
 
     // Buffer base addresses
     localparam int BIAS_Q_BASE  = 0;
@@ -52,11 +52,12 @@ module tb_zynq_vip;
     localparam int AB_Q_BASE   = 0;
     localparam int AB_K_BASE   = 1 * AB_SLOT_WORDS;
     localparam int AB_V_BASE   = 2 * AB_SLOT_WORDS;
-    localparam int AB_S_BASE   = 3 * AB_SLOT_WORDS;
-    localparam int AB_Z_BASE   = 4 * AB_SLOT_WORDS;
-    localparam int AB_N1_BASE  = 5 * AB_SLOT_WORDS;
-    localparam int AB_H_BASE   = 6 * AB_SLOT_WORDS;
-    localparam int AB_OUT_BASE = 7 * AB_SLOT_WORDS;                // 8232
+    localparam int AB_REUSE_BASE = 3 * AB_SLOT_WORDS;
+    localparam int AB_S_BASE   = AB_REUSE_BASE;
+    localparam int AB_Z_BASE   = AB_REUSE_BASE;
+    localparam int AB_N1_BASE  = AB_REUSE_BASE;
+    localparam int AB_H_BASE   = AB_Q_BASE;
+    localparam int AB_OUT_BASE = AB_REUSE_BASE;                    // 3528
 
     localparam int LN_MAX_CHUNKS   = 96;
     localparam int LN_PARAM_DEPTH  = 1024;
@@ -598,7 +599,7 @@ module tb_zynq_vip;
                 nl_dump_cnt++;
             end
         end
-        // On NORM2 -> WRITEBACK transition, dump mem_c[8232] from each bank
+        // On NORM2 -> WRITEBACK transition, the output slot is at AB_OUT_BASE.
         if (prev_state == 4'd12 && cs != 4'd12) begin
             $display("[DBG] NORM2 done: nl_out_valid pulses=%0d", nl_norm2_writes);
             $display("[DBG] AB wr_ab_base during last NORM2 cycle was: %0d",

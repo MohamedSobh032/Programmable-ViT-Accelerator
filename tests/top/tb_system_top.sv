@@ -35,10 +35,10 @@ module tb_system_top;
     localparam int SA_DIM         = 16;
 
     localparam int FMIB_DEPTH     = 384;
-    localparam int WT_DEPTH       = 576;
+    localparam int WT_DEPTH       = 768;
     localparam int BIAS_DEPTH     = 96;
     localparam int OB_DEPTH       = 294;
-    localparam int AB_DEPTH       = 882;
+    localparam int AB_DEPTH       = 441;
 
     localparam int LN_MAX_CHUNKS  = 96;
     localparam int LN_PARAM_DEPTH = 1024;

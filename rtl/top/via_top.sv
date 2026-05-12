@@ -23,7 +23,7 @@ module via_top #(
     parameter int WT_DEPTH        = 768,
     parameter int BIAS_DEPTH      = 96,
     parameter int OB_DEPTH        = 2352,
-    parameter int AB_DEPTH        = 882,
+    parameter int AB_DEPTH        = 441,
 
     parameter int FMIB_ROW_STRIDE = SA_DIM,
     parameter int WT_ROW_STRIDE   = SA_DIM,
@@ -62,13 +62,13 @@ module via_top #(
 
     // Activation Buffer slots
     parameter int AB_Q_BASE       = 0,
-    parameter int AB_K_BASE       = 49,
-    parameter int AB_V_BASE       = 98,
-    parameter int AB_S_BASE       = 147,
-    parameter int AB_Z_BASE       = 196,
-    parameter int AB_N1_BASE      = 245,
-    parameter int AB_H_BASE       = 294,
-    parameter int AB_OUT_BASE     = 678
+    parameter int AB_K_BASE       = AB_DEPTH / 4,
+    parameter int AB_V_BASE       = 2 * (AB_DEPTH / 4),
+    parameter int AB_S_BASE       = 3 * (AB_DEPTH / 4),
+    parameter int AB_Z_BASE       = 3 * (AB_DEPTH / 4),
+    parameter int AB_N1_BASE      = 3 * (AB_DEPTH / 4),
+    parameter int AB_H_BASE       = AB_Q_BASE,
+    parameter int AB_OUT_BASE     = 3 * (AB_DEPTH / 4)
 ) (
     input  logic                              clk,
     input  logic                              rst_n,
