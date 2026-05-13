@@ -66,7 +66,7 @@ module tb_mem_core_memory;
     localparam int LN_PARAM_DEPTH  = 1024;
     localparam int LN_CHUNK_CNT_W  = $clog2(LN_MAX_CHUNKS + 1);
     localparam int LN_PARAM_ADDR_W = $clog2(LN_MAX_CHUNKS);
-    localparam int LN_PARAM_ROW_W  = 2 * SA_DIM * DATA_WIDTH;  // 256 bits
+    localparam int LN_PARAM_ROW_W  = SA_DIM * (DATA_WIDTH + 16);  // 384 bits (8b gamma + 16b beta)
 
     // SoftMax / AttnMask
     localparam int SM_VECTOR_DIM  = 49;
@@ -544,7 +544,9 @@ module tb_mem_core_memory;
 
         .ctrl_requant_shift (8'd0),
         .ctrl_ln_num_chunks ('0),
-        .ctrl_ln_recip_c    ('0),
+        .ctrl_ln_z_x        ('0),
+        .ctrl_ln_z_y        ('0),
+        .ctrl_ln_n_gamma    ('0),
 
         .ln_param_wr_en  (bs_ln_param_wr_en),
         .ln_param_wr_addr(bs_ln_param_wr_addr),

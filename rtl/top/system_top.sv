@@ -23,7 +23,7 @@
 //      (FMIB preload, WT+BIAS loads, LN params, final writeback).
 //   4) Poll STATUS.busy or wait for IRQ.
 //
-// AB read-back base: driven by agu_rd_ab_out_base inside via_top (AB_OUT_BASE = 678).
+// AB read-back base: driven by agu_rd_ab_out_base inside via_top.
 // The MWU writeback always reads from that fixed slot.
 // =============================================================================
 
@@ -36,10 +36,10 @@ module system_top #(
 
     // ── via_top BRAM depths (must match processing_core) ────────────────────
     parameter int FMIB_DEPTH      = 384,
-    parameter int WT_DEPTH        = 576,
+    parameter int WT_DEPTH        = 768,
     parameter int BIAS_DEPTH      = 96,
     parameter int OB_DEPTH        = 294,
-    parameter int AB_DEPTH        = 882,
+    parameter int AB_DEPTH        = 441,
 
     // ── Memory map (forwarded to via_top) ────────────────────────────────
     // (declared here so address-width formulas below can use ROW_STRIDE)
@@ -64,7 +64,7 @@ module system_top #(
     parameter int LN_PARAM_DEPTH  = 1024,
     parameter int LN_CHUNK_CNT_W  = $clog2(LN_MAX_CHUNKS + 1),
     parameter int LN_PARAM_ADDR_W = $clog2(LN_MAX_CHUNKS),
-    parameter int LN_PARAM_ROW_W  = 2 * SA_DIM * DATA_WIDTH,
+    parameter int LN_PARAM_ROW_W  = SA_DIM * (DATA_WIDTH + 16),
     parameter int SM_VECTOR_DIM   = 49,
     parameter int SM_ROW_LEN_W    = $clog2(SM_VECTOR_DIM + 1),
 
@@ -74,18 +74,15 @@ module system_top #(
     parameter int AXI_DATA_W      = 128,
     parameter int AXI_ADDR_W      = 32,
     parameter int BUF_ADDR_W      = 12,
+    // Max DMA burst length (ARLEN/AWLEN). Default 255 (AXI4 256-beat).
+    // Override to 15 when the downstream slave is AXI3 (e.g. Z-7000 PS7 HP).
+    parameter int MAX_BURST_LEN   = 255,
 
     parameter int CFG_ADDR_W      = AXI_LITE_ADDR_W,
     parameter int CFG_DATA_W      = AXI_LITE_DATA_W,
 
     // ── Memory map (forwarded to via_top) ────────────────────────────────
     parameter int FMIB_X_BASE     = 0,
-    parameter int WT_Q_BASE       = 0,
-    parameter int WT_K_BASE       = 0,
-    parameter int WT_V_BASE       = 0,
-    parameter int WT_O_BASE       = 0,
-    parameter int WT_M1_BASE      = 0,
-    parameter int WT_M2_BASE      = 0,
     parameter int BIAS_Q_BASE     = 0,
     parameter int BIAS_K_BASE     = 1,
     parameter int BIAS_V_BASE     = 2,
@@ -93,13 +90,13 @@ module system_top #(
     parameter int BIAS_M2_BASE    = 7,
     parameter int OB_BASE         = 0,
     parameter int AB_Q_BASE       = 0,
-    parameter int AB_K_BASE       = 49,
-    parameter int AB_V_BASE       = 98,
-    parameter int AB_S_BASE       = 147,
-    parameter int AB_Z_BASE       = 196,
-    parameter int AB_N1_BASE      = 245,
-    parameter int AB_H_BASE       = 294,
-    parameter int AB_OUT_BASE     = 678
+    parameter int AB_K_BASE       = AB_DEPTH / 4,
+    parameter int AB_V_BASE       = 2 * (AB_DEPTH / 4),
+    parameter int AB_S_BASE       = 3 * (AB_DEPTH / 4),
+    parameter int AB_Z_BASE       = 3 * (AB_DEPTH / 4),
+    parameter int AB_N1_BASE      = 3 * (AB_DEPTH / 4),
+    parameter int AB_H_BASE       = AB_Q_BASE,
+    parameter int AB_OUT_BASE     = 3 * (AB_DEPTH / 4)
 ) (
     input  logic                          clk,
     input  logic                          rst_n,
@@ -192,7 +189,9 @@ module system_top #(
     logic [31:0]                cfg_dram_addr_out;
     logic [6:0]                 cfg_ln_num_chunks_raw;
     logic [LN_CHUNK_CNT_W-1:0]  cfg_ln_num_chunks;
-    logic [DIM_WIDTH-1:0]       cfg_ln_recip_c;
+    logic signed [7:0]          cfg_ln_z_x;
+    logic signed [7:0]          cfg_ln_z_y;
+    logic        [4:0]          cfg_ln_n_gamma;
     logic                       cfg_am_use_shift_win;
     logic                       cfg_am_is_last_row_win;
     logic                       cfg_am_is_last_col_win;
@@ -264,6 +263,7 @@ module system_top #(
     logic [AXI_ADDR_W-1:0]      via_xfer_addr;
     logic [BUF_ADDR_W-1:0]      via_xfer_len;
     logic [3:0]                 via_xfer_mem_phase;
+    logic [DIM_WIDTH-1:0]       via_xfer_wt_tile_col;
 
     // =========================================================================
     // ── Reset combine: external + soft reset ────────────────────────────────
@@ -367,7 +367,9 @@ module system_top #(
         .cfg_dram_addr_bias     (cfg_dram_addr_bias),
         .cfg_dram_addr_out      (cfg_dram_addr_out),
         .cfg_ln_num_chunks      (cfg_ln_num_chunks_raw),
-        .cfg_ln_recip_c         (cfg_ln_recip_c),
+        .cfg_ln_z_x             (cfg_ln_z_x),
+        .cfg_ln_z_y             (cfg_ln_z_y),
+        .cfg_ln_n_gamma         (cfg_ln_n_gamma),
         .cfg_am_use_shift_win   (cfg_am_use_shift_win),
         .cfg_am_is_last_row_win (cfg_am_is_last_row_win),
         .cfg_am_is_last_col_win (cfg_am_is_last_col_win),
@@ -392,7 +394,8 @@ module system_top #(
     mem_controller #(
         .AXI_DATA_W (AXI_DATA_W),
         .AXI_ADDR_W (AXI_ADDR_W),
-        .BUF_ADDR_W (BUF_ADDR_W)
+        .BUF_ADDR_W (BUF_ADDR_W),
+        .MAX_BURST_LEN (MAX_BURST_LEN)
     ) u_mem_controller (
         .clk    (clk),
         .rst_n  (sys_rst_n),
@@ -482,6 +485,7 @@ module system_top #(
         .pack_start   (pack_start),
         .unpack_type  (unpack_type),
         .unpack_target_phase (via_xfer_mem_phase),
+        .unpack_wt_tile_col (via_xfer_wt_tile_col),
 
         // From mem_controller (DMA write fanout)
         .buf_act_a_wr_en   (buf_act_a_wr_en),
@@ -552,12 +556,6 @@ module system_top #(
         .OB_ROW_STRIDE   (OB_ROW_STRIDE),
         .AB_ROW_STRIDE   (AB_ROW_STRIDE),
         .FMIB_X_BASE     (FMIB_X_BASE),
-        .WT_Q_BASE       (WT_Q_BASE),
-        .WT_K_BASE       (WT_K_BASE),
-        .WT_V_BASE       (WT_V_BASE),
-        .WT_O_BASE       (WT_O_BASE),
-        .WT_M1_BASE      (WT_M1_BASE),
-        .WT_M2_BASE      (WT_M2_BASE),
         .BIAS_Q_BASE     (BIAS_Q_BASE),
         .BIAS_K_BASE     (BIAS_K_BASE),
         .BIAS_V_BASE     (BIAS_V_BASE),
@@ -592,7 +590,9 @@ module system_top #(
         .cfg_requant_shift      (cfg_requant_shift),
         .cfg_gelu_q_scale       (cfg_gelu_q_scale),
         .cfg_ln_num_chunks      (cfg_ln_num_chunks),
-        .cfg_ln_recip_c         (cfg_ln_recip_c),
+        .cfg_ln_z_x             (cfg_ln_z_x),
+        .cfg_ln_z_y             (cfg_ln_z_y),
+        .cfg_ln_n_gamma         (cfg_ln_n_gamma),
         .cfg_am_use_shift_win   (cfg_am_use_shift_win),
         .cfg_am_is_last_row_win (cfg_am_is_last_row_win),
         .cfg_am_is_last_col_win (cfg_am_is_last_col_win),
@@ -630,7 +630,8 @@ module system_top #(
         .xfer_type              (via_xfer_type),
         .xfer_done              (xfer_done),
         .xfer_busy              (xfer_busy),
-        .ctrl_mem_target_phase  (via_xfer_mem_phase)
+        .ctrl_mem_target_phase  (via_xfer_mem_phase),
+        .ctrl_mem_wt_tile_col   (via_xfer_wt_tile_col)
     );
 
     // =========================================================================
@@ -670,6 +671,7 @@ module system_top #(
         .cfg_dram_ln_norm1 (cfg_dram_ln_norm1),
         .cfg_dram_ln_norm2 (cfg_dram_ln_norm2),
 
-        .mem_target_phase  (via_xfer_mem_phase)
+        .mem_target_phase  (via_xfer_mem_phase),
+        .mem_wt_tile_col   (via_xfer_wt_tile_col)
     );
 endmodule

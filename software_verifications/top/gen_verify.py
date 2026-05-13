@@ -40,8 +40,9 @@ try:
         "ln_golden_gen",
         REPO_ROOT / "software_verifications" / "layernorm" / "ln_golden_gen.py",
     )
-    layer_norm_op = _ln_golden.layer_norm_op
+    layer_norm_op_c2 = _ln_golden.layer_norm_op_c2
     pack_param_row_hex = _ln_golden.pack_param_row_hex
+    pack_cfg_word = _ln_golden.pack_cfg_word
 except ImportError as exc:  # pragma: no cover - this is a setup error
     raise SystemExit(f"Could not import LayerNorm golden model: {exc}") from exc
 
@@ -82,7 +83,10 @@ class Config:
     requant_shift: int = 8
     use_relu: int = 0
     gelu_q_scale: int = 0
-    ln_recip_c: int = 683
+    # C2 LayerNorm packed cfg fields (shared by both LN ops in this synthetic test).
+    ln_z_x: int = 0
+    ln_z_y: int = 0
+    ln_n_gamma: int = 0
     am_is_last_row_win: int = 0
     am_is_last_col_win: int = 0
 
@@ -196,9 +200,12 @@ def activation(matrix: list[list[int]], cfg: Config) -> list[list[int]]:
 
 
 def layer_norm_matrix(
-    matrix: list[list[int]], gamma: list[int], beta: list[int], cfg: Config
+    matrix: list[list[int]], m_gamma: list[int], b_int: list[int], cfg: Config
 ) -> list[list[int]]:
-    return [layer_norm_op(row, gamma, beta, cfg.ln_recip_c) for row in matrix]
+    return [
+        layer_norm_op_c2(row, m_gamma, b_int, cfg.ln_n_gamma, cfg.ln_z_x, cfg.ln_z_y)
+        for row in matrix
+    ]
 
 
 def build_exp_lut_py(w: int = 8, input_range: float = 12.0, exp_addr_width: int = 6) -> list[int]:
@@ -324,12 +331,12 @@ def write_i32_txt(path: Path, matrix: list[list[int]]) -> None:
     path.write_text("".join(" ".join(str(value) for value in row) + "\n" for row in matrix))
 
 
-def write_param_rows(path: Path, gamma: list[int], beta: list[int], cfg: Config) -> None:
+def write_param_rows(path: Path, m_gamma: list[int], b_int: list[int], cfg: Config) -> None:
     lines = []
     for chunk in range(cfg.ln_num_chunks):
         start = chunk * cfg.sa_dim
         stop = start + cfg.sa_dim
-        lines.append(pack_param_row_hex(gamma[start:stop], beta[start:stop]))
+        lines.append(pack_param_row_hex(m_gamma[start:stop], b_int[start:stop]))
     path.write_text("\n".join(lines) + "\n")
 
 
@@ -344,7 +351,7 @@ def make_config_words(cfg: Config) -> list[int]:
     words[8] = cfg.requant_shift
     words[9] = cfg.gelu_q_scale & 0xFFFF
     words[17] = cfg.ln_num_chunks
-    words[18] = cfg.ln_recip_c
+    words[18] = pack_cfg_word(cfg.ln_z_x, cfg.ln_z_y, cfg.ln_n_gamma)
     words[23] = cfg.am_is_last_row_win
     words[24] = cfg.am_is_last_col_win
     return words
@@ -514,7 +521,7 @@ def emit_vectors(model: dict[str, object], cfg: Config, out_dir: Path) -> None:
             "REQUANT_SHIFT": 8,
             "GELU_Q_SCALE": 9,
             "LN_NUM_CHUNKS": 17,
-            "LN_RECIP_C": 18,
+            "LN_CFG": 18,
             "AM_IS_LAST_ROW_WIN": 23,
             "AM_IS_LAST_COL_WIN": 24,
         },

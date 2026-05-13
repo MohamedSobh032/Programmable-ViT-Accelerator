@@ -20,7 +20,10 @@
 module memory_read_unit #(
     parameter int AXI_DATA_W = 128,
     parameter int AXI_ADDR_W = 32,
-    parameter int BUF_ADDR_W = 16
+    parameter int BUF_ADDR_W = 16,
+    // Max burst length (ARLEN value). 255 = 256 beats (AXI4 max).
+    // Use 15 (16 beats) when the downstream slave is AXI3 (e.g. Z-7000 PS7 HP).
+    parameter int MAX_BURST_LEN = 255
 ) (
     input  logic                        clk,
     input  logic                        rst_n,
@@ -110,14 +113,14 @@ module memory_read_unit #(
     assign beats_to_boundary = 10'(BOUNDARY_BEATS_MAX) -
                                10'(current_addr[11:$clog2(BYTES_PER_BEAT)]);
 
-    // Cap by 256 beats (ARLEN max) AND beats_remaining.
-    assign cap_remaining = (beats_remaining >= BUF_ADDR_W'(256))
-                           ? 8'd255
+    // Cap by MAX_BURST_LEN+1 beats AND beats_remaining.
+    assign cap_remaining = (beats_remaining >= BUF_ADDR_W'(MAX_BURST_LEN+1))
+                           ? 8'(MAX_BURST_LEN)
                            : beats_remaining[7:0] - 8'd1;
 
-    // Cap by 4KB boundary (boundary_beats may be 1..256).
-    assign cap_boundary  = (beats_to_boundary >= 10'd256)
-                           ? 8'd255
+    // Cap by 4KB boundary (boundary_beats may be 1..256), then by MAX_BURST_LEN+1.
+    assign cap_boundary  = (beats_to_boundary >= 10'(MAX_BURST_LEN+1))
+                           ? 8'(MAX_BURST_LEN)
                            : beats_to_boundary[7:0] - 8'd1;
 
     assign burst_len_next = (cap_remaining < cap_boundary)

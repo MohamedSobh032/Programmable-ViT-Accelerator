@@ -1,73 +1,92 @@
 """
-LayerNorm golden-vector generator.
+LayerNorm golden-vector generator — Config C2 (locked).
 
-Bit-exact Python model of rtl/layer_norm/layer_norm.sv (including the
-isqrt_lut). Produces three .mem files consumed by tests/layer_norm/tb_layer_norm.sv:
+Bit-exact Python model of rtl/layer_norm/layer_norm.sv (C2 redesign:
+I-BERT variance + 560-entry log-scaled isqrt LUT + signed Q1.7 M_gamma
++ INT16 b_int + global per-LN n_gamma + zero-points both input/output).
 
+Produces .mem files consumed by tests/layer_norm/tb_layer_norm.sv:
   tests/layer_norm/golden/ln_input.mem    one 128-bit hex/line per input chunk
-  tests/layer_norm/golden/ln_params.mem   one 256-bit hex/line per param chunk
-                                          (low 128 = gamma, high 128 = beta)
+                                          (raw INT8, NOT centered by z_x)
+  tests/layer_norm/golden/ln_params.mem   one 384-bit hex/line per param chunk
+                                          (low 128 = signed M_gamma INT8 ×16,
+                                           high 256 = signed b_int INT16 ×16)
   tests/layer_norm/golden/ln_golden.mem   one 128-bit hex/line per output chunk
+  tests/layer_norm/golden/ln_cfg.mem      one 32-bit hex/line per phase:
+                                          {n_gamma[20:16], z_y[15:8], z_x[7:0]}
+  rtl/layer_norm/isqrt_log_rom.mem        560-entry, 16-bit ROM image
 
-Layout convention inside each 128-bit word: byte 0 = element 0 (low 8 bits),
-byte 15 = element 15 (high 8 bits). Matches ln_param_buf row layout and the
-TB chunk-pack helper.
+Layout convention inside each packed word: element 0 in low bits,
+element N-1 in high bits.
 
 Phases (must stay in lock-step with tb_layer_norm.sv):
-  P1 (4 ops):  C=96 , gamma=16 (1.0), beta=0   -- rows 0,1,2,3 of matrix_96
-  P2 (1 op):   C=96 , gamma=32 (2.0), beta=0   -- row 2 of matrix_96
-  P3 (1 op):   C=96 , gamma=16 (1.0), beta=8   -- row 2 of matrix_96
-  P4 (1 op):   C=192, gamma=16 (1.0), beta=0   -- ramp row
+  P1 (4 ops):  C=96 , gamma=signed, beta=0,    n_gamma=7, z_x=0,  z_y=0
+  P2 (1 op):   C=96 , gamma=2x P1,  beta=0,    n_gamma=6, z_x=0,  z_y=0
+  P3 (1 op):   C=96 , gamma=P1,     beta=8,    n_gamma=7, z_x=4,  z_y=-3
+  P4 (1 op):   C=192, gamma=P1[:],  beta=0,    n_gamma=7, z_x=0,  z_y=0
 """
 
 from __future__ import annotations
 from pathlib import Path
-
-# ---------------------------------------------------------------------------
-# isqrt LUT (mirrors rtl/layer_norm/isqrt_lut.sv exactly)
-# ---------------------------------------------------------------------------
-ISQRT_LUT = [
-    0xFFFF, 0x2000, 0x16A1, 0x127A, 0x1000, 0x0E50, 0x0D10, 0x0C18,
-    0x0B50, 0x0AAB, 0x0A1F, 0x09A6, 0x093D, 0x08E0, 0x088D, 0x0843,
-    0x0800, 0x07C3, 0x078B, 0x0757, 0x0728, 0x06FC, 0x06D3, 0x06AC,
-    0x0688, 0x0666, 0x0647, 0x0629, 0x060C, 0x05F1, 0x05D8, 0x05BF,
-    0x05A8, 0x0592, 0x057D, 0x0569, 0x0555, 0x0543, 0x0531, 0x0520,
-    0x050F, 0x04FF, 0x04F0, 0x04E1, 0x04D3, 0x04C5, 0x04B8, 0x04AB,
-    0x049E, 0x0492, 0x0487, 0x047B, 0x0470, 0x0465, 0x045B, 0x0451,
-    0x0447, 0x043D, 0x0434, 0x042B, 0x0422, 0x0419, 0x0410, 0x0408,
-    0x0400, 0x03F8, 0x03F0, 0x03E9, 0x03E1, 0x03DA, 0x03D3, 0x03CC,
-    0x03C5, 0x03BF, 0x03B8, 0x03B2, 0x03AC, 0x03A6, 0x03A0, 0x039A,
-    0x0394, 0x038E, 0x0389, 0x0383, 0x037E, 0x0379, 0x0373, 0x036E,
-    0x0369, 0x0364, 0x0360, 0x035B, 0x0356, 0x0351, 0x034D, 0x0348,
-    0x0344, 0x0340, 0x033C, 0x0337, 0x0333, 0x032F, 0x032B, 0x0327,
-    0x0323, 0x031F, 0x031C, 0x0318, 0x0314, 0x0311, 0x030D, 0x030A,
-    0x0306, 0x0303, 0x02FF, 0x02FC, 0x02F9, 0x02F5, 0x02F2, 0x02EF,
-    0x02EC, 0x02E9, 0x02E6, 0x02E3, 0x02E0, 0x02DD, 0x02DA, 0x02D7,
-    0x02D4, 0x02D1, 0x02CE, 0x02CC, 0x02C9, 0x02C6, 0x02C4, 0x02C1,
-    0x02BE, 0x02BC, 0x02B9, 0x02B7, 0x02B4, 0x02B2, 0x02AF, 0x02AD,
-    0x02AB, 0x02A8, 0x02A6, 0x02A4, 0x02A1, 0x029F, 0x029D, 0x029B,
-    0x0298, 0x0296, 0x0294, 0x0292, 0x0290, 0x028E, 0x028C, 0x028A,
-    0x0288, 0x0286, 0x0284, 0x0282, 0x0280, 0x027E, 0x027C, 0x027A,
-    0x0278, 0x0276, 0x0274, 0x0272, 0x0271, 0x026F, 0x026D, 0x026B,
-    0x0269, 0x0268, 0x0266, 0x0264, 0x0263, 0x0261, 0x025F, 0x025E,
-    0x025C, 0x025A, 0x0259, 0x0257, 0x0255, 0x0254, 0x0252, 0x0251,
-    0x024F, 0x024E, 0x024C, 0x024B, 0x0249, 0x0248, 0x0246, 0x0245,
-    0x0243, 0x0242, 0x0240, 0x023F, 0x023E, 0x023C, 0x023B, 0x0239,
-    0x0238, 0x0237, 0x0235, 0x0234, 0x0233, 0x0231, 0x0230, 0x022F,
-    0x022D, 0x022C, 0x022B, 0x022A, 0x0228, 0x0227, 0x0226, 0x0225,
-    0x0223, 0x0222, 0x0221, 0x0220, 0x021F, 0x021D, 0x021C, 0x021B,
-    0x021A, 0x0219, 0x0218, 0x0216, 0x0215, 0x0214, 0x0213, 0x0212,
-    0x0211, 0x0210, 0x020F, 0x020E, 0x020C, 0x020B, 0x020A, 0x0209,
-    0x0208, 0x0207, 0x0206, 0x0205, 0x0204, 0x0203, 0x0202, 0x0201,
-]
-assert len(ISQRT_LUT) == 256
+import math
 
 CHUNK = 16
 DATA_W = 8
 
+# ---------------------------------------------------------------------------
+# log-LUT (mirrors rtl/layer_norm/isqrt_log_lut.sv exactly)
+# ---------------------------------------------------------------------------
+LUT_MAX_EXP = 34          # E in 0..34 → 35 buckets
+LUT_MANT_BITS = 4         # 16 mantissa bins per bucket
+LUT_SIZE = (LUT_MAX_EXP + 1) * (1 << LUT_MANT_BITS)   # 35 * 16 = 560
 
+
+def build_isqrt_log_lut():
+    """Build the 560-entry ROM. Address = (E * 16 + M)."""
+    n_mant = 1 << LUT_MANT_BITS
+    lut = []
+    for e in range(LUT_MAX_EXP + 1):
+        for m in range(n_mant):
+            if e >= LUT_MANT_BITS:
+                val = ((n_mant) | m) << (e - LUT_MANT_BITS)
+            else:
+                val = m
+            val = max(val, 1)
+            lut.append(min(int(round(65536.0 / math.sqrt(val))), 0xFFFF))
+    return lut
+
+
+ISQRT_LOG_LUT = build_isqrt_log_lut()
+assert len(ISQRT_LOG_LUT) == LUT_SIZE
+
+
+def leading_bit_pos(x: int) -> int:
+    """Return floor(log2(x)) for x>=1 (CLZ-style position of highest set bit)."""
+    if x <= 0:
+        return 0
+    return x.bit_length() - 1
+
+
+def isqrt_log_lut_op(var_in: int) -> int:
+    """Bit-exact lookup. var_in is a non-negative integer (≤ 40 bits)."""
+    if var_in <= 0:
+        return 0xFFFF
+    e = leading_bit_pos(var_in)
+    if e > LUT_MAX_EXP:
+        e = LUT_MAX_EXP
+    n_mant = 1 << LUT_MANT_BITS
+    shift_amt = max(0, e - LUT_MANT_BITS)
+    mant = (var_in >> shift_amt) & (n_mant - 1)
+    addr = e * n_mant + mant
+    if addr >= LUT_SIZE:
+        addr = LUT_SIZE - 1
+    return ISQRT_LOG_LUT[addr]
+
+
+# ---------------------------------------------------------------------------
+# helpers
+# ---------------------------------------------------------------------------
 def sext(value: int, width: int) -> int:
-    """Two's-complement sign-extend a `width`-bit int to a Python signed int."""
     mask = (1 << width) - 1
     value &= mask
     sign = 1 << (width - 1)
@@ -78,60 +97,79 @@ def to_signed_byte(x: int) -> int:
     return sext(x & 0xFF, 8)
 
 
-def isqrt_addr(reg_var: int) -> int:
-    """Match SV: var<0 -> 0; |var[31:14] -> 255; else var[13:6]."""
-    rv32 = reg_var & 0xFFFFFFFF
-    if rv32 & (1 << 31):
-        return 0
-    if (rv32 >> 14) & 0x3FFFF:
-        return 255
-    return (rv32 >> 6) & 0xFF
+def sat(v: int, bits: int) -> int:
+    hi = (1 << (bits - 1)) - 1
+    lo = -(1 << (bits - 1))
+    return min(hi, max(lo, v))
 
 
-def layer_norm_op(x, gamma, beta, recip_c):
+# ---------------------------------------------------------------------------
+# C2 LayerNorm operation — bit-exact reference for the RTL datapath
+# ---------------------------------------------------------------------------
+def layer_norm_op_c2(x, M_gamma_signed, b_int, n_gamma, z_x, z_y):
     """
-    Bit-exact reference for one normalization op.
-    `x`, `gamma`, `beta` lengths must equal num_chunks * CHUNK.
-    Returns same-length list of INT8 outputs.
+    x              : list[int]  raw INT8 inputs (length C, multiple of CHUNK)
+    M_gamma_signed : list[int]  signed Q1.7 INT8 gamma encoding (length C)
+    b_int          : list[int]  signed INT16 beta encoding      (length C)
+    n_gamma        : int        global shift for this LN instance (0..30)
+    z_x            : int        signed INT8 input zero-point
+    z_y            : int        signed INT8 output zero-point
+
+    Returns        : list[int]  INT8 outputs (length C)
     """
     n = len(x)
-    assert len(gamma) == n and len(beta) == n
+    assert n == len(M_gamma_signed) == len(b_int)
     assert n % CHUNK == 0
+    C = n
 
-    acc_sum    = sext(sum(x) & 0xFFFFFFFF, 32)
-    acc_sum_sq = sext(sum(v * v for v in x) & 0xFFFFFFFF, 32)
+    qc = [int(v) - int(z_x) for v in x]
 
-    mean_q8 = sext(((acc_sum    * recip_c) >> 8)              & 0xFFFFFFFF, 32)
-    e_xsq   = sext(((acc_sum_sq * recip_c + 32768) >> 16)     & 0xFFFFFFFF, 32)
-    mean_sq = sext(((mean_q8 * mean_q8) >> 16)                & 0xFFFFFFFF, 32)
+    acc_sum    = sum(qc)
+    acc_sum_sq = sum(v * v for v in qc)
 
-    var = e_xsq - mean_sq
+    var = C * acc_sum_sq - acc_sum * acc_sum
     if var < 0:
         var = 0
-    var &= 0xFFFFFFFF
+    var &= (1 << 40) - 1
 
-    isqrt = ISQRT_LUT[isqrt_addr(var)]   # Q0.16, treated unsigned
+    isqrt_val = isqrt_log_lut_op(var)
+
+    total_s = 16 + int(n_gamma)
+    half = 1 << (total_s - 1)
 
     out = []
-    for i, xi in enumerate(x):
-        dev_q8 = sext(((xi << 8) - mean_q8) & 0xFFFFFFFF, 32)
-        prod   = dev_q8 * isqrt
-        normed = sext(((prod + 8388608) >> 24) & 0xFFFFFFFF, 32)
-        prod_g = sext((normed * gamma[i]) & 0xFFFFFFFF, 32)
-        biased = (prod_g + beta[i] + 8) >> 4
-        if biased > 127:
-            out.append(127)
-        elif biased < -128:
-            out.append(-128)
-        else:
-            out.append(biased)
+    for i in range(C):
+        dev = C * qc[i] - acc_sum
+        prod = dev * isqrt_val
+        prod_g = prod * int(M_gamma_signed[i])
+        s = prod_g + half
+        # Python's `>>` on negative ints is arithmetic (floor) shift, matches RTL `>>>`.
+        y_int = (s >> total_s) + int(b_int[i]) + int(z_y)
+        out.append(sat(y_int, 8))
     return out
 
 
+def layer_norm_op(x, gamma_signed, b_int, packed_cfg):
+    """
+    Backward-compat shim used by software_verifications/top/gen_verify.py.
+
+    `packed_cfg` is a 32-bit packed config word with the layout used by
+    ln_cfg.mem and the controller register file:
+        bits[7:0]   = z_x  (signed INT8, two's complement byte)
+        bits[15:8]  = z_y  (signed INT8, two's complement byte)
+        bits[20:16] = n_gamma (5-bit unsigned)
+    """
+    z_x = sext((packed_cfg >> 0) & 0xFF, 8)
+    z_y = sext((packed_cfg >> 8) & 0xFF, 8)
+    n_g = (packed_cfg >> 16) & 0x1F
+    return layer_norm_op_c2(x, gamma_signed, b_int, n_g, z_x, z_y)
+
+
 # ---------------------------------------------------------------------------
-# .mem helpers -- byte 0 in low 8 bits
+# .mem helpers
 # ---------------------------------------------------------------------------
 def pack_chunk_hex(values):
+    """16 INT8 elements → 128-bit hex word (element 0 in low bits)."""
     assert len(values) == CHUNK
     word = 0
     for i, v in enumerate(values):
@@ -140,13 +178,55 @@ def pack_chunk_hex(values):
 
 
 def pack_param_row_hex(gamma_chunk, beta_chunk):
+    """
+    Pack one ln_param_buf row.
+      Low  128 bits = 16× INT8 signed M_gamma (element 0 in low byte)
+      High 256 bits = 16× INT16 signed b_int  (element 0 in low 16 bits)
+    Total = 384 bits.
+    """
     assert len(gamma_chunk) == CHUNK and len(beta_chunk) == CHUNK
     word = 0
     for i, v in enumerate(gamma_chunk):
         word |= ((v & 0xFF) << (i * 8))
+    base = CHUNK * DATA_W
     for i, v in enumerate(beta_chunk):
-        word |= ((v & 0xFF) << ((CHUNK + i) * 8))
-    return f"{word:064x}"
+        word |= ((v & 0xFFFF) << (base + i * 16))
+    return f"{word:096x}"
+
+
+def pack_cfg_word(z_x: int, z_y: int, n_gamma: int) -> int:
+    return ((z_x & 0xFF)
+            | ((z_y & 0xFF) << 8)
+            | ((n_gamma & 0x1F) << 16))
+
+
+# ---------------------------------------------------------------------------
+# Calibration helper used by gen_verify.py: pick (M_gamma_signed, b_int,
+# n_gamma) for given fp γ,β by emulating the freeze() path of
+# QIntLayerNorm_HW with q1_signed/global.
+# ---------------------------------------------------------------------------
+def freeze_gamma_beta(gamma_fp, beta_fp, s_y):
+    """
+    Return (M_gamma_signed list[int], b_int list[int], n_gamma int).
+    """
+    qbits = 8
+    qbits_eff = qbits - 1
+    a_fp = [g / s_y for g in gamma_fp]
+    abs_max = max(abs(x) for x in a_fp) if a_fp else 1.0
+    if abs_max == 0:
+        global_exp = 0
+    else:
+        _, global_exp = math.frexp(abs_max)
+    n_gamma = max(0, qbits_eff - global_exp)
+    scale = 1 << n_gamma
+    M_gamma = []
+    for v in a_fp:
+        m = int(round(v * scale))
+        m = max(-(1 << qbits_eff), min((1 << qbits_eff) - 1, m))
+        M_gamma.append(m)
+    b_int = [int(round(b / s_y)) for b in beta_fp]
+    b_int = [max(-(1 << 15), min((1 << 15) - 1, b)) for b in b_int]
+    return M_gamma, b_int, n_gamma
 
 
 # ---------------------------------------------------------------------------
@@ -154,17 +234,9 @@ def pack_param_row_hex(gamma_chunk, beta_chunk):
 # ---------------------------------------------------------------------------
 def build_matrix_96():
     rows = [[0] * 96 for _ in range(4)]
-
-    # Row 0: ramp (wraps to int8)
     rows[0] = [to_signed_byte(i) for i in range(96)]
-
-    # Row 1: constant 42
     rows[1] = [42] * 96
-
-    # Row 2: alternating +/-50
     rows[2] = [50 if (i % 2 == 0) else -50 for i in range(96)]
-
-    # Row 3: hand-listed pattern (mirrors tb_layer_norm.sv init_test_data)
     pattern = [
          10, -20,  30, -40,  50, -60,  70, -80,
          15, -25,  35, -45,  55, -65,  75, -85,
@@ -179,7 +251,6 @@ def build_matrix_96():
           6, -16,  26, -36,  46, -56,  66, -76,
           4, -14,  24, -34,  44, -54,  64, -74,
     ]
-    assert len(pattern) == 96
     rows[3] = pattern
     return rows
 
@@ -188,62 +259,109 @@ def build_matrix_192():
     return [to_signed_byte(i) for i in range(192)]
 
 
+# ---------------------------------------------------------------------------
+# Phase definitions
+# ---------------------------------------------------------------------------
+def build_phases():
+    m96 = build_matrix_96()
+    m192 = build_matrix_192()
+
+    g_p1 = [16 if (i % 2 == 0) else -12 for i in range(96)]
+    b_p1 = [0] * 96
+
+    g_p2 = [2 * v for v in g_p1]
+    b_p2 = [0] * 96
+
+    g_p3 = list(g_p1)
+    b_p3 = [8] * 96
+
+    g_p4 = (g_p1 + g_p1)[:192]
+    b_p4 = [0] * 192
+
+    phases = []
+    for r in range(4):
+        phases.append({
+            "label":   f"P1.row{r}",
+            "x":       m96[r],
+            "gamma":   g_p1,
+            "beta":    b_p1,
+            "n_gamma": 7,
+            "z_x":     0,
+            "z_y":     0,
+            "C":       96,
+        })
+    phases.append({
+        "label": "P2", "x": m96[2], "gamma": g_p2, "beta": b_p2,
+        "n_gamma": 6, "z_x": 0, "z_y": 0, "C": 96,
+    })
+    phases.append({
+        "label": "P3", "x": m96[2], "gamma": g_p3, "beta": b_p3,
+        "n_gamma": 7, "z_x": 4, "z_y": -3, "C": 96,
+    })
+    phases.append({
+        "label": "P4", "x": m192, "gamma": g_p4, "beta": b_p4,
+        "n_gamma": 7, "z_x": 0, "z_y": 0, "C": 192,
+    })
+    return phases
+
+
+# Group consecutive ops that share gamma/beta into one param load.
+def build_param_loads(phases):
+    loads = []
+    last = None
+    for ph in phases:
+        key = (tuple(ph["gamma"]), tuple(ph["beta"]), len(ph["gamma"]) // CHUNK)
+        if key != last:
+            loads.append((list(ph["gamma"]), list(ph["beta"]),
+                          len(ph["gamma"]) // CHUNK))
+            last = key
+    return loads
+
+
+# ---------------------------------------------------------------------------
+# Main
+# ---------------------------------------------------------------------------
 def main():
-    out_dir = Path(__file__).resolve().parent.parent / "tests" / "layer_norm" / "golden"
+    repo_root = Path(__file__).resolve().parents[2]
+    out_dir = repo_root / "tests" / "layer_norm" / "golden"
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    matrix_96  = build_matrix_96()
-    matrix_192 = build_matrix_192()
+    phases = build_phases()
+    param_loads = build_param_loads(phases)
 
-    # Operation list -- must match tb_layer_norm.sv phase orchestration.
-    # Each entry: (input_vector, gamma_const, beta_const, recip_c)
-    OPS = []
-    # PHASE 1: 4 rows of C=96 with gamma=16, beta=0, recip_c=683
-    for r in range(4):
-        OPS.append((matrix_96[r], 16, 0, 683))
-    # PHASE 2: row 2, gamma=32, beta=0
-    OPS.append((matrix_96[2], 32, 0, 683))
-    # PHASE 3: row 2, gamma=16, beta=8
-    OPS.append((matrix_96[2], 16, 8, 683))
-    # PHASE 4: ramp row C=192, gamma=16, beta=0, recip_c=341
-    OPS.append((matrix_192, 16, 0, 341))
-
-    # Param-load schedule -- TB calls load_params(0,...) before each phase boundary.
-    # One param-set per distinct (gamma, beta, num_chunks) loaded into chunk 0..n-1.
-    PARAM_LOADS = [
-        (16, 0, 6),    # before P1
-        (32, 0, 6),    # before P2
-        (16, 8, 6),    # before P3
-        (16, 0, 12),   # before P4
-    ]
-
-    # Emit input + golden, in op order
-    in_lines  = []
+    in_lines = []
     out_lines = []
-    for x, g_val, b_val, recip in OPS:
+    cfg_lines = []
+    for ph in phases:
+        x = ph["x"]
+        y = layer_norm_op_c2(x, ph["gamma"], ph["beta"],
+                             ph["n_gamma"], ph["z_x"], ph["z_y"])
         n_chunks = len(x) // CHUNK
-        gamma = [g_val] * len(x)
-        beta  = [b_val] * len(x)
-        y = layer_norm_op(x, gamma, beta, recip)
         for c in range(n_chunks):
-            in_lines.append(pack_chunk_hex(x[c*CHUNK:(c+1)*CHUNK]))
-            out_lines.append(pack_chunk_hex(y[c*CHUNK:(c+1)*CHUNK]))
+            in_lines.append(pack_chunk_hex(x[c * CHUNK:(c + 1) * CHUNK]))
+            out_lines.append(pack_chunk_hex(y[c * CHUNK:(c + 1) * CHUNK]))
+        cfg_word = pack_cfg_word(ph["z_x"], ph["z_y"], ph["n_gamma"])
+        cfg_lines.append(f"{cfg_word:08x}")
 
-    # Emit param rows, in load order
     param_lines = []
-    for g_val, b_val, n_chunks in PARAM_LOADS:
-        gamma_chunk = [g_val] * CHUNK
-        beta_chunk  = [b_val] * CHUNK
-        for _ in range(n_chunks):
-            param_lines.append(pack_param_row_hex(gamma_chunk, beta_chunk))
+    for gamma_full, beta_full, n_chunks in param_loads:
+        for c in range(n_chunks):
+            g_chunk = gamma_full[c * CHUNK:(c + 1) * CHUNK]
+            b_chunk = beta_full[c * CHUNK:(c + 1) * CHUNK]
+            param_lines.append(pack_param_row_hex(g_chunk, b_chunk))
 
-    (out_dir / "ln_input.mem").write_text("\n".join(in_lines)  + "\n")
+    (out_dir / "ln_input.mem").write_text("\n".join(in_lines) + "\n")
     (out_dir / "ln_golden.mem").write_text("\n".join(out_lines) + "\n")
     (out_dir / "ln_params.mem").write_text("\n".join(param_lines) + "\n")
+    (out_dir / "ln_cfg.mem").write_text("\n".join(cfg_lines) + "\n")
+
+    rom_path = repo_root / "rtl" / "layer_norm" / "isqrt_log_rom.mem"
+    rom_path.write_text("\n".join(f"{v:04x}" for v in ISQRT_LOG_LUT) + "\n")
 
     print(f"[ln_golden_gen] wrote {len(in_lines)} input chunks, "
-          f"{len(out_lines)} golden chunks, {len(param_lines)} param rows "
-          f"to {out_dir}")
+          f"{len(out_lines)} golden chunks, {len(param_lines)} param rows, "
+          f"{len(cfg_lines)} phase cfg words to {out_dir}")
+    print(f"[ln_golden_gen] wrote {LUT_SIZE}-entry isqrt log ROM to {rom_path}")
 
 
 if __name__ == "__main__":

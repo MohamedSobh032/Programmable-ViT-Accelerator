@@ -1,30 +1,36 @@
 // ============================================================================
-// LayerNorm Module
+// LayerNorm Module -- C2 datapath (locked design)
 // ============================================================================
-// Fully parametric: accepts num_chunks (C/16) and recip_c (⌊65536/C⌋)
-// as runtime inputs. Works with any normalization dimension C.
+// Bit-exact partner to software_verifications/layernorm/ln_golden_gen.py
+//   layer_norm_op_c2().
+//
+// Design points:
+//   * Input/output zero-points (z_x, z_y) applied at FIFO read / output add
+//   * I-BERT integer variance:  var = C * Σq² − (Σq)²
+//   * 40-bit saturating variance, 16-bit Q0.16 isqrt via 560-entry log LUT
+//   * Per-LN global γ shift n_gamma; signed Q1.7 INT8 M_gamma; INT16 b_int
+//   * 2-cycle MATH_PIPE
 //
 // Streaming chunk I/O: 16 INT8 elements per cycle.
-// Internal FIFO stores the row for second-pass normalization.
-// Gamma/beta read from internal BRAM (ln_param_store).
-//
 // FSM: IDLE → LOAD_ACC → MATH_PIPE → STREAM_OUT → IDLE
 // ============================================================================
 
 module layer_norm #(
-    parameter int DATA_W     = 8,
-    parameter int CHUNK_SIZE = 16,
-    parameter int MAX_CHUNKS = 96,     // 1536 / 16
-    parameter int CHUNK_CNT_W = $clog2(MAX_CHUNKS + 1)  // 7 bits for up to 96 chunks
+    parameter int DATA_W      = 8,
+    parameter int CHUNK_SIZE  = 16,
+    parameter int MAX_CHUNKS  = 96,
+    parameter int CHUNK_CNT_W = $clog2(MAX_CHUNKS + 1)
 )(
     input  logic                            clk,
     input  logic                            rst_n,
 
     // --- Normalization configuration (latch on first chunk) ---
-    input  logic [CHUNK_CNT_W-1:0]          num_chunks,       // C / 16 (e.g. 6 for C=96)
-    input  logic [15:0]                     recip_c,          // ⌊65536 / C⌋ (e.g. 683 for C=96)
+    input  logic [CHUNK_CNT_W-1:0]          num_chunks,   // C / CHUNK_SIZE
+    input  logic signed [7:0]               cfg_z_x,      // input  zero-point
+    input  logic signed [7:0]               cfg_z_y,      // output zero-point
+    input  logic        [4:0]               cfg_n_gamma,  // global γ shift
 
-    // --- Streaming input (valid/ready handshake) ---
+    // --- Streaming input ---
     input  logic                            chunk_valid,
     output logic                            ready,
     input  logic signed [DATA_W-1:0]        chunk_in [CHUNK_SIZE],
@@ -33,143 +39,162 @@ module layer_norm #(
     output logic                            valid_out,
     output logic signed [DATA_W-1:0]        data_out [CHUNK_SIZE],
 
-    // --- Gamma/Beta parameter buffer interface (lives in processing_core) ---
+    // --- Gamma/Beta parameter buffer interface ---
     output logic [CHUNK_CNT_W-1:0]          param_rd_addr,
-    input  logic signed [DATA_W-1:0]        param_gamma [CHUNK_SIZE],
-    input  logic signed [DATA_W-1:0]        param_beta  [CHUNK_SIZE]
+    input  logic signed [DATA_W-1:0]        param_gamma [CHUNK_SIZE],  // M_gamma INT8
+    input  logic signed [15:0]              param_beta  [CHUNK_SIZE]   // b_int   INT16
 );
 
-    // (CHUNK_CNT_W is now a parameter — see module header)
-
-    // =====================================================================
+    // ====================================================================
     // FSM
-    // =====================================================================
+    // ====================================================================
     typedef enum logic [1:0] {
         IDLE       = 2'b00,
-        LOAD_ACC   = 2'b01,     // merged load + accumulate
+        LOAD_ACC   = 2'b01,
         MATH_PIPE  = 2'b10,
         STREAM_OUT = 2'b11
     } state_t;
 
     state_t current_state, next_state;
 
-    // =====================================================================
-    // Latched configuration (set on IDLE → LOAD_ACC transition)
-    // =====================================================================
-    logic [CHUNK_CNT_W-1:0]  max_chunks_reg;
-    logic [15:0]              recip_c_reg;
+    // ====================================================================
+    // Latched configuration
+    // ====================================================================
+    logic [CHUNK_CNT_W-1:0]      max_chunks_reg;
+    logic signed [7:0]           z_x_reg;
+    logic signed [7:0]           z_y_reg;
+    logic        [4:0]           n_gamma_reg;
+    logic signed [12:0]          c_reg;          // C = num_chunks << 4 (≤ 1536)
 
-    // =====================================================================
-    // Row FIFO: 48 entries × 128 bits (packed 16 × INT8)
-    // =====================================================================
+    // ====================================================================
+    // Row FIFO: stores raw INT8 input (un-centered)
+    // ====================================================================
     logic [CHUNK_SIZE*DATA_W-1:0] row_fifo [MAX_CHUNKS];
     logic [CHUNK_CNT_W-1:0]       wr_ptr;
     logic [CHUNK_CNT_W-1:0]       rd_ptr;
 
-    // Unpack FIFO read data for normalization
-    logic signed [DATA_W-1:0] fifo_elem [CHUNK_SIZE];
-    always_comb begin
-        for (int i = 0; i < CHUNK_SIZE; i++)
-            fifo_elem[i] = row_fifo[rd_ptr][i*DATA_W +: DATA_W];
-    end
-
-    // =====================================================================
-    // Accumulators
-    // =====================================================================
-    logic signed [19:0]  acc_sum;
-    logic signed [31:0]  acc_sum_sq;
-
-    logic [1:0]          math_cnt;
-
-    // Pipeline registers
-    logic signed [31:0]  reg_mean_q8;
-    logic signed [31:0]  reg_e_xsq;
-    logic signed [31:0]  reg_mean_sq;
-    logic signed [31:0]  reg_var;
-    logic        [15:0]  reg_isqrt;
-
-    // =====================================================================
-    // Adder trees on input chunks (used during LOAD_ACC)
-    // =====================================================================
-    logic signed [19:0] in_chunk_sum;
-    logic signed [31:0] in_chunk_sum_sq;
-
-    always_comb begin
-        in_chunk_sum = '0;
-        for (int i = 0; i < CHUNK_SIZE; i++)
-            in_chunk_sum = in_chunk_sum + 20'(signed'(chunk_in[i]));
-    end
-
-    always_comb begin
-        in_chunk_sum_sq = '0;
-        for (int i = 0; i < CHUNK_SIZE; i++)
-            in_chunk_sum_sq = in_chunk_sum_sq
-                + 32'(signed'(chunk_in[i])) * 32'(signed'(chunk_in[i]));
-    end
-
-    // =====================================================================
-    // Inverse square root LUT
-    // =====================================================================
-    localparam int VAR_SHIFT = 6;
-    logic [7:0]  isqrt_addr;
-    logic [15:0] isqrt_data;
-
-    assign isqrt_addr = (reg_var[31])      ? 8'd0   :
-                        (|reg_var[31:14])   ? 8'd255 :
-                        reg_var[13:VAR_SHIFT];
-
-    isqrt_lut u_isqrt_lut (
-        .addr (isqrt_addr),
-        .data (isqrt_data)
-    );
-
-    // =====================================================================
-    // Gamma/Beta parameter buffer address generation
-    // =====================================================================
-    // Pre-fetch: address set 1 cycle before data is needed (registered read).
-    // During MATH_PIPE cycle 3 → fetch chunk 0
-    // During STREAM_OUT       → fetch chunk rd_ptr+1
-    always_comb begin
-        if (current_state == MATH_PIPE && math_cnt == 2'd3)
-            param_rd_addr = '0;                                   // pre-fetch chunk 0
-        else
-            param_rd_addr = rd_ptr + CHUNK_CNT_W'(1);             // pre-fetch next
-    end
-
-    // =====================================================================
-    // Normalization datapath (combinational, reads fifo_elem + param)
-    // =====================================================================
-    logic signed [DATA_W-1:0] norm_out [CHUNK_SIZE];
-
+    logic signed [DATA_W-1:0] fifo_elem_raw [CHUNK_SIZE];
+    logic signed [9:0]        qc           [CHUNK_SIZE];   // raw - z_x  (∈ [-255,254])
     always_comb begin
         for (int i = 0; i < CHUNK_SIZE; i++) begin
-            automatic logic signed [31:0] dev_q8 =
-                (32'(signed'(fifo_elem[i])) <<< 8) - reg_mean_q8;
-
-            automatic logic signed [47:0] prod =
-                48'(dev_q8) * 48'($signed({1'b0, reg_isqrt}));
-
-            automatic logic signed [31:0] normed =
-                32'((prod + 48'sd8388608) >>> 24);
-
-            automatic logic signed [31:0] prod_g =
-                normed * 32'(signed'(param_gamma[i]));
-
-            automatic logic signed [31:0] biased =
-                (prod_g + 32'(signed'(param_beta[i])) + 32'sd8) >>> 4;
-
-            if (biased > 127)
-                norm_out[i] = 8'sd127;
-            else if (biased < -128)
-                norm_out[i] = -8'sd128;
-            else
-                norm_out[i] = biased[DATA_W-1:0];
+            fifo_elem_raw[i] = row_fifo[rd_ptr][i*DATA_W +: DATA_W];
+            qc[i]            = $signed({{2{fifo_elem_raw[i][DATA_W-1]}}, fifo_elem_raw[i]})
+                              - $signed({{2{z_x_reg[7]}}, z_x_reg});
         end
     end
 
-    // =====================================================================
-    // FSM: combinational next-state
-    // =====================================================================
+    // ====================================================================
+    // Accumulators (signed, sized for worst case C=1536, q∈[-255,254])
+    //   |Σq|       ≤ 1536 * 255   ≈ 2^19   → 32-bit safe
+    //   Σq²        ≤ 1536 * 65025 ≈ 2^27   → 32-bit safe
+    //   C * Σq²    ≤ 1536 * 2^27  ≈ 2^37.5 → need 40-bit
+    // ====================================================================
+    logic signed [31:0]  acc_sum;
+    logic signed [31:0]  acc_sum_sq;
+
+    logic                math_cnt;   // 2-cycle pipeline (0,1)
+
+    // Pipeline registers
+    logic        [39:0]  reg_var;     // unsigned 40-bit
+    logic        [15:0]  reg_isqrt;   // Q0.16
+    logic signed [31:0]  reg_acc_sum;
+    logic signed [12:0]  reg_C_lat;
+
+    // ====================================================================
+    // Input adder trees (LOAD_ACC) -- accumulate centered q = x - z_x
+    // ====================================================================
+    logic signed [13:0] in_chunk_sum;
+    logic signed [21:0] in_chunk_sum_sq;
+    always_comb begin
+        in_chunk_sum    = '0;
+        in_chunk_sum_sq = '0;
+        for (int i = 0; i < CHUNK_SIZE; i++) begin
+            automatic logic signed [9:0] qi =
+                $signed({{2{chunk_in[i][DATA_W-1]}}, chunk_in[i]})
+              - $signed({{2{cfg_z_x[7]}},          cfg_z_x});
+            in_chunk_sum    = in_chunk_sum    + 14'(qi);
+            in_chunk_sum_sq = in_chunk_sum_sq + 22'(qi * qi);
+        end
+    end
+
+    // ====================================================================
+    // Variance datapath (combinational on acc_sum / acc_sum_sq / c_reg)
+    // ====================================================================
+    logic signed [44:0] sum_sq_x_C;   // c_reg(13) * acc_sum_sq(32)
+    logic signed [63:0] sum_squared;   // acc_sum * acc_sum
+    logic signed [63:0] var_signed;
+    logic        [39:0] var_clamped;
+
+    always_comb begin
+        sum_sq_x_C  = $signed(c_reg) * acc_sum_sq;
+        sum_squared = acc_sum * acc_sum;
+        var_signed  = $signed({{19{sum_sq_x_C[44]}}, sum_sq_x_C}) - sum_squared;
+        if (var_signed < 0)
+            var_clamped = 40'd0;
+        else if (var_signed > $signed({1'b0, {40{1'b1}}}))
+            var_clamped = {40{1'b1}};
+        else
+            var_clamped = var_signed[39:0];
+    end
+
+    // ====================================================================
+    // Inverse square root LUT (combinational)
+    // ====================================================================
+    logic [15:0] isqrt_data;
+    isqrt_log_lut u_isqrt_log_lut (
+        .var_in (reg_var),
+        .data   (isqrt_data)
+    );
+
+    // ====================================================================
+    // Param buffer prefetch
+    // ====================================================================
+    always_comb begin
+        if (current_state == MATH_PIPE)
+            param_rd_addr = '0;
+        else
+            param_rd_addr = rd_ptr + CHUNK_CNT_W'(1);
+    end
+
+    // ====================================================================
+    // Per-element output datapath
+    //   dev    = C*qc[i] - acc_sum                       (signed, ~28b)
+    //   prod   = dev * isqrt                             (signed, ~44b)
+    //   prod_g = prod * M_gamma (signed INT8)            (signed, ~52b)
+    //   total_s= 16 + n_gamma                            (5..36)
+    //   shift  = (prod_g + (1 << (total_s-1))) >>> total_s
+    //   y_int  = shift + b_int + z_y                     → clamp INT8
+    // ====================================================================
+    localparam int DEV_W    = 32;
+    localparam int PROD_W   = 56;
+    localparam int PRODG_W  = 64;
+
+    logic signed [DATA_W-1:0] norm_out [CHUNK_SIZE];
+
+    always_comb begin
+        automatic logic [5:0] total_s = 6'd16 + 6'(n_gamma_reg);
+        for (int i = 0; i < CHUNK_SIZE; i++) begin
+            automatic logic signed [DEV_W-1:0]  dev    =
+                $signed(reg_C_lat) * $signed(qc[i]) - reg_acc_sum;
+            automatic logic signed [PROD_W-1:0] prod   =
+                $signed({1'b0, reg_isqrt}) * dev;
+            automatic logic signed [PRODG_W-1:0] prod_g =
+                $signed(param_gamma[i]) * prod;
+            automatic logic signed [PRODG_W-1:0] half =
+                (PRODG_W'(1)) <<< (total_s - 1);
+            automatic logic signed [PRODG_W-1:0] shifted =
+                (prod_g + half) >>> total_s;
+            automatic logic signed [31:0] y_int =
+                shifted[31:0] + 32'(signed'(param_beta[i])) + 32'(signed'(z_y_reg));
+            if (y_int >  32'sd127)  norm_out[i] =  8'sd127;
+            else if (y_int < -32'sd128) norm_out[i] = -8'sd128;
+            else norm_out[i] = y_int[DATA_W-1:0];
+        end
+    end
+
+    // ====================================================================
+    // FSM next state
+    // ====================================================================
     always_comb begin
         next_state = current_state;
         case (current_state)
@@ -177,7 +202,7 @@ module layer_norm #(
                             next_state = (num_chunks == CHUNK_CNT_W'(1)) ? MATH_PIPE : LOAD_ACC;
             LOAD_ACC:   if (chunk_valid && (wr_ptr == max_chunks_reg - 1))
                             next_state = MATH_PIPE;
-            MATH_PIPE:  if (math_cnt == 2'd3)
+            MATH_PIPE:  if (math_cnt == 1'b1)
                             next_state = STREAM_OUT;
             STREAM_OUT: if (rd_ptr == max_chunks_reg - 1)
                             next_state = IDLE;
@@ -185,81 +210,69 @@ module layer_norm #(
         endcase
     end
 
-    // =====================================================================
-    // FSM: state register
-    // =====================================================================
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) current_state <= IDLE;
         else        current_state <= next_state;
     end
 
-    // =====================================================================
-    // Datapath: sequential logic
-    // =====================================================================
     assign ready = (current_state == IDLE) || (current_state == LOAD_ACC);
 
+    // ====================================================================
+    // Sequential datapath
+    // ====================================================================
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             acc_sum         <= '0;
             acc_sum_sq      <= '0;
             wr_ptr          <= '0;
             rd_ptr          <= '0;
-            math_cnt        <= '0;
-            max_chunks_reg  <= 6'd6;
-            recip_c_reg     <= 10'd683;
-            reg_mean_q8     <= '0;
-            reg_e_xsq       <= '0;
-            reg_mean_sq     <= '0;
-            reg_var          <= '0;
-            reg_isqrt        <= '0;
-            valid_out        <= 1'b0;
+            math_cnt        <= 1'b0;
+            max_chunks_reg  <= CHUNK_CNT_W'(6);
+            z_x_reg         <= 8'sd0;
+            z_y_reg         <= 8'sd0;
+            n_gamma_reg     <= 5'd7;
+            c_reg           <= 13'sd96;
+            reg_var         <= '0;
+            reg_isqrt       <= '0;
+            reg_acc_sum     <= '0;
+            reg_C_lat       <= 13'sd96;
+            valid_out       <= 1'b0;
             for (int i = 0; i < CHUNK_SIZE; i++) data_out[i] <= '0;
         end else begin
             valid_out <= 1'b0;
 
             case (current_state)
-
-                // ─────────────────────────────────────────────────
-                // IDLE: latch config, accept first chunk
-                // ─────────────────────────────────────────────────
                 IDLE: begin
                     if (chunk_valid) begin
-                        // Latch config from inputs
                         max_chunks_reg <= num_chunks;
-                        recip_c_reg    <= recip_c;
+                        z_x_reg        <= cfg_z_x;
+                        z_y_reg        <= cfg_z_y;
+                        n_gamma_reg    <= cfg_n_gamma;
+                        c_reg          <= 13'(num_chunks) <<< 4;
 
-                        // Store first chunk in FIFO
                         for (int i = 0; i < CHUNK_SIZE; i++)
                             row_fifo[0][i*DATA_W +: DATA_W] <= chunk_in[i];
 
-                        // Accumulate first chunk
-                        acc_sum    <= in_chunk_sum;
-                        acc_sum_sq <= in_chunk_sum_sq;
-                        wr_ptr     <= 6'd1;
+                        acc_sum    <= 32'(in_chunk_sum);
+                        acc_sum_sq <= 32'(in_chunk_sum_sq);
+                        wr_ptr     <= CHUNK_CNT_W'(1);
 
-                        // Reset pipeline counters so MATH_PIPE starts clean for single-chunk case
-                        math_cnt <= '0;
+                        math_cnt <= 1'b0;
                         rd_ptr   <= '0;
                     end
                 end
 
-                // ─────────────────────────────────────────────────
-                // LOAD_ACC: receive chunks + accumulate (merged)
-                // ─────────────────────────────────────────────────
                 LOAD_ACC: begin
                     if (chunk_valid) begin
-                        // Store chunk in FIFO
                         for (int i = 0; i < CHUNK_SIZE; i++)
                             row_fifo[wr_ptr][i*DATA_W +: DATA_W] <= chunk_in[i];
 
-                        // Accumulate
-                        acc_sum    <= acc_sum    + in_chunk_sum;
-                        acc_sum_sq <= acc_sum_sq + in_chunk_sum_sq;
+                        acc_sum    <= acc_sum    + 32'(in_chunk_sum);
+                        acc_sum_sq <= acc_sum_sq + 32'(in_chunk_sum_sq);
 
-                        // Advance pointer
                         if (wr_ptr == max_chunks_reg - 1) begin
                             wr_ptr   <= '0;
-                            math_cnt <= '0;
+                            math_cnt <= 1'b0;
                             rd_ptr   <= '0;
                         end else begin
                             wr_ptr <= wr_ptr + 1'b1;
@@ -267,37 +280,20 @@ module layer_norm #(
                     end
                 end
 
-                // ─────────────────────────────────────────────────
-                // MATH_PIPE: 4-cycle statistics pipeline
-                // ─────────────────────────────────────────────────
                 MATH_PIPE: begin
                     math_cnt <= math_cnt + 1'b1;
-                    case (math_cnt)
-                        2'd0: begin
-                            // {1'b0, recip_c_reg} ensures unsigned→signed is positive
-                            reg_mean_q8 <= (acc_sum * $signed({22'd0, recip_c_reg})) >>> 8;
-                            reg_e_xsq   <= (acc_sum_sq * $signed({22'd0, recip_c_reg}) + 32768) >>> 16;
-                        end
-                        2'd1: begin
-                            reg_mean_sq <= 32'((48'(reg_mean_q8) * 48'(reg_mean_q8)) >>> 16);
-                        end
-                        2'd2: begin
-                            if (reg_e_xsq >= reg_mean_sq)
-                                reg_var <= reg_e_xsq - reg_mean_sq;
-                            else
-                                reg_var <= '0;
-                        end
-                        2'd3: begin
-                            reg_isqrt <= isqrt_data;
-                            rd_ptr    <= '0;
-                            // param_rd_addr is set combinationally to pre-fetch chunk 0
-                        end
-                    endcase
+                    if (math_cnt == 1'b0) begin
+                        // cycle 0: latch variance + acc_sum + C
+                        reg_var      <= var_clamped;
+                        reg_acc_sum  <= acc_sum;
+                        reg_C_lat    <= c_reg;
+                    end else begin
+                        // cycle 1: latch isqrt (combinational on reg_var)
+                        reg_isqrt <= isqrt_data;
+                        rd_ptr    <= '0;
+                    end
                 end
 
-                // ─────────────────────────────────────────────────
-                // STREAM_OUT: normalize from FIFO + params, output
-                // ─────────────────────────────────────────────────
                 STREAM_OUT: begin
                     for (int i = 0; i < CHUNK_SIZE; i++)
                         data_out[i] <= norm_out[i];
@@ -308,7 +304,6 @@ module layer_norm #(
                     else
                         rd_ptr <= rd_ptr + 1'b1;
                 end
-
                 default: ;
             endcase
         end

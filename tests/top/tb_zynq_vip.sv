@@ -40,7 +40,7 @@ module tb_zynq_vip;
     localparam int BIAS_DEPTH = 64;
     localparam int OB_DEPTH   = 2 * M_DIM * C_MLP_CHUNKS;          // 2352 — must hold both OB_BASE (0..1175) and OB_ATTN_BASE (1176..2351)
     localparam int AB_SLOT_WORDS = M_DIM * C_MLP_CHUNKS;           // 1176
-    localparam int AB_DEPTH   = 8 * AB_SLOT_WORDS;                 // 9408
+    localparam int AB_DEPTH   = 4 * AB_SLOT_WORDS;                 // 4704
 
     // Buffer base addresses
     localparam int BIAS_Q_BASE  = 0;
@@ -52,11 +52,12 @@ module tb_zynq_vip;
     localparam int AB_Q_BASE   = 0;
     localparam int AB_K_BASE   = 1 * AB_SLOT_WORDS;
     localparam int AB_V_BASE   = 2 * AB_SLOT_WORDS;
-    localparam int AB_S_BASE   = 3 * AB_SLOT_WORDS;
-    localparam int AB_Z_BASE   = 4 * AB_SLOT_WORDS;
-    localparam int AB_N1_BASE  = 5 * AB_SLOT_WORDS;
-    localparam int AB_H_BASE   = 6 * AB_SLOT_WORDS;
-    localparam int AB_OUT_BASE = 7 * AB_SLOT_WORDS;                // 8232
+    localparam int AB_REUSE_BASE = 3 * AB_SLOT_WORDS;
+    localparam int AB_S_BASE   = AB_REUSE_BASE;
+    localparam int AB_Z_BASE   = AB_REUSE_BASE;
+    localparam int AB_N1_BASE  = AB_REUSE_BASE;
+    localparam int AB_H_BASE   = AB_Q_BASE;
+    localparam int AB_OUT_BASE = AB_REUSE_BASE;                    // 3528
 
     localparam int LN_MAX_CHUNKS   = 96;
     localparam int LN_PARAM_DEPTH  = 1024;
@@ -89,7 +90,7 @@ module tb_zynq_vip;
     localparam int W_DRAM_ACT          = 'h34;
     localparam int W_DRAM_OUT          = 'h40;
     localparam int W_LN_NUM_CHUNKS     = 'h44;
-    localparam int W_LN_RECIP_C        = 'h48;
+    localparam int W_LN_CFG            = 'h48;
     localparam int W_AM_IS_LAST_ROW_WIN= 'h5C;
     localparam int W_AM_IS_LAST_COL_WIN= 'h60;
     localparam int W_DRAM_WT_Q         = 'h64;
@@ -131,7 +132,8 @@ module tb_zynq_vip;
     localparam logic [15:0] T_HEADS    = 16'd3;
     localparam logic [15:0] T_HEAD_DIM = 16'd32;
     localparam logic [6:0]  T_LN_CHUNKS= 7'd6;
-    localparam logic [15:0] T_LN_RECIP = 16'd683;
+    // Packed C2 LN cfg: {n_gamma[20:16], z_y[15:8], z_x[7:0]}; default zeros
+    localparam logic [31:0] T_LN_CFG   = 32'h0000_0000;
 
     localparam string VEC_DIR_DEFAULT = "software_verifications/top/via_top_vectors";
     string vec_dir;
@@ -598,7 +600,7 @@ module tb_zynq_vip;
                 nl_dump_cnt++;
             end
         end
-        // On NORM2 -> WRITEBACK transition, dump mem_c[8232] from each bank
+        // On NORM2 -> WRITEBACK transition, the output slot is at AB_OUT_BASE.
         if (prev_state == 4'd12 && cs != 4'd12) begin
             $display("[DBG] NORM2 done: nl_out_valid pulses=%0d", nl_norm2_writes);
             $display("[DBG] AB wr_ab_base during last NORM2 cycle was: %0d",
@@ -723,7 +725,7 @@ module tb_zynq_vip;
         axi_write(AXI_LITE_ADDR_W'(W_REQUANT_SHIFT), 32'h0000_0008); // shift=8
         axi_write(AXI_LITE_ADDR_W'(W_GELU_Q_SCALE),  32'h0000_0040); // q_scale=64
         axi_write(AXI_LITE_ADDR_W'(W_LN_NUM_CHUNKS), {25'd0, T_LN_CHUNKS});
-        axi_write(AXI_LITE_ADDR_W'(W_LN_RECIP_C),  {16'd0, T_LN_RECIP});
+        axi_write(AXI_LITE_ADDR_W'(W_LN_CFG),      T_LN_CFG);
         axi_write(AXI_LITE_ADDR_W'(W_AM_IS_LAST_ROW_WIN), 32'h0000_0000);
         axi_write(AXI_LITE_ADDR_W'(W_AM_IS_LAST_COL_WIN), 32'h0000_0000);
         axi_write(AXI_LITE_ADDR_W'(W_USE_SHIFT_WIN),      32'h0000_0001);
@@ -761,7 +763,9 @@ module tb_zynq_vip;
         $display("[TB][CRF] cfg_requant_shift  = %0d", DUT.zcu104_via_bd_i.system_top_0.inst.u_system_top.u_crf.cfg_requant_shift);
         $display("[TB][CRF] cfg_gelu_q_scale   = %0d", DUT.zcu104_via_bd_i.system_top_0.inst.u_system_top.u_crf.cfg_gelu_q_scale);
         $display("[TB][CRF] cfg_ln_num_chunks  = %0d", DUT.zcu104_via_bd_i.system_top_0.inst.u_system_top.u_crf.cfg_ln_num_chunks);
-        $display("[TB][CRF] cfg_ln_recip_c     = %0d", DUT.zcu104_via_bd_i.system_top_0.inst.u_system_top.u_crf.cfg_ln_recip_c);
+        $display("[TB][CRF] cfg_ln_z_x         = %0d", DUT.zcu104_via_bd_i.system_top_0.inst.u_system_top.u_crf.cfg_ln_z_x);
+        $display("[TB][CRF] cfg_ln_z_y         = %0d", DUT.zcu104_via_bd_i.system_top_0.inst.u_system_top.u_crf.cfg_ln_z_y);
+        $display("[TB][CRF] cfg_ln_n_gamma     = %0d", DUT.zcu104_via_bd_i.system_top_0.inst.u_system_top.u_crf.cfg_ln_n_gamma);
         $display("[TB][CRF] cfg_dram_wt_q      = 0x%08h  (exp 0x%08h)", DUT.zcu104_via_bd_i.system_top_0.inst.u_system_top.u_crf.cfg_dram_wt_q, DRAM_WT_Q);
         $display("[TB][CRF] cfg_dram_wt_k      = 0x%08h  (exp 0x%08h)", DUT.zcu104_via_bd_i.system_top_0.inst.u_system_top.u_crf.cfg_dram_wt_k, DRAM_WT_K);
         $display("[TB][CRF] cfg_dram_wt_v      = 0x%08h", DUT.zcu104_via_bd_i.system_top_0.inst.u_system_top.u_crf.cfg_dram_wt_v);

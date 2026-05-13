@@ -64,7 +64,9 @@ add wave -group CFG -radix hex sim:/tb_axilite_crf/cfg_dram_addr_weight
 add wave -group CFG -radix hex sim:/tb_axilite_crf/cfg_dram_addr_bias
 add wave -group CFG -radix hex sim:/tb_axilite_crf/cfg_dram_addr_out
 add wave -group CFG -radix unsigned sim:/tb_axilite_crf/cfg_ln_num_chunks
-add wave -group CFG -radix unsigned sim:/tb_axilite_crf/cfg_ln_recip_c
+add wave -group CFG -radix decimal  sim:/tb_axilite_crf/cfg_ln_z_x
+add wave -group CFG -radix decimal  sim:/tb_axilite_crf/cfg_ln_z_y
+add wave -group CFG -radix unsigned sim:/tb_axilite_crf/cfg_ln_n_gamma
 
 add wave -group CFG sim:/tb_axilite_crf/cfg_am_is_last_row_win
 add wave -group CFG sim:/tb_axilite_crf/cfg_am_is_last_col_win

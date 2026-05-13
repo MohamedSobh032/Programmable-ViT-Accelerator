@@ -29,17 +29,17 @@ module tb_system_via_top;
 
     // Memory layout — must match tb_via_top exactly
     localparam int FMIB_ROW_STRIDE = C_DIM;              // 96
-    localparam int WT_ROW_STRIDE   = C_MLP_DIM;          // 384
+    localparam int WT_ROW_STRIDE   = SA_DIM;             // PIPO tile-local row stride
     localparam int BIAS_ROW_STRIDE = C_MLP_DIM;          // 384
     localparam int OB_ROW_STRIDE   = C_MLP_DIM;          // 384
     localparam int AB_ROW_STRIDE   = C_MLP_DIM;          // 384
 
     localparam int FMIB_DEPTH = M_TILES * SA_DIM * C_CHUNKS;      // 384
-    localparam int WT_DEPTH   = C_MLP_DIM * C_MLP_CHUNKS;          // 9216
+    localparam int WT_DEPTH   = 2 * C_MLP_DIM;                     // two PIPO slots, max K=C_MLP
     localparam int BIAS_DEPTH = 64;
     localparam int OB_DEPTH   = 2 * M_DIM * C_MLP_CHUNKS;          // 2352 — must hold both OB_BASE (0..1175) and OB_ATTN_BASE (1176..2351)
     localparam int AB_SLOT_WORDS = M_DIM * C_MLP_CHUNKS;           // 1176
-    localparam int AB_DEPTH   = 8 * AB_SLOT_WORDS;                 // 9408
+    localparam int AB_DEPTH   = 4 * AB_SLOT_WORDS;                 // 4704
 
     // Buffer base addresses
     localparam int BIAS_Q_BASE  = 0;
@@ -51,17 +51,18 @@ module tb_system_via_top;
     localparam int AB_Q_BASE   = 0;
     localparam int AB_K_BASE   = 1 * AB_SLOT_WORDS;
     localparam int AB_V_BASE   = 2 * AB_SLOT_WORDS;
-    localparam int AB_S_BASE   = 3 * AB_SLOT_WORDS;
-    localparam int AB_Z_BASE   = 4 * AB_SLOT_WORDS;
-    localparam int AB_N1_BASE  = 5 * AB_SLOT_WORDS;
-    localparam int AB_H_BASE   = 6 * AB_SLOT_WORDS;
-    localparam int AB_OUT_BASE = 7 * AB_SLOT_WORDS;                // 8232
+    localparam int AB_REUSE_BASE = 3 * AB_SLOT_WORDS;
+    localparam int AB_S_BASE   = AB_REUSE_BASE;
+    localparam int AB_Z_BASE   = AB_REUSE_BASE;
+    localparam int AB_N1_BASE  = AB_REUSE_BASE;
+    localparam int AB_H_BASE   = AB_Q_BASE;
+    localparam int AB_OUT_BASE = AB_REUSE_BASE;                    // 3528
 
     localparam int LN_MAX_CHUNKS   = 96;
     localparam int LN_PARAM_DEPTH  = 1024;
     localparam int LN_CHUNK_CNT_W  = $clog2(LN_MAX_CHUNKS + 1);
     localparam int LN_PARAM_ADDR_W = $clog2(LN_MAX_CHUNKS);
-    localparam int LN_PARAM_ROW_W  = 2 * SA_DIM * DATA_WIDTH;
+    localparam int LN_PARAM_ROW_W  = SA_DIM * (DATA_WIDTH + 16); // 384b: 16 INT8 M_gamma + 16 INT16 b_int
     localparam int SM_VECTOR_DIM   = 49;
     localparam int SM_ROW_LEN_W    = $clog2(SM_VECTOR_DIM + 1);
 
@@ -88,7 +89,7 @@ module tb_system_via_top;
     localparam int W_DRAM_ACT          = 'h34;
     localparam int W_DRAM_OUT          = 'h40;
     localparam int W_LN_NUM_CHUNKS     = 'h44;
-    localparam int W_LN_RECIP_C        = 'h48;
+    localparam int W_LN_CFG            = 'h48;  // word 18: packed C2 LN cfg {n_gamma[20:16], z_y[15:8], z_x[7:0]}
     localparam int W_AM_IS_LAST_ROW_WIN= 'h5C;
     localparam int W_AM_IS_LAST_COL_WIN= 'h60;
     localparam int W_DRAM_WT_Q         = 'h64;
@@ -130,7 +131,7 @@ module tb_system_via_top;
     localparam logic [15:0] T_HEADS    = 16'd3;
     localparam logic [15:0] T_HEAD_DIM = 16'd32;
     localparam logic [6:0]  T_LN_CHUNKS= 7'd6;
-    localparam logic [15:0] T_LN_RECIP = 16'd683;
+    localparam logic [31:0] T_LN_CFG   = 32'h0000_0000; // C2 LN packed cfg (z_x=0, z_y=0, n_gamma=0)
 
     localparam string VEC_DIR_DEFAULT = "software_verifications/top/via_top_vectors";
     string vec_dir;
@@ -469,8 +470,8 @@ module tb_system_via_top;
         $display("[TB] Packed FMIB: %0d beats at 0x%08h", beat_idx, DRAM_ACT);
     endtask
 
-    // Pack weight matrix (row-major) into DRAM.
-    // buffer_subsystem MODE_ROW: for each row, chunks of SA_DIM cols.
+    // Pack weight matrix tile-major into DRAM.
+    // Layout: for each output-column tile, K rows of one SA_DIM-wide beat.
     task automatic pack_weight_to_dram(
         input logic [31:0] base_addr,
         input int rows, input int cols,
@@ -481,8 +482,8 @@ module tb_system_via_top;
         int chunks;
         chunks = (cols + SA_DIM - 1) / SA_DIM;
         beat_idx = 0;
-        for (int row = 0; row < rows; row++) begin
-            for (int ch = 0; ch < chunks; ch++) begin
+        for (int ch = 0; ch < chunks; ch++) begin
+            for (int row = 0; row < rows; row++) begin
                 logic [AXI_DATA_W-1:0] word;
                 word = '0;
                 for (int b = 0; b < SA_DIM; b++) begin
@@ -521,24 +522,45 @@ module tb_system_via_top;
         $display("[TB] Packed BIAS %-5s: %0d beats at 0x%08h", name, num_beats, base_addr);
     endtask
 
-    // Pack LN params: 2 beats per chunk (gamma then beta), from wide mem.
+    // Pack LN params: 384b row = 128b γ + 256b β. With AXI=128 → 3 beats / chunk.
+    //   Beat 0 = γ (bits[127:0])
+    //   Beats 1..LN_BEATS_β = β (bits[383:128]) split into AXI_DATA_W slices.
     task automatic pack_ln_to_dram(
         input logic [31:0] base_addr,
         input int num_chunks,
         input logic [LN_PARAM_ROW_W-1:0] src [],
         input string name
     );
+        localparam int GAMMA_BITS  = SA_DIM * DATA_WIDTH;          // 128
+        localparam int BETA_BITS   = SA_DIM * 16;                  // 256
+        localparam int BEATS_GAMMA = (GAMMA_BITS + AXI_DATA_W - 1) / AXI_DATA_W;
+        localparam int BEATS_BETA  = (BETA_BITS  + AXI_DATA_W - 1) / AXI_DATA_W;
         int beat_idx;
+        logic [AXI_DATA_W-1:0] word;
         beat_idx = 0;
         for (int ch = 0; ch < num_chunks; ch++) begin
-            // Beat 0: gamma (lower half)
-            sim_dram[((base_addr >> 4) + beat_idx) & (DRAM_WORDS-1)] =
-                src[ch][AXI_DATA_W-1:0];
-            beat_idx++;
-            // Beat 1: beta (upper half)
-            sim_dram[((base_addr >> 4) + beat_idx) & (DRAM_WORDS-1)] =
-                src[ch][2*AXI_DATA_W-1:AXI_DATA_W];
-            beat_idx++;
+            // ── γ beats ──
+            for (int s = 0; s < BEATS_GAMMA; s++) begin
+                word = '0;
+                for (int b = 0; b < AXI_DATA_W; b++) begin
+                    int bit_in_gamma = s*AXI_DATA_W + b;
+                    if (bit_in_gamma < GAMMA_BITS)
+                        word[b] = src[ch][bit_in_gamma];
+                end
+                sim_dram[((base_addr >> 4) + beat_idx) & (DRAM_WORDS-1)] = word;
+                beat_idx++;
+            end
+            // ── β beats ──
+            for (int s = 0; s < BEATS_BETA; s++) begin
+                word = '0;
+                for (int b = 0; b < AXI_DATA_W; b++) begin
+                    int bit_in_beta = s*AXI_DATA_W + b;
+                    if (bit_in_beta < BETA_BITS)
+                        word[b] = src[ch][GAMMA_BITS + bit_in_beta];
+                end
+                sim_dram[((base_addr >> 4) + beat_idx) & (DRAM_WORDS-1)] = word;
+                beat_idx++;
+            end
         end
         $display("[TB] Packed LN %-5s: %0d beats at 0x%08h", name, beat_idx, base_addr);
     endtask
@@ -761,29 +783,31 @@ module tb_system_via_top;
                 nl_dump_cnt++;
             end
         end
-        // On NORM2 -> WRITEBACK transition, dump mem_c[8232] from each bank
+        // On NORM2 -> WRITEBACK transition, dump the output base from each bank
         if (prev_state == 4'd12 && cs != 4'd12) begin
             $display("[DBG] NORM2 done: nl_out_valid pulses=%0d", nl_norm2_writes);
             $display("[DBG] AB wr_ab_base during last NORM2 cycle was: %0d",
                 dut.u_via_top.agu_wr_ab_base);
-            $display("[DBG] mem[8232]: b0=%h b1=%h b2=%h b3=%h b4=%h b5=%h b6=%h b7=%h",
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[0].mem[8232],
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[1].mem[8232],
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[2].mem[8232],
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[3].mem[8232],
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[4].mem[8232],
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[5].mem[8232],
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[6].mem[8232],
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[7].mem[8232]);
-            $display("[DBG] mem[8232]: b8=%h b9=%h b10=%h b11=%h b12=%h b13=%h b14=%h b15=%h",
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[8].mem[8232],
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[9].mem[8232],
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[10].mem[8232],
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[11].mem[8232],
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[12].mem[8232],
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[13].mem[8232],
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[14].mem[8232],
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[15].mem[8232]);
+            $display("[DBG] mem[%0d]: b0=%h b1=%h b2=%h b3=%h b4=%h b5=%h b6=%h b7=%h",
+                AB_OUT_BASE,
+                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[0].mem[AB_OUT_BASE],
+                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[1].mem[AB_OUT_BASE],
+                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[2].mem[AB_OUT_BASE],
+                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[3].mem[AB_OUT_BASE],
+                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[4].mem[AB_OUT_BASE],
+                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[5].mem[AB_OUT_BASE],
+                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[6].mem[AB_OUT_BASE],
+                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[7].mem[AB_OUT_BASE]);
+            $display("[DBG] mem[%0d]: b8=%h b9=%h b10=%h b11=%h b12=%h b13=%h b14=%h b15=%h",
+                AB_OUT_BASE,
+                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[8].mem[AB_OUT_BASE],
+                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[9].mem[AB_OUT_BASE],
+                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[10].mem[AB_OUT_BASE],
+                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[11].mem[AB_OUT_BASE],
+                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[12].mem[AB_OUT_BASE],
+                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[13].mem[AB_OUT_BASE],
+                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[14].mem[AB_OUT_BASE],
+                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[15].mem[AB_OUT_BASE]);
         end
         prev_state <= cs;
     end
@@ -869,7 +893,7 @@ module tb_system_via_top;
         axi_write(AXI_LITE_ADDR_W'(W_REQUANT_SHIFT), 32'h0000_0008); // shift=8
         axi_write(AXI_LITE_ADDR_W'(W_GELU_Q_SCALE),  32'h0000_0040); // q_scale=64
         axi_write(AXI_LITE_ADDR_W'(W_LN_NUM_CHUNKS), {25'd0, T_LN_CHUNKS});
-        axi_write(AXI_LITE_ADDR_W'(W_LN_RECIP_C),  {16'd0, T_LN_RECIP});
+        axi_write(AXI_LITE_ADDR_W'(W_LN_CFG),         T_LN_CFG);
         axi_write(AXI_LITE_ADDR_W'(W_AM_IS_LAST_ROW_WIN), 32'h0000_0000);
         axi_write(AXI_LITE_ADDR_W'(W_AM_IS_LAST_COL_WIN), 32'h0000_0000);
         axi_write(AXI_LITE_ADDR_W'(W_USE_SHIFT_WIN),      32'h0000_0001);

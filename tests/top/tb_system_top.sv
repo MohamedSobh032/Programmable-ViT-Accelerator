@@ -35,10 +35,10 @@ module tb_system_top;
     localparam int SA_DIM         = 16;
 
     localparam int FMIB_DEPTH     = 384;
-    localparam int WT_DEPTH       = 576;
+    localparam int WT_DEPTH       = 768;
     localparam int BIAS_DEPTH     = 96;
     localparam int OB_DEPTH       = 294;
-    localparam int AB_DEPTH       = 882;
+    localparam int AB_DEPTH       = 441;
 
     localparam int LN_MAX_CHUNKS  = 96;
     localparam int LN_PARAM_DEPTH = 1024;
@@ -67,7 +67,7 @@ module tb_system_top;
     localparam int W_DRAM_ACT                   = 'h34;  // word 13
     localparam int W_DRAM_OUT                   = 'h40;  // word 16
     localparam int W_LN_NUM_CHUNKS              = 'h44;  // word 17
-    localparam int W_LN_RECIP_C                 = 'h48;  // word 18
+    localparam int W_LN_CFG                     = 'h48;  // word 18 (packed C2)
     localparam int W_AM_IS_LAST_ROW_WIN         = 'h5C;  // word 23
     localparam int W_AM_IS_LAST_COL_WIN         = 'h60;  // word 24
     // Per-phase DRAM bases (words 25..37, byte offsets 0x64..0x94)
@@ -93,7 +93,7 @@ module tb_system_top;
     localparam logic [15:0] T_HEADS    = 16'd3;    // attention heads
     localparam logic [15:0] T_HEAD_DIM = 16'd32;   // head dim = C / num_heads
     localparam logic [6:0]  T_LN_CHUNKS= 7'd6;     // C / SA_DIM = 96 / 16
-    localparam logic [15:0] T_LN_RECIP_C = 16'd683; // 65,536 / 96 = 683 as INT16
+    localparam logic [31:0] T_LN_CFG    = 32'h0000_0000; // C2 LN packed cfg (z_x=0,z_y=0,n_gamma=0)
 
     // DRAM bases for per-phase registers
     localparam logic [31:0] DRAM_WT_Q     = 32'h0001_0000;
@@ -475,7 +475,7 @@ module tb_system_top;
         axi_write(AXI_LITE_ADDR_W'(W_NUM_HEADS),   {16'd0, T_HEADS});
         axi_write(AXI_LITE_ADDR_W'(W_HEAD_DIM),    {16'd0, T_HEAD_DIM});
         axi_write(AXI_LITE_ADDR_W'(W_LN_NUM_CHUNKS), {25'd0, T_LN_CHUNKS});
-        axi_write(AXI_LITE_ADDR_W'(W_LN_RECIP_C), {16'd0, T_LN_RECIP_C});
+        axi_write(AXI_LITE_ADDR_W'(W_LN_CFG),     T_LN_CFG);
         // Shifted-window config: bottom-right corner window, shifted windows enabled.
         axi_write(AXI_LITE_ADDR_W'(W_AM_IS_LAST_ROW_WIN), 32'h0000_0001);
         axi_write(AXI_LITE_ADDR_W'(W_AM_IS_LAST_COL_WIN), 32'h0000_0001);

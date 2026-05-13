@@ -27,7 +27,7 @@ module systolic_array_core #(
     logic signed [DATA_WIDTH-1:0] b_skew_out [COL];
     logic [COL-1:0]               b_skew_vld;
 
-    assign a_in_valid = {ROW{feed_valid}} & row_active;
+    assign a_in_valid = {ROW{feed_valid}};
     assign b_in_valid = {COL{feed_valid}} & col_active;
 
     triangular_buffer #(
@@ -36,6 +36,7 @@ module systolic_array_core #(
     ) u_a_skew (
         .clk       (clk),
         .rst_n     (rst_n),
+        .clear     (clear_acc),
         .data_in   (a_feed),
         .valid_in  (a_in_valid),
         .data_out  (a_skew_out),
@@ -48,6 +49,7 @@ module systolic_array_core #(
     ) u_b_skew (
         .clk       (clk),
         .rst_n     (rst_n),
+        .clear     (clear_acc),
         .data_in   (b_feed),
         .valid_in  (b_in_valid),
         .data_out  (b_skew_out),

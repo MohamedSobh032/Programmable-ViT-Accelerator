@@ -28,6 +28,10 @@ module controller_core #(
     input  logic                          sa_res_last,
     input  logic                          nl_busy,
     input  logic                          nl_out_valid,
+    input  logic                          sm_buf_first_tile_ready,
+    input  logic                          sm_buf_full,
+    input  logic                          wt_read_slot,
+    input  logic                          wt_read_active,
 
     // ---- Phase id exposed to AGU ----
     output logic [3:0]                    phase_id,
@@ -54,6 +58,11 @@ module controller_core #(
     output logic [2:0]                    ctrl_nl_mode,
     output logic                          ctrl_nl_valid,
     output logic                          ctrl_am_start_mat,
+    output logic [1:0]                    ctrl_wt_slot_valid,
+    output logic [DIM_WIDTH-1:0]          ctrl_wt_slot0_col,
+    output logic [DIM_WIDTH-1:0]          ctrl_wt_slot1_col,
+    output logic                          ctrl_wt_wr_slot,
+    output logic [DIM_WIDTH-1:0]          ctrl_mem_wt_tile_col,
 
     // ---- Memory controller interface ----
     // Outputs: commands issued to mem_controller for FMIB / WT / BIAS / LN / final writeback DMA.
@@ -80,7 +89,7 @@ module controller_core #(
     logic       ln_load_pending;
     logic       nl_phase_done;
     logic       sa_writeback_done;
-    logic [3:0] prefetched_wt_phase;
+    logic [3:0] prefetched_ln_phase;
 
     logic [DIM_WIDTH-1:0] cfg_num_heads_eff;
     logic [DIM_WIDTH-1:0] cfg_head_dim_eff;
@@ -110,6 +119,7 @@ module controller_core #(
         .sa_phase_done     (sa_phase_done),
         .sa_writeback_done (sa_writeback_done),
         .nl_phase_done     (nl_phase_done),
+        .sm_buf_first_tile_ready(sm_buf_first_tile_ready),
         .last_head         (last_head),
         .norm_stage_is_mlp (norm_stage_is_mlp),
         .writeback_done    (writeback_done),
@@ -131,8 +141,9 @@ module controller_core #(
         .sa_res_last              (sa_res_last),
         .wt_load_done             (wt_load_done),
         .wt_load_done_phase       (mem_target_phase_out),
-        .prefetched_wt_phase      (prefetched_wt_phase),
         .ln_load_done             (ln_load_done),
+        .ln_load_done_phase       (mem_target_phase_out),
+        .prefetched_ln_phase      (prefetched_ln_phase),
         .cfg_head_dim_eff         (cfg_head_dim_eff),
         .pre_attn_ob_fill_last    (pre_attn_ob_fill_last),
         .sa_phase_done            (sa_phase_done),
@@ -177,7 +188,8 @@ module controller_core #(
     // NL phase fully complete : all expected output beats captured AND the
     // NL block is no longer busy (drains stale work even after the last beat).
     assign nl_phase_done      = is_nl_phase(state) && nl_out_done && !nl_busy;
-    assign sa_writeback_done  = is_sa_stream_nl_phase(state) && nl_out_done && !nl_busy;
+    assign sa_writeback_done  = (is_sa_stream_nl_phase(state) || (state == P_S))
+                              && nl_out_done && !nl_busy;
 
     controller_phase_decode #(
         .DIM_WIDTH (DIM_WIDTH)
@@ -189,9 +201,11 @@ module controller_core #(
         .cfg_head_dim_eff         (cfg_head_dim_eff),
         .cfg_use_relu             (cfg_use_relu),
         .sa_phase_done            (sa_phase_done),
+        .sa_res_last              (sa_res_last),
         .sa_busy                  (sa_busy),
         .sa_res_valid             (sa_res_valid),
         .nl_busy                  (nl_busy),
+        .sm_buf_full              (sm_buf_full),
         .nl_in_done               (nl_in_done),
         .pre_attn_ob_fill_active  (pre_attn_ob_fill_active),
         .pre_attn_ob_fill_settle_ctr(pre_attn_ob_fill_settle_ctr),
@@ -206,13 +220,19 @@ module controller_core #(
         .ctrl_nl_mode             (ctrl_nl_mode)
     );
 
-    controller_dma_sequencer u_dma_sequencer (
+    controller_dma_sequencer #(
+        .DIM_WIDTH (DIM_WIDTH),
+        .SA_DIM    (SA_DIM)
+    ) u_dma_sequencer (
         .clk                  (clk),
         .rst_n                (rst_n),
         .phase_change         (phase_change),
         .state                (state),
         .next_state           (next_state),
-        .norm_stage_is_mlp    (norm_stage_is_mlp),
+        .cfg_C                (cfg_C),
+        .cfg_C_mlp            (cfg_C_mlp),
+        .wt_read_slot         (wt_read_slot),
+        .wt_read_active       (wt_read_active),
         .xfer_done            (xfer_done),
         .xfer_busy            (xfer_busy),
         .xfer_start           (xfer_start),
@@ -221,7 +241,12 @@ module controller_core #(
         .ln_load_done         (ln_load_done),
         .fmib_load_done       (fmib_load_done),
         .writeback_done       (writeback_done),
-        .prefetched_wt_phase  (prefetched_wt_phase),
+        .prefetched_ln_phase  (prefetched_ln_phase),
+        .wt_slot_valid        (ctrl_wt_slot_valid),
+        .wt_slot0_col         (ctrl_wt_slot0_col),
+        .wt_slot1_col         (ctrl_wt_slot1_col),
+        .wt_wr_slot           (ctrl_wt_wr_slot),
+        .mem_wt_tile_col      (ctrl_mem_wt_tile_col),
         .mem_state_dbg        (mem_state),
         .mem_target_phase_out (mem_target_phase_out)
     );

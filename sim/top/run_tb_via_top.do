@@ -34,7 +34,7 @@ vlog -sv ./rtl/relu/base_relu.sv
 vlog -sv ./rtl/relu/relu_vector.sv
 vlog -sv ./rtl/gelu/lut_based/gelu_lut_based.sv
 vlog -sv ./rtl/gelu/lut_based/gelu_vector.sv
-vlog -sv ./rtl/layer_norm/isqrt_lut.sv
+vlog -sv ./rtl/layer_norm/isqrt_log_lut.sv
 vlog -sv ./rtl/layer_norm/ln_param_buf.sv
 vlog -sv ./rtl/layer_norm/layer_norm.sv
 vlog -sv ./rtl/attnmask/attnmask.sv
@@ -80,7 +80,9 @@ add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_use_relu
 add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_requant_shift
 add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_gelu_q_scale
 add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_ln_num_chunks
-add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_ln_recip_c
+add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_ln_z_x
+add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_ln_z_y
+add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_ln_n_gamma
 add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_am_is_last_row_win
 add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_am_is_last_col_win
 add wave -group VIA_TOP sim:/tb_via_top/dut/fmib_wr_en

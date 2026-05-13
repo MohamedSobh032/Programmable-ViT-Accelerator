@@ -3,7 +3,7 @@ transcript on
 vlib work
 vmap work work
 
-vlog -sv ./rtl/layer_norm/isqrt_lut.sv
+vlog -sv ./rtl/layer_norm/isqrt_log_lut.sv
 vlog -sv ./rtl/layer_norm/ln_param_buf.sv
 vlog -sv ./rtl/layer_norm/layer_norm.sv
 vlog -sv ./tests/layer_norm/tb_layer_norm.sv
@@ -18,8 +18,10 @@ add wave sim:/tb_layer_norm/ready
 add wave sim:/tb_layer_norm/valid_out
 
 add wave -divider "Config"
-add wave -radix unsigned sim:/tb_layer_norm/num_chunks
-add wave -radix unsigned sim:/tb_layer_norm/recip_c
+add wave -radix unsigned   sim:/tb_layer_norm/num_chunks
+add wave -radix decimal    sim:/tb_layer_norm/cfg_z_x
+add wave -radix decimal    sim:/tb_layer_norm/cfg_z_y
+add wave -radix unsigned   sim:/tb_layer_norm/cfg_n_gamma
 
 add wave -divider "FSM"
 add wave sim:/tb_layer_norm/dut/current_state
@@ -32,10 +34,7 @@ add wave -radix decimal sim:/tb_layer_norm/dut/acc_sum
 add wave -radix decimal sim:/tb_layer_norm/dut/acc_sum_sq
 
 add wave -divider "Statistics"
-add wave -radix decimal sim:/tb_layer_norm/dut/reg_mean_q8
-add wave -radix decimal sim:/tb_layer_norm/dut/reg_e_xsq
-add wave -radix decimal sim:/tb_layer_norm/dut/reg_mean_sq
-add wave -radix decimal sim:/tb_layer_norm/dut/reg_var
+add wave -radix unsigned    sim:/tb_layer_norm/dut/reg_var
 add wave -radix hexadecimal sim:/tb_layer_norm/dut/reg_isqrt
 
 add wave -divider "Output"

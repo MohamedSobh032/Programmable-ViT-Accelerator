@@ -44,7 +44,8 @@
 module mem_controller #(
     parameter int AXI_DATA_W = 128,
     parameter int AXI_ADDR_W = 32,
-    parameter int BUF_ADDR_W = 12     // log2(4096)
+    parameter int BUF_ADDR_W = 12,    // log2(4096)
+    parameter int MAX_BURST_LEN = 255
 ) (
     input  logic                        clk,
     input  logic                        rst_n,
@@ -235,7 +236,8 @@ module mem_controller #(
     memory_read_unit #(
         .AXI_DATA_W (AXI_DATA_W),
         .AXI_ADDR_W (AXI_ADDR_W),
-        .BUF_ADDR_W (BUF_ADDR_W)
+        .BUF_ADDR_W (BUF_ADDR_W),
+        .MAX_BURST_LEN (MAX_BURST_LEN)
     ) u_mru (
         .clk            (clk),
         .rst_n          (rst_n),
@@ -271,7 +273,8 @@ module mem_controller #(
     memory_write_unit #(
         .AXI_DATA_W (AXI_DATA_W),
         .AXI_ADDR_W (AXI_ADDR_W),
-        .BUF_ADDR_W (BUF_ADDR_W)
+        .BUF_ADDR_W (BUF_ADDR_W),
+        .MAX_BURST_LEN (MAX_BURST_LEN)
     ) u_mwu (
         .clk            (clk),
         .rst_n          (rst_n),

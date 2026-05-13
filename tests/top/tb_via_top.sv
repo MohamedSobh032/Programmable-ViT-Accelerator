@@ -22,7 +22,7 @@ module tb_via_top;
     localparam int LN_PARAM_DEPTH = 1024;
     localparam int LN_CHUNK_CNT_W = $clog2(LN_MAX_CHUNKS + 1);
     localparam int LN_PARAM_ADDR_W = $clog2(LN_MAX_CHUNKS);
-    localparam int LN_PARAM_ROW_W  = 2 * SA_DIM * DATA_WIDTH;
+    localparam int LN_PARAM_ROW_W  = SA_DIM * (DATA_WIDTH + 16);
     localparam int XFER_CYCLES_PER_LINE = ((SA_DIM * DATA_WIDTH) + AXI_BUS_BIT_DIM - 1) / AXI_BUS_BIT_DIM;
     localparam int LN_XFER_CYCLES_PER_ROW = (LN_PARAM_ROW_W + AXI_BUS_BIT_DIM - 1) / AXI_BUS_BIT_DIM;
 
@@ -31,20 +31,20 @@ module tb_via_top;
     localparam int M_TILES      = (M_DIM + SA_DIM - 1) / SA_DIM;
 
     localparam int FMIB_ROW_STRIDE = C_DIM;
-    localparam int WT_ROW_STRIDE   = C_MLP_DIM;
+    localparam int WT_ROW_STRIDE   = SA_DIM;
     localparam int BIAS_ROW_STRIDE = C_MLP_DIM;
     localparam int OB_ROW_STRIDE   = C_MLP_DIM;
     localparam int AB_ROW_STRIDE   = C_MLP_DIM;
 
     localparam int FMIB_DEPTH = M_TILES * SA_DIM * C_CHUNKS;
-    localparam int WT_DEPTH   = C_MLP_DIM * C_MLP_CHUNKS;
+    localparam int WT_DEPTH   = 2 * C_MLP_DIM;
     localparam int BIAS_DEPTH = 64;
     localparam int OB_ROW_WORDS = OB_ROW_STRIDE / SA_DIM;
     localparam int OB_ATTN_WORDS = M_DIM * OB_ROW_WORDS;
     localparam int OB_DEPTH   = M_DIM * C_MLP_CHUNKS + OB_ATTN_WORDS;
     localparam int OB_ATTN_BASE = M_DIM * C_MLP_CHUNKS;
     localparam int AB_SLOT_WORDS = M_DIM * C_MLP_CHUNKS;
-    localparam int AB_DEPTH   = 8 * AB_SLOT_WORDS;
+    localparam int AB_DEPTH   = 4 * AB_SLOT_WORDS;
 
     localparam int FMIB_ADDR_W = $clog2(FMIB_DEPTH);
     localparam int WT_ADDR_W   = $clog2(WT_DEPTH);
@@ -62,11 +62,12 @@ module tb_via_top;
     localparam int AB_Q_BASE   = 0;
     localparam int AB_K_BASE   = 1 * AB_SLOT_WORDS;
     localparam int AB_V_BASE   = 2 * AB_SLOT_WORDS;
-    localparam int AB_S_BASE   = 3 * AB_SLOT_WORDS;
-    localparam int AB_Z_BASE   = 4 * AB_SLOT_WORDS;
-    localparam int AB_N1_BASE  = 5 * AB_SLOT_WORDS;
-    localparam int AB_H_BASE   = 6 * AB_SLOT_WORDS;
-    localparam int AB_OUT_BASE = 7 * AB_SLOT_WORDS;
+    localparam int AB_REUSE_BASE = 3 * AB_SLOT_WORDS;
+    localparam int AB_S_BASE   = AB_REUSE_BASE;
+    localparam int AB_Z_BASE   = AB_REUSE_BASE;
+    localparam int AB_N1_BASE  = AB_REUSE_BASE;
+    localparam int AB_H_BASE   = AB_Q_BASE;
+    localparam int AB_OUT_BASE = AB_REUSE_BASE;
     localparam int WRITEBACK_BEATS = M_DIM * C_CHUNKS;
 
     localparam logic [2:0] XFER_FMIB = 3'b000;
@@ -103,7 +104,9 @@ module tb_via_top;
     logic [7:0]           cfg_requant_shift;
     logic signed [15:0]   cfg_gelu_q_scale;
     logic [LN_CHUNK_CNT_W-1:0] cfg_ln_num_chunks;
-    logic [15:0]          cfg_ln_recip_c;
+    logic signed [7:0]    cfg_ln_z_x;
+    logic signed [7:0]    cfg_ln_z_y;
+    logic        [4:0]    cfg_ln_n_gamma;
     logic                 cfg_am_use_shift_win;
     logic                 cfg_am_is_last_row_win;
     logic                 cfg_am_is_last_col_win;
@@ -136,6 +139,7 @@ module tb_via_top;
     logic xfer_done;
     logic xfer_busy;
     logic [3:0] ctrl_mem_target_phase;
+    logic [DIM_WIDTH-1:0] ctrl_mem_wt_tile_col;
 
     via_top #(
         .DATA_WIDTH(DATA_WIDTH),
@@ -193,7 +197,9 @@ module tb_via_top;
         .cfg_requant_shift(cfg_requant_shift),
         .cfg_gelu_q_scale(cfg_gelu_q_scale),
         .cfg_ln_num_chunks(cfg_ln_num_chunks),
-        .cfg_ln_recip_c(cfg_ln_recip_c),
+        .cfg_ln_z_x(cfg_ln_z_x),
+        .cfg_ln_z_y(cfg_ln_z_y),
+        .cfg_ln_n_gamma(cfg_ln_n_gamma),
         .cfg_am_use_shift_win(cfg_am_use_shift_win),
         .cfg_am_is_last_row_win(cfg_am_is_last_row_win),
         .cfg_am_is_last_col_win(cfg_am_is_last_col_win),
@@ -219,7 +225,8 @@ module tb_via_top;
         .xfer_type(xfer_type),
         .xfer_done(xfer_done),
         .xfer_busy(xfer_busy),
-        .ctrl_mem_target_phase(ctrl_mem_target_phase)
+        .ctrl_mem_target_phase(ctrl_mem_target_phase),
+        .ctrl_mem_wt_tile_col(ctrl_mem_wt_tile_col)
     );
 
     logic [31:0] cfg_words [0:31];
@@ -353,7 +360,9 @@ module tb_via_top;
         cfg_requant_shift = '0;
         cfg_gelu_q_scale = '0;
         cfg_ln_num_chunks = '0;
-        cfg_ln_recip_c = '0;
+        cfg_ln_z_x = '0;
+        cfg_ln_z_y = '0;
+        cfg_ln_n_gamma = '0;
         cfg_am_use_shift_win = 1'b0;
         cfg_am_is_last_row_win = 1'b0;
         cfg_am_is_last_col_win = 1'b0;
@@ -414,7 +423,9 @@ module tb_via_top;
         cfg_requant_shift = cfg_words[8][7:0];
         cfg_gelu_q_scale = $signed(cfg_words[9][15:0]);
         cfg_ln_num_chunks = LN_CHUNK_CNT_W'(cfg_words[17]);
-        cfg_ln_recip_c = cfg_words[18][15:0];
+        cfg_ln_z_x     = cfg_words[18][7:0];
+        cfg_ln_z_y     = cfg_words[18][15:8];
+        cfg_ln_n_gamma = cfg_words[18][20:16];
         cfg_am_use_shift_win = 1'b1;
         cfg_am_is_last_row_win = cfg_words[23][0];
         cfg_am_is_last_col_win = cfg_words[24][0];
@@ -469,22 +480,18 @@ module tb_via_top;
         fmib_xfer_idx++;
     endtask
 
-    task automatic load_weight_matrix(input int sel, input int rows, input int cols, input string name);
-        int chunks;
-        chunks = (cols + SA_DIM - 1) / SA_DIM;
-        $display("[%0t] Mock DMA WT[%0d] %-5s rows=%0d cols=%0d", $time, sel, name, rows, cols);
+    task automatic load_weight_tile(input int sel, input int rows, input int cols, input string name, input int tile_col);
+        $display("[%0t] Mock DMA WT[%0d] %-5s tile_col=%0d rows=%0d cols=%0d", $time, sel, name, tile_col, rows, cols);
         for (int row = 0; row < rows; row++) begin
-            for (int chunk = 0; chunk < chunks; chunk++) begin
-                idle_dma_bus(XFER_CYCLES_PER_LINE - 1);
-                @(negedge clk);
-                wt_wr_en = 1'b1;
-                wt_wr_row_addr = WT_ADDR_W'(row);
-                wt_wr_col_addr = WT_ADDR_W'(chunk * SA_DIM);
-                for (int lane = 0; lane < SA_DIM; lane++) begin
-                    int col;
-                    col = chunk * SA_DIM + lane;
-                    wt_wr_data[lane] = (col < cols) ? wt_byte(sel, row*cols + col) : '0;
-                end
+            idle_dma_bus(XFER_CYCLES_PER_LINE - 1);
+            @(negedge clk);
+            wt_wr_en = 1'b1;
+            wt_wr_row_addr = WT_ADDR_W'(row);
+            wt_wr_col_addr = '0;
+            for (int lane = 0; lane < SA_DIM; lane++) begin
+                int col;
+                col = tile_col + lane;
+                wt_wr_data[lane] = (col < cols) ? wt_byte(sel, row*cols + col) : '0;
             end
         end
         @(negedge clk);
@@ -535,15 +542,15 @@ module tb_via_top;
     endtask
 
     task automatic service_weight_xfer();
-        case (wt_xfer_idx)
-            0: load_weight_matrix(0, C_DIM, C_DIM, "Q");
-            1: load_weight_matrix(1, C_DIM, C_DIM, "K");
-            2: load_weight_matrix(2, C_DIM, C_DIM, "V");
-            3: load_weight_matrix(3, C_DIM, C_DIM, "O");
-            4: load_weight_matrix(4, C_DIM, C_MLP_DIM, "MLP1");
-            5: load_weight_matrix(5, C_MLP_DIM, C_DIM, "MLP2");
+        case (ctrl_mem_target_phase)
+            4'd1:  load_weight_tile(0, C_DIM,     C_DIM,     "Q",    int'(ctrl_mem_wt_tile_col));
+            4'd2:  load_weight_tile(1, C_DIM,     C_DIM,     "K",    int'(ctrl_mem_wt_tile_col));
+            4'd3:  load_weight_tile(2, C_DIM,     C_DIM,     "V",    int'(ctrl_mem_wt_tile_col));
+            4'd7:  load_weight_tile(3, C_DIM,     C_DIM,     "O",    int'(ctrl_mem_wt_tile_col));
+            4'd9:  load_weight_tile(4, C_DIM,     C_MLP_DIM, "MLP1", int'(ctrl_mem_wt_tile_col));
+            4'd11: load_weight_tile(5, C_MLP_DIM, C_DIM,     "MLP2", int'(ctrl_mem_wt_tile_col));
             default: begin
-                $display("[%0t] ERROR: unexpected WT xfer index %0d", $time, wt_xfer_idx);
+                $display("[%0t] ERROR: unexpected WT target phase %0d tile_col=%0d", $time, ctrl_mem_target_phase, ctrl_mem_wt_tile_col);
                 $finish;
             end
         endcase

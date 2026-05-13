@@ -44,7 +44,8 @@ module dram_address_handler #(
     input  logic [AXI_ADDR_W-1:0]             cfg_dram_ln_norm2,
 
     // ---- MEM-FSM phase tracking (routed from controller_core) ----
-    input logic [3:0]                         mem_target_phase
+    input logic [3:0]                         mem_target_phase,
+    input logic [DIM_WIDTH-1:0]               mem_wt_tile_col
 );
 
     // ---- xfer_addr / xfer_len computation intermediate ----
@@ -58,7 +59,10 @@ module dram_address_handler #(
     // AXI_DATA_W (true for the ZCU104 build, false for the 64-bit Zedboard
     // port). The corrected expression is portable across AXI widths.
     logic [31:0]                      via_xfer_len_wide;
+    logic [31:0]                      wt_tile_idx;
+    logic [31:0]                      wt_tile_byte_offset;
     assign xfer_len = BUF_ADDR_W'(via_xfer_len_wide);
+    assign wt_tile_idx = 32'(mem_wt_tile_col) / 32'(SA_DIM);
 
     // Phase encoding — must match controller_core localparams exactly.
     localparam logic [3:0] VT_P_IDLE       = 4'd0;
@@ -95,6 +99,7 @@ module dram_address_handler #(
     always_comb begin
         xfer_addr         = '0;
         via_xfer_len_wide = '0;
+        wt_tile_byte_offset = '0;
 
         case (xfer_type)
 
@@ -112,32 +117,39 @@ module dram_address_handler #(
             end
 
             // ---- WT: load weight matrix for the upcoming SA phase ------------------------
-            // Shape [C_in × C_out] stored row-major; total_elements / ELEMS_PER_BEAT = beats.
+            // Tile-major layout: for each output-column tile, K rows of one
+            // SA_DIM-wide beat. Each WT transfer fetches one tile into a PIPO slot.
             3'b001: begin
                 case (mem_target_phase)
                     VT_P_QKV_Q: begin
-                        xfer_addr         = cfg_dram_wt_q;
-                        via_xfer_len_wide = (32'(cfg_C) * 32'(cfg_C)) / 32'(ELEMS_PER_BEAT);
+                        wt_tile_byte_offset = wt_tile_idx * 32'(cfg_C) * 32'(SA_DIM);
+                        xfer_addr         = cfg_dram_wt_q + AXI_ADDR_W'(wt_tile_byte_offset);
+                        via_xfer_len_wide = 32'(cfg_C);
                     end
                     VT_P_QKV_K: begin
-                        xfer_addr         = cfg_dram_wt_k;
-                        via_xfer_len_wide = (32'(cfg_C) * 32'(cfg_C)) / 32'(ELEMS_PER_BEAT);
+                        wt_tile_byte_offset = wt_tile_idx * 32'(cfg_C) * 32'(SA_DIM);
+                        xfer_addr         = cfg_dram_wt_k + AXI_ADDR_W'(wt_tile_byte_offset);
+                        via_xfer_len_wide = 32'(cfg_C);
                     end
                     VT_P_QKV_V: begin
-                        xfer_addr         = cfg_dram_wt_v;
-                        via_xfer_len_wide = (32'(cfg_C) * 32'(cfg_C)) / 32'(ELEMS_PER_BEAT);
+                        wt_tile_byte_offset = wt_tile_idx * 32'(cfg_C) * 32'(SA_DIM);
+                        xfer_addr         = cfg_dram_wt_v + AXI_ADDR_W'(wt_tile_byte_offset);
+                        via_xfer_len_wide = 32'(cfg_C);
                     end
                     VT_P_PROJ: begin
-                        xfer_addr         = cfg_dram_wt_proj;
-                        via_xfer_len_wide = (32'(cfg_C) * 32'(cfg_C)) / 32'(ELEMS_PER_BEAT);
+                        wt_tile_byte_offset = wt_tile_idx * 32'(cfg_C) * 32'(SA_DIM);
+                        xfer_addr         = cfg_dram_wt_proj + AXI_ADDR_W'(wt_tile_byte_offset);
+                        via_xfer_len_wide = 32'(cfg_C);
                     end
                     VT_P_MLP_GEMM1: begin
-                        xfer_addr         = cfg_dram_wt_m1;
-                        via_xfer_len_wide = (32'(cfg_C) * 32'(cfg_C_mlp)) / 32'(ELEMS_PER_BEAT);
+                        wt_tile_byte_offset = wt_tile_idx * 32'(cfg_C) * 32'(SA_DIM);
+                        xfer_addr         = cfg_dram_wt_m1 + AXI_ADDR_W'(wt_tile_byte_offset);
+                        via_xfer_len_wide = 32'(cfg_C);
                     end
                     VT_P_MLP_GEMM2: begin
-                        xfer_addr         = cfg_dram_wt_m2;
-                        via_xfer_len_wide = (32'(cfg_C_mlp) * 32'(cfg_C)) / 32'(ELEMS_PER_BEAT);
+                        wt_tile_byte_offset = wt_tile_idx * 32'(cfg_C_mlp) * 32'(SA_DIM);
+                        xfer_addr         = cfg_dram_wt_m2 + AXI_ADDR_W'(wt_tile_byte_offset);
+                        via_xfer_len_wide = 32'(cfg_C_mlp);
                     end
                     default: begin
                         xfer_addr         = '0;
@@ -179,22 +191,25 @@ module dram_address_handler #(
             end
 
             // ---- LN: load LayerNorm gamma+beta params -----------------------------------
-            // Per chunk we deliver (γ + β) = 2 * SA_DIM elements = 2 * SA_DIM*DATA_WIDTH bits.
-            // Beats per chunk = (2 * SA_DIM * DATA_WIDTH) / AXI_DATA_W = 2 * BEATS_PER_ROW.
-            // Total beats     = 2 * BEATS_PER_ROW * num_chunks.
-            //
-            // The previous version hard-coded `2 * num_chunks`, valid only when one
-            // SA_DIM-wide chunk fits in a single AXI beat (AXI=128). On 64-bit ports
-            // it under-counted by a factor of BEATS_PER_ROW.
+            // C2 layout: per chunk we deliver
+            //   γ chunk = SA_DIM × INT8  = SA_DIM*8  bits  → ceil(.../AXI_DATA_W) beats
+            //   β chunk = SA_DIM × INT16 = SA_DIM*16 bits  → ceil(.../AXI_DATA_W) beats
+            // Per-chunk beats = γ_beats + β_beats; total = num_chunks × per-chunk.
+            // For AXI=128: 1 + 2 = 3 beats / chunk. For AXI=64: 2 + 4 = 6.
             3'b011: begin
+                automatic int LN_GBITS = SA_DIM * DATA_WIDTH;          // γ
+                automatic int LN_BBITS = SA_DIM * 16;                  // β (INT16)
+                automatic int LN_GBEATS = (LN_GBITS + AXI_DATA_W - 1) / AXI_DATA_W;
+                automatic int LN_BBEATS = (LN_BBITS + AXI_DATA_W - 1) / AXI_DATA_W;
+                automatic int LN_BPC    = LN_GBEATS + LN_BBEATS;
                 case (mem_target_phase)
                     VT_P_NORM1: begin
                         xfer_addr         = cfg_dram_ln_norm1;
-                        via_xfer_len_wide = 32'(cfg_ln_num_chunks) * 32'(2 * BEATS_PER_ROW);
+                        via_xfer_len_wide = 32'(cfg_ln_num_chunks) * 32'(LN_BPC);
                     end
                     VT_P_NORM2: begin
                         xfer_addr         = cfg_dram_ln_norm2;
-                        via_xfer_len_wide = 32'(cfg_ln_num_chunks) * 32'(2 * BEATS_PER_ROW);
+                        via_xfer_len_wide = 32'(cfg_ln_num_chunks) * 32'(LN_BPC);
                     end
                     default: begin
                         xfer_addr         = '0;

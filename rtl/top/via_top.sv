@@ -20,10 +20,10 @@ module via_top #(
     parameter int SM_ROW_LEN_W    = $clog2(SM_VECTOR_DIM + 1),
 
     parameter int FMIB_DEPTH      = 384,
-    parameter int WT_DEPTH        = 576,
+    parameter int WT_DEPTH        = 768,
     parameter int BIAS_DEPTH      = 96,
     parameter int OB_DEPTH        = 2352,
-    parameter int AB_DEPTH        = 882,
+    parameter int AB_DEPTH        = 441,
 
     parameter int FMIB_ROW_STRIDE = SA_DIM,
     parameter int WT_ROW_STRIDE   = SA_DIM,
@@ -39,7 +39,9 @@ module via_top #(
     parameter int AB_ADDR_W       = $clog2(AB_DEPTH),
 
     parameter int LN_PARAM_ADDR_W = $clog2(LN_MAX_CHUNKS),
-    parameter int LN_PARAM_ROW_W  = 2 * SA_DIM * DATA_WIDTH,
+    parameter int LN_GAMMA_W      = 8,
+    parameter int LN_BETA_W       = 16,
+    parameter int LN_PARAM_ROW_W  = SA_DIM * (LN_GAMMA_W + LN_BETA_W),
 
     // AXI DMA interface widths
     parameter int AXI_ADDR_W      = 32,
@@ -48,16 +50,6 @@ module via_top #(
     // ---- AGU memory map ---- //
     // Feature Map Input Buffer
     parameter int FMIB_X_BASE     = 0,
-
-    // Weights Buffer banks. Q/K/V/O occupy separate C-wide slots inside the
-    // existing Cx4C WT footprint; MLP matrices consume the full footprint.
-    parameter int WT_PROJ_SLOT_WORDS = (WT_ROW_STRIDE >= (4 * SA_DIM)) ? (WT_ROW_STRIDE / (4 * SA_DIM)) : 0,
-    parameter int WT_Q_BASE       = 0,
-    parameter int WT_K_BASE       = WT_PROJ_SLOT_WORDS,
-    parameter int WT_V_BASE       = 2 * WT_PROJ_SLOT_WORDS,
-    parameter int WT_O_BASE       = 3 * WT_PROJ_SLOT_WORDS,
-    parameter int WT_M1_BASE      = 0,
-    parameter int WT_M2_BASE      = 0,
 
     // Bias Buffer banks
     parameter int BIAS_Q_BASE     = 0,
@@ -72,13 +64,13 @@ module via_top #(
 
     // Activation Buffer slots
     parameter int AB_Q_BASE       = 0,
-    parameter int AB_K_BASE       = 49,
-    parameter int AB_V_BASE       = 98,
-    parameter int AB_S_BASE       = 147,
-    parameter int AB_Z_BASE       = 196,
-    parameter int AB_N1_BASE      = 245,
-    parameter int AB_H_BASE       = 294,
-    parameter int AB_OUT_BASE     = 678
+    parameter int AB_K_BASE       = AB_DEPTH / 4,
+    parameter int AB_V_BASE       = 2 * (AB_DEPTH / 4),
+    parameter int AB_S_BASE       = 3 * (AB_DEPTH / 4),
+    parameter int AB_Z_BASE       = 3 * (AB_DEPTH / 4),
+    parameter int AB_N1_BASE      = 3 * (AB_DEPTH / 4),
+    parameter int AB_H_BASE       = AB_Q_BASE,
+    parameter int AB_OUT_BASE     = 3 * (AB_DEPTH / 4)
 ) (
     input  logic                              clk,
     input  logic                              rst_n,
@@ -98,7 +90,9 @@ module via_top #(
     input  logic [7:0]                        cfg_requant_shift,
     input  logic signed [15:0]                cfg_gelu_q_scale,
     input  logic [LN_CHUNK_CNT_W-1:0]         cfg_ln_num_chunks,
-    input  logic [15:0]                       cfg_ln_recip_c,
+    input  logic signed [7:0]                 cfg_ln_z_x,
+    input  logic signed [7:0]                 cfg_ln_z_y,
+    input  logic        [4:0]                 cfg_ln_n_gamma,
     input  logic                              cfg_am_use_shift_win,
     input  logic                              cfg_am_is_last_row_win,
     input  logic                              cfg_am_is_last_col_win,
@@ -136,7 +130,8 @@ module via_top #(
     output logic [2:0]                        xfer_type,
     input  logic                              xfer_done,
     input  logic                              xfer_busy,
-    output logic [3:0]                        ctrl_mem_target_phase
+    output logic [3:0]                        ctrl_mem_target_phase,
+    output logic [DIM_WIDTH-1:0]              ctrl_mem_wt_tile_col
 );
 
     // ------------------------------- internal nets -------------------------------
@@ -200,6 +195,19 @@ module via_top #(
     logic [DIM_WIDTH-1:0]             ctrl_nl_out_col;
     logic [DIM_WIDTH-1:0]             active_head_id;
     logic [DIM_WIDTH-1:0]             active_head_col;
+    logic                             ctrl_sm_buf_write;
+    logic                             ctrl_sm_buf_read_a;
+    logic                             sm_buf_first_tile_ready;
+    logic                             sm_buf_full;
+    logic [1:0]                       ctrl_wt_slot_valid;
+    logic [DIM_WIDTH-1:0]             ctrl_wt_slot0_col;
+    logic [DIM_WIDTH-1:0]             ctrl_wt_slot1_col;
+    logic                             ctrl_wt_wr_slot;
+    logic                             wt_read_slot;
+    logic                             wt_read_active;
+
+    assign ctrl_sm_buf_write = (ctrl_nl_mode == 3'd4);
+    assign ctrl_sm_buf_read_a = (phase_id == controller_core_pkg::P_V);
 
     // ------------------------------- controller -------------------------------
     controller_core #(
@@ -226,6 +234,10 @@ module via_top #(
         .sa_res_last             (sa_res_last),
         .nl_busy                 (nl_busy),
         .nl_out_valid            (nl_out_valid),
+        .sm_buf_first_tile_ready (sm_buf_first_tile_ready),
+        .sm_buf_full             (sm_buf_full),
+        .wt_read_slot            (wt_read_slot),
+        .wt_read_active          (wt_read_active),
         .phase_id                (phase_id),
         .active_head_id          (active_head_id),
         .active_head_col         (active_head_col),
@@ -244,6 +256,11 @@ module via_top #(
         .ctrl_nl_mode            (ctrl_nl_mode),
         .ctrl_nl_valid           (ctrl_nl_valid),
         .ctrl_am_start_mat       (ctrl_am_start_mat),
+        .ctrl_wt_slot_valid      (ctrl_wt_slot_valid),
+        .ctrl_wt_slot0_col       (ctrl_wt_slot0_col),
+        .ctrl_wt_slot1_col       (ctrl_wt_slot1_col),
+        .ctrl_wt_wr_slot         (ctrl_wt_wr_slot),
+        .ctrl_mem_wt_tile_col    (ctrl_mem_wt_tile_col),
         .xfer_start              (xfer_start),
         .xfer_type               (xfer_type),
         .xfer_done               (xfer_done),
@@ -261,12 +278,7 @@ module via_top #(
         .DIM_WIDTH   (DIM_WIDTH),
         .SA_DIM      (SA_DIM),
         .FMIB_X_BASE (FMIB_X_BASE),
-        .WT_Q_BASE   (WT_Q_BASE),
-        .WT_K_BASE   (WT_K_BASE),
-        .WT_V_BASE   (WT_V_BASE),
-        .WT_O_BASE   (WT_O_BASE),
-        .WT_M1_BASE  (WT_M1_BASE),
-        .WT_M2_BASE  (WT_M2_BASE),
+        .WT_SLOT_DEPTH(WT_DEPTH / 2),
         .BIAS_Q_BASE (BIAS_Q_BASE),
         .BIAS_K_BASE (BIAS_K_BASE),
         .BIAS_V_BASE (BIAS_V_BASE),
@@ -285,6 +297,8 @@ module via_top #(
     ) u_agu (
         .phase_id               (phase_id),
         .mem_target_phase       (ctrl_mem_target_phase),
+        .wt_rd_slot             (wt_read_slot),
+        .wt_wr_slot             (ctrl_wt_wr_slot),
         .active_head_col        (active_head_col),
         .norm_stage_is_mlp      (ctrl_norm_stage_is_mlp),
         .nl_in_row              (ctrl_nl_in_row),
@@ -417,6 +431,15 @@ module via_top #(
         .ctrl_ob_load_valid      (ctrl_ob_load_valid),
         .ctrl_nl_mode            (ctrl_nl_mode),
         .ctrl_nl_valid           (ctrl_nl_valid),
+        .ctrl_sm_buf_write       (ctrl_sm_buf_write),
+        .ctrl_sm_buf_read_a      (ctrl_sm_buf_read_a),
+        .ctrl_wt_slot_valid      (ctrl_wt_slot_valid),
+        .ctrl_wt_slot0_col       (ctrl_wt_slot0_col),
+        .ctrl_wt_slot1_col       (ctrl_wt_slot1_col),
+        .wt_read_slot            (wt_read_slot),
+        .wt_read_active          (wt_read_active),
+        .sm_buf_first_tile_ready (sm_buf_first_tile_ready),
+        .sm_buf_full             (sm_buf_full),
 
         // Status back to controller
         .sa_busy                 (sa_busy),
@@ -428,7 +451,9 @@ module via_top #(
         // NL configuration
         .ctrl_requant_shift      (cfg_requant_shift),
         .ctrl_ln_num_chunks      (cfg_ln_num_chunks),
-        .ctrl_ln_recip_c         (cfg_ln_recip_c),
+        .ctrl_ln_z_x             (cfg_ln_z_x),
+        .ctrl_ln_z_y             (cfg_ln_z_y),
+        .ctrl_ln_n_gamma         (cfg_ln_n_gamma),
         .ctrl_gelu_q_scale       (cfg_gelu_q_scale),
         .ctrl_am_start_mat       (ctrl_am_start_mat),
         .ctrl_am_use_shift_win   (cfg_am_use_shift_win),

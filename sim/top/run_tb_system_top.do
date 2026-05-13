@@ -159,7 +159,9 @@ add wave -radix decimal  sim:/tb_system_top/dut/cfg_gelu_q_scale
 
 add wave -divider "CRF: LayerNorm"
 add wave -radix unsigned sim:/tb_system_top/dut/cfg_ln_num_chunks
-add wave -radix unsigned sim:/tb_system_top/dut/cfg_ln_recip_c
+add wave -radix decimal sim:/tb_system_top/dut/cfg_ln_z_x
+add wave -radix decimal sim:/tb_system_top/dut/cfg_ln_z_y
+add wave -radix unsigned sim:/tb_system_top/dut/cfg_ln_n_gamma
 
 add wave -divider "CRF: Attention mask"
 add wave sim:/tb_system_top/dut/cfg_am_use_shift_win

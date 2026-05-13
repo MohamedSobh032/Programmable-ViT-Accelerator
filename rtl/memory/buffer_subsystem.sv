@@ -67,9 +67,18 @@ module buffer_subsystem #(
     parameter int ELEMS_PER_BEAT  = AXI_DATA_W / DATA_WIDTH,              // 16
     parameter int BEATS_PER_ROW   = (SA_DIM * DATA_WIDTH) / AXI_DATA_W,   // e.g. 1 for SA_DIM=16
 
-    // LN parameter buffer
-    parameter int LN_MAX_CHUNKS   = 96,
-    parameter int LN_PARAM_ADDR_W = $clog2(LN_MAX_CHUNKS),
+    // LN parameter buffer (C2: signed INT8 M_gamma + signed INT16 b_int)
+    parameter int LN_MAX_CHUNKS    = 96,
+    parameter int LN_PARAM_ADDR_W  = $clog2(LN_MAX_CHUNKS),
+    parameter int LN_GAMMA_W       = 8,
+    parameter int LN_BETA_W        = 16,
+    parameter int LN_GAMMA_BITS    = SA_DIM * LN_GAMMA_W,                 // 128
+    parameter int LN_BETA_BITS     = SA_DIM * LN_BETA_W,                  // 256
+    parameter int LN_PARAM_ROW_W   = LN_GAMMA_BITS + LN_BETA_BITS,        // 384
+    parameter int LN_BEATS_GAMMA   = (LN_GAMMA_BITS + AXI_DATA_W - 1) / AXI_DATA_W,
+    parameter int LN_BEATS_BETA    = (LN_BETA_BITS  + AXI_DATA_W - 1) / AXI_DATA_W,
+    parameter int LN_BEAT_CNT_W    = $clog2((LN_BEATS_BETA > LN_BEATS_GAMMA ?
+                                             LN_BEATS_BETA : LN_BEATS_GAMMA) + 1),
 
     // Runtime M-dimension width (element-space)
     parameter int DIM_W = 16
@@ -87,6 +96,7 @@ module buffer_subsystem #(
     input  logic                              pack_start,    // MWU xfer begins (compute→DMA)
     input  logic [2:0]                        unpack_type,   // 000/001/010/011 selector
     input  logic [3:0]                        unpack_target_phase, // controller P_* phase id (live)
+    input  logic [DIM_W-1:0]                  unpack_wt_tile_col,
 
     // ── DMA side: from mem_controller ────────────────────────────────────
     input  logic                              buf_act_a_wr_en,
@@ -131,12 +141,12 @@ module buffer_subsystem #(
     output logic [AB_ADDR_W-1:0]              ab_rd_col_c,
     input  logic signed [DATA_WIDTH-1:0]      ab_out_data [SA_DIM],
 
-    // ── LN parameter buffer write port (assembled from 2*BEATS_PER_ROW beats) ──
-    // The buffer row is one full (γ chunk ‖ β chunk) = 2*SA_DIM*DATA_WIDTH bits,
-    // independent of AXI width. Upstream this matches LN_PARAM_ROW_W.
+    // ── LN parameter buffer write port (assembled from γ + β beats) ─────
+    // The buffer row is (β chunk ‖ γ chunk) = LN_PARAM_ROW_W = 384 bits,
+    // independent of AXI width. γ is INT8, β is INT16 (C2 layout).
     output logic                              ln_param_wr_en,
     output logic [LN_PARAM_ADDR_W-1:0]        ln_param_wr_addr,
-    output logic [2*SA_DIM*DATA_WIDTH-1:0]    ln_param_wr_data,
+    output logic [LN_PARAM_ROW_W-1:0]         ln_param_wr_data,
 
     // Status (informational)
     output logic                              unpack_busy,
@@ -247,6 +257,7 @@ module buffer_subsystem #(
     // dimension per channel. Driven by the unpack_phase_q latch logic.
     localparam logic [3:0] PH_MLP_GEMM1 = 4'd9;
     logic [3:0]            unpack_phase_q;
+    logic [DIM_W-1:0]      wt_tile_col_q;
     logic [DIM_W-1:0]      wt_n_out;
     logic [DIM_W-1:0]      bias_n_out;
     assign wt_n_out   = (unpack_phase_q == PH_MLP_GEMM1) ? cfg_c_mlp_dim : cfg_c_dim;
@@ -286,7 +297,7 @@ module buffer_subsystem #(
     always_comb begin
         unique case (commit_type)
             3'b000:  begin commit_axis_off = DIM_W'(fmib_row_q); commit_wrap_dim = cfg_m_dim;    end
-            3'b001:  begin commit_axis_off = DIM_W'(wt_col_q);   commit_wrap_dim = wt_n_out;     end
+            3'b001:  begin commit_axis_off = wt_tile_col_q;       commit_wrap_dim = wt_n_out;     end
             3'b010:  begin commit_axis_off = DIM_W'(bias_col_q); commit_wrap_dim = bias_n_out;   end
             default: begin commit_axis_off = '0;                 commit_wrap_dim = cfg_m_dim;    end
         endcase
@@ -329,10 +340,14 @@ module buffer_subsystem #(
     //   BIAS: N_out = cfg_c_mlp_dim for P_MLP_GEMM1, else cfg_c_dim.
     //         Since the AGU always reads bias at row=0, BIAS never wraps
     //         the row counter — col simply increments to N_out and stops.
-    localparam logic [3:0] PH_MLP_GEMM1_DUP_UNUSED = 4'd9;
     always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n)              unpack_phase_q <= '0;
-        else if (unpack_start)   unpack_phase_q <= unpack_target_phase;
+        if (!rst_n) begin
+            unpack_phase_q  <= '0;
+            wt_tile_col_q   <= '0;
+        end else if (unpack_start) begin
+            unpack_phase_q  <= unpack_target_phase;
+            wt_tile_col_q   <= unpack_wt_tile_col;
+        end
     end
 
     always_ff @(posedge clk or negedge rst_n) begin
@@ -365,13 +380,9 @@ module buffer_subsystem #(
                             fmib_row_q <= fmib_row_q + SA_DIM;
                         end
                     end
-                    3'b001: begin // WT — MODE_ROW: col += SA_DIM, wrap on N_out
-                        if ((wt_col_q + SA_DIM) >= wt_n_out) begin
-                            wt_col_q <= '0;
-                            wt_row_q <= wt_row_q + 1'b1;
-                        end else begin
-                            wt_col_q <= wt_col_q + SA_DIM;
-                        end
+                    3'b001: begin // WT tile — one SA_DIM-wide column tile, row-major within the tile
+                        wt_row_q <= wt_row_q + 1'b1;
+                        wt_col_q <= '0;
                     end
                     3'b010: begin // BIAS — MODE_ROW vector: col += SA_DIM, row stays 0
                         // AGU always reads bias at row=0, so we keep row=0
@@ -421,7 +432,7 @@ module buffer_subsystem #(
                 3'b001: begin  // → WT (MODE_ROW)
                     wt_wr_en        = 1'b1;
                     wt_wr_row_addr  = wt_row_q;
-                    wt_wr_col_addr  = wt_col_q;
+                    wt_wr_col_addr  = '0;
                     wt_wr_data      = commit_row_elems;
                 end
                 3'b010: begin  // → BIAS (MODE_ROW)
@@ -437,43 +448,46 @@ module buffer_subsystem #(
 
     // =====================================================================
     // ─────────────────────────  LN PARAM ASSEMBLER  ─────────────────────
-    // When unpack_type_r=011, DMA beats target the LN parameter buffer
-    // (LN_MAX_CHUNKS rows of 2*SA_DIM*DATA_WIDTH bits). Each row holds
-    // (γ chunk ‖ β chunk) where each of γ, β is SA_DIM*DATA_WIDTH bits.
+    // C2 layout per LN_MAX_CHUNKS row:
+    //     bits[127:0]   = 16× INT8  signed M_gamma   (γ chunk = 128 b)
+    //     bits[383:128] = 16× INT16 signed b_int     (β chunk = 256 b)
     //
-    // One chunk takes BEATS_PER_ROW AXI beats. The assembler collects
-    // BEATS_PER_ROW γ-beats into ln_gamma_buf, then BEATS_PER_ROW β-beats;
-    // on the last β-beat it emits a single combined row write.
+    // The DMA streams γ first then β over the WT channel. Beat counts:
+    //     γ beats  = LN_BEATS_GAMMA = ceil(128 / AXI_DATA_W)
+    //     β beats  = LN_BEATS_BETA  = ceil(256 / AXI_DATA_W)
+    //   ZCU104 (AXI=128): 1 + 2 = 3 beats / row
+    //   Zedboard (AXI=64): 2 + 4 = 6 beats / row
     //
-    // For ZCU104 (AXI=128, BEATS_PER_ROW=1) this collapses to the original
-    // 2-beat assembler. For Zedboard (AXI=64, BEATS_PER_ROW=2) it performs
-    // the 4-beat assembly the LN buffer requires.
+    // Element 0 lives in the LSBs of each chunk. Beat slot s covers
+    // [s*AXI_DATA_W +: AXI_DATA_W] within its chunk.
     // =====================================================================
 
-    localparam int LN_CHUNK_BITS = SA_DIM * DATA_WIDTH;
-
-    logic [$clog2(BEATS_PER_ROW > 1 ? BEATS_PER_ROW : 2)-1:0] ln_beat_in_chunk;
+    logic [LN_BEAT_CNT_W-1:0]        ln_beat_in_chunk;
     logic                            ln_chunk_phase;    // 0=γ, 1=β
     logic [LN_PARAM_ADDR_W-1:0]      ln_chunk_idx;
-    logic [LN_CHUNK_BITS-1:0]        ln_gamma_buf;
-    logic [LN_CHUNK_BITS-1:0]        ln_beta_buf;
+    logic [LN_GAMMA_BITS-1:0]        ln_gamma_buf;
+    logic [LN_BETA_BITS-1:0]         ln_beta_buf;
 
     // Combinational view of the chunk after this beat is shifted in (used
-    // on the final beat to align the write pulse with the data).
-    logic [LN_CHUNK_BITS-1:0]        ln_gamma_next;
-    logic [LN_CHUNK_BITS-1:0]        ln_beta_next;
+    // on the final beat so the write enable aligns with the data).
+    logic [LN_GAMMA_BITS-1:0]        ln_gamma_next;
+    logic [LN_BETA_BITS-1:0]         ln_beta_next;
     always_comb begin
         ln_gamma_next = ln_gamma_buf;
         ln_beta_next  = ln_beta_buf;
-        if (BEATS_PER_ROW == 1) begin
-            ln_gamma_next = LN_CHUNK_BITS'(dma_beat_data);
-            ln_beta_next  = LN_CHUNK_BITS'(dma_beat_data);
-        end else begin
-            // Insert this beat at slot ln_beat_in_chunk (slot 0 = LSBs).
-            for (int s = 0; s < BEATS_PER_ROW; s++) begin
+        if (ln_chunk_phase == 1'b0) begin
+            // γ phase: insert beat into γ buffer at slot ln_beat_in_chunk
+            for (int s = 0; s < LN_BEATS_GAMMA; s++) begin
                 if (s == ln_beat_in_chunk) begin
-                    ln_gamma_next[s*AXI_DATA_W +: AXI_DATA_W] = dma_beat_data;
-                    ln_beta_next [s*AXI_DATA_W +: AXI_DATA_W] = dma_beat_data;
+                    ln_gamma_next[s*AXI_DATA_W +: AXI_DATA_W] =
+                        AXI_DATA_W'(dma_beat_data);
+                end
+            end
+        end else begin
+            for (int s = 0; s < LN_BEATS_BETA; s++) begin
+                if (s == ln_beat_in_chunk) begin
+                    ln_beta_next[s*AXI_DATA_W +: AXI_DATA_W] =
+                        AXI_DATA_W'(dma_beat_data);
                 end
             end
         end
@@ -490,7 +504,7 @@ module buffer_subsystem #(
             ln_gamma_buf      <= '0;
             ln_beta_buf       <= '0;
         end else begin
-            ln_param_wr_en <= 1'b0;  // default: pulse only on row commit
+            ln_param_wr_en <= 1'b0;
 
             if (unpack_start) begin
                 ln_beat_in_chunk <= '0;
@@ -500,11 +514,10 @@ module buffer_subsystem #(
                 ln_beta_buf      <= '0;
             end else if (dma_beat_valid && unpack_busy &&
                          unpack_type_r == 3'b011) begin
-
                 if (ln_chunk_phase == 1'b0) begin
                     // ── collecting γ chunk ──
                     ln_gamma_buf <= ln_gamma_next;
-                    if (ln_beat_in_chunk == BEATS_PER_ROW - 1) begin
+                    if (ln_beat_in_chunk == LN_BEAT_CNT_W'(LN_BEATS_GAMMA - 1)) begin
                         ln_beat_in_chunk <= '0;
                         ln_chunk_phase   <= 1'b1;
                     end else begin
@@ -513,14 +526,7 @@ module buffer_subsystem #(
                 end else begin
                     // ── collecting β chunk ──
                     ln_beta_buf <= ln_beta_next;
-                    if (ln_beat_in_chunk == BEATS_PER_ROW - 1) begin
-                        // Final β beat: emit the combined row write.
-                        // Use ln_beta_next so this beat's data is included
-                        // with no extra cycle of latency, and ln_gamma_buf
-                        // (already settled at end of γ phase). NOT
-                        // ln_gamma_next — that is combinational on the
-                        // current dma_beat_data and would inject β data
-                        // into the γ field.
+                    if (ln_beat_in_chunk == LN_BEAT_CNT_W'(LN_BEATS_BETA - 1)) begin
                         ln_param_wr_en   <= 1'b1;
                         ln_param_wr_addr <= ln_chunk_idx;
                         ln_param_wr_data <= {ln_beta_next, ln_gamma_buf};

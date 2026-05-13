@@ -134,7 +134,9 @@ module tb_processing_core;
     // Quant + LN cfg
     logic [7:0]                    ctrl_requant_shift;
     logic [LN_CHUNK_CNT_W-1:0]     ctrl_ln_num_chunks;
-    logic [15:0]                   ctrl_ln_recip_c;
+    logic signed [7:0]             ctrl_ln_z_x;
+    logic signed [7:0]             ctrl_ln_z_y;
+    logic        [4:0]             ctrl_ln_n_gamma;
     logic [9:0]                    ctrl_ln_param_base_addr;
     logic                          ln_cfg_wen;
     logic [LN_PARAM_ADDR_W-1:0]    ln_cfg_addr;
@@ -233,7 +235,9 @@ module tb_processing_core;
         .nl_out_valid           (nl_out_valid),
         .ctrl_requant_shift     (ctrl_requant_shift),
         .ctrl_ln_num_chunks     (ctrl_ln_num_chunks),
-        .ctrl_ln_recip_c        (ctrl_ln_recip_c),
+        .ctrl_ln_z_x            (ctrl_ln_z_x),
+        .ctrl_ln_z_y            (ctrl_ln_z_y),
+        .ctrl_ln_n_gamma        (ctrl_ln_n_gamma),
         .ln_param_wr_en         (ln_cfg_wen),
         .ln_param_wr_addr       (ln_cfg_addr),
         .ln_param_wr_data       (ln_data),
@@ -356,7 +360,9 @@ module tb_processing_core;
         ctrl_nl_valid           = 0;
         ctrl_requant_shift      = 8'd0;
         ctrl_ln_num_chunks      = LN_CHUNK_CNT_W'(LN_NUM_CHUNKS);
-        ctrl_ln_recip_c         = 16'(LN_RECIP_C);
+        ctrl_ln_z_x             = '0;
+        ctrl_ln_z_y             = '0;
+        ctrl_ln_n_gamma         = '0;
         ctrl_ln_param_base_addr = 10'd0;
         ln_cfg_wen              = 0;
         ln_cfg_addr             = 0;

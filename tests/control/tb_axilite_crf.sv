@@ -79,7 +79,9 @@ module tb_axilite_crf;
     logic [31:0]                cfg_dram_addr_bias;
     logic [31:0]                cfg_dram_addr_out;
     logic [6:0]                 cfg_ln_num_chunks;
-    logic [DIM_WIDTH-1:0]       cfg_ln_recip_c;
+    logic signed [7:0]          cfg_ln_z_x;
+    logic signed [7:0]          cfg_ln_z_y;
+    logic        [4:0]          cfg_ln_n_gamma;
     logic                       cfg_am_is_last_row_win;
     logic                       cfg_am_is_last_col_win;
 
@@ -163,7 +165,9 @@ module tb_axilite_crf;
         .cfg_dram_addr_bias     (cfg_dram_addr_bias),
         .cfg_dram_addr_out      (cfg_dram_addr_out),
         .cfg_ln_num_chunks      (cfg_ln_num_chunks),
-        .cfg_ln_recip_c         (cfg_ln_recip_c),
+        .cfg_ln_z_x             (cfg_ln_z_x),
+        .cfg_ln_z_y             (cfg_ln_z_y),
+        .cfg_ln_n_gamma         (cfg_ln_n_gamma),
         .cfg_am_is_last_row_win (cfg_am_is_last_row_win),
         .cfg_am_is_last_col_win (cfg_am_is_last_col_win)
     );
@@ -326,9 +330,11 @@ module tb_axilite_crf;
         axi_write(8'h44, 32'd6);
         check("cfg_ln_num_chunks", cfg_ln_num_chunks, 7'd6);
 
-        // Word 18: cfg_ln_recip_c = 10923
-        axi_write(8'h48, 32'd10923);
-        check("cfg_ln_recip_c", cfg_ln_recip_c, 16'd10923);
+        // Word 18: cfg_ln_packed = {n_gamma=5, z_y=-3, z_x=4} -> packed = 5<<16 | (-3 & 0xff)<<8 | (4 & 0xff)
+        axi_write(8'h48, 32'h0005_FD04);
+        check("cfg_ln_z_x",      cfg_ln_z_x,    8'sd4);
+        check("cfg_ln_z_y",      cfg_ln_z_y,    -8'sd3);
+        check("cfg_ln_n_gamma",  cfg_ln_n_gamma, 5'd5);
 
         // Word 23: cfg_am_is_last_row_win = 1
         axi_write(8'h5C, 32'd1);
@@ -360,7 +366,7 @@ module tb_axilite_crf;
             axi_read(8'h3C, rd); check("readback cfg_dram_addr_bias",rd, 32'h3000_0000);
             axi_read(8'h40, rd); check("readback cfg_dram_addr_out",rd, 32'h4000_0000);
             axi_read(8'h44, rd); check("readback cfg_ln_num_chunks",rd, 32'd6);
-            axi_read(8'h48, rd); check("readback cfg_ln_recip_c",   rd, 32'd10923);
+            axi_read(8'h48, rd); check("readback cfg_ln_packed",  rd, 32'h0005_FD04);
             axi_read(8'h5C, rd); check("readback am_is_last_row",   rd, 32'd1);
             axi_read(8'h60, rd); check("readback am_is_last_col",   rd, 32'd0);
         end

@@ -28,7 +28,7 @@
 //    15   0x3C    cfg_dram_addr_bias     32-bit  DRAM base for bias
 //    16   0x40    cfg_dram_addr_out      32-bit  DRAM base for output
 //    17   0x44    cfg_ln_num_chunks       7-bit  LayerNorm num_chunks
-//    18   0x48    cfg_ln_recip_c         16-bit  LayerNorm reciprocal C
+//    18   0x48    cfg_ln_cfg_packed      21-bit  {n_gamma[20:16], z_y[15:8], z_x[7:0]}
 //    19-22       (removed – legacy PS-driven DMA registers)
 //    23   0x5C    cfg_am_is_last_row_win  1-bit  Bottom-edge window flag
 //    24   0x60    cfg_am_is_last_col_win  1-bit  Right-edge window flag
@@ -85,9 +85,11 @@ module control_register_file #(
     output logic [31:0]                 cfg_dram_addr_bias,
     output logic [31:0]                 cfg_dram_addr_out,
 
-    // LayerNorm config
+    // LayerNorm config (C2 packed: {n_gamma[20:16], z_y[15:8], z_x[7:0]})
     output logic [6:0]                  cfg_ln_num_chunks,
-    output logic [DIM_WIDTH-1:0]        cfg_ln_recip_c,
+    output logic signed [7:0]           cfg_ln_z_x,
+    output logic signed [7:0]           cfg_ln_z_y,
+    output logic        [4:0]           cfg_ln_n_gamma,
 
     // Attention mask
     output logic                        cfg_am_use_shift_win,
@@ -127,7 +129,7 @@ module control_register_file #(
     localparam logic [5:0] W_DRAM_BIAS          = 6'd15;        // DRAM base for bias
     localparam logic [5:0] W_DRAM_OUT           = 6'd16;        // DRAM base for output
     localparam logic [5:0] W_LN_NUM_CHUNKS      = 6'd17;        // LayerNorm num_chunks
-    localparam logic [5:0] W_LN_RECIP_C         = 6'd18;        // LayerNorm reciprocal C
+    localparam logic [5:0] W_LN_CFG             = 6'd18;        // LN packed cfg {n_gamma,z_y,z_x}
     // 6'd19 -> 6'd22 removed (legacy PS-driven DMA registers)
     localparam logic [5:0] W_AM_IS_LAST_ROW_WIN = 6'd23;        // Bottom-edge window flag
     localparam logic [5:0] W_AM_IS_LAST_COL_WIN = 6'd24;        // Right-edge window flag
@@ -164,7 +166,9 @@ module control_register_file #(
             cfg_dram_addr_bias     <= '0;
             cfg_dram_addr_out      <= '0;
             cfg_ln_num_chunks      <= '0;
-            cfg_ln_recip_c         <= '0;
+            cfg_ln_z_x             <= '0;
+            cfg_ln_z_y             <= '0;
+            cfg_ln_n_gamma         <= '0;
             cfg_am_is_last_row_win <= 1'b0;
             cfg_am_is_last_col_win <= 1'b0;
             cfg_dram_wt_q          <= '0;
@@ -196,7 +200,11 @@ module control_register_file #(
                 W_DRAM_BIAS:          cfg_dram_addr_bias     <= cfg_wr_data;
                 W_DRAM_OUT:           cfg_dram_addr_out      <= cfg_wr_data;
                 W_LN_NUM_CHUNKS:      cfg_ln_num_chunks      <= cfg_wr_data[6:0];
-                W_LN_RECIP_C:         cfg_ln_recip_c         <= cfg_wr_data[DIM_WIDTH-1:0];
+                W_LN_CFG: begin
+                    cfg_ln_z_x      <= cfg_wr_data[7:0];
+                    cfg_ln_z_y      <= cfg_wr_data[15:8];
+                    cfg_ln_n_gamma  <= cfg_wr_data[20:16];
+                end
                 W_AM_IS_LAST_ROW_WIN: cfg_am_is_last_row_win <= cfg_wr_data[0];
                 W_AM_IS_LAST_COL_WIN: cfg_am_is_last_col_win <= cfg_wr_data[0];
                 W_DRAM_WT_Q:          cfg_dram_wt_q          <= cfg_wr_data;
@@ -236,7 +244,7 @@ module control_register_file #(
             W_DRAM_BIAS:          cfg_rd_data = cfg_dram_addr_bias;
             W_DRAM_OUT:           cfg_rd_data = cfg_dram_addr_out;
             W_LN_NUM_CHUNKS:      cfg_rd_data = {25'd0, cfg_ln_num_chunks};
-            W_LN_RECIP_C:         cfg_rd_data = {16'd0, cfg_ln_recip_c};
+            W_LN_CFG:             cfg_rd_data = {11'd0, cfg_ln_n_gamma, cfg_ln_z_y, cfg_ln_z_x};
             W_AM_IS_LAST_ROW_WIN: cfg_rd_data = {31'd0, cfg_am_is_last_row_win};
             W_AM_IS_LAST_COL_WIN: cfg_rd_data = {31'd0, cfg_am_is_last_col_win};
             W_DRAM_WT_Q:          cfg_rd_data = cfg_dram_wt_q;
