@@ -23,6 +23,8 @@ module tb_systolic_array_driver;
     logic [DIM_WIDTH-1:0]                    M_size;
     logic [DIM_WIDTH-1:0]                    N_size;
     logic [DIM_WIDTH-1:0]                    K_size;
+    logic                                    feed_valid;
+    logic                                    n_major_order;
 
     // A-matrix read port
     logic [DIM_WIDTH-1:0]                    a_row_addr;
@@ -33,6 +35,7 @@ module tb_systolic_array_driver;
     // B-matrix read port
     logic [DIM_WIDTH-1:0]                    b_row_addr;
     logic [DIM_WIDTH-1:0]                    b_col_addr;
+    logic [DIM_WIDTH-1:0]                    b_req_col_addr;
     logic                                    b_rd_en;
     logic signed [DATA_WIDTH-1:0]            b_col_data [COL];
 
@@ -75,12 +78,15 @@ module tb_systolic_array_driver;
         .M_size      (M_size),
         .N_size      (N_size),
         .K_size      (K_size),
+        .feed_valid  (feed_valid),
+        .n_major_order(n_major_order),
         .a_row_addr  (a_row_addr),
         .a_col_addr  (a_col_addr),
         .a_rd_en     (a_rd_en),
         .a_row_data  (a_row_data),
         .b_row_addr  (b_row_addr),
         .b_col_addr  (b_col_addr),
+        .b_req_col_addr(b_req_col_addr),
         .b_rd_en     (b_rd_en),
         .b_col_data  (b_col_data),
         .res_row_addr(res_row_addr),
@@ -269,6 +275,8 @@ module tb_systolic_array_driver;
         M_size    = '0;
         N_size    = '0;
         K_size    = '0;
+        feed_valid = 1'b1;
+        n_major_order = 1'b0;
 
         // -- Zero out memory arrays --
         for (int r = 0; r < M_MAX; r++)

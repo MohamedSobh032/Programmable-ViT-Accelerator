@@ -22,13 +22,30 @@ module systolic_array_core #(
 
     logic [ROW-1:0]               a_in_valid;
     logic [COL-1:0]               b_in_valid;
+    logic [DIM_WIDTH-1:0]         feed_count_local;
+    logic                         feed_last_local;
     logic signed [DATA_WIDTH-1:0] a_skew_out [ROW];
     logic [ROW-1:0]               a_skew_vld;
+    logic [ROW-1:0]               a_last_skew;
     logic signed [DATA_WIDTH-1:0] b_skew_out [COL];
     logic [COL-1:0]               b_skew_vld;
 
     assign a_in_valid = {ROW{feed_valid}};
     assign b_in_valid = {COL{feed_valid}} & col_active;
+    assign feed_last_local = feed_valid && (K_size != '0) && (feed_count_local == K_size - 1'b1);
+
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n)
+            feed_count_local <= '0;
+        else if (clear_acc)
+            feed_count_local <= '0;
+        else if (feed_valid) begin
+            if (feed_last_local)
+                feed_count_local <= '0;
+            else
+                feed_count_local <= feed_count_local + 1'b1;
+        end
+    end
 
     triangular_buffer #(
         .DATA_WIDTH     (DATA_WIDTH),
@@ -56,6 +73,21 @@ module systolic_array_core #(
         .valid_out (b_skew_vld)
     );
 
+    for (genvar gr = 0; gr < ROW; gr++) begin : GEN_A_LAST_SKEW
+        shift_chain #(
+            .DATA_WIDTH (1),
+            .CHAIN_LEN  (gr)
+        ) u_a_last_skew (
+            .clk       (clk),
+            .rst_n     (rst_n),
+            .clear     (clear_acc),
+            .data_in   (1'sb0),
+            .valid_in  (feed_last_local),
+            .data_out  (),
+            .valid_out (a_last_skew[gr])
+        );
+    end
+
     systolic_array_grid #(
         .ROW        (ROW),
         .COL        (COL),
@@ -71,6 +103,7 @@ module systolic_array_core #(
         .a_in            (a_skew_out),
         .b_in            (b_skew_out),
         .a_valid_in      (a_skew_vld),
+        .a_last_in       (a_last_skew),
         .b_valid_in      (b_skew_vld),
         .acc_bank0       (acc_bank0),
         .acc_bank1       (acc_bank1),

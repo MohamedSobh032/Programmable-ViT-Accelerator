@@ -19,14 +19,18 @@ generate
         assign valid_out = clear ? 1'b0 : valid_in;
 
     end else begin : shift_chain
-        logic signed [DATA_WIDTH-1:0] shift_data [CHAIN_LEN-1:0];
+        (* shreg_extract = "yes" *) logic signed [DATA_WIDTH-1:0] shift_data [CHAIN_LEN-1:0];
         logic                         shift_valid[CHAIN_LEN-1:0];
 
         always_ff @(posedge clk or negedge rst_n) begin
             integer i;
-            if (!rst_n || clear) begin
+            if (!rst_n) begin
                 for (i = 0; i < CHAIN_LEN; i++) begin
                     shift_data[i]  <= '0;
+                    shift_valid[i] <= 1'b0;
+                end
+            end else if (clear) begin
+                for (i = 0; i < CHAIN_LEN; i++) begin
                     shift_valid[i] <= 1'b0;
                 end
             end else begin

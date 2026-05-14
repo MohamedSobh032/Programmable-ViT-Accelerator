@@ -31,31 +31,20 @@ module systolic_input_selector #(
 
     always_comb begin
         for (int i = 0; i < SA_DIM; i++) begin
-            a_out[i] = '0;
-            b_out[i] = '0;
+            if (mode == 2'b00)
+                a_out[i] = fmib_input[i];
+            else if (mode != 2'b11)
+                a_out[i] = activation_input_1[i];
+            else
+                a_out[i] = '0;
+
+            if (!mode[1])
+                b_out[i] = weights_input[i];
+            else if (mode == 2'b10)
+                b_out[i] = activation_input_2[i];
+            else
+                b_out[i] = '0;
         end
-
-        unique case (mode)
-            // FMIB * Weights path (post-normalization)
-            2'b00: begin
-                a_out = fmib_input;
-                b_out = weights_input;
-            end
-
-            // Activation * Weights path (pre-normalization)
-            2'b01: begin
-                a_out = activation_input_1;
-                b_out = weights_input;
-            end
-
-            // Activation * Activation path (projection)
-            2'b10: begin
-                a_out = activation_input_1;
-                b_out = activation_input_2;
-            end
-
-            default: ;
-        endcase
     end
 
 endmodule
