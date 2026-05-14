@@ -277,9 +277,9 @@ def _precision_summary_lines(mod_type: str) -> list:
     if mod_type == "QIntLayerNorm":
         return [
             "  Input  : int8   asymmetric per-tensor",
-            "  Variance: int64  C*m2 - m1^2 (INT64 to avoid overflow for large C)",
-            "  sqrt   : float32 (unavoidable — hardware requires fp32 sqrt unit)",
-            "  Affine : fixed-point: (num * M_gamma) / C_sigma >> n_gamma * sign_gamma + b_int",
+            "  Stats  : I-BERT variance var = C*m2 - m1^2 (int64 raw accumulation)",
+            "  Norm   : Log-scaled Q0.16 inverse-sqrt LUT, deviation = C*x - m1",
+            "  Affine : fused fixed-point: (deviation * isqrt_val * M_gamma) >> (n_gamma + 16) * sign_gamma + b_int",
             "  Output : int8   clamped to [-128..127]",
         ]
     if mod_type == "QIntGELU":
@@ -736,19 +736,15 @@ def write_module_summary_log(entry: dict, mod_name: str,
             lines.append(f"    max acc ≈ {in_feat} × 127 × 127 ≈ {in_feat}×16129")
             lines.append(f"    INT32_MAX = 2147483647 → requires int64 if {in_feat} > 133165")
     elif mod_type == "QIntLayerNorm":
-        lines.append("  1. q_c = x_int - z_x                    (int64 centred)")
-        lines.append("  2. m1  = sum(q_c)                        (int64)")
-        lines.append("  3. m2  = sum(q_c^2)                      (int64)")
-        lines.append("  4. var = (C*m2 - m1^2).clamp(0)          (int64)")
-        lines.append("  5. C_sigma = isqrt(var).clamp(1)         (int64)")
-        lines.append("  6. num = C * q_c - m1                    (int64)")
-        lines.append("  7. prod = num * M_gamma                   (int64)")
-        lines.append("  8. prod_d = floor(prod / C_sigma)         (int64)")
-        lines.append("  9. y = ((prod_d + 2^(n_gamma-1)) >> n_gamma) * sign_gamma + b_int")
-        lines.append(" 10. y = y + zp_out; clamp(INT8_MIN, INT8_MAX)")
-        lines.append("")
-        lines.append("  NOTE: isqrt is pure integer. The FP32 sqrt in the original implementation")
-        lines.append("        is replaced by integer Newton-Raphson here.")
+        lines.append("  1. acc_sum    = sum(x_int)                           (int64 raw accumulation)")
+        lines.append("  2. acc_sum_sq = sum(x_int^2)                         (int64 raw accumulation)")
+        lines.append("  3. var        = (C * acc_sum_sq - acc_sum * acc_sum).clamp(0)  (I-BERT variance)")
+        lines.append("  4. isqrt_val  = LOG_ISQRT_LUT[_hw_isqrt_addr(var)]   (Q0.16 inverse sqrt)")
+        lines.append("  5. deviation  = C * x_int - acc_sum                  (int64 deviation)")
+        lines.append("  6. prod       = deviation * isqrt_val                (Q16 normalized value)")
+        lines.append("  7. prod_g     = prod * M_gamma                       (fused multiply)")
+        lines.append("  8. y = ((prod_g + 2^(n_gamma+15)) >> (n_gamma+16)) * sign_gamma + b_int")
+        lines.append("  9. y = y + zp_out; clamp(INT8_MIN, INT8_MAX)")
     elif mod_type == "QIntGELU":
         lines.append("  1. idx = (x_int + 128).clamp(0, 255)    (index into LUT)")
         lines.append("  2. y   = lut_gelu[idx]                   (int8 table lookup)")

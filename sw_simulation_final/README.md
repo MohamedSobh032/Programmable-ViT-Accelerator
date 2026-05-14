@@ -284,7 +284,7 @@ INT32 accumulator is sufficient for this model, but **INT64 is used for safety**
 
 ### 6.2 QIntLayerNorm
 
-**Role:** Integer-only Layer Normalization with affine rescaling.
+**Role:** Integer-only Layer Normalization with Config C fused affine rescaling.
 
 #### Key Attributes
 
@@ -293,9 +293,9 @@ INT32 accumulator is sufficient for this model, but **INT64 is used for safety**
 | `C` | Number of channels (normalized_shape[-1]) |
 | `s_x`, `z_x` | Input scale/zp |
 | `s_y`, `z_y` | Output scale/zp |
-| `M_gamma` | INT64 vector `[C]` — fixed-point gamma multiplier |
-| `n_gamma` | INT64 scalar — right-shift for gamma |
-| `sign_gamma` | INT64 vector `[C]` — sign of gamma (+1 or −1) |
+| `M_gamma` | INT8 vector `[C]` — fixed-point signed gamma multiplier (q1_signed) |
+| `n_gamma` | INT64 scalar — global right-shift for gamma |
+| `sign_gamma` | INT64 vector `[C]` — absorbed into M_gamma, kept as +1 |
 | `b_int` | INT64 vector `[C]` — integer bias (beta term) |
 
 #### Freeze Computation
@@ -303,10 +303,12 @@ INT32 accumulator is sufficient for this model, but **INT64 is used for safety**
 ```python
 a_fp    = gamma / s_y                          # target activation scale factors
 # Note: a_fp is NOT divided by s_x — that scale is absorbed into the normalization step
-M_gamma = round(mantissa(a_fp) × 2^30)        # Q30 (not Q31) due to sqrt range
-n_gamma = 30 - exponent(a_fp)
-sign_gamma = sign(a_fp)
-b_int   = round(beta / s_y) + z_y
+qbits_eff = 7                                  # 8-bit signed gamma (1 bit sign)
+global_exp = max(exponent(a_fp))
+n_gamma = qbits_eff - global_exp               # global shift
+M_gamma = clamp(round(a_fp * 2^n_gamma), -128, 127) # Q1.7 signed
+sign_gamma = 1                                 # sign absorbed in M_gamma
+b_int   = round(beta / s_y)
 ```
 
 #### Forward Datapath
@@ -315,18 +317,19 @@ b_int   = round(beta / s_y) + z_y
 x_int  = input.long()
 q_c    = x_int - z_x                            # [B, N, C] int64
 
-# Compute integer variance (no float needed)
-m1     = sum(q_c, dim=-1, keepdim=True)         # int64 [B, N, 1]
-m2     = sum(q_c^2, dim=-1, keepdim=True)       # int64 [B, N, 1]
-var    = (C * m2 - m1^2).clamp(min=0)           # int64 [B, N, 1]
-C_sigma = isqrt(var).clamp(min=1)               # int64 — integer sqrt
+# Compute I-BERT integer variance (no float needed)
+acc_sum    = sum(q_c, dim=-1, keepdim=True)     # int64 [B, N, 1]
+acc_sum_sq = sum(q_c^2, dim=-1, keepdim=True)   # int64 [B, N, 1]
+var        = (C * acc_sum_sq - acc_sum^2).clamp(min=0) # int64 [B, N, 1]
+isqrt_val  = isqrt_log_lut(var)                 # Q0.16 Log-scaled LUT
 
-# Affine normalization
-num    = C * q_c - m1                           # int64 [B, N, C]
-prod   = num * M_gamma                          # int64 (per-channel multiply)
-prod_d = floor(prod / C_sigma)                  # int64 integer division
-y      = ((prod_d + 2^(n_gamma-1)) >> n_gamma) * sign_gamma + b_int
-y      = clamp(y + z_y, INT8_MIN, INT8_MAX)
+# Fused affine normalization
+deviation = C * q_c - acc_sum                   # int64 [B, N, C]
+prod      = deviation * isqrt_val               # Q16 normalized value
+prod_g    = prod * M_gamma                      # fused multiply with INT8 gamma
+total_shift = 16 + n_gamma
+y         = ((prod_g + 2^(total_shift-1)) >> total_shift) * sign_gamma + b_int
+y         = clamp(y + z_y, INT8_MIN, INT8_MAX)
 ```
 
 > **Hardware note:** The `isqrt` uses Newton-Raphson integer square root:
