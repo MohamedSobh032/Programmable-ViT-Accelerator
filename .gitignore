@@ -5,6 +5,7 @@ trace_data
 # Ignore Python bytecode files and cache directories
 __pycache__
 *.pt
+*.pth
 
 # Ignore ModelSim generated files
 work
@@ -22,6 +23,8 @@ wlft*
 via_zcu104_system
 vivado*.log
 vivado*.jou
+*.xpr
+project_1*
 
 # Ignore log files and memory dumps
 *.mem

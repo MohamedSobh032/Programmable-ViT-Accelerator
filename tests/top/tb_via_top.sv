@@ -18,17 +18,16 @@ module tb_via_top;
     localparam int SM_VECTOR_DIM = 49;
     localparam int SM_ROW_LEN_W  = $clog2(SM_VECTOR_DIM + 1);
 
-    localparam int LN_MAX_CHUNKS  = 96;
+    localparam int LN_MAX_CHUNKS  = 1536 / SA_DIM;
     localparam int LN_PARAM_DEPTH = 1024;
     localparam int LN_CHUNK_CNT_W = $clog2(LN_MAX_CHUNKS + 1);
     localparam int LN_PARAM_ADDR_W = $clog2(LN_MAX_CHUNKS);
     localparam int LN_PARAM_ROW_W  = SA_DIM * (DATA_WIDTH + 16);
-    localparam int XFER_CYCLES_PER_LINE = ((SA_DIM * DATA_WIDTH) + AXI_BUS_BIT_DIM - 1) / AXI_BUS_BIT_DIM;
-    localparam int LN_XFER_CYCLES_PER_ROW = (LN_PARAM_ROW_W + AXI_BUS_BIT_DIM - 1) / AXI_BUS_BIT_DIM;
 
     localparam int C_CHUNKS     = C_DIM / SA_DIM;
     localparam int C_MLP_CHUNKS = C_MLP_DIM / SA_DIM;
     localparam int M_TILES      = (M_DIM + SA_DIM - 1) / SA_DIM;
+    localparam int BIAS_TOTAL_CHUNKS = 4 * C_CHUNKS + C_MLP_CHUNKS;
 
     localparam int FMIB_ROW_STRIDE = C_DIM;
     localparam int WT_ROW_STRIDE   = SA_DIM;
@@ -38,7 +37,7 @@ module tb_via_top;
 
     localparam int FMIB_DEPTH = M_TILES * SA_DIM * C_CHUNKS;
     localparam int WT_DEPTH   = 2 * C_MLP_DIM;
-    localparam int BIAS_DEPTH = 64;
+    localparam int BIAS_DEPTH = 1 << $clog2(BIAS_TOTAL_CHUNKS);
     localparam int OB_ROW_WORDS = OB_ROW_STRIDE / SA_DIM;
     localparam int OB_ATTN_WORDS = M_DIM * OB_ROW_WORDS;
     localparam int OB_DEPTH   = M_DIM * C_MLP_CHUNKS + OB_ATTN_WORDS;
@@ -69,6 +68,9 @@ module tb_via_top;
     localparam int AB_H_BASE   = AB_Q_BASE;
     localparam int AB_OUT_BASE = AB_REUSE_BASE;
     localparam int WRITEBACK_BEATS = M_DIM * C_CHUNKS;
+
+    localparam int XFER_CYCLES_PER_LINE = ((SA_DIM * DATA_WIDTH) + AXI_BUS_BIT_DIM - 1) / AXI_BUS_BIT_DIM;
+    localparam int LN_XFER_CYCLES_PER_ROW = (LN_PARAM_ROW_W + AXI_BUS_BIT_DIM - 1) / AXI_BUS_BIT_DIM;
 
     localparam logic [2:0] XFER_FMIB = 3'b000;
     localparam logic [2:0] XFER_WT   = 3'b001;

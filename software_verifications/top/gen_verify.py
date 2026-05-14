@@ -331,12 +331,28 @@ def write_i32_txt(path: Path, matrix: list[list[int]]) -> None:
     path.write_text("".join(" ".join(str(value) for value in row) + "\n" for row in matrix))
 
 
+def pack_param_row_hex_dynamic(gamma_chunk: list[int], beta_chunk: list[int]) -> str:
+    if len(gamma_chunk) != len(beta_chunk):
+        raise ValueError("LayerNorm gamma/beta chunks must have equal length")
+
+    word = 0
+    for index, value in enumerate(gamma_chunk):
+        word |= (value & 0xFF) << (index * 8)
+
+    beta_base = len(gamma_chunk) * 8
+    for index, value in enumerate(beta_chunk):
+        word |= (value & 0xFFFF) << (beta_base + index * 16)
+
+    row_width = beta_base + len(beta_chunk) * 16
+    return f"{word:0{(row_width + 3) // 4}x}"
+
+
 def write_param_rows(path: Path, m_gamma: list[int], b_int: list[int], cfg: Config) -> None:
     lines = []
     for chunk in range(cfg.ln_num_chunks):
         start = chunk * cfg.sa_dim
         stop = start + cfg.sa_dim
-        lines.append(pack_param_row_hex(m_gamma[start:stop], b_int[start:stop]))
+        lines.append(pack_param_row_hex_dynamic(m_gamma[start:stop], b_int[start:stop]))
     path.write_text("\n".join(lines) + "\n")
 
 

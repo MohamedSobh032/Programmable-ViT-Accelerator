@@ -494,6 +494,12 @@ module processing_core #(
         if (!rst_n) begin
             sa_res_valid       <= 1'b0;
             sa_res_last        <= 1'b0;
+            sa_res_row_addr_q  <= '0;
+            sa_res_col_addr_q  <= '0;
+            ctrl_twa_mode_q    <= '0;
+            agu_wr_ob_base_q   <= '0;
+            for (int i = 0; i < SA_DIM; i++)
+                sa_res_data_q[i] <= '0;
         end else begin
             sa_res_valid       <= sa_res_valid_raw;
             sa_res_last        <= sa_res_last_raw;

@@ -11,7 +11,7 @@
 //   * Per-LN global γ shift n_gamma; signed Q1.7 INT8 M_gamma; INT16 b_int
 //   * 2-cycle MATH_PIPE
 //
-// Streaming chunk I/O: 16 INT8 elements per cycle.
+// Streaming chunk I/O: CHUNK_SIZE INT8 elements per cycle.
 // FSM: IDLE → LOAD_ACC → MATH_PIPE → STREAM_OUT → IDLE
 // ============================================================================
 
@@ -45,6 +45,8 @@ module layer_norm #(
     input  logic signed [15:0]              param_beta  [CHUNK_SIZE]   // b_int   INT16
 );
 
+    localparam int SHIFT_LEN = $clog2(CHUNK_SIZE);
+
     // ====================================================================
     // FSM
     // ====================================================================
@@ -64,7 +66,7 @@ module layer_norm #(
     logic signed [7:0]           z_x_reg;
     logic signed [7:0]           z_y_reg;
     logic        [4:0]           n_gamma_reg;
-    logic signed [12:0]          c_reg;          // C = num_chunks << 4 (≤ 1536)
+    logic signed [12:0]          c_reg;          // C = num_chunks * CHUNK_SIZE (≤ 1536)
 
     // ====================================================================
     // Row FIFO: stores raw INT8 input (un-centered)
@@ -248,7 +250,7 @@ module layer_norm #(
                         z_x_reg        <= cfg_z_x;
                         z_y_reg        <= cfg_z_y;
                         n_gamma_reg    <= cfg_n_gamma;
-                        c_reg          <= 13'(num_chunks) <<< 4;
+                        c_reg          <= 13'(num_chunks) <<< SHIFT_LEN;  // C = num_chunks * CHUNK_SIZE
 
                         for (int i = 0; i < CHUNK_SIZE; i++)
                             row_fifo[0][i*DATA_W +: DATA_W] <= chunk_in[i];
