@@ -6,6 +6,7 @@ trace_data
 __pycache__
 *.pt
 *.pth
+*.pkl
 
 # Ignore ModelSim generated files
 work
