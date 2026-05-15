@@ -39,6 +39,7 @@ module system_top #(
     parameter int WT_DEPTH        = 768,
     parameter int BIAS_DEPTH      = 96,
     parameter int OB_DEPTH        = 294,
+    parameter int OB_ATTN_BASE    = 1176,
     parameter int AB_DEPTH        = 441,
 
     // ── Memory map (forwarded to via_top) ────────────────────────────────
@@ -71,7 +72,7 @@ module system_top #(
     // ── AXI ─────────────────────────────────────────────────────────────────
     parameter int AXI_LITE_ADDR_W = 8,        // 256 B  / 64 regs
     parameter int AXI_LITE_DATA_W = 32,
-    parameter int AXI_DATA_W      = 128,
+    parameter int AXI_DATA_W      = 64,
     parameter int AXI_ADDR_W      = 32,
     parameter int BUF_ADDR_W      = 12,
     // Max DMA burst length (ARLEN/AWLEN). Default 255 (AXI4 256-beat).
@@ -562,6 +563,7 @@ module system_top #(
         .BIAS_M1_BASE    (BIAS_M1_BASE),
         .BIAS_M2_BASE    (BIAS_M2_BASE),
         .OB_BASE         (OB_BASE),
+        .OB_ATTN_BASE    (OB_ATTN_BASE),
         .AB_Q_BASE       (AB_Q_BASE),
         .AB_K_BASE       (AB_K_BASE),
         .AB_V_BASE       (AB_V_BASE),
