@@ -646,12 +646,23 @@ module buffer_subsystem #(
     assign ab_rd_row_c = row_off;
     assign ab_rd_col_c = AB_ADDR_W'(chunk_off * AB_ADDR_W'(SA_DIM));
 
-    // Slice the SA_DIM-byte BRAM row into the requested 128-b beat.
-    // SYNC-BRAM revert: change `bir_q` → `bir`.
+    // Slice the SA_DIM-byte BRAM row into the requested AXI-beat slice.
+    // The AB BRAM is SYNCHRONOUS: ab_out_data presented in cycle T+1 was
+    // sampled with the row/col addresses from cycle T. The MWU bumps
+    // rd_ptr in S_AW_SEND so that by S_PF the live `bir` is one ahead of
+    // the data we're slicing. Register `bir` so the slice index matches
+    // the BRAM-read cycle. For BEATS_PER_ROW=1 (AXI=128) `bir` is always
+    // 0 and this register is a no-op — both modes work.
+    logic [$clog2(BEATS_PER_ROW > 1 ? BEATS_PER_ROW : 2)-1:0] bir_q;
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) bir_q <= '0;
+        else        bir_q <= bir;
+    end
+
     always_comb begin
         comb_beat_slice = '0;
         for (int e = 0; e < ELEMS_PER_BEAT; e++) begin
-            automatic int elem_idx = bir * ELEMS_PER_BEAT + e;
+            automatic int elem_idx = bir_q * ELEMS_PER_BEAT + e;
             if (elem_idx < SA_DIM)
                 comb_beat_slice[e * DATA_WIDTH +: DATA_WIDTH] =
                     ab_out_data[elem_idx];

@@ -124,32 +124,32 @@ module dram_address_handler #(
                     VT_P_QKV_Q: begin
                         wt_tile_byte_offset = wt_tile_idx * 32'(cfg_C) * 32'(SA_DIM);
                         xfer_addr         = cfg_dram_wt_q + AXI_ADDR_W'(wt_tile_byte_offset);
-                        via_xfer_len_wide = 32'(cfg_C);
+                        via_xfer_len_wide = 32'(cfg_C) * 32'(SA_DIM) / 32'(ELEMS_PER_BEAT);
                     end
                     VT_P_QKV_K: begin
                         wt_tile_byte_offset = wt_tile_idx * 32'(cfg_C) * 32'(SA_DIM);
                         xfer_addr         = cfg_dram_wt_k + AXI_ADDR_W'(wt_tile_byte_offset);
-                        via_xfer_len_wide = 32'(cfg_C);
+                        via_xfer_len_wide = 32'(cfg_C) * 32'(SA_DIM) / 32'(ELEMS_PER_BEAT);
                     end
                     VT_P_QKV_V: begin
                         wt_tile_byte_offset = wt_tile_idx * 32'(cfg_C) * 32'(SA_DIM);
                         xfer_addr         = cfg_dram_wt_v + AXI_ADDR_W'(wt_tile_byte_offset);
-                        via_xfer_len_wide = 32'(cfg_C);
+                        via_xfer_len_wide = 32'(cfg_C) * 32'(SA_DIM) / 32'(ELEMS_PER_BEAT);
                     end
                     VT_P_PROJ: begin
                         wt_tile_byte_offset = wt_tile_idx * 32'(cfg_C) * 32'(SA_DIM);
                         xfer_addr         = cfg_dram_wt_proj + AXI_ADDR_W'(wt_tile_byte_offset);
-                        via_xfer_len_wide = 32'(cfg_C);
+                        via_xfer_len_wide = 32'(cfg_C) * 32'(SA_DIM) / 32'(ELEMS_PER_BEAT);
                     end
                     VT_P_MLP_GEMM1: begin
                         wt_tile_byte_offset = wt_tile_idx * 32'(cfg_C) * 32'(SA_DIM);
                         xfer_addr         = cfg_dram_wt_m1 + AXI_ADDR_W'(wt_tile_byte_offset);
-                        via_xfer_len_wide = 32'(cfg_C);
+                        via_xfer_len_wide = 32'(cfg_C) * 32'(SA_DIM) / 32'(ELEMS_PER_BEAT);
                     end
                     VT_P_MLP_GEMM2: begin
                         wt_tile_byte_offset = wt_tile_idx * 32'(cfg_C_mlp) * 32'(SA_DIM);
                         xfer_addr         = cfg_dram_wt_m2 + AXI_ADDR_W'(wt_tile_byte_offset);
-                        via_xfer_len_wide = 32'(cfg_C_mlp);
+                        via_xfer_len_wide = 32'(cfg_C_mlp) * 32'(SA_DIM) / 32'(ELEMS_PER_BEAT);
                     end
                     default: begin
                         xfer_addr         = '0;

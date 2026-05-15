@@ -36,7 +36,11 @@ module tb_system_via_top;
 
     localparam int FMIB_DEPTH = M_TILES * SA_DIM * C_CHUNKS;      // 384
     localparam int WT_DEPTH   = 2 * C_MLP_DIM;                     // two PIPO slots, max K=C_MLP
-    localparam int BIAS_DEPTH = 64;
+    // BIAS buffer must hold all bias vectors: Q, K, V, M1 (each C_CHUNKS entries)
+    // and M2 (C_MLP_CHUNKS entries).  Round up to next power-of-two so the
+    // BRAM address width is wide enough to avoid bias_col_q overflow.
+    localparam int BIAS_TOTAL_CHUNKS = 4 * C_CHUNKS + C_MLP_CHUNKS;
+    localparam int BIAS_DEPTH = 1 << $clog2(BIAS_TOTAL_CHUNKS);
     localparam int OB_DEPTH   = 2 * M_DIM * C_MLP_CHUNKS;          // 2352 — must hold both OB_BASE (0..1175) and OB_ATTN_BASE (1176..2351)
     localparam int AB_SLOT_WORDS = M_DIM * C_MLP_CHUNKS;           // 1176
     localparam int AB_DEPTH   = 4 * AB_SLOT_WORDS;                 // 4704
@@ -58,7 +62,7 @@ module tb_system_via_top;
     localparam int AB_H_BASE   = AB_Q_BASE;
     localparam int AB_OUT_BASE = AB_REUSE_BASE;                    // 3528
 
-    localparam int LN_MAX_CHUNKS   = 96;
+    localparam int LN_MAX_CHUNKS   = 1536 / SA_DIM;
     localparam int LN_PARAM_DEPTH  = 1024;
     localparam int LN_CHUNK_CNT_W  = $clog2(LN_MAX_CHUNKS + 1);
     localparam int LN_PARAM_ADDR_W = $clog2(LN_MAX_CHUNKS);
@@ -68,9 +72,19 @@ module tb_system_via_top;
 
     localparam int AXI_LITE_ADDR_W = 8;
     localparam int AXI_LITE_DATA_W = 32;
-    localparam int AXI_DATA_W      = 128;
+    localparam int AXI_DATA_W      = 64;
     localparam int AXI_ADDR_W      = 32;
     localparam int BUF_ADDR_W      = 12;
+
+    // Derived AXI packing constants — used everywhere DRAM/sim_dram is
+    // touched so the TB transparently supports any AXI_DATA_W (e.g. 128
+    // for ZCU104, 64 for Zedboard).
+    localparam int BYTES_PER_BEAT  = AXI_DATA_W / 8;                 // 8 (AXI=64) or 16 (AXI=128)
+    localparam int ELEMS_PER_BEAT  = AXI_DATA_W / DATA_WIDTH;        // bytes/beat (DATA_WIDTH=8)
+    localparam int BEATS_PER_ROW   = (SA_DIM * DATA_WIDTH + AXI_DATA_W - 1) / AXI_DATA_W; // 16-elem row span
+    localparam int DRAM_ADDR_SHIFT = $clog2(BYTES_PER_BEAT);         // byte→word index shift
+
+    localparam int MAX_BURST_LEN = 15;
 
     localparam int CLK_PERIOD      = 10;
     localparam int TIMEOUT_CYCLES  = 2_000_000;
@@ -130,7 +144,7 @@ module tb_system_via_top;
     localparam logic [15:0] T_C_MLP    = 16'd384;
     localparam logic [15:0] T_HEADS    = 16'd3;
     localparam logic [15:0] T_HEAD_DIM = 16'd32;
-    localparam logic [6:0]  T_LN_CHUNKS= 7'd6;
+    localparam logic [6:0]  T_LN_CHUNKS= T_C / SA_DIM; // 12
     localparam logic [31:0] T_LN_CFG   = 32'h0000_0000; // C2 LN packed cfg (z_x=0, z_y=0, n_gamma=0)
 
     localparam string VEC_DIR_DEFAULT = "software_verifications/top/via_top_vectors";
@@ -200,8 +214,11 @@ module tb_system_via_top;
 
     // =========================================================================
     // Simulated DRAM — populated from test vectors in initial block
+    // Sized to cover the 4 MB byte range used by the TB regardless of
+    // AXI width (DRAM_OUT lives at 0x200000 = 2 MB).
     // =========================================================================
-    localparam int DRAM_WORDS = 2**18; // 4 MB / 16 B = 262144 entries
+    localparam int DRAM_BYTES = 4 * 1024 * 1024;
+    localparam int DRAM_WORDS = DRAM_BYTES / BYTES_PER_BEAT;
     logic [AXI_DATA_W-1:0] sim_dram [0:DRAM_WORDS-1];
 
     // Writeback capture
@@ -243,7 +260,7 @@ module tb_system_via_top;
             end
         end else begin
             if (m_axi_mru_rready || !m_axi_mru_rvalid) begin
-                m_axi_mru_rdata  <= sim_dram[(mru_addr >> 4) & (DRAM_WORDS-1)];
+                m_axi_mru_rdata  <= sim_dram[(mru_addr >> DRAM_ADDR_SHIFT) & (DRAM_WORDS-1)];
                 m_axi_mru_rvalid <= 1'b1;
                 m_axi_mru_rresp  <= 2'b00;
                 if (mru_beats_left == 0) begin
@@ -251,7 +268,7 @@ module tb_system_via_top;
                     mru_burst_active <= 1'b0;
                 end else begin
                     mru_beats_left <= mru_beats_left - 1'b1;
-                    mru_addr       <= mru_addr + 16;
+                    mru_addr       <= mru_addr + BYTES_PER_BEAT;
                 end
             end
         end
@@ -282,8 +299,8 @@ module tb_system_via_top;
 
             // Accept W beats — store into sim_dram
             if (m_axi_mwu_wvalid && m_axi_mwu_wready) begin
-                sim_dram[(mwu_wr_addr >> 4) & (DRAM_WORDS-1)] <= m_axi_mwu_wdata;
-                mwu_wr_addr <= mwu_wr_addr + 16;
+                sim_dram[(mwu_wr_addr >> DRAM_ADDR_SHIFT) & (DRAM_WORDS-1)] <= m_axi_mwu_wdata;
+                mwu_wr_addr <= mwu_wr_addr + BYTES_PER_BEAT;
                 wb_beat_cnt <= wb_beat_cnt + 1;
 
                 if (m_axi_mwu_wlast) begin
@@ -319,6 +336,7 @@ module tb_system_via_top;
         .AXI_DATA_W      (AXI_DATA_W),
         .AXI_ADDR_W      (AXI_ADDR_W),
         .BUF_ADDR_W      (BUF_ADDR_W),
+        .MAX_BURST_LEN   (MAX_BURST_LEN),
         // Memory map
         .FMIB_ROW_STRIDE (FMIB_ROW_STRIDE),
         .WT_ROW_STRIDE   (WT_ROW_STRIDE),
@@ -330,6 +348,7 @@ module tb_system_via_top;
         .BIAS_V_BASE     (BIAS_V_BASE),
         .BIAS_M1_BASE    (BIAS_M1_BASE),
         .BIAS_M2_BASE    (BIAS_M2_BASE),
+        .OB_ATTN_BASE    (M_DIM * C_MLP_CHUNKS),
         .AB_Q_BASE       (AB_Q_BASE),
         .AB_K_BASE       (AB_K_BASE),
         .AB_V_BASE       (AB_V_BASE),
@@ -427,51 +446,67 @@ module tb_system_via_top;
     // =========================================================================
 
     // Pack a row-major byte array into sim_dram at a given base address.
-    // Each 128-bit DRAM word = 16 consecutive bytes.
+    // Each logical 16-byte (SA_DIM-byte) row is split across BEATS_PER_ROW
+    // AXI beats of ELEMS_PER_BEAT bytes each.
     task automatic pack_bytes_to_dram(
         input logic [31:0] base_addr,
         input int          num_bytes,
         input logic [7:0]  src []
     );
-        int num_beats;
-        num_beats = (num_bytes + SA_DIM - 1) / SA_DIM;
-        for (int beat = 0; beat < num_beats; beat++) begin
-            logic [AXI_DATA_W-1:0] word;
-            word = '0;
-            for (int b = 0; b < SA_DIM; b++) begin
-                int idx;
-                idx = beat * SA_DIM + b;
-                if (idx < num_bytes)
-                    word[b*8 +: 8] = src[idx];
+        int num_rows;
+        int beat_idx;
+        num_rows = (num_bytes + SA_DIM - 1) / SA_DIM;
+        beat_idx = 0;
+        for (int row = 0; row < num_rows; row++) begin
+            for (int s = 0; s < BEATS_PER_ROW; s++) begin
+                logic [AXI_DATA_W-1:0] word;
+                word = '0;
+                for (int e = 0; e < ELEMS_PER_BEAT; e++) begin
+                    int lane;
+                    int idx;
+                    lane = s * ELEMS_PER_BEAT + e;
+                    idx  = row * SA_DIM + lane;
+                    if (lane < SA_DIM && idx < num_bytes)
+                        word[e*8 +: 8] = src[idx];
+                end
+                sim_dram[((base_addr >> DRAM_ADDR_SHIFT) + beat_idx) & (DRAM_WORDS-1)] = word;
+                beat_idx++;
             end
-            sim_dram[((base_addr >> 4) + beat) & (DRAM_WORDS-1)] = word;
         end
     endtask
 
     // Pack FMIB data in column-major order matching buffer_subsystem MODE_COL:
     //   for col in 0..C-1: for mt in 0..M_TILES-1: 16 bytes (SA_DIM rows)
     // fmib_x_col.mem is stored as: for each (mt, col), SA_DIM bytes.
+    // Each 16-byte logical row spans BEATS_PER_ROW AXI beats.
     task automatic pack_fmib_to_dram();
         int beat_idx;
         beat_idx = 0;
         for (int col = 0; col < C_DIM; col++) begin
             for (int mt = 0; mt < M_TILES; mt++) begin
-                logic [AXI_DATA_W-1:0] word;
-                word = '0;
-                for (int b = 0; b < SA_DIM; b++) begin
-                    int src_idx;
-                    src_idx = (mt * C_DIM + col) * SA_DIM + b;
-                    word[b*8 +: 8] = mem_fmib_x[src_idx];
+                for (int s = 0; s < BEATS_PER_ROW; s++) begin
+                    logic [AXI_DATA_W-1:0] word;
+                    word = '0;
+                    for (int e = 0; e < ELEMS_PER_BEAT; e++) begin
+                        int lane;
+                        int src_idx;
+                        lane = s * ELEMS_PER_BEAT + e;
+                        if (lane < SA_DIM) begin
+                            src_idx = (mt * C_DIM + col) * SA_DIM + lane;
+                            word[e*8 +: 8] = mem_fmib_x[src_idx];
+                        end
+                    end
+                    sim_dram[((DRAM_ACT >> DRAM_ADDR_SHIFT) + beat_idx) & (DRAM_WORDS-1)] = word;
+                    beat_idx++;
                 end
-                sim_dram[((DRAM_ACT >> 4) + beat_idx) & (DRAM_WORDS-1)] = word;
-                beat_idx++;
             end
         end
         $display("[TB] Packed FMIB: %0d beats at 0x%08h", beat_idx, DRAM_ACT);
     endtask
 
     // Pack weight matrix tile-major into DRAM.
-    // Layout: for each output-column tile, K rows of one SA_DIM-wide beat.
+    // Layout: for each output-column tile, K rows; each row of SA_DIM
+    // bytes spans BEATS_PER_ROW AXI beats.
     task automatic pack_weight_to_dram(
         input logic [31:0] base_addr,
         input int rows, input int cols,
@@ -484,42 +519,57 @@ module tb_system_via_top;
         beat_idx = 0;
         for (int ch = 0; ch < chunks; ch++) begin
             for (int row = 0; row < rows; row++) begin
-                logic [AXI_DATA_W-1:0] word;
-                word = '0;
-                for (int b = 0; b < SA_DIM; b++) begin
-                    int c;
-                    c = ch * SA_DIM + b;
-                    if (c < cols)
-                        word[b*8 +: 8] = src[row * cols + c];
+                for (int s = 0; s < BEATS_PER_ROW; s++) begin
+                    logic [AXI_DATA_W-1:0] word;
+                    word = '0;
+                    for (int e = 0; e < ELEMS_PER_BEAT; e++) begin
+                        int lane;
+                        int c;
+                        lane = s * ELEMS_PER_BEAT + e;
+                        if (lane < SA_DIM) begin
+                            c = ch * SA_DIM + lane;
+                            if (c < cols)
+                                word[e*8 +: 8] = src[row * cols + c];
+                        end
+                    end
+                    sim_dram[((base_addr >> DRAM_ADDR_SHIFT) + beat_idx) & (DRAM_WORDS-1)] = word;
+                    beat_idx++;
                 end
-                sim_dram[((base_addr >> 4) + beat_idx) & (DRAM_WORDS-1)] = word;
-                beat_idx++;
             end
         end
         $display("[TB] Packed WT %-5s: %0d beats at 0x%08h", name, beat_idx, base_addr);
     endtask
 
-    // Pack bias vector into DRAM (flat, ceil(len/16) beats).
+    // Pack bias vector into DRAM. Each 16-element row spans BEATS_PER_ROW beats.
     task automatic pack_bias_to_dram(
         input logic [31:0] base_addr,
         input int length,
         input logic [7:0] src [],
         input string name
     );
-        int num_beats;
-        num_beats = (length + SA_DIM - 1) / SA_DIM;
-        for (int beat = 0; beat < num_beats; beat++) begin
-            logic [AXI_DATA_W-1:0] word;
-            word = '0;
-            for (int b = 0; b < SA_DIM; b++) begin
-                int idx;
-                idx = beat * SA_DIM + b;
-                if (idx < length)
-                    word[b*8 +: 8] = src[idx];
+        int num_rows;
+        int beat_idx;
+        num_rows = (length + SA_DIM - 1) / SA_DIM;
+        beat_idx = 0;
+        for (int row = 0; row < num_rows; row++) begin
+            for (int s = 0; s < BEATS_PER_ROW; s++) begin
+                logic [AXI_DATA_W-1:0] word;
+                word = '0;
+                for (int e = 0; e < ELEMS_PER_BEAT; e++) begin
+                    int lane;
+                    int idx;
+                    lane = s * ELEMS_PER_BEAT + e;
+                    if (lane < SA_DIM) begin
+                        idx = row * SA_DIM + lane;
+                        if (idx < length)
+                            word[e*8 +: 8] = src[idx];
+                    end
+                end
+                sim_dram[((base_addr >> DRAM_ADDR_SHIFT) + beat_idx) & (DRAM_WORDS-1)] = word;
+                beat_idx++;
             end
-            sim_dram[((base_addr >> 4) + beat) & (DRAM_WORDS-1)] = word;
         end
-        $display("[TB] Packed BIAS %-5s: %0d beats at 0x%08h", name, num_beats, base_addr);
+        $display("[TB] Packed BIAS %-5s: %0d beats at 0x%08h", name, beat_idx, base_addr);
     endtask
 
     // Pack LN params: 384b row = 128b γ + 256b β. With AXI=128 → 3 beats / chunk.
@@ -547,7 +597,7 @@ module tb_system_via_top;
                     if (bit_in_gamma < GAMMA_BITS)
                         word[b] = src[ch][bit_in_gamma];
                 end
-                sim_dram[((base_addr >> 4) + beat_idx) & (DRAM_WORDS-1)] = word;
+                sim_dram[((base_addr >> DRAM_ADDR_SHIFT) + beat_idx) & (DRAM_WORDS-1)] = word;
                 beat_idx++;
             end
             // ── β beats ──
@@ -558,7 +608,7 @@ module tb_system_via_top;
                     if (bit_in_beta < BETA_BITS)
                         word[b] = src[ch][GAMMA_BITS + bit_in_beta];
                 end
-                sim_dram[((base_addr >> 4) + beat_idx) & (DRAM_WORDS-1)] = word;
+                sim_dram[((base_addr >> DRAM_ADDR_SHIFT) + beat_idx) & (DRAM_WORDS-1)] = word;
                 beat_idx++;
             end
         end
@@ -798,16 +848,6 @@ module tb_system_via_top;
                 dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[5].mem[AB_OUT_BASE],
                 dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[6].mem[AB_OUT_BASE],
                 dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[7].mem[AB_OUT_BASE]);
-            $display("[DBG] mem[%0d]: b8=%h b9=%h b10=%h b11=%h b12=%h b13=%h b14=%h b15=%h",
-                AB_OUT_BASE,
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[8].mem[AB_OUT_BASE],
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[9].mem[AB_OUT_BASE],
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[10].mem[AB_OUT_BASE],
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[11].mem[AB_OUT_BASE],
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[12].mem[AB_OUT_BASE],
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[13].mem[AB_OUT_BASE],
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[14].mem[AB_OUT_BASE],
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[15].mem[AB_OUT_BASE]);
         end
         prev_state <= cs;
     end
@@ -986,10 +1026,10 @@ module tb_system_via_top;
             err_cnt = 0; chk_cnt = 0; unk_cnt = 0; val_cnt = 0;
             for (int beat = 0; beat < wb_beat_cnt; beat++) begin
                 logic [AXI_DATA_W-1:0] word;
-                word = sim_dram[((DRAM_OUT >> 4) + beat) & (DRAM_WORDS-1)];
-                for (int b = 0; b < SA_DIM; b++) begin
+                word = sim_dram[((DRAM_OUT >> DRAM_ADDR_SHIFT) + beat) & (DRAM_WORDS-1)];
+                for (int b = 0; b < ELEMS_PER_BEAT; b++) begin
                     int flat_idx;
-                    flat_idx = beat * SA_DIM + b;
+                    flat_idx = beat * ELEMS_PER_BEAT + b;
                     if (flat_idx < M_DIM * C_DIM) begin
                         logic signed [7:0] got, exp;
                         got = $signed(word[b*8 +: 8]);
