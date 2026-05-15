@@ -35,11 +35,11 @@ module system_top #(
     parameter int SA_DIM          = 16,
 
     // ── via_top BRAM depths (must match processing_core) ────────────────────
-    parameter int FMIB_DEPTH      = 384,
-    parameter int WT_DEPTH        = 768,
-    parameter int BIAS_DEPTH      = 96,
-    parameter int OB_DEPTH        = 294,
-    parameter int AB_DEPTH        = 441,
+    parameter int FMIB_DEPTH      = 3072,
+    parameter int WT_DEPTH        = 6144,
+    parameter int BIAS_DEPTH      = 384,
+    parameter int OB_DEPTH        = 18816,
+    parameter int AB_DEPTH        = 37632,
 
     // ── Memory map (forwarded to via_top) ────────────────────────────────
     // (declared here so address-width formulas below can use ROW_STRIDE)
