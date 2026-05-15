@@ -3,8 +3,37 @@ import torch
 import torch.nn as nn
 import math
 
+
+def compute_requant_fixed_point(ratio: float) -> tuple[int, int]:
+    ratio = float(ratio)
+    mantissa, exp = math.frexp(ratio)
+    multiplier = int(round(mantissa * (1 << 31)))
+    if multiplier == (1 << 31):
+        multiplier >>= 1
+        exp += 1
+    shift = 31 - exp
+    return multiplier, shift
+
+
+def requantize_precomputed(acc: torch.Tensor, multiplier: int, shift: int) -> torch.Tensor:
+    acc = acc.long()
+    scaled = acc * int(multiplier)
+    if shift >= 0:
+        half = (1 << (shift - 1)) if shift > 0 else 0
+        return (scaled + half) >> shift
+    return scaled << (-shift)
+
 class ApproximateSoftmax(nn.Module):
-    def __init__(self, w=8, input_range=12.0, vector_dim=49, exp_addr_width=6, sigma_addr1_width=6, sigma_addr2_width=8):
+    def __init__(
+        self,
+        w=8,
+        input_range=12.0,
+        vector_dim=49,
+        exp_addr_width=6,
+        sigma_addr1_width=6,
+        sigma_addr2_width=8,
+        input_scale_ratio=1.0,
+    ):
         super().__init__()
 
         self.w = w
@@ -21,6 +50,8 @@ class ApproximateSoftmax(nn.Module):
         self.n_exp = 1 << self.exp_addr_width
         self.n_sigma1 = 1 << self.sigma_addr1_width
         self.n_sigma2 = 1 << self.sigma_addr2_width
+        self.input_scale_ratio = float(input_scale_ratio)
+        self.input_scale_m, self.input_scale_shift = compute_requant_fixed_point(self.input_scale_ratio)
 
         self.register_buffer("LUT_exp", torch.from_numpy(self._build_exp_lut()))
         self.register_buffer("LUT_sigma", torch.from_numpy(self._build_sigma_lut()))
@@ -59,6 +90,60 @@ class ApproximateSoftmax(nn.Module):
                 lut[s_idx, e_idx] = np.clip(out_val, 0, self.prec)
         return lut
 
+    def _scale_to_lut_domain(self, raw_x_abs: torch.Tensor) -> torch.Tensor:
+        x_abs = requantize_precomputed(raw_x_abs.long(), self.input_scale_m, self.input_scale_shift)
+        return x_abs.clamp(0, self.prec).long()
+
+    def _lookup_prob_codes(self, x_abs: torch.Tensor, mask: torch.Tensor | None = None) -> torch.Tensor:
+        shape = x_abs.shape
+        x_abs_2d = x_abs.reshape(-1, shape[-1]).long()
+
+        if mask is None:
+            mask_2d = torch.zeros_like(x_abs_2d, dtype=torch.bool)
+        else:
+            mask_2d = mask.to(torch.bool).reshape(-1, shape[-1])
+
+        exp_idx = x_abs_2d >> (self.w - self.exp_addr_width)
+        exp_idx = torch.clamp(exp_idx, 0, self.n_exp - 1)
+
+        exp_q = self.LUT_exp[exp_idx].long()
+        exp_q = exp_q.masked_fill(mask_2d, 0)
+
+        row_sum = exp_q.sum(dim=-1).long()
+        sum_idx = row_sum >> (self.sum_width - self.sigma_addr2_width)
+        sum_idx = torch.clamp(sum_idx, 0, self.n_sigma2 - 1)
+
+        sigma_idx1 = x_abs_2d >> (self.w - self.sigma_addr1_width)
+        sigma_idx1 = torch.clamp(sigma_idx1, 0, self.n_sigma1 - 1)
+
+        sum_idx_e = sum_idx.unsqueeze(-1).expand_as(sigma_idx1)
+        out_q = self.LUT_sigma[sum_idx_e, sigma_idx1].long()
+        out_q = out_q.masked_fill(mask_2d, 0)
+        return out_q.reshape(shape)
+
+    def forward_quantized(self, logits_q: torch.Tensor, mask: torch.Tensor | None = None, return_quantized: bool = False):
+        shape = logits_q.shape
+        logits_2d = logits_q.long().reshape(-1, shape[-1])
+
+        if mask is None:
+            mask_2d = torch.zeros_like(logits_2d, dtype=torch.bool)
+        else:
+            mask_2d = mask.to(torch.bool).reshape(-1, shape[-1])
+
+        active_2d = ~mask_2d
+        row_max = torch.where(
+            active_2d,
+            logits_2d,
+            torch.full_like(logits_2d, -(1 << (self.w - 1))),
+        ).amax(dim=-1, keepdim=True)
+        raw_x_abs = (row_max - logits_2d) & self.prec
+        x_abs = self._scale_to_lut_domain(raw_x_abs)
+        q_out = self._lookup_prob_codes(x_abs, mask=mask_2d).long()
+
+        if return_quantized:
+            return q_out.reshape(shape)
+        return (q_out.float() / self.prec).reshape(shape)
+
     def forward(self, x):
         shape = x.shape
         x2 = x.reshape(-1, shape[-1])                           # (N, L)
@@ -69,27 +154,10 @@ class ApproximateSoftmax(nn.Module):
         # Quantize to 8-bit integers representing hardware signal
         x_abs = torch.clamp(torch.round(-x_norm * (self.prec / self.input_range)), 0, self.prec).long()
 
-        # 2. Extract MSBs identically to hardware for exp LUT
-        exp_idx = x_abs >> (self.w - self.exp_addr_width)
-        exp_idx = torch.clamp(exp_idx, 0, self.n_exp - 1)       # (N, L)
+        # 2. Look up quantised probabilities in LUT-domain.
+        out_q = self._lookup_prob_codes(x_abs)
 
-        # 3. Look up quantised exponentials
-        exp_q = self.LUT_exp[exp_idx]                            # (N, L)
-
-        # 4. row-wise sum --> hardware uses up to SUM_WIDTH bits
-        row_sum = exp_q.sum(dim=-1).long()                       # (N,)
-        sum_idx = row_sum >> (self.sum_width - self.sigma_addr2_width)
-        sum_idx = torch.clamp(sum_idx, 0, self.n_sigma2 - 1)
-
-        # 5. Extract MSBs for sigma 1st index
-        sigma_idx1 = x_abs >> (self.w - self.sigma_addr1_width)
-        sigma_idx1 = torch.clamp(sigma_idx1, 0, self.n_sigma1 - 1) # (N, L)
-
-        # 6. 2-D LUT look-up
-        sum_idx_e = sum_idx.unsqueeze(-1).expand_as(sigma_idx1)     # (N, L)
-        out_q     = self.LUT_sigma[sum_idx_e, sigma_idx1]           # (N, L)
-
-        # 7. de-quantise
+        # 3. de-quantise
         return (out_q.float() / self.prec).reshape(shape)
 
 

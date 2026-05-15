@@ -51,8 +51,8 @@ try:
         "gen_softmax_luts",
         REPO_ROOT / "software_verifications" / "softmax" / "gen_softmax_luts.py",
     )
-    build_exp_lut = _softmax_luts.build_exp_lut
-    build_sigma_lut = _softmax_luts.build_sigma_lut
+    build_exp_lut = getattr(_softmax_luts, "build_exp_lut", None)
+    build_sigma_lut = getattr(_softmax_luts, "build_sigma_lut", None)
 except ImportError:
     build_exp_lut = None
     build_sigma_lut = None
@@ -89,6 +89,12 @@ class Config:
     ln_n_gamma: int = 0
     am_is_last_row_win: int = 0
     am_is_last_col_win: int = 0
+    softmax_input_range: float = 12.0
+    softmax_exp_addr_width: int = 6
+    softmax_sigma_addr1_width: int = 6
+    softmax_sigma_addr2_width: int = 8
+    softmax_input_scale_m: int = 1 << 30
+    softmax_input_scale_shift: int = 30
 
     @property
     def ln_num_chunks(self) -> int:
@@ -244,11 +250,50 @@ def build_sigma_lut_py(
 
 def load_softmax_luts(cfg: Config) -> tuple[list[int], list[list[int]]]:
     if build_exp_lut is not None and build_sigma_lut is not None:
-        exp_lut = [int(value) for value in build_exp_lut(w=cfg.data_width)]
-        sigma_lut_raw = build_sigma_lut(w=cfg.data_width, vector_dim=cfg.m_dim)
+        exp_lut = [
+            int(value)
+            for value in build_exp_lut(
+                w=cfg.data_width,
+                input_range=cfg.softmax_input_range,
+                exp_addr_width=cfg.softmax_exp_addr_width,
+            )
+        ]
+        sigma_lut_raw = build_sigma_lut(
+            w=cfg.data_width,
+            input_range=cfg.softmax_input_range,
+            vector_dim=cfg.m_dim,
+            sigma_addr1_width=cfg.softmax_sigma_addr1_width,
+            sigma_addr2_width=cfg.softmax_sigma_addr2_width,
+        )
         sigma_lut = [[int(value) for value in row] for row in sigma_lut_raw.tolist()]
         return exp_lut, sigma_lut
-    return build_exp_lut_py(w=cfg.data_width), build_sigma_lut_py(w=cfg.data_width, vector_dim=cfg.m_dim)
+    return (
+        build_exp_lut_py(
+            w=cfg.data_width,
+            input_range=cfg.softmax_input_range,
+            exp_addr_width=cfg.softmax_exp_addr_width,
+        ),
+        build_sigma_lut_py(
+            w=cfg.data_width,
+            input_range=cfg.softmax_input_range,
+            vector_dim=cfg.m_dim,
+            sigma_addr1_width=cfg.softmax_sigma_addr1_width,
+            sigma_addr2_width=cfg.softmax_sigma_addr2_width,
+        ),
+    )
+
+
+def scale_softmax_code(x_abs_raw: int, cfg: Config) -> int:
+    precision = (1 << cfg.data_width) - 1
+    scaled = int(x_abs_raw) * int(cfg.softmax_input_scale_m)
+
+    if cfg.softmax_input_scale_shift > 0:
+        half = 1 << (cfg.softmax_input_scale_shift - 1)
+        scaled = (scaled + half) >> cfg.softmax_input_scale_shift
+    elif cfg.softmax_input_scale_shift < 0:
+        scaled <<= -cfg.softmax_input_scale_shift
+
+    return max(0, min(precision, scaled))
 
 
 def gating_mask_for_query(query_idx: int, cfg: Config) -> list[bool]:
@@ -276,20 +321,29 @@ def softmax_lut_row(row: list[int], valid_mask: list[bool], exp_lut: list[int], 
     assert len(valid_mask) == cfg.m_dim
     masked_indices = [idx for idx, valid in enumerate(valid_mask) if valid]
     max_value = max(row[idx] for idx in masked_indices) if masked_indices else -128
+    precision = (1 << cfg.data_width) - 1
     normalized = [to_i8(value - max_value) for value in row]
-    unsigned_abs = [(-value) & 0xFF for value in normalized]
-    exp_values = [exp_lut[value >> (cfg.data_width - 6)] for value in unsigned_abs]
+    raw_x_abs = [(-value) & precision for value in normalized]
+    scaled_x_abs = [scale_softmax_code(value, cfg) for value in raw_x_abs]
+
+    exp_shift = max(cfg.data_width - cfg.softmax_exp_addr_width, 0)
+    exp_values = [
+        exp_lut[min((1 << cfg.softmax_exp_addr_width) - 1, value >> exp_shift)]
+        for value in scaled_x_abs
+    ]
     row_sum = sum(exp_values[idx] for idx in masked_indices)
     sum_width = cfg.data_width + math.ceil(math.log2(cfg.m_dim)) + 1
-    sum_index = min((1 << 8) - 1, row_sum >> (sum_width - 8))
+    sum_shift = max(sum_width - cfg.softmax_sigma_addr2_width, 0)
+    sum_index = min((1 << cfg.softmax_sigma_addr2_width) - 1, row_sum >> sum_shift)
 
     out = []
-    for idx, value in enumerate(unsigned_abs):
+    elem_shift = max(cfg.data_width - cfg.softmax_sigma_addr1_width, 0)
+    for idx, value in enumerate(scaled_x_abs):
         if not valid_mask[idx]:
             out.append(0)
         else:
-            elem_index = value >> (cfg.data_width - 6)
-            out.append(to_i8(sigma_lut[sum_index][elem_index]))
+            elem_index = min((1 << cfg.softmax_sigma_addr1_width) - 1, value >> elem_shift)
+            out.append(int(sigma_lut[sum_index][elem_index]))
     return out
 
 

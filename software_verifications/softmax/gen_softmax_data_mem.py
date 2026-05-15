@@ -34,25 +34,13 @@ def run_approx_case(
     in_vec_u8: list[int],
     mask_vec: list[int],
 ) -> list[int]:
-    active_idx = [i for i in range(VECTOR_DIM) if mask_vec[i] == 0]
-    out_vec = [0] * VECTOR_DIM
-
-    if not active_idx:
-        return out_vec
-
-    active_vals = [to_s8(in_vec_u8[i]) for i in active_idx]
-    scaled_vals = [v * approx_sm.input_range / approx_sm.prec for v in active_vals]
-    x = torch.tensor([scaled_vals], dtype=torch.float32)
+    logits_q = torch.tensor([[to_s8(value) for value in in_vec_u8]], dtype=torch.int8)
+    mask_t = torch.tensor([mask_vec], dtype=torch.bool)
 
     with torch.no_grad():
-        y = approx_sm(x)
+        q_out = approx_sm.forward_quantized(logits_q, mask=mask_t, return_quantized=True)
 
-    y_q = torch.round(y * approx_sm.prec).clamp(0, approx_sm.prec).to(torch.int64)[0].tolist()
-
-    for lane, q in zip(active_idx, y_q):
-        out_vec[lane] = int(q)
-
-    return out_vec
+    return [int(value) for value in q_out[0].tolist()]
 
 
 def build_cases(num_random: int, seed: int) -> list[tuple[list[int], list[int]]]:
@@ -95,12 +83,21 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=20260412, help="Random seed")
     parser.add_argument("--w", type=int, default=8, help="ApproximateSoftmax bit-width")
     parser.add_argument("--input-range", type=float, default=12.0, help="ApproximateSoftmax input_range")
+    parser.add_argument("--exp-addr-width", type=int, default=6, help="Exp LUT address width")
+    parser.add_argument("--sigma-addr1-width", type=int, default=6, help="Sigma LUT element address width")
+    parser.add_argument("--sigma-addr2-width", type=int, default=8, help="Sigma LUT sum address width")
+    parser.add_argument("--input-scale-ratio", type=float, default=1.0, help="Post-max scale ratio into LUT domain")
     args = parser.parse_args()
 
     torch.manual_seed(args.seed)
     approx_sm = ApproximateSoftmax(
         w=args.w,
-        input_range=args.input_range
+        input_range=args.input_range,
+        vector_dim=VECTOR_DIM,
+        exp_addr_width=args.exp_addr_width,
+        sigma_addr1_width=args.sigma_addr1_width,
+        sigma_addr2_width=args.sigma_addr2_width,
+        input_scale_ratio=args.input_scale_ratio,
     ).eval()
 
     cases = build_cases(num_random=args.num_random, seed=args.seed)

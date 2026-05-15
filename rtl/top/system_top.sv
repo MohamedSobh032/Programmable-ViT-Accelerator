@@ -88,6 +88,7 @@ module system_top #(
     parameter int BIAS_V_BASE     = 2,
     parameter int BIAS_M1_BASE    = 3,
     parameter int BIAS_M2_BASE    = 7,
+    parameter int OB_ATTN_BASE    = 1176,
     parameter int OB_BASE         = 0,
     parameter int AB_Q_BASE       = 0,
     parameter int AB_K_BASE       = AB_DEPTH / 4,

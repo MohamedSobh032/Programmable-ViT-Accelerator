@@ -6,6 +6,8 @@ module softmax_top #(
 	parameter int EXP_ADDR_WIDTH = 6,
 	parameter int SIGMA_ADDR1_WIDTH = 6,
 	parameter int SIGMA_ADDR2_WIDTH = 8,
+	parameter int INPUT_SCALE_M = 32'sd1073741824,
+	parameter int INPUT_SCALE_SHIFT = 30,
 	parameter int SUM_WIDTH = DATA_WIDTH + $clog2(VECTOR_DIM) + 1,
 	parameter string EXP_ROM_FILE = "./rtl/softmax/lut_based/exp_lut.mem",
 	parameter string SIGMA_ROM_FILE = "./rtl/softmax/lut_based/sigma_lut.mem"
@@ -14,13 +16,38 @@ module softmax_top #(
 	input  logic                         mask     [VECTOR_DIM-1:0],
 	output logic [DATA_WIDTH-1:0]        out_data [VECTOR_DIM-1:0]
 );
+	localparam int MAX_CODE = (1 << DATA_WIDTH) - 1;
 
 	logic signed [DATA_WIDTH-1:0] softmax_in_vec   [VECTOR_DIM-1:0];
+	logic [DATA_WIDTH-1:0]        raw_x_abs        [VECTOR_DIM-1:0];
 	logic [DATA_WIDTH-1:0]        softmax_in_vec_u [VECTOR_DIM-1:0];
 	logic [DATA_WIDTH-1:0]        exp_vec          [VECTOR_DIM-1:0];
 	logic signed [DATA_WIDTH:0]   exp_vec_sum_in   [VECTOR_DIM-1:0];
 	logic signed [SUM_WIDTH-1:0]  exp_sum;
 	logic [DATA_WIDTH-1:0]        sigma_vec        [VECTOR_DIM-1:0];
+
+	function automatic logic [DATA_WIDTH-1:0] scale_to_lut_domain(
+		input logic [DATA_WIDTH-1:0] x_abs_raw
+	);
+		longint signed scaled;
+		longint signed half;
+		begin
+			scaled = longint'(x_abs_raw) * longint'(INPUT_SCALE_M);
+			if (INPUT_SCALE_SHIFT > 0) begin
+				half = 64'sd1 <<< (INPUT_SCALE_SHIFT - 1);
+				scaled = (scaled + half) >>> INPUT_SCALE_SHIFT;
+			end else if (INPUT_SCALE_SHIFT < 0) begin
+				scaled = scaled <<< (-INPUT_SCALE_SHIFT);
+			end
+
+			if (scaled < 0)
+				scale_to_lut_domain = '0;
+			else if (scaled > longint'(MAX_CODE))
+				scale_to_lut_domain = DATA_WIDTH'(MAX_CODE);
+			else
+				scale_to_lut_domain = DATA_WIDTH'(scaled);
+		end
+	endfunction
 
 	// 1) Normalize inputs by subtracting max over unmasked elements.
 	softmax_input_vectors #(
@@ -47,7 +74,8 @@ module softmax_top #(
 	genvar i;
 	generate
 		for (i = 0; i < VECTOR_DIM; i++) begin : g_top_connect
-			assign softmax_in_vec_u[i] = $unsigned(-softmax_in_vec[i]);
+			assign raw_x_abs[i] = $unsigned(-softmax_in_vec[i]);
+			assign softmax_in_vec_u[i] = scale_to_lut_domain(raw_x_abs[i]);
 			assign exp_vec_sum_in[i] = $signed({1'b0, exp_vec[i]});
 			// 5) Gate final softmax output by mask.
 			assign out_data[i] = mask[i] ? '0 : sigma_vec[i];
