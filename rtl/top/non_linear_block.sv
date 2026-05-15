@@ -1,16 +1,15 @@
 // Modes (ctrl_nl_mode):
-//   3'd0 : Passthrough INT8   (requant->INT8, 1-cycle)
-//   3'd1 : LayerNorm          (requant->INT8 -> LN -> INT8, multi-cycle)
-//   3'd2 : ReLU               (requant->INT8 -> clamp -ve -> INT8, 1-cycle)
-//   3'd3 : GELU               (requant->INT8 -> LUT GELU -> INT8, 2-cycle)
-//   3'd4 : SoftMax            (requant->INT8 -> AttnMask -> SoftMax, multi)
+//   3'd0 : Passthrough INT8   (INT8 ingress, 1-cycle)
+//   3'd1 : LayerNorm          (INT8 ingress -> LN -> INT8, multi-cycle)
+//   3'd2 : ReLU               (INT8 ingress -> clamp -ve -> INT8, 1-cycle)
+//   3'd3 : GELU               (INT8 ingress -> LUT GELU -> INT8, 2-cycle)
+//   3'd4 : SoftMax            (INT8 ingress -> AttnMask -> SoftMax, multi)
 // All outputs are INT8 (DATA_WIDTH). Latency is mode-dependent; nl_out_valid
 // tracks the active path.
 
 module non_linear_block #(
     // General type shii
     parameter int DATA_WIDTH      = 8,           // narrow (INT8) datapath width
-    parameter int ACC_WIDTH       = 32,          // accumulator/INT32 width
     parameter int SA_DIM          = 16,
 
     // layer norm type shii
@@ -24,16 +23,13 @@ module non_linear_block #(
     input  logic                             clk,
     input  logic                             rst_n,
 
-    // ---- Datapath input (INT32 from two_way_adder) ----
-    input  logic signed [ACC_WIDTH-1:0]      nl_src_data [SA_DIM],
+    // ---- Datapath input (INT8 from processing_core / OB) ----
+    input  logic signed [DATA_WIDTH-1:0]     nl_src_data [SA_DIM],
     input  logic                             ctrl_nl_valid,
     input  logic [2:0]                       ctrl_nl_mode,
     input  logic                             ctrl_nl_direct,
     input  logic [SM_ROW_LEN_W-1:0]          ctrl_nl_row,
     input  logic [SM_ROW_LEN_W-1:0]          ctrl_nl_col,
-
-    // ---- Quantization control (shared by both requant paths) ----
-    input  logic [7:0]                       ctrl_requant_shift,
 
     // ---- LayerNorm runtime config (C2 datapath) ----
     input  logic [LN_CHUNK_CNT_W-1:0]        ctrl_ln_num_chunks,
@@ -78,33 +74,22 @@ module non_linear_block #(
     assign mode_is_gelu        = (ctrl_nl_mode == NL_MODE_GELU);
     assign mode_is_softmax     = (ctrl_nl_mode == NL_MODE_SOFTMAX);
 
-    // Shared requantizers: INT32 -> INT8
-    // Always-on (combinational valid_in feeds), output mux selects per mode.
-    logic signed [DATA_WIDTH-1:0]    requant8_out  [SA_DIM];
-    logic                            requant8_valid;
+    // Keep the original ingress latency while the requantizer itself now
+    // lives in processing_core ahead of the OB write path.
+    logic signed [DATA_WIDTH-1:0]    nl_pipe_data_q [SA_DIM];
+    logic                            nl_pipe_valid_q;
 
-
-
-
-
-
-
-
-
-
-    requantizer #(
-        .NUM_ELEMENTS (SA_DIM),
-        .IN_WIDTH     (ACC_WIDTH),
-        .OUT_WIDTH    (DATA_WIDTH)
-    ) u_requant8 (
-        .clk         (clk),
-        .rst_n       (rst_n),
-        .right_shift (ctrl_requant_shift),
-        .data_in     (nl_src_data),
-        .valid_in    (ctrl_nl_valid),
-        .data_out    (requant8_out),
-        .valid_out   (requant8_valid)
-    );
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            nl_pipe_valid_q <= 1'b0;
+            for (int i = 0; i < SA_DIM; i++)
+                nl_pipe_data_q[i] <= '0;
+        end else begin
+            nl_pipe_valid_q <= ctrl_nl_valid;
+            for (int i = 0; i < SA_DIM; i++)
+                nl_pipe_data_q[i] <= nl_src_data[i];
+        end
+    end
 
 
 
@@ -122,7 +107,7 @@ module non_linear_block #(
         .VECTOR_SIZE (SA_DIM),
         .DATA_WIDTH  (DATA_WIDTH)
     ) u_relu (
-        .data_in   (requant8_out),
+        .data_in   (nl_pipe_data_q),
         .data_out  (relu_out)
     );
     // ------------------------------------------------------------------------------------
@@ -139,7 +124,7 @@ module non_linear_block #(
     logic signed [DATA_WIDTH-1:0] gelu_out [SA_DIM];
     logic                         gelu_valid;
 
-    assign gelu_path_active = requant8_valid && mode_is_gelu;
+    assign gelu_path_active = nl_pipe_valid_q && mode_is_gelu;
 
     gelu_vector #(
         .VECTOR_SIZE (SA_DIM),
@@ -148,7 +133,7 @@ module non_linear_block #(
         .clk       (clk),
         .rst_n     (rst_n),
         .valid_in  (gelu_path_active),
-        .data_in   (requant8_out),
+        .data_in   (nl_pipe_data_q),
         .data_out  (gelu_out),
         .valid_out (gelu_valid)
     );
@@ -167,7 +152,7 @@ module non_linear_block #(
     logic                         ln_valid_out;
     logic signed [DATA_WIDTH-1:0] ln_out [SA_DIM];
 
-    assign ln_chunk_valid = requant8_valid && mode_is_ln;
+    assign ln_chunk_valid = nl_pipe_valid_q && mode_is_ln;
 
     layer_norm #(
         .DATA_W      (DATA_WIDTH),
@@ -183,7 +168,7 @@ module non_linear_block #(
         .cfg_n_gamma     (ctrl_ln_n_gamma),
         .chunk_valid     (ln_chunk_valid),
         .ready           (ln_ready),
-        .chunk_in        (requant8_out),
+        .chunk_in        (nl_pipe_data_q),
         .valid_out       (ln_valid_out),
         .data_out        (ln_out),
         .param_rd_addr   (ln_param_rd_addr),
@@ -258,7 +243,7 @@ module non_linear_block #(
                                  && (softmax_state_q == SOFTMAX_IDLE)
                                  && (svb_direct_dispatch_row < SM_ROW_LEN_W'(SM_VECTOR_DIM))
                                  && svb_direct_row_ready[svb_direct_dispatch_bank][svb_direct_dispatch_slot];
-    assign svb_direct_input         = requant8_valid && softmax_direct_q && softmax_mode_active;
+    assign svb_direct_input         = nl_pipe_valid_q && softmax_direct_q && softmax_mode_active;
 
     always_comb begin
         for (int i = 0; i < SM_VECTOR_DIM; i++)
@@ -295,7 +280,7 @@ module non_linear_block #(
             if (svb_direct_input) begin
                 for (int i = 0; i < SA_DIM; i++) begin
                     if ((int'(softmax_col_q) + i) < SM_VECTOR_DIM)
-                        svb_direct_buf[svb_direct_write_bank][svb_direct_write_slot][int'(softmax_col_q) + i] <= requant8_out[i];
+                        svb_direct_buf[svb_direct_write_bank][svb_direct_write_slot][int'(softmax_col_q) + i] <= nl_pipe_data_q[i];
                 end
 
                 if (svb_direct_input_last_chunk)
@@ -397,8 +382,8 @@ module non_linear_block #(
     always_comb begin
         unique case (1'b1)
             mode_is_passthrough: begin       // Passthrough INT8
-                for (int i = 0; i < SA_DIM; i++) nl_out_data[i] = requant8_out[i];
-                nl_out_valid = requant8_valid;
+                for (int i = 0; i < SA_DIM; i++) nl_out_data[i] = nl_pipe_data_q[i];
+                nl_out_valid = nl_pipe_valid_q;
             end
             mode_is_ln: begin                 // LayerNorm
                 for (int i = 0; i < SA_DIM; i++) nl_out_data[i] = ln_out[i];
@@ -406,7 +391,7 @@ module non_linear_block #(
             end
             mode_is_relu: begin               // ReLU
                 for (int i = 0; i < SA_DIM; i++) nl_out_data[i] = relu_out[i];
-                nl_out_valid = requant8_valid;
+                nl_out_valid = nl_pipe_valid_q;
             end
             mode_is_gelu: begin               // GELU
                 for (int i = 0; i < SA_DIM; i++) nl_out_data[i] = gelu_out[i];
@@ -432,12 +417,12 @@ module non_linear_block #(
     // Back-pressure to controller: held high while a sequential unit selected
     // by ctrl_nl_mode cannot accept a fresh beat.
     //
-    // Mode 1 (LayerNorm): also assert busy while requant8_valid=1, meaning a
-    // beat is currently in the requantizer pipeline stage. This covers the
+    // Mode 1 (LayerNorm): also assert busy while nl_pipe_valid_q=1, meaning a
+    // beat is currently in the NLB ingress pipeline stage. This covers the
     // second of two pipeline cycles between the controller firing and LN
     // seeing data (first cycle covered by ctrl_nl_valid_q in processing_core).
     always_comb begin
-        nl_busy = mode_is_ln && (~ln_ready || requant8_valid);
+        nl_busy = mode_is_ln && (~ln_ready || nl_pipe_valid_q);
     end
     // ------------------------------------------------------------------------------------
 

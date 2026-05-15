@@ -149,7 +149,7 @@ module processing_core #(
     output logic                             nl_busy,
     output logic                             nl_out_valid,
 
-    // Quantization control (shared INT32->INT8 requantizer inside NL block)
+    // Quantization control (shared INT32->INT8 requantizer after two_way_adder)
     input  logic [7:0]                       ctrl_requant_shift,
 
     // LayerNorm runtime config (C2)
@@ -196,9 +196,9 @@ module processing_core #(
     logic [1:0]                    ctrl_twa_mode_q;
     logic        [OB_ADDR_W-1:0]   agu_wr_ob_base_q;
     logic signed [ACC_WIDTH-1:0]   twa_res_data      [SA_DIM];
-    logic signed [ACC_WIDTH-1:0]   ob_wr_data        [SA_DIM];
-    logic signed [ACC_WIDTH-1:0]   ob_rd_a_data      [SA_DIM];
-    logic signed [ACC_WIDTH-1:0]   ob_rd_b_data      [SA_DIM];
+    logic signed [DATA_WIDTH-1:0]  ob_wr_data        [SA_DIM];
+    logic signed [DATA_WIDTH-1:0]  ob_rd_a_data      [SA_DIM];
+    logic signed [DATA_WIDTH-1:0]  ob_rd_b_data      [SA_DIM];
     logic signed [DATA_WIDTH-1:0]  bias_rd_data      [SA_DIM];
     logic signed [DATA_WIDTH-1:0]  ab_rd_a_data      [SA_DIM];  // Port A (SA input A)
     logic signed [DATA_WIDTH-1:0]  ab_rd_b_data      [SA_DIM];  // Port B (SA input B)
@@ -225,8 +225,7 @@ module processing_core #(
     logic                          wt_feed_valid;
     logic signed [DATA_WIDTH-1:0]  nl_out_data       [SA_DIM];
     logic                          nl_out_valid_raw;
-    logic signed [ACC_WIDTH-1:0]   nl_src_data       [SA_DIM];
-    logic signed [ACC_WIDTH-1:0]   nl_twa_data_q     [SA_DIM];
+    logic signed [DATA_WIDTH-1:0]  nl_src_data       [SA_DIM];
     logic                          nl_use_twa_q;
     logic                          nl_direct_q;
     logic        [SM_ROW_LEN_W-1:0] nl_row_q;
@@ -238,12 +237,15 @@ module processing_core #(
     logic        [OB_ADDR_W-1:0]   ob_prefill_base_q;
     logic        [OB_ADDR_W-1:0]   ob_prefill_row_addr_q;
     logic        [OB_ADDR_W-1:0]   ob_prefill_col_addr_q;
-    logic signed [ACC_WIDTH-1:0]   ob_prefill_data_q [SA_DIM];
+    logic signed [DATA_WIDTH-1:0]  ob_prefill_data_q [SA_DIM];
     logic                          ob_wr_en;
     logic                          ab_wr_en;
     logic        [OB_ADDR_W-1:0]   ob_wr_base_addr;
     logic        [OB_ADDR_W-1:0]   ob_wr_row_addr;
     logic        [OB_ADDR_W-1:0]   ob_wr_col_addr;
+    logic        [OB_ADDR_W-1:0]   ob_result_base_q;
+    logic        [OB_ADDR_W-1:0]   ob_result_row_q;
+    logic        [OB_ADDR_W-1:0]   ob_result_col_q;
     logic        [AB_ADDR_W-1:0]   ab_wr_row_addr;
     logic        [AB_ADDR_W-1:0]   ab_wr_col_addr;
     logic signed [DATA_WIDTH-1:0]  sm_score_rd_data_q [SA_DIM];
@@ -258,6 +260,8 @@ module processing_core #(
     logic        [OB_ADDR_W-1:0]   ob_rd_b_col_addr_sel;
     logic                          ob_rd_b_mode_sel;
     logic                          nl_ln_mode;
+    logic signed [DATA_WIDTH-1:0]  twa_requant_data  [SA_DIM];
+    logic                          twa_requant_valid;
     assign ab_out_data = ab_rd_b_data;
 
     // OB read latency alignment.
@@ -270,6 +274,9 @@ module processing_core #(
             nl_direct_q          <= 1'b0;
             nl_row_q             <= '0;
             nl_col_q             <= '0;
+            ob_result_base_q     <= '0;
+            ob_result_row_q      <= '0;
+            ob_result_col_q      <= '0;
             ob_post_read_b_q     <= 1'b0;
         end else begin
             ctrl_nl_valid_q       <= ctrl_nl_valid;
@@ -278,15 +285,16 @@ module processing_core #(
             ob_prefill_row_addr_q <= agu_rd_ob_row_addr;
             ob_prefill_col_addr_q <= agu_rd_ob_col_addr;
             for (int i = 0; i < SA_DIM; i++)
-                ob_prefill_data_q[i] <= ACC_WIDTH'(fmib_resid_rd_data[i]);
+                ob_prefill_data_q[i] <= fmib_resid_rd_data[i];
 
             nl_use_twa_q <= ctrl_nl_valid && sa_res_valid && (!ctrl_sm_buf_read_a || ctrl_sm_buf_write);
             nl_direct_q  <= ctrl_nl_valid && sa_res_valid;
             nl_row_q     <= SM_ROW_LEN_W'(sa_res_row_addr_q);
             nl_col_q     <= SM_ROW_LEN_W'(sa_res_col_addr_q);
+            ob_result_base_q <= agu_wr_ob_base_q;
+            ob_result_row_q  <= OB_ADDR_W'(sa_res_row_addr_q);
+            ob_result_col_q  <= OB_ADDR_W'(sa_res_col_addr_q);
             ob_post_read_b_q <= ob_post_read_b;
-            for (int i = 0; i < SA_DIM; i++)
-                nl_twa_data_q[i] <= twa_res_data[i];
         end
     end
 
@@ -517,7 +525,7 @@ module processing_core #(
         .ACC_WIDTH   (ACC_WIDTH),
         .BIAS_WIDTH  (DATA_WIDTH),
         .RES_WIDTH   (DATA_WIDTH),
-        .RES_2_WIDTH (ACC_WIDTH)
+        .RES_2_WIDTH (DATA_WIDTH)
     ) u_two_way_adder (
         .mode       (ctrl_twa_mode_q),
         .sa_output  (sa_res_data_q),
@@ -527,21 +535,35 @@ module processing_core #(
         .result     (twa_res_data)
     );
 
+    requantizer #(
+        .NUM_ELEMENTS (SA_DIM),
+        .IN_WIDTH     (ACC_WIDTH),
+        .OUT_WIDTH    (DATA_WIDTH)
+    ) u_twa_requant (
+        .clk         (clk),
+        .rst_n       (rst_n),
+        .right_shift (ctrl_requant_shift),
+        .data_in     (twa_res_data),
+        .valid_in    (sa_res_valid),
+        .data_out    (twa_requant_data),
+        .valid_out   (twa_requant_valid)
+    );
+
     always_comb begin
         if (ctrl_ob_load_valid_q) begin
             for (int i = 0; i < SA_DIM; i++)
                 ob_wr_data[i] = ob_prefill_data_q[i];
         end else begin
             for (int i = 0; i < SA_DIM; i++)
-                ob_wr_data[i] = twa_res_data[i];
+                ob_wr_data[i] = twa_requant_data[i];
         end
     end
 
     always_comb begin
-        ob_wr_en        = sa_res_valid || ctrl_ob_load_valid_q;
-        ob_wr_base_addr = ctrl_ob_load_valid_q ? ob_prefill_base_q : agu_wr_ob_base_q;
-        ob_wr_row_addr  = ctrl_ob_load_valid_q ? ob_prefill_row_addr_q : OB_ADDR_W'(sa_res_row_addr_q);
-        ob_wr_col_addr  = ctrl_ob_load_valid_q ? ob_prefill_col_addr_q : OB_ADDR_W'(sa_res_col_addr_q);
+        ob_wr_en        = twa_requant_valid || ctrl_ob_load_valid_q;
+        ob_wr_base_addr = ctrl_ob_load_valid_q ? ob_prefill_base_q : ob_result_base_q;
+        ob_wr_row_addr  = ctrl_ob_load_valid_q ? ob_prefill_row_addr_q : ob_result_row_q;
+        ob_wr_col_addr  = ctrl_ob_load_valid_q ? ob_prefill_col_addr_q : ob_result_col_q;
     end
 
     assign ob_post_read_b = ctrl_sm_buf_read_a && !ctrl_sm_buf_write && ctrl_nl_valid;
@@ -553,7 +575,7 @@ module processing_core #(
     always_comb begin
         if (nl_use_twa_q) begin
             for (int i = 0; i < SA_DIM; i++)
-                nl_src_data[i] = nl_twa_data_q[i];
+                nl_src_data[i] = twa_requant_data[i];
         end else if (ob_post_read_b_q) begin
             for (int i = 0; i < SA_DIM; i++)
                 nl_src_data[i] = ob_rd_b_data[i];
@@ -566,7 +588,7 @@ module processing_core #(
     bram_dp_top #(
         .DEPTH          (OB_DEPTH),
         .WIDTH_ELEMENTS (SA_DIM),
-        .DATA_WIDTH     (ACC_WIDTH),
+        .DATA_WIDTH     (DATA_WIDTH),
         .ADDR_WIDTH     (OB_ADDR_W),
         .ROW_STRIDE     (OB_ROW_STRIDE)
     ) u_sa_ob (
@@ -591,7 +613,6 @@ module processing_core #(
 
     non_linear_block #(
         .DATA_WIDTH     (DATA_WIDTH),
-        .ACC_WIDTH      (ACC_WIDTH),
         .SA_DIM         (SA_DIM),
         .LN_MAX_CHUNKS  (LN_MAX_CHUNKS),
         .LN_CHUNK_CNT_W (LN_CHUNK_CNT_W),
@@ -606,7 +627,6 @@ module processing_core #(
         .ctrl_nl_direct          (nl_direct_q),
         .ctrl_nl_row             (nl_row_q),
         .ctrl_nl_col             (nl_col_q),
-        .ctrl_requant_shift      (ctrl_requant_shift),
         .ctrl_ln_num_chunks      (ctrl_ln_num_chunks),
         .ctrl_ln_z_x             (ctrl_ln_z_x),
         .ctrl_ln_z_y             (ctrl_ln_z_y),

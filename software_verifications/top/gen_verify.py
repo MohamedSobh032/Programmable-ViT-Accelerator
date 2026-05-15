@@ -5,8 +5,8 @@ via_top verification vector generator and golden model.
 The emitted files are consumed by tests/top/tb_via_top.sv.  Defaults model one
 Swin-T 7x7 window with C=96, 3 heads, head_dim=32, and MLP expansion C_mlp=384.
 Arithmetic mirrors the current RTL datapath: INT8 inputs/weights, INT32 matrix
-accumulators, a shared requantizer shift, LUT softmax, LUT GELU, and bit-exact
-LayerNorm through the existing software_verifications/layernorm reference.
+accumulators, a shared requantizer shift, LUT softmax, LUT GELU, bit-exact
+LayerNorm, and an INT8 OB image after each two_way_adder + requant stage.
 """
 
 from __future__ import annotations
@@ -512,7 +512,9 @@ def run_model(cfg: Config) -> dict[str, object]:
 
     mlp1_acc = add_bias(matmul_int(norm2, w_m1), b_m1)
     mlp_act = activation(mlp1_acc, cfg)
-    mlp2_acc = add_residual(add_bias(matmul_int(mlp_act, w_m2), b_m2), proj_acc)
+    # OB now retains the post-requant PROJ image, so MLP2's residual add reuses
+    # the INT8 value that also feeds the second LayerNorm.
+    mlp2_acc = add_residual(add_bias(matmul_int(mlp_act, w_m2), b_m2), proj_norm_in)
     final = requant_matrix(mlp2_acc, cfg.requant_shift)
 
     return {
