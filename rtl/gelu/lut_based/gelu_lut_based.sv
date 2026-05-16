@@ -1,9 +1,15 @@
 `timescale 1ns / 1ps
 
+`ifdef SYNTHESIS
+    `define GELU_ROM_FILE "gelu_lut.mem"
+`else
+    `define GELU_ROM_FILE "./rtl/gelu/lut_based/gelu_lut.mem"
+`endif
+
 module gelu_lut_based #(
     parameter int DATA_WIDTH  = 8,
     parameter int VECTOR_SIZE = 16,
-    parameter string ROM_FILE = "./rtl/gelu/lut_based/gelu_lut.mem"
+    parameter string ROM_FILE = `GELU_ROM_FILE
 ) (
     input  logic signed [DATA_WIDTH-1:0] in_vector  [VECTOR_SIZE-1:0],
     output logic signed [DATA_WIDTH-1:0] out_vector [VECTOR_SIZE-1:0]

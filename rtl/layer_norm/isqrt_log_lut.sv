@@ -27,7 +27,11 @@ module isqrt_log_lut #(
     // ROM
     logic [15:0] rom [LUT_SIZE];
     initial begin
+`ifdef SYNTHESIS
+        $readmemh("isqrt_log_rom.mem", rom);
+`else
         $readmemh("rtl/layer_norm/isqrt_log_rom.mem", rom);
+`endif
     end
 
     // CLZ-style priority encoder for the highest set bit position.
