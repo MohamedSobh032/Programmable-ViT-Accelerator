@@ -83,6 +83,7 @@ module controller_core #(
     logic       sa_phase_done;
 
     logic       wt_load_done;      // 1-cycle pulse: WT matrix load finished
+    logic       bias_load_done;    // 1-cycle pulse: bias-only load finished
     logic       ln_load_done;      // 1-cycle pulse: LN-param load finished
     logic       fmib_load_done;    // 1-cycle pulse: FMIB preload finished
     logic       writeback_done;    // 1-cycle pulse: final AB->DRAM writeback finished
@@ -141,6 +142,8 @@ module controller_core #(
         .sa_res_last              (sa_res_last),
         .wt_load_done             (wt_load_done),
         .wt_load_done_phase       (mem_target_phase_out),
+        .bias_load_done           (bias_load_done),
+        .bias_load_done_phase     (mem_target_phase_out),
         .ln_load_done             (ln_load_done),
         .ln_load_done_phase       (mem_target_phase_out),
         .prefetched_ln_phase      (prefetched_ln_phase),
@@ -238,6 +241,7 @@ module controller_core #(
         .xfer_start           (xfer_start),
         .xfer_type            (xfer_type),
         .wt_load_done         (wt_load_done),
+        .bias_load_done       (bias_load_done),
         .ln_load_done         (ln_load_done),
         .fmib_load_done       (fmib_load_done),
         .writeback_done       (writeback_done),

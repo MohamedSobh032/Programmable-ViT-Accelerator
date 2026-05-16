@@ -114,7 +114,7 @@ module layer_norm #(
             automatic logic signed [9:0] qi =
                 $signed({{2{chunk_in[i][DATA_W-1]}}, chunk_in[i]})
               - $signed({{2{cfg_z_x[7]}},          cfg_z_x});
-            in_chunk_sum    = in_chunk_sum    + 14'(qi);
+                        in_chunk_sum    = in_chunk_sum    + {{(14-10){qi[9]}}, qi};
             in_chunk_sum_sq = in_chunk_sum_sq + 22'(qi * qi);
         end
     end
@@ -255,7 +255,7 @@ module layer_norm #(
                         for (int i = 0; i < CHUNK_SIZE; i++)
                             row_fifo[0][i*DATA_W +: DATA_W] <= chunk_in[i];
 
-                        acc_sum    <= 32'(in_chunk_sum);
+                        acc_sum    <= {{(32-14){in_chunk_sum[13]}}, in_chunk_sum};
                         acc_sum_sq <= 32'(in_chunk_sum_sq);
                         wr_ptr     <= CHUNK_CNT_W'(1);
 
@@ -269,7 +269,7 @@ module layer_norm #(
                         for (int i = 0; i < CHUNK_SIZE; i++)
                             row_fifo[wr_ptr][i*DATA_W +: DATA_W] <= chunk_in[i];
 
-                        acc_sum    <= acc_sum    + 32'(in_chunk_sum);
+                        acc_sum    <= acc_sum    + {{(32-14){in_chunk_sum[13]}}, in_chunk_sum};
                         acc_sum_sq <= acc_sum_sq + 32'(in_chunk_sum_sq);
 
                         if (wr_ptr == max_chunks_reg - 1) begin

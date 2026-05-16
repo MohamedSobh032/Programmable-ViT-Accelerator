@@ -18,6 +18,7 @@ module controller_dma_sequencer #(
     output logic        xfer_start,
     output logic [2:0]  xfer_type,
     output logic        wt_load_done,
+    output logic        bias_load_done,
     output logic        ln_load_done,
     output logic        fmib_load_done,
     output logic        writeback_done,
@@ -108,6 +109,8 @@ module controller_dma_sequencer #(
             first_mem_state = MEM_WB_ISSUE;
         end else if (needs_ln_load(requested_phase)) begin
             first_mem_state = MEM_LN_ISSUE;
+        end else if (needs_bias_load(requested_phase) && !needs_wt_load(requested_phase)) begin
+            first_mem_state = MEM_BIAS_ISSUE;
         end else begin
             first_mem_state = MEM_WT_ISSUE;
         end
@@ -162,6 +165,7 @@ module controller_dma_sequencer #(
     assign next_phase_ln_completing   = ln_load_done && (mem_target_phase == next_ln_target_phase);
     assign phase_mem_req = phase_change && (needs_fmib_load(next_state)
                          || (needs_ln_load(next_state) && !(next_phase_ln_prefetched || next_phase_ln_completing))
+                         || (needs_bias_load(next_state) && !needs_wt_load(next_state))
                          || (needs_writeback(next_state) && !writeback_started_q && !writeback_done_q));
     assign prefetch_target_ready = needs_ln_load(prefetch_target_phase) && (prefetched_ln_phase_q == prefetch_effective_phase);
     assign prefetch_target_inflight = needs_ln_load(prefetch_target_phase)
@@ -196,6 +200,7 @@ module controller_dma_sequencer #(
                                 && xfer_done
                                 && needs_wt_load(mem_target_phase);
     assign wt_load_done = wt_phase_ready_done;
+    assign bias_load_done       = mem_xfer_done && needs_bias_load(mem_target_phase) && !needs_wt_load(mem_target_phase);
     assign ln_load_done         = mem_xfer_done && is_ln_dma_phase(mem_target_phase);
     assign fmib_load_done       = mem_xfer_done && needs_fmib_load(mem_target_phase);
     assign writeback_done       = (mem_xfer_done && needs_writeback(mem_target_phase))

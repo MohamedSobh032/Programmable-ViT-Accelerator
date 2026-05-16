@@ -16,9 +16,9 @@ module attnmask #(
 
     // Decoupled Data Passthrough
     input  logic                                row_valid_in,
-    input  logic signed [DATA_WIDTH-1:0]        data_in [VECTOR_SIZE],
+    input  logic signed [DATA_WIDTH-1:0]        data_in [VECTOR_SIZE-1:0],
 
-    output logic signed [DATA_WIDTH-1:0]        data_out [VECTOR_SIZE],
+    output logic signed [DATA_WIDTH-1:0]        data_out [VECTOR_SIZE-1:0],
     output logic [VECTOR_SIZE-1:0]              gating_mask,     // 1 = Pass/Valid, 0 = Block/Invalid
     output logic                                row_valid_out
 );

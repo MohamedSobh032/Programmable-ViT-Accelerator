@@ -5,6 +5,7 @@ module systolic_pe #(
     input  logic                         clk,
     input  logic                         rst_n,
     input  logic                         clear_acc,
+    input  logic                         a_unsigned,
 
     // Input operands and valid signals
     input  logic signed [DATA_WIDTH-1:0] a_in,
@@ -29,7 +30,9 @@ module systolic_pe #(
     logic                           active_bank;
     logic                           local_valid;
     logic                           local_last;
-    logic signed [2*DATA_WIDTH-1:0] product;
+    logic signed [DATA_WIDTH:0]     a_mul;
+    logic signed [DATA_WIDTH:0]     b_mul;
+    logic signed [2*DATA_WIDTH+1:0] product;
     logic signed [ACC_WIDTH-1:0]    product_ext;
     logic signed [ACC_WIDTH-1:0]    acc_live;
     logic signed [ACC_WIDTH-1:0]    acc_sum;
@@ -37,15 +40,10 @@ module systolic_pe #(
     assign local_valid = a_valid_in && b_valid_in;
     assign local_last  = a_valid_in && tile_last_in;
 
-    mul_signed #(
-        .DATA_WIDTH (DATA_WIDTH)
-    ) u_mul (
-        .a (a_in),
-        .b (b_in),
-        .p (product)
-    );
-
-    assign product_ext = {{(ACC_WIDTH-(2*DATA_WIDTH)){product[2*DATA_WIDTH-1]}}, product};
+    assign a_mul = a_unsigned ? $signed({1'b0, a_in}) : $signed({a_in[DATA_WIDTH-1], a_in});
+    assign b_mul = $signed({b_in[DATA_WIDTH-1], b_in});
+    assign product = a_mul * b_mul;
+    assign product_ext = {{(ACC_WIDTH-(2*DATA_WIDTH+2)){product[2*DATA_WIDTH+1]}}, product};
 
     add_signed #(
         .DATA_WIDTH (ACC_WIDTH)

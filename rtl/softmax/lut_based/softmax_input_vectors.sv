@@ -18,13 +18,11 @@ module softmax_input_vectors #(
         .out_max(out_max)
     );
 
-    subtract_signed_vector #(
-        .DATA_WIDTH(DATA_WIDTH),
-        .VECTOR_SIZE(VECTOR_DIM)
-    ) i_subtract_signed_vector (
-        .a(in_data),
-        .b(out_max),
-        .diff(out_data)
-    );
+    genvar i;
+    generate
+        for (i = 0; i < VECTOR_DIM; i++) begin : gen_subtract_max
+            assign out_data[i] = $signed(in_data[i]) - $signed(out_max);
+        end
+    endgenerate
 
 endmodule

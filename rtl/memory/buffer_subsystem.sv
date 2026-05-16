@@ -50,6 +50,7 @@
 module buffer_subsystem #(
     parameter int SA_DIM       = 16,
     parameter int DATA_WIDTH   = 8,
+    parameter int BIAS_WIDTH   = 32,
     parameter int AXI_DATA_W   = 128,
     parameter int BUF_ADDR_W   = 12,
 
@@ -66,6 +67,9 @@ module buffer_subsystem #(
     // Derived packing constants
     parameter int ELEMS_PER_BEAT  = AXI_DATA_W / DATA_WIDTH,              // 16
     parameter int BEATS_PER_ROW   = (SA_DIM * DATA_WIDTH) / AXI_DATA_W,   // e.g. 1 for SA_DIM=16
+    parameter int BIAS_ELEMS_PER_BEAT = AXI_DATA_W / BIAS_WIDTH,
+    parameter int BIAS_BEATS_PER_ROW  = (SA_DIM * BIAS_WIDTH + AXI_DATA_W - 1) / AXI_DATA_W,
+    parameter int MAX_UNPACK_BEATS    = (BIAS_BEATS_PER_ROW > BEATS_PER_ROW) ? BIAS_BEATS_PER_ROW : BEATS_PER_ROW,
 
     // LN parameter buffer (C2: signed INT8 M_gamma + signed INT16 b_int)
     parameter int LN_MAX_CHUNKS    = 96,
@@ -82,6 +86,7 @@ module buffer_subsystem #(
 
     // Runtime M-dimension width (element-space)
     parameter int DIM_W = 16
+    , parameter int SM_VECTOR_DIM = 49
 ) (
     input  logic                              clk,
     input  logic                              rst_n,
@@ -133,7 +138,7 @@ module buffer_subsystem #(
     output logic                              bias_wr_en,
     output logic [BIAS_ADDR_W-1:0]            bias_wr_row_addr,
     output logic [BIAS_ADDR_W-1:0]            bias_wr_col_addr,
-    output logic signed [DATA_WIDTH-1:0]      bias_wr_data [SA_DIM],
+    output logic signed [BIAS_WIDTH-1:0]      bias_wr_data [SA_DIM],
 
     // AB readback (MWU packer source — xfer_type=100). Base wired
     // externally by AGU; this block only emits the row/col counter.
@@ -164,9 +169,10 @@ module buffer_subsystem #(
     // =====================================================================
 
     logic [2:0]                        unpack_type_r;    // latched destination
-    logic [$clog2(BEATS_PER_ROW > 1 ? BEATS_PER_ROW : 2)-1:0] beat_in_row;  // 0..BEATS_PER_ROW-1
+    logic [$clog2(MAX_UNPACK_BEATS > 1 ? MAX_UNPACK_BEATS : 2)-1:0] beat_in_row;
     logic [FMIB_ADDR_W-1:0]           row_count;        // rows committed so far (widest addr)
-    logic [AXI_DATA_W-1:0]            beat_buf [BEATS_PER_ROW];
+    logic [AXI_DATA_W-1:0]            beat_buf [MAX_UNPACK_BEATS];
+    logic [$clog2(MAX_UNPACK_BEATS + 1)-1:0] unpack_beats_per_row;
 
     // Active DMA-side beat for the latched channel (only one fires at a time).
     logic                              dma_beat_valid;
@@ -191,9 +197,12 @@ module buffer_subsystem #(
     logic [FMIB_ADDR_W-1:0]           commit_row_idx;
     logic [2:0]                        commit_type;
 
+    assign unpack_beats_per_row = (unpack_type_r == 3'b010)
+                                ? $clog2(MAX_UNPACK_BEATS + 1)'(BIAS_BEATS_PER_ROW)
+                                : $clog2(MAX_UNPACK_BEATS + 1)'(BEATS_PER_ROW);
     assign commit_row     = dma_beat_valid && unpack_busy
                             && (unpack_type_r != 3'b011)
-                            && (beat_in_row == BEATS_PER_ROW - 1);
+                            && (beat_in_row == unpack_beats_per_row - 1'b1);
     assign commit_type    = unpack_type_r;
     assign commit_row_idx = row_count;
 
@@ -203,7 +212,7 @@ module buffer_subsystem #(
             beat_in_row    <= '0;
             row_count      <= '0;
             unpack_busy    <= 1'b0;
-            for (int b = 0; b < BEATS_PER_ROW; b++)
+            for (int b = 0; b < MAX_UNPACK_BEATS; b++)
                 beat_buf[b] <= '0;
         end else begin
             if (unpack_start) begin
@@ -214,7 +223,7 @@ module buffer_subsystem #(
             end else if (dma_beat_valid && unpack_busy && unpack_type_r != 3'b011) begin
                 beat_buf[beat_in_row] <= dma_beat_data;
 
-                if (beat_in_row == BEATS_PER_ROW - 1) begin
+                if (beat_in_row == unpack_beats_per_row - 1'b1) begin
                     beat_in_row <= '0;
                     row_count   <= row_count + 1'b1;
                 end else begin
@@ -232,7 +241,7 @@ module buffer_subsystem #(
     // on previous cycles), beat N-1 (the last) comes directly from
     // dma_beat_data to avoid the 1-cycle register delay.
     function automatic void assemble_row(
-        input  logic [AXI_DATA_W-1:0] beats [BEATS_PER_ROW],
+        input  logic [AXI_DATA_W-1:0] beats [MAX_UNPACK_BEATS],
         output logic signed [DATA_WIDTH-1:0] row_out [SA_DIM]
     );
         for (int b = 0; b < BEATS_PER_ROW; b++)
@@ -242,8 +251,21 @@ module buffer_subsystem #(
                         beats[b][e * DATA_WIDTH +: DATA_WIDTH];
     endfunction
 
+    function automatic void assemble_bias_row(
+        input  logic [AXI_DATA_W-1:0] beats [MAX_UNPACK_BEATS],
+        output logic signed [BIAS_WIDTH-1:0] row_out [SA_DIM]
+    );
+        for (int b = 0; b < BIAS_BEATS_PER_ROW; b++)
+            for (int e = 0; e < BIAS_ELEMS_PER_BEAT; e++)
+                if (b * BIAS_ELEMS_PER_BEAT + e < SA_DIM)
+                    row_out[b * BIAS_ELEMS_PER_BEAT + e] =
+                        beats[b][e * BIAS_WIDTH +: BIAS_WIDTH];
+    endfunction
+
     logic signed [DATA_WIDTH-1:0] commit_row_elems_raw [SA_DIM];
     logic signed [DATA_WIDTH-1:0] commit_row_elems     [SA_DIM];
+    logic signed [BIAS_WIDTH-1:0] bias_row_elems_raw [SA_DIM];
+    logic signed [BIAS_WIDTH-1:0] bias_row_elems     [SA_DIM];
 
     // Per-channel element-space row/col counters (declared early; updated
     // in the always_ff below). Needed up here so the tail-lane mask can
@@ -255,24 +277,28 @@ module buffer_subsystem #(
     // Forward-declared so the tail-lane masking (further below in source
     // order, but evaluated combinationally) can pick the correct wrap
     // dimension per channel. Driven by the unpack_phase_q latch logic.
+    localparam logic [3:0] PH_S         = 4'd4;
     localparam logic [3:0] PH_MLP_GEMM1 = 4'd9;
     logic [3:0]            unpack_phase_q;
     logic [DIM_W-1:0]      wt_tile_col_q;
     logic [DIM_W-1:0]      wt_n_out;
     logic [DIM_W-1:0]      bias_n_out;
     assign wt_n_out   = (unpack_phase_q == PH_MLP_GEMM1) ? cfg_c_mlp_dim : cfg_c_dim;
-    assign bias_n_out = (unpack_phase_q == PH_MLP_GEMM1) ? cfg_c_mlp_dim : cfg_c_dim;
+    assign bias_n_out = (unpack_phase_q == PH_MLP_GEMM1) ? cfg_c_mlp_dim
+                      : (unpack_phase_q == PH_S)         ? DIM_W'(SM_VECTOR_DIM)
+                                                         : cfg_c_dim;
 
     always_comb begin
         // Build the beat array: stored beats + live last beat
-        automatic logic [AXI_DATA_W-1:0] merged [BEATS_PER_ROW];
-        for (int b = 0; b < BEATS_PER_ROW; b++) begin
-            if (b == BEATS_PER_ROW - 1)
+        automatic logic [AXI_DATA_W-1:0] merged [MAX_UNPACK_BEATS];
+        for (int b = 0; b < MAX_UNPACK_BEATS; b++) begin
+            if (b == unpack_beats_per_row - 1'b1)
                 merged[b] = dma_beat_data;    // last beat: bypass accumulator
             else
                 merged[b] = beat_buf[b];      // previous beats: from accumulator
         end
         assemble_row(merged, commit_row_elems_raw);
+        assemble_bias_row(merged, bias_row_elems_raw);
     end
 
     // ─── Tail-lane masking ──────────────────────────────────────────────
@@ -310,10 +336,14 @@ module buffer_subsystem #(
         else
             commit_valid_lanes = (DIM_W+1)'(commit_wrap_dim - commit_axis_off);
 
-        for (int e = 0; e < SA_DIM; e++)
+        for (int e = 0; e < SA_DIM; e++) begin
             commit_row_elems[e] = (e < commit_valid_lanes)
                                     ? commit_row_elems_raw[e]
                                     : '0;
+            bias_row_elems[e] = (e < commit_valid_lanes)
+                              ? bias_row_elems_raw[e]
+                              : '0;
+        end
     end
 
     // ─── Drive processing_core preload pins from commit ─────────────────
@@ -384,13 +414,11 @@ module buffer_subsystem #(
                         wt_row_q <= wt_row_q + 1'b1;
                         wt_col_q <= '0;
                     end
-                    3'b010: begin // BIAS — MODE_ROW vector: col += SA_DIM, row stays 0
-                        // AGU always reads bias at row=0, so we keep row=0
-                        // and let col walk up to bias_n_out (≤ BIAS_ROW_STRIDE
-                        // which sets the addressable col range).
+                    3'b010: begin // BIAS — linear vectors or 2-D RPB correction rows
                         if ((bias_col_q + SA_DIM) >= bias_n_out) begin
                             bias_col_q <= '0;
-                            // Intentionally do NOT advance bias_row_q.
+                            if (unpack_phase_q == PH_S)
+                                bias_row_q <= bias_row_q + 1'b1;
                         end else begin
                             bias_col_q <= bias_col_q + SA_DIM;
                         end
@@ -439,7 +467,7 @@ module buffer_subsystem #(
                     bias_wr_en        = 1'b1;
                     bias_wr_row_addr  = bias_row_q;
                     bias_wr_col_addr  = bias_col_q;
-                    bias_wr_data      = commit_row_elems;
+                    bias_wr_data      = bias_row_elems;
                 end
                 default: ;
             endcase

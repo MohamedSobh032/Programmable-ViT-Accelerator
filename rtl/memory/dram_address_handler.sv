@@ -5,6 +5,8 @@ module dram_address_handler #(
     parameter LN_CHUNK_CNT_W = 8,
     parameter SA_DIM = 16,
     parameter DATA_WIDTH = 8,
+    parameter BIAS_WIDTH = 32,
+    parameter SM_VECTOR_DIM = 49,
     parameter AXI_DATA_W = 128,
     // Number of INT8 elements packed in one AXI beat. For (AXI=128,DATA=8) → 16,
     // which happens to equal SA_DIM=16 on the ZCU104 build. On smaller PS-PL
@@ -12,6 +14,7 @@ module dram_address_handler #(
     // logical row spans BEATS_PER_ROW > 1 beats. Length formulas below MUST
     // divide by ELEMS_PER_BEAT, NOT by SA_DIM.
     parameter int ELEMS_PER_BEAT = AXI_DATA_W / DATA_WIDTH,
+    parameter int BIAS_BEATS_PER_ROW = (SA_DIM * BIAS_WIDTH + AXI_DATA_W - 1) / AXI_DATA_W,
     // Beats required to deliver one SA_DIM-wide logical row.
     parameter int BEATS_PER_ROW  = (SA_DIM * DATA_WIDTH + AXI_DATA_W - 1) / AXI_DATA_W
 )(
@@ -38,14 +41,17 @@ module dram_address_handler #(
     input  logic [AXI_ADDR_W-1:0]             cfg_dram_bias_q,
     input  logic [AXI_ADDR_W-1:0]             cfg_dram_bias_k,
     input  logic [AXI_ADDR_W-1:0]             cfg_dram_bias_v,
+    input  logic [AXI_ADDR_W-1:0]             cfg_dram_bias_proj,
     input  logic [AXI_ADDR_W-1:0]             cfg_dram_bias_m1,
     input  logic [AXI_ADDR_W-1:0]             cfg_dram_bias_m2,
+    input  logic [AXI_ADDR_W-1:0]             cfg_dram_bias_rpb,
     input  logic [AXI_ADDR_W-1:0]             cfg_dram_ln_norm1,
     input  logic [AXI_ADDR_W-1:0]             cfg_dram_ln_norm2,
 
     // ---- MEM-FSM phase tracking (routed from controller_core) ----
     input logic [3:0]                         mem_target_phase,
-    input logic [DIM_WIDTH-1:0]               mem_wt_tile_col
+    input logic [DIM_WIDTH-1:0]               mem_wt_tile_col,
+    input logic [DIM_WIDTH-1:0]               active_head_id
 );
 
     // ---- xfer_addr / xfer_len computation intermediate ----
@@ -61,8 +67,13 @@ module dram_address_handler #(
     logic [31:0]                      via_xfer_len_wide;
     logic [31:0]                      wt_tile_idx;
     logic [31:0]                      wt_tile_byte_offset;
+    logic [31:0]                      rpb_head_byte_offset;
     assign xfer_len = BUF_ADDR_W'(via_xfer_len_wide);
     assign wt_tile_idx = 32'(mem_wt_tile_col) / 32'(SA_DIM);
+    assign rpb_head_byte_offset = 32'(active_head_id)
+                                * 32'(SM_VECTOR_DIM)
+                                * (((32'(SM_VECTOR_DIM) + 32'(SA_DIM) - 1) / 32'(SA_DIM)) * 32'(SA_DIM))
+                                * 32'(BIAS_WIDTH / 8);
 
     // Phase encoding — must match controller_core localparams exactly.
     localparam logic [3:0] VT_P_IDLE       = 4'd0;
@@ -158,30 +169,44 @@ module dram_address_handler #(
                 endcase
             end
 
-            // ---- BIAS: load bias vector for the upcoming SA phase ------------------------
-            // Shape [C_out]; P_PROJ has no bias and never triggers this transfer.
-            // Beats = C_out / ELEMS_PER_BEAT.
+            // ---- BIAS: load int32 bias vector or P_S per-head RPB correction matrix ------
             3'b010: begin
                 case (mem_target_phase)
+                    VT_P_S: begin
+                        xfer_addr         = cfg_dram_bias_rpb + AXI_ADDR_W'(rpb_head_byte_offset);
+                        via_xfer_len_wide = 32'(SM_VECTOR_DIM)
+                                          * ((32'(SM_VECTOR_DIM) + 32'(SA_DIM) - 1) / 32'(SA_DIM))
+                                          * 32'(BIAS_BEATS_PER_ROW);
+                    end
                     VT_P_QKV_Q: begin
                         xfer_addr         = cfg_dram_bias_q;
-                        via_xfer_len_wide = 32'(cfg_C) / 32'(ELEMS_PER_BEAT);
+                        via_xfer_len_wide = ((32'(cfg_C) + 32'(SA_DIM) - 1) / 32'(SA_DIM))
+                                          * 32'(BIAS_BEATS_PER_ROW);
                     end
                     VT_P_QKV_K: begin
                         xfer_addr         = cfg_dram_bias_k;
-                        via_xfer_len_wide = 32'(cfg_C) / 32'(ELEMS_PER_BEAT);
+                        via_xfer_len_wide = ((32'(cfg_C) + 32'(SA_DIM) - 1) / 32'(SA_DIM))
+                                          * 32'(BIAS_BEATS_PER_ROW);
                     end
                     VT_P_QKV_V: begin
                         xfer_addr         = cfg_dram_bias_v;
-                        via_xfer_len_wide = 32'(cfg_C) / 32'(ELEMS_PER_BEAT);
+                        via_xfer_len_wide = ((32'(cfg_C) + 32'(SA_DIM) - 1) / 32'(SA_DIM))
+                                          * 32'(BIAS_BEATS_PER_ROW);
+                    end
+                    VT_P_PROJ: begin
+                        xfer_addr         = cfg_dram_bias_proj;
+                        via_xfer_len_wide = ((32'(cfg_C) + 32'(SA_DIM) - 1) / 32'(SA_DIM))
+                                          * 32'(BIAS_BEATS_PER_ROW);
                     end
                     VT_P_MLP_GEMM1: begin
                         xfer_addr         = cfg_dram_bias_m1;
-                        via_xfer_len_wide = 32'(cfg_C_mlp) / 32'(ELEMS_PER_BEAT);
+                        via_xfer_len_wide = ((32'(cfg_C_mlp) + 32'(SA_DIM) - 1) / 32'(SA_DIM))
+                                          * 32'(BIAS_BEATS_PER_ROW);
                     end
                     VT_P_MLP_GEMM2: begin
                         xfer_addr         = cfg_dram_bias_m2;
-                        via_xfer_len_wide = 32'(cfg_C) / 32'(ELEMS_PER_BEAT);
+                        via_xfer_len_wide = ((32'(cfg_C) + 32'(SA_DIM) - 1) / 32'(SA_DIM))
+                                          * 32'(BIAS_BEATS_PER_ROW);
                     end
                     default: begin
                         xfer_addr         = '0;

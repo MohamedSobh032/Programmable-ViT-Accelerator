@@ -10,6 +10,8 @@ module via_top #(
     parameter int DATA_WIDTH      = 8,
     parameter int ACC_WIDTH       = 32,
     parameter int DIM_WIDTH       = 16,
+    parameter int BIAS_WIDTH      = 32,
+    parameter int REQUANT_CHANNELS = 384,
 
     parameter int SA_DIM          = 16,
     parameter int LN_MAX_CHUNKS   = 96,
@@ -21,13 +23,13 @@ module via_top #(
 
     parameter int FMIB_DEPTH      = 384,
     parameter int WT_DEPTH        = 768,
-    parameter int BIAS_DEPTH      = 96,
+    parameter int BIAS_DEPTH      = 1024,
     parameter int OB_DEPTH        = 2352,
     parameter int AB_DEPTH        = 441,
 
     parameter int FMIB_ROW_STRIDE = SA_DIM,
     parameter int WT_ROW_STRIDE   = SA_DIM,
-    parameter int BIAS_ROW_STRIDE = SA_DIM,
+    parameter int BIAS_ROW_STRIDE = 64,
     parameter int OB_ROW_STRIDE   = 384,
     parameter int AB_ROW_STRIDE   = SA_DIM,
 
@@ -53,10 +55,12 @@ module via_top #(
 
     // Bias Buffer banks
     parameter int BIAS_Q_BASE     = 0,
-    parameter int BIAS_K_BASE     = 1,
-    parameter int BIAS_V_BASE     = 2,
-    parameter int BIAS_M1_BASE    = 3,
-    parameter int BIAS_M2_BASE    = 7,
+    parameter int BIAS_K_BASE     = 6,
+    parameter int BIAS_V_BASE     = 12,
+    parameter int BIAS_PROJ_BASE  = 18,
+    parameter int BIAS_M1_BASE    = 24,
+    parameter int BIAS_M2_BASE    = 48,
+    parameter int BIAS_RPB_BASE   = 64,
 
     // Output Buffer slots
     parameter int OB_BASE         = 0,
@@ -88,15 +92,26 @@ module via_top #(
     input  logic [DIM_WIDTH-1:0]              cfg_head_dim,
     input  logic                              cfg_use_relu,
     input  logic [7:0]                        cfg_requant_shift,
-    input  logic signed [31:0]                cfg_requant_multiplier [0:15],
-    input  logic [7:0]                        cfg_requant_shift_by_phase [0:15],
-    input  logic signed [DATA_WIDTH-1:0]      cfg_requant_zero_point [0:15],
-    input  logic                              cfg_requant_use_dyadic [0:15],
+    input  logic signed [31:0]                cfg_requant_multiplier [0:15][0:REQUANT_CHANNELS-1],
+    input  logic [7:0]                        cfg_requant_shift_by_phase [0:15][0:REQUANT_CHANNELS-1],
+    input  logic signed [DATA_WIDTH-1:0]      cfg_requant_zero_point [0:15][0:REQUANT_CHANNELS-1],
+    input  logic                              cfg_requant_use_dyadic [0:15][0:REQUANT_CHANNELS-1],
+    input  logic                              cfg_residual_enable [0:1],
+    input  logic signed [31:0]                cfg_residual_a_multiplier [0:1],
+    input  logic [7:0]                        cfg_residual_a_shift [0:1],
+    input  logic signed [DATA_WIDTH-1:0]      cfg_residual_a_zero_point [0:1],
+    input  logic signed [31:0]                cfg_residual_b_multiplier [0:1],
+    input  logic [7:0]                        cfg_residual_b_shift [0:1],
+    input  logic signed [DATA_WIDTH-1:0]      cfg_residual_b_zero_point [0:1],
+    input  logic signed [DATA_WIDTH-1:0]      cfg_residual_out_zero_point [0:1],
     input  logic signed [15:0]                cfg_gelu_q_scale,
     input  logic [LN_CHUNK_CNT_W-1:0]         cfg_ln_num_chunks,
-    input  logic signed [7:0]                 cfg_ln_z_x,
-    input  logic signed [7:0]                 cfg_ln_z_y,
-    input  logic        [4:0]                 cfg_ln_n_gamma,
+    input  logic signed [7:0]                 cfg_ln1_z_x,
+    input  logic signed [7:0]                 cfg_ln1_z_y,
+    input  logic        [4:0]                 cfg_ln1_n_gamma,
+    input  logic signed [7:0]                 cfg_ln2_z_x,
+    input  logic signed [7:0]                 cfg_ln2_z_y,
+    input  logic        [4:0]                 cfg_ln2_n_gamma,
     input  logic                              cfg_am_use_shift_win,
     input  logic                              cfg_am_is_last_row_win,
     input  logic                              cfg_am_is_last_col_win,
@@ -119,7 +134,7 @@ module via_top #(
     input  logic                              bias_wr_en,
     input  logic [BIAS_ADDR_W-1:0]            bias_wr_row_addr,
     input  logic [BIAS_ADDR_W-1:0]            bias_wr_col_addr,
-    input  logic signed [DATA_WIDTH-1:0]      bias_wr_data [SA_DIM],
+    input  logic signed [BIAS_WIDTH-1:0]      bias_wr_data [SA_DIM],
 
     // ==== LayerNorm parameter pre-load (loaded via weight DMA + dma_ln_dest) ====
     input  logic                              ln_param_wr_en,
@@ -137,7 +152,8 @@ module via_top #(
     input  logic                              xfer_done,
     input  logic                              xfer_busy,
     output logic [3:0]                        ctrl_mem_target_phase,
-    output logic [DIM_WIDTH-1:0]              ctrl_mem_wt_tile_col
+    output logic [DIM_WIDTH-1:0]              ctrl_mem_wt_tile_col,
+    output logic [DIM_WIDTH-1:0]              ctrl_active_head_id
 );
 
     // ------------------------------- internal nets -------------------------------
@@ -214,6 +230,7 @@ module via_top #(
 
     assign ctrl_sm_buf_write = (ctrl_nl_mode == 3'd4);
     assign ctrl_sm_buf_read_a = (phase_id == controller_core_pkg::P_V);
+    assign ctrl_active_head_id = active_head_id;
 
     // ------------------------------- controller -------------------------------
     controller_core #(
@@ -288,8 +305,11 @@ module via_top #(
         .BIAS_Q_BASE (BIAS_Q_BASE),
         .BIAS_K_BASE (BIAS_K_BASE),
         .BIAS_V_BASE (BIAS_V_BASE),
+        .BIAS_PROJ_BASE(BIAS_PROJ_BASE),
         .BIAS_M1_BASE(BIAS_M1_BASE),
         .BIAS_M2_BASE(BIAS_M2_BASE),
+        .BIAS_RPB_BASE(BIAS_RPB_BASE),
+        .SM_VECTOR_DIM(SM_VECTOR_DIM),
         .OB_BASE     (OB_BASE),
         .OB_ATTN_BASE(OB_ATTN_BASE),
         .AB_Q_BASE   (AB_Q_BASE),
@@ -306,6 +326,7 @@ module via_top #(
         .wt_rd_slot             (wt_read_slot),
         .wt_wr_slot             (ctrl_wt_wr_slot),
         .active_head_col        (active_head_col),
+        .active_head_id         (active_head_id),
         .norm_stage_is_mlp      (ctrl_norm_stage_is_mlp),
         .nl_in_row              (ctrl_nl_in_row),
         .nl_in_col              (ctrl_nl_in_col),
@@ -347,6 +368,8 @@ module via_top #(
         .DATA_WIDTH     (DATA_WIDTH),
         .ACC_WIDTH      (ACC_WIDTH),
         .DIM_WIDTH      (DIM_WIDTH),
+        .BIAS_WIDTH     (BIAS_WIDTH),
+        .REQUANT_CHANNELS(REQUANT_CHANNELS),
         .SA_DIM         (SA_DIM),
         .LN_MAX_CHUNKS  (LN_MAX_CHUNKS),
         .LN_PARAM_DEPTH (LN_PARAM_DEPTH),
@@ -436,6 +459,7 @@ module via_top #(
         .ctrl_twa_mode           (ctrl_twa_mode),
         .ctrl_ob_load_valid      (ctrl_ob_load_valid),
         .ctrl_phase_id           (phase_id),
+        .ctrl_norm_stage_is_mlp  (ctrl_norm_stage_is_mlp),
         .ctrl_nl_mode            (ctrl_nl_mode),
         .ctrl_nl_valid           (ctrl_nl_valid),
         .ctrl_sm_buf_write       (ctrl_sm_buf_write),
@@ -460,10 +484,21 @@ module via_top #(
         .ctrl_requant_shift_by_phase(cfg_requant_shift_by_phase),
         .ctrl_requant_zero_point (cfg_requant_zero_point),
         .ctrl_requant_use_dyadic (cfg_requant_use_dyadic),
+        .ctrl_residual_enable    (cfg_residual_enable),
+        .ctrl_residual_a_multiplier(cfg_residual_a_multiplier),
+        .ctrl_residual_a_shift   (cfg_residual_a_shift),
+        .ctrl_residual_a_zero_point(cfg_residual_a_zero_point),
+        .ctrl_residual_b_multiplier(cfg_residual_b_multiplier),
+        .ctrl_residual_b_shift   (cfg_residual_b_shift),
+        .ctrl_residual_b_zero_point(cfg_residual_b_zero_point),
+        .ctrl_residual_out_zero_point(cfg_residual_out_zero_point),
         .ctrl_ln_num_chunks      (cfg_ln_num_chunks),
-        .ctrl_ln_z_x             (cfg_ln_z_x),
-        .ctrl_ln_z_y             (cfg_ln_z_y),
-        .ctrl_ln_n_gamma         (cfg_ln_n_gamma),
+        .ctrl_ln1_z_x            (cfg_ln1_z_x),
+        .ctrl_ln1_z_y            (cfg_ln1_z_y),
+        .ctrl_ln1_n_gamma        (cfg_ln1_n_gamma),
+        .ctrl_ln2_z_x            (cfg_ln2_z_x),
+        .ctrl_ln2_z_y            (cfg_ln2_z_y),
+        .ctrl_ln2_n_gamma        (cfg_ln2_n_gamma),
         .ctrl_gelu_q_scale       (cfg_gelu_q_scale),
         .ctrl_am_start_mat       (ctrl_am_start_mat),
         .ctrl_am_use_shift_win   (cfg_am_use_shift_win),

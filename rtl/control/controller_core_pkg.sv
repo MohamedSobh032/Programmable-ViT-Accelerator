@@ -84,6 +84,8 @@ package controller_core_pkg;
         needs_bias_load =  (phase == P_QKV_Q)
                         || (phase == P_QKV_K)
                         || (phase == P_QKV_V)
+                        || (phase == P_S)
+                        || (phase == P_PROJ)
                         || (phase == P_MLP_GEMM1)
                         || (phase == P_MLP_GEMM2);
     endfunction

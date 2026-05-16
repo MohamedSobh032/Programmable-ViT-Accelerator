@@ -189,11 +189,11 @@ module non_linear_block #(
 
 
     // -------------------------------- Attnmask & Softmax --------------------------------
-    logic signed [DATA_WIDTH-1:0] svb_dispatch_data [SM_VECTOR_DIM];
+    logic signed [DATA_WIDTH-1:0] svb_dispatch_data [SM_VECTOR_DIM-1:0];
     logic [SM_ROW_LEN_W-1:0]      svb_count;
     logic                         svb_row_ready;
     logic                         am_row_valid_in;
-    logic signed [DATA_WIDTH-1:0] am_data_out  [SM_VECTOR_DIM];
+    logic signed [DATA_WIDTH-1:0] am_data_out  [SM_VECTOR_DIM-1:0];
     logic [SM_VECTOR_DIM-1:0]     am_gating_mask;
     logic                         am_row_valid_out;
     logic                         softmax_mode_active;
@@ -205,13 +205,17 @@ module non_linear_block #(
     localparam logic [SM_ROW_LEN_W-1:0] SM_DIRECT_LAST_COL =
         (SM_VECTOR_DIM > SA_DIM) ? SM_ROW_LEN_W'(SM_VECTOR_DIM - SA_DIM) : '0;
 
-    typedef enum logic [1:0] {
+    typedef enum logic [2:0] {
         SOFTMAX_IDLE,
         SOFTMAX_WAIT_ROW,
+        SOFTMAX_LATCH,
+        SOFTMAX_CAPTURE,
         SOFTMAX_STREAM
     } softmax_state_t;
 
-    logic [DATA_WIDTH-1:0]        sm_stream_buf [SM_VECTOR_DIM];
+    logic [DATA_WIDTH-1:0]        sm_stream_buf [SM_VECTOR_DIM-1:0];
+    logic signed [DATA_WIDTH-1:0] sm_eval_data  [SM_VECTOR_DIM-1:0];
+    logic                         sm_eval_mask  [SM_VECTOR_DIM-1:0];
     logic [SM_OUT_CHUNK_W-1:0]    sm_stream_chunk;
     logic                         sm_stream_active;
     softmax_state_t               softmax_state_q;
@@ -222,7 +226,7 @@ module non_linear_block #(
     logic                         softmax_direct_q;
     logic [SM_ROW_LEN_W-1:0]      softmax_row_q;
     logic [SM_ROW_LEN_W-1:0]      softmax_col_q;
-    logic signed [DATA_WIDTH-1:0] svb_direct_buf [SM_DIRECT_BANKS][SA_DIM][SM_VECTOR_DIM];
+    logic signed [DATA_WIDTH-1:0] svb_direct_buf [SM_DIRECT_BANKS][SA_DIM][SM_VECTOR_DIM-1:0];
     logic                         svb_direct_row_ready [SM_DIRECT_BANKS][SA_DIM];
     logic [SM_ROW_LEN_W-1:0]      svb_direct_dispatch_row;
     logic                         svb_direct_input;
@@ -338,8 +342,8 @@ module non_linear_block #(
         .VECTOR_DIM (SM_VECTOR_DIM),
         .DATA_WIDTH (DATA_WIDTH)
     ) u_softmax (
-        .in_data           (am_data_out),
-        .mask              (sm_mask_in),
+        .in_data           (sm_eval_data),
+        .mask              (sm_eval_mask),
         .input_scale_m     (ctrl_softmax_input_scale_m),
         .input_scale_shift (ctrl_softmax_input_scale_shift),
         .out_data          (sm_out_unsigned)
@@ -349,9 +353,17 @@ module non_linear_block #(
         if (!rst_n) begin
             softmax_state_q <= SOFTMAX_IDLE;
             sm_stream_chunk <= '0;
+            for (int i = 0; i < SM_VECTOR_DIM; i++) begin
+                sm_eval_data[i] <= '0;
+                sm_eval_mask[i] <= 1'b1;
+            end
         end else if (!softmax_mode_active) begin
             softmax_state_q <= SOFTMAX_IDLE;
             sm_stream_chunk <= '0;
+            for (int i = 0; i < SM_VECTOR_DIM; i++) begin
+                sm_eval_data[i] <= '0;
+                sm_eval_mask[i] <= 1'b1;
+            end
         end else begin
             unique case (softmax_state_q)
                 SOFTMAX_IDLE: begin
@@ -361,11 +373,22 @@ module non_linear_block #(
                 end
                 SOFTMAX_WAIT_ROW: begin
                     sm_stream_chunk <= '0;
-                    if (am_row_valid_out) begin
-                        softmax_state_q <= SOFTMAX_STREAM;
-                        for (int i = 0; i < SM_VECTOR_DIM; i++)
-                            sm_stream_buf[i] <= sm_out_unsigned[i];
+                    if (am_row_valid_out)
+                        softmax_state_q <= SOFTMAX_LATCH;
+                end
+                SOFTMAX_LATCH: begin
+                    sm_stream_chunk <= '0;
+                    for (int i = 0; i < SM_VECTOR_DIM; i++) begin
+                        sm_eval_data[i] <= am_data_out[i];
+                        sm_eval_mask[i] <= sm_mask_in[i];
                     end
+                    softmax_state_q <= SOFTMAX_CAPTURE;
+                end
+                SOFTMAX_CAPTURE: begin
+                    sm_stream_chunk <= '0;
+                    softmax_state_q <= SOFTMAX_STREAM;
+                    for (int i = 0; i < SM_VECTOR_DIM; i++)
+                        sm_stream_buf[i] <= sm_out_unsigned[i];
                 end
                 SOFTMAX_STREAM: begin
                     if (softmax_last_chunk) begin
@@ -382,6 +405,7 @@ module non_linear_block #(
             endcase
         end
     end
+
     // ------------------------------------------------------------------------------------
 
     // ------------------------------------- Final MUX ------------------------------------

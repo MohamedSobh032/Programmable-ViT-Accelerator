@@ -17,10 +17,13 @@ module agu_core #(
 
     // Bias Buffer banks
     parameter int BIAS_Q_BASE    = 0,
-    parameter int BIAS_K_BASE    = 1,
-    parameter int BIAS_V_BASE    = 2,
-    parameter int BIAS_M1_BASE   = 3,
-    parameter int BIAS_M2_BASE   = 7,
+    parameter int BIAS_K_BASE    = 6,
+    parameter int BIAS_V_BASE    = 12,
+    parameter int BIAS_PROJ_BASE = 18,
+    parameter int BIAS_M1_BASE   = 24,
+    parameter int BIAS_M2_BASE   = 48,
+    parameter int BIAS_RPB_BASE  = 64,
+    parameter int SM_VECTOR_DIM  = 49,
 
     // Output Buffer slots
     parameter int OB_BASE        = 0,
@@ -42,6 +45,7 @@ module agu_core #(
     input  logic                       wt_rd_slot,
     input  logic                       wt_wr_slot,
     input  logic [DIM_WIDTH-1:0]       active_head_col,
+    input  logic [DIM_WIDTH-1:0]       active_head_id,
     input  logic                       norm_stage_is_mlp,
 
     // NL row/col addresses sourced from controller_core. Element units;
@@ -97,6 +101,8 @@ module agu_core #(
 
     localparam logic MODE_ROW = 1'b0;
     localparam logic MODE_COL = 1'b1;
+    localparam int RPB_ROW_WORDS = (SM_VECTOR_DIM + SA_DIM - 1) / SA_DIM;
+    localparam int RPB_HEAD_WORDS = SM_VECTOR_DIM * RPB_ROW_WORDS;
 
     always_comb begin
         // FMIB read base : original X (used by the pre-attention OB prefill)
@@ -162,6 +168,8 @@ module agu_core #(
                 agu_rd_ab_base_a = AB_ADDR_W'(AB_N1_BASE);
             end
             P_S : begin
+                agu_rd_bias_base      = BIAS_ADDR_W'(BIAS_RPB_BASE + (int'(active_head_id) * RPB_HEAD_WORDS));
+                agu_rd_bias_row_addr  = BIAS_ADDR_W'(nl_in_row);
                 agu_wr_ab_base        = AB_ADDR_W'(AB_S_BASE);
                 agu_rd_ab_base_a      = AB_ADDR_W'(AB_Q_BASE);
                 agu_rd_ab_base_b      = AB_ADDR_W'(AB_K_BASE);
@@ -179,6 +187,7 @@ module agu_core #(
             end
             P_PROJ : begin
                 agu_wr_ob_base    = OB_ADDR_W'(OB_ATTN_BASE);
+                agu_rd_bias_base  = BIAS_ADDR_W'(BIAS_PROJ_BASE);
                 agu_rd_ab_base_a = AB_ADDR_W'(AB_Z_BASE);
             end
             P_NORM1 : begin
@@ -203,6 +212,9 @@ module agu_core #(
         endcase
 
         unique case (mem_target_phase)
+            P_S : begin
+                agu_wr_bias_base = BIAS_ADDR_W'(BIAS_RPB_BASE + (int'(active_head_id) * RPB_HEAD_WORDS));
+            end
             P_QKV_Q : begin
                 agu_wr_bias_base = BIAS_ADDR_W'(BIAS_Q_BASE);
             end
@@ -213,6 +225,7 @@ module agu_core #(
                 agu_wr_bias_base = BIAS_ADDR_W'(BIAS_V_BASE);
             end
             P_PROJ : begin
+                agu_wr_bias_base = BIAS_ADDR_W'(BIAS_PROJ_BASE);
             end
             P_MLP_GEMM1 : begin
                 agu_wr_bias_base = BIAS_ADDR_W'(BIAS_M1_BASE);

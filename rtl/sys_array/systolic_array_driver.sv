@@ -25,6 +25,7 @@ module systolic_array_driver #(
     input  logic [DIM_WIDTH-1:0]         K_size,
     input  logic                         feed_valid,
     input  logic                         n_major_order,
+    input  logic                         a_unsigned,
 
     // A-matrix read port
     output logic [DIM_WIDTH-1:0]         a_row_addr,
@@ -160,6 +161,7 @@ module systolic_array_driver #(
         .clk             (clk),
         .rst_n           (rst_n),
         .clear_acc       (clear_acc),
+        .a_unsigned      (a_unsigned),
         .feed_valid      (feed_valid_q),
         .K_size          (K_size),
         .row_active      (row_active_q),

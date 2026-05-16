@@ -80,9 +80,12 @@ add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_use_relu
 add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_requant_shift
 add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_gelu_q_scale
 add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_ln_num_chunks
-add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_ln_z_x
-add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_ln_z_y
-add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_ln_n_gamma
+add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_ln1_z_x
+add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_ln1_z_y
+add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_ln1_n_gamma
+add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_ln2_z_x
+add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_ln2_z_y
+add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_ln2_n_gamma
 add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_am_is_last_row_win
 add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_am_is_last_col_win
 add wave -group VIA_TOP sim:/tb_via_top/dut/fmib_wr_en

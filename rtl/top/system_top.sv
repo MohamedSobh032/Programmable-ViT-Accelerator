@@ -32,12 +32,14 @@ module system_top #(
     parameter int DATA_WIDTH      = 8,
     parameter int ACC_WIDTH       = 32,
     parameter int DIM_WIDTH       = 16,
+    parameter int BIAS_WIDTH      = 32,
+    parameter int REQUANT_CHANNELS = 384,
     parameter int SA_DIM          = 16,
 
     // ── via_top BRAM depths (must match processing_core) ────────────────────
     parameter int FMIB_DEPTH      = 3072,
     parameter int WT_DEPTH        = 6144,
-    parameter int BIAS_DEPTH      = 384,
+    parameter int BIAS_DEPTH      = 1024,
     parameter int OB_DEPTH        = 18816,
     parameter int AB_DEPTH        = 37632,
 
@@ -45,7 +47,7 @@ module system_top #(
     // (declared here so address-width formulas below can use ROW_STRIDE)
     parameter int FMIB_ROW_STRIDE = SA_DIM,
     parameter int WT_ROW_STRIDE   = SA_DIM,
-    parameter int BIAS_ROW_STRIDE = SA_DIM,
+    parameter int BIAS_ROW_STRIDE = 64,
     parameter int OB_ROW_STRIDE   = SA_DIM,
     parameter int AB_ROW_STRIDE   = SA_DIM,
 
@@ -84,10 +86,12 @@ module system_top #(
     // ── Memory map (forwarded to via_top) ────────────────────────────────
     parameter int FMIB_X_BASE     = 0,
     parameter int BIAS_Q_BASE     = 0,
-    parameter int BIAS_K_BASE     = 1,
-    parameter int BIAS_V_BASE     = 2,
-    parameter int BIAS_M1_BASE    = 3,
-    parameter int BIAS_M2_BASE    = 7,
+    parameter int BIAS_K_BASE     = 6,
+    parameter int BIAS_V_BASE     = 12,
+    parameter int BIAS_PROJ_BASE  = 18,
+    parameter int BIAS_M1_BASE    = 24,
+    parameter int BIAS_M2_BASE    = 48,
+    parameter int BIAS_RPB_BASE   = 64,
     parameter int OB_ATTN_BASE    = 1176,
     parameter int OB_BASE         = 0,
     parameter int AB_Q_BASE       = 0,
@@ -183,10 +187,18 @@ module system_top #(
     logic [DIM_WIDTH-1:0]       cfg_head_dim;
     logic                       cfg_use_relu;
     logic [7:0]                 cfg_requant_shift;
-    logic signed [31:0]         cfg_requant_multiplier [0:15];
-    logic [7:0]                 cfg_requant_shift_by_phase [0:15];
-    logic signed [DATA_WIDTH-1:0] cfg_requant_zero_point [0:15];
-    logic                       cfg_requant_use_dyadic [0:15];
+    logic signed [31:0]         cfg_requant_multiplier [0:15][0:REQUANT_CHANNELS-1];
+    logic [7:0]                 cfg_requant_shift_by_phase [0:15][0:REQUANT_CHANNELS-1];
+    logic signed [DATA_WIDTH-1:0] cfg_requant_zero_point [0:15][0:REQUANT_CHANNELS-1];
+    logic                       cfg_requant_use_dyadic [0:15][0:REQUANT_CHANNELS-1];
+    logic                       cfg_residual_enable [0:1];
+    logic signed [31:0]         cfg_residual_a_multiplier [0:1];
+    logic [7:0]                 cfg_residual_a_shift [0:1];
+    logic signed [DATA_WIDTH-1:0] cfg_residual_a_zero_point [0:1];
+    logic signed [31:0]         cfg_residual_b_multiplier [0:1];
+    logic [7:0]                 cfg_residual_b_shift [0:1];
+    logic signed [DATA_WIDTH-1:0] cfg_residual_b_zero_point [0:1];
+    logic signed [DATA_WIDTH-1:0] cfg_residual_out_zero_point [0:1];
     logic signed [DIM_WIDTH-1:0] cfg_gelu_q_scale;
     logic [31:0]                cfg_dram_addr_act;
     logic [31:0]                cfg_dram_addr_weight;
@@ -194,9 +206,12 @@ module system_top #(
     logic [31:0]                cfg_dram_addr_out;
     logic [6:0]                 cfg_ln_num_chunks_raw;
     logic [LN_CHUNK_CNT_W-1:0]  cfg_ln_num_chunks;
-    logic signed [7:0]          cfg_ln_z_x;
-    logic signed [7:0]          cfg_ln_z_y;
-    logic        [4:0]          cfg_ln_n_gamma;
+    logic signed [7:0]          cfg_ln1_z_x;
+    logic signed [7:0]          cfg_ln1_z_y;
+    logic        [4:0]          cfg_ln1_n_gamma;
+    logic signed [7:0]          cfg_ln2_z_x;
+    logic signed [7:0]          cfg_ln2_z_y;
+    logic        [4:0]          cfg_ln2_n_gamma;
     logic                       cfg_am_use_shift_win;
     logic                       cfg_am_is_last_row_win;
     logic                       cfg_am_is_last_col_win;
@@ -213,8 +228,10 @@ module system_top #(
     logic [31:0]                cfg_dram_bias_q;
     logic [31:0]                cfg_dram_bias_k;
     logic [31:0]                cfg_dram_bias_v;
+    logic [31:0]                cfg_dram_bias_proj;
     logic [31:0]                cfg_dram_bias_m1;
     logic [31:0]                cfg_dram_bias_m2;
+    logic [31:0]                cfg_dram_bias_rpb;
     logic [31:0]                cfg_dram_ln_norm1;
     logic [31:0]                cfg_dram_ln_norm2;
 
@@ -242,7 +259,7 @@ module system_top #(
     logic                                 bias_wr_en;
     logic [BIAS_ADDR_W-1:0]               bias_wr_row_addr;
     logic [BIAS_ADDR_W-1:0]               bias_wr_col_addr;
-    logic signed [DATA_WIDTH-1:0]         bias_wr_data [SA_DIM];
+    logic signed [BIAS_WIDTH-1:0]         bias_wr_data [SA_DIM];
 
     logic                                 ln_param_wr_en;
     logic [LN_PARAM_ADDR_W-1:0]           ln_param_wr_addr;
@@ -271,6 +288,7 @@ module system_top #(
     logic [BUF_ADDR_W-1:0]      via_xfer_len;
     logic [3:0]                 via_xfer_mem_phase;
     logic [DIM_WIDTH-1:0]       via_xfer_wt_tile_col;
+    logic [DIM_WIDTH-1:0]       via_active_head_id;
 
     // =========================================================================
     // ── Reset combine: external + soft reset ────────────────────────────────
@@ -349,6 +367,7 @@ module system_top #(
     // =========================================================================
     control_register_file #(
         .DIM_WIDTH  (DIM_WIDTH),
+        .REQUANT_CHANNELS(REQUANT_CHANNELS),
         .CFG_ADDR_W (CFG_ADDR_W),
         .CFG_DATA_W (CFG_DATA_W)
     ) u_crf (
@@ -372,15 +391,26 @@ module system_top #(
         .cfg_requant_shift_by_phase(cfg_requant_shift_by_phase),
         .cfg_requant_zero_point (cfg_requant_zero_point),
         .cfg_requant_use_dyadic (cfg_requant_use_dyadic),
+        .cfg_residual_enable    (cfg_residual_enable),
+        .cfg_residual_a_multiplier(cfg_residual_a_multiplier),
+        .cfg_residual_a_shift   (cfg_residual_a_shift),
+        .cfg_residual_a_zero_point(cfg_residual_a_zero_point),
+        .cfg_residual_b_multiplier(cfg_residual_b_multiplier),
+        .cfg_residual_b_shift   (cfg_residual_b_shift),
+        .cfg_residual_b_zero_point(cfg_residual_b_zero_point),
+        .cfg_residual_out_zero_point(cfg_residual_out_zero_point),
         .cfg_gelu_q_scale       (cfg_gelu_q_scale),
         .cfg_dram_addr_act      (cfg_dram_addr_act),
         .cfg_dram_addr_weight   (cfg_dram_addr_weight),
         .cfg_dram_addr_bias     (cfg_dram_addr_bias),
         .cfg_dram_addr_out      (cfg_dram_addr_out),
         .cfg_ln_num_chunks      (cfg_ln_num_chunks_raw),
-        .cfg_ln_z_x             (cfg_ln_z_x),
-        .cfg_ln_z_y             (cfg_ln_z_y),
-        .cfg_ln_n_gamma         (cfg_ln_n_gamma),
+        .cfg_ln1_z_x            (cfg_ln1_z_x),
+        .cfg_ln1_z_y            (cfg_ln1_z_y),
+        .cfg_ln1_n_gamma        (cfg_ln1_n_gamma),
+        .cfg_ln2_z_x            (cfg_ln2_z_x),
+        .cfg_ln2_z_y            (cfg_ln2_z_y),
+        .cfg_ln2_n_gamma        (cfg_ln2_n_gamma),
         .cfg_am_use_shift_win   (cfg_am_use_shift_win),
         .cfg_am_is_last_row_win (cfg_am_is_last_row_win),
         .cfg_am_is_last_col_win (cfg_am_is_last_col_win),
@@ -395,8 +425,10 @@ module system_top #(
         .cfg_dram_bias_q        (cfg_dram_bias_q),
         .cfg_dram_bias_k        (cfg_dram_bias_k),
         .cfg_dram_bias_v        (cfg_dram_bias_v),
+        .cfg_dram_bias_proj     (cfg_dram_bias_proj),
         .cfg_dram_bias_m1       (cfg_dram_bias_m1),
         .cfg_dram_bias_m2       (cfg_dram_bias_m2),
+        .cfg_dram_bias_rpb      (cfg_dram_bias_rpb),
         .cfg_dram_ln_norm1      (cfg_dram_ln_norm1),
         .cfg_dram_ln_norm2      (cfg_dram_ln_norm2)
     );
@@ -474,6 +506,7 @@ module system_top #(
     buffer_subsystem #(
         .SA_DIM          (SA_DIM),
         .DATA_WIDTH      (DATA_WIDTH),
+        .BIAS_WIDTH      (BIAS_WIDTH),
         .AXI_DATA_W      (AXI_DATA_W),
         .BUF_ADDR_W      (BUF_ADDR_W),
         .FMIB_DEPTH      (FMIB_DEPTH),
@@ -485,7 +518,8 @@ module system_top #(
         .BIAS_ADDR_W     (BIAS_ADDR_W),
         .AB_ADDR_W       (AB_ADDR_W),
         .LN_MAX_CHUNKS   (LN_MAX_CHUNKS),
-        .DIM_W           (DIM_WIDTH)
+        .DIM_W           (DIM_WIDTH),
+        .SM_VECTOR_DIM   (SM_VECTOR_DIM)
     ) u_buffer_subsystem (
         .clk        (clk),
         .rst_n      (sys_rst_n),
@@ -552,6 +586,8 @@ module system_top #(
         .DATA_WIDTH      (DATA_WIDTH),
         .ACC_WIDTH       (ACC_WIDTH),
         .DIM_WIDTH       (DIM_WIDTH),
+        .BIAS_WIDTH      (BIAS_WIDTH),
+        .REQUANT_CHANNELS(REQUANT_CHANNELS),
         .SA_DIM          (SA_DIM),
         .LN_MAX_CHUNKS   (LN_MAX_CHUNKS),
         .LN_PARAM_DEPTH  (LN_PARAM_DEPTH),
@@ -572,8 +608,10 @@ module system_top #(
         .BIAS_Q_BASE     (BIAS_Q_BASE),
         .BIAS_K_BASE     (BIAS_K_BASE),
         .BIAS_V_BASE     (BIAS_V_BASE),
+        .BIAS_PROJ_BASE  (BIAS_PROJ_BASE),
         .BIAS_M1_BASE    (BIAS_M1_BASE),
         .BIAS_M2_BASE    (BIAS_M2_BASE),
+        .BIAS_RPB_BASE   (BIAS_RPB_BASE),
         .OB_BASE         (OB_BASE),
         .OB_ATTN_BASE    (OB_ATTN_BASE),
         .AB_Q_BASE       (AB_Q_BASE),
@@ -606,11 +644,22 @@ module system_top #(
         .cfg_requant_shift_by_phase(cfg_requant_shift_by_phase),
         .cfg_requant_zero_point (cfg_requant_zero_point),
         .cfg_requant_use_dyadic (cfg_requant_use_dyadic),
+        .cfg_residual_enable    (cfg_residual_enable),
+        .cfg_residual_a_multiplier(cfg_residual_a_multiplier),
+        .cfg_residual_a_shift   (cfg_residual_a_shift),
+        .cfg_residual_a_zero_point(cfg_residual_a_zero_point),
+        .cfg_residual_b_multiplier(cfg_residual_b_multiplier),
+        .cfg_residual_b_shift   (cfg_residual_b_shift),
+        .cfg_residual_b_zero_point(cfg_residual_b_zero_point),
+        .cfg_residual_out_zero_point(cfg_residual_out_zero_point),
         .cfg_gelu_q_scale       (cfg_gelu_q_scale),
         .cfg_ln_num_chunks      (cfg_ln_num_chunks),
-        .cfg_ln_z_x             (cfg_ln_z_x),
-        .cfg_ln_z_y             (cfg_ln_z_y),
-        .cfg_ln_n_gamma         (cfg_ln_n_gamma),
+        .cfg_ln1_z_x            (cfg_ln1_z_x),
+        .cfg_ln1_z_y            (cfg_ln1_z_y),
+        .cfg_ln1_n_gamma        (cfg_ln1_n_gamma),
+        .cfg_ln2_z_x            (cfg_ln2_z_x),
+        .cfg_ln2_z_y            (cfg_ln2_z_y),
+        .cfg_ln2_n_gamma        (cfg_ln2_n_gamma),
         .cfg_am_use_shift_win   (cfg_am_use_shift_win),
         .cfg_am_is_last_row_win (cfg_am_is_last_row_win),
         .cfg_am_is_last_col_win (cfg_am_is_last_col_win),
@@ -651,7 +700,8 @@ module system_top #(
         .xfer_done              (xfer_done),
         .xfer_busy              (xfer_busy),
         .ctrl_mem_target_phase  (via_xfer_mem_phase),
-        .ctrl_mem_wt_tile_col   (via_xfer_wt_tile_col)
+        .ctrl_mem_wt_tile_col   (via_xfer_wt_tile_col),
+        .ctrl_active_head_id    (via_active_head_id)
     );
 
     // =========================================================================
@@ -664,6 +714,8 @@ module system_top #(
         .LN_CHUNK_CNT_W  (LN_CHUNK_CNT_W),
         .SA_DIM          (SA_DIM),
         .DATA_WIDTH      (DATA_WIDTH),
+        .BIAS_WIDTH      (BIAS_WIDTH),
+        .SM_VECTOR_DIM   (SM_VECTOR_DIM),
         .AXI_DATA_W      (AXI_DATA_W)
     ) u_dram_address_handler (
         .xfer_type         (via_xfer_type),
@@ -686,12 +738,15 @@ module system_top #(
         .cfg_dram_bias_q   (cfg_dram_bias_q),
         .cfg_dram_bias_k   (cfg_dram_bias_k),
         .cfg_dram_bias_v   (cfg_dram_bias_v),
+        .cfg_dram_bias_proj(cfg_dram_bias_proj),
         .cfg_dram_bias_m1  (cfg_dram_bias_m1),
         .cfg_dram_bias_m2  (cfg_dram_bias_m2),
+        .cfg_dram_bias_rpb (cfg_dram_bias_rpb),
         .cfg_dram_ln_norm1 (cfg_dram_ln_norm1),
         .cfg_dram_ln_norm2 (cfg_dram_ln_norm2),
 
         .mem_target_phase  (via_xfer_mem_phase),
-        .mem_wt_tile_col   (via_xfer_wt_tile_col)
+        .mem_wt_tile_col   (via_xfer_wt_tile_col),
+        .active_head_id    (via_active_head_id)
     );
 endmodule

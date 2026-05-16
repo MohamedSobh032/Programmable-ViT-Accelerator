@@ -86,7 +86,7 @@ module controller_phase_decode #(
             end
             P_PROJ : begin
                 ctrl_si_mode  = 2'b01;
-                ctrl_twa_mode = 2'b10;
+                ctrl_twa_mode = 2'b01;
             end
             P_NORM1 : begin
                 ctrl_nl_mode  = 3'd1;
@@ -104,7 +104,7 @@ module controller_phase_decode #(
                 ctrl_sa_n = cfg_C;
                 ctrl_sa_k = cfg_C_mlp;
                 ctrl_si_mode  = 2'b01;
-                ctrl_twa_mode = 2'b11;
+                ctrl_twa_mode = 2'b01;
             end
             default : begin
             end

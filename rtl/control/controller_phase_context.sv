@@ -11,6 +11,8 @@ module controller_phase_context #(
     input  logic                      sa_res_last,
     input  logic                      wt_load_done,
     input  logic [3:0]                wt_load_done_phase,
+    input  logic                      bias_load_done,
+    input  logic [3:0]                bias_load_done_phase,
     input  logic                      ln_load_done,
     input  logic [3:0]                ln_load_done_phase,
     input  logic [3:0]                prefetched_ln_phase,
@@ -30,7 +32,9 @@ module controller_phase_context #(
     import controller_core_pkg::*;
 
     logic entering_loaded_wt_phase;
+    logic entering_loaded_bias_phase;
     logic current_wt_load_done;
+    logic current_bias_load_done;
     logic [3:0] entering_ln_phase;
     logic entering_loaded_ln_phase;
     logic entering_norm1_from_fmib;
@@ -51,15 +55,24 @@ module controller_phase_context #(
                                     && needs_wt_load(next_state)
                                     && wt_load_done
                                     && (wt_load_done_phase == next_state);
+    assign entering_loaded_bias_phase = phase_change
+                                      && needs_bias_load(next_state)
+                                      && !needs_wt_load(next_state)
+                                      && bias_load_done
+                                      && (bias_load_done_phase == next_state);
     assign current_wt_load_done     = wt_load_done && needs_wt_load(state);
+    assign current_bias_load_done   = bias_load_done && needs_bias_load(state) && !needs_wt_load(state);
     assign entering_ln_phase        = entering_norm1_from_proj ? P_NORM2 : P_NORM1;
     assign entering_loaded_ln_phase = phase_change
                                     && needs_ln_load(next_state)
                                     && ((prefetched_ln_phase == entering_ln_phase)
                                     || (ln_load_done && (ln_load_done_phase == entering_ln_phase)));
     assign ctrl_sa_start            = (phase_change && is_sa_phase(next_state)
-                                    && (!needs_wt_load(next_state) || entering_loaded_wt_phase))
-                                    || current_wt_load_done;
+                                    && ((!needs_wt_load(next_state) && !needs_bias_load(next_state))
+                                     || entering_loaded_wt_phase
+                                     || entering_loaded_bias_phase))
+                                    || current_wt_load_done
+                                    || current_bias_load_done;
     assign ctrl_am_start_mat        = phase_change && (next_state == P_S);
 
     always_ff @(posedge clk or negedge rst_n) begin

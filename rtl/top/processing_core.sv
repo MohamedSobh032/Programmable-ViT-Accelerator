@@ -3,6 +3,8 @@ module processing_core #(
     parameter int DATA_WIDTH,
     parameter int ACC_WIDTH,
     parameter int DIM_WIDTH,
+    parameter int BIAS_WIDTH = 32,
+    parameter int REQUANT_CHANNELS = 384,
 
     // ---- Systolic Array parameters ----
     parameter int SA_DIM,
@@ -69,7 +71,7 @@ module processing_core #(
     input  logic [BIAS_ADDR_W-1:0]           bias_wr_base_addr,
     input  logic [BIAS_ADDR_W-1:0]           bias_wr_row_addr,
     input  logic [BIAS_ADDR_W-1:0]           bias_wr_col_addr,
-    input  logic signed [DATA_WIDTH-1:0]     bias_wr_data [SA_DIM],
+    input  logic signed [BIAS_WIDTH-1:0]     bias_wr_data [SA_DIM],
 
     // ---- Layer Norm Buffer write interface ----
     input  logic                             ln_param_wr_en,
@@ -129,6 +131,7 @@ module processing_core #(
     input  logic [1:0]                       ctrl_twa_mode,             // Two-Way Adder mode
     input  logic                             ctrl_ob_load_valid,        // FMIB->OB prefill beat valid
     input  logic [3:0]                       ctrl_phase_id,             // Active controller phase for phase-scoped quantization
+    input  logic                             ctrl_norm_stage_is_mlp,
     input  logic [2:0]                       ctrl_nl_mode,              // Non-Linear Block mode (selects sub-function)
     input  logic                             ctrl_nl_valid,             // Handshake valid for NL
     input  logic                             ctrl_sm_buf_write,         // Capture direct softmax rows locally instead of AB
@@ -151,16 +154,29 @@ module processing_core #(
     output logic                             nl_out_valid,
 
     // Quantization control (phase-scoped INT32->INT8 requantizer after two_way_adder)
-    input  logic signed [31:0]               ctrl_requant_multiplier [0:15],
-    input  logic [7:0]                       ctrl_requant_shift_by_phase [0:15],
-    input  logic signed [DATA_WIDTH-1:0]     ctrl_requant_zero_point [0:15],
-    input  logic                             ctrl_requant_use_dyadic [0:15],
+    input  logic signed [31:0]               ctrl_requant_multiplier [0:15][0:REQUANT_CHANNELS-1],
+    input  logic [7:0]                       ctrl_requant_shift_by_phase [0:15][0:REQUANT_CHANNELS-1],
+    input  logic signed [DATA_WIDTH-1:0]     ctrl_requant_zero_point [0:15][0:REQUANT_CHANNELS-1],
+    input  logic                             ctrl_requant_use_dyadic [0:15][0:REQUANT_CHANNELS-1],
+
+    // Residual branch requantization: 0=residual after PROJ, 1=residual after MLP2
+    input  logic                             ctrl_residual_enable [0:1],
+    input  logic signed [31:0]               ctrl_residual_a_multiplier [0:1],
+    input  logic [7:0]                       ctrl_residual_a_shift [0:1],
+    input  logic signed [DATA_WIDTH-1:0]     ctrl_residual_a_zero_point [0:1],
+    input  logic signed [31:0]               ctrl_residual_b_multiplier [0:1],
+    input  logic [7:0]                       ctrl_residual_b_shift [0:1],
+    input  logic signed [DATA_WIDTH-1:0]     ctrl_residual_b_zero_point [0:1],
+    input  logic signed [DATA_WIDTH-1:0]     ctrl_residual_out_zero_point [0:1],
 
     // LayerNorm runtime config (C2)
     input  logic [LN_CHUNK_CNT_W-1:0]        ctrl_ln_num_chunks,
-    input  logic signed [7:0]                ctrl_ln_z_x,
-    input  logic signed [7:0]                ctrl_ln_z_y,
-    input  logic        [4:0]                ctrl_ln_n_gamma,
+    input  logic signed [7:0]                ctrl_ln1_z_x,
+    input  logic signed [7:0]                ctrl_ln1_z_y,
+    input  logic        [4:0]                ctrl_ln1_n_gamma,
+    input  logic signed [7:0]                ctrl_ln2_z_x,
+    input  logic signed [7:0]                ctrl_ln2_z_y,
+    input  logic        [4:0]                ctrl_ln2_n_gamma,
 
     // GELU runtime config
     input  logic signed [15:0]               ctrl_gelu_q_scale,
@@ -178,6 +194,10 @@ module processing_core #(
 
     localparam logic MODE_ROW = 1'b0;
     localparam logic MODE_COL = 1'b1;
+    localparam logic [3:0] P_S         = 4'd4;
+    localparam logic [3:0] P_V         = 4'd6;
+    localparam logic [3:0] P_PROJ      = 4'd7;
+    localparam logic [3:0] P_MLP_GEMM2 = 4'd11;
     localparam int SM_SCORE_ROW_WORDS = (SM_VECTOR_DIM + SA_DIM - 1) / SA_DIM;
     localparam int SM_SCORE_DEPTH     = SM_VECTOR_DIM * SM_SCORE_ROW_WORDS;
     localparam int SM_SCORE_ADDR_W    = (SM_SCORE_DEPTH > 1) ? $clog2(SM_SCORE_DEPTH) : 1;
@@ -208,7 +228,7 @@ module processing_core #(
     logic signed [DATA_WIDTH-1:0]  ob_wr_data        [SA_DIM];
     logic signed [DATA_WIDTH-1:0]  ob_rd_a_data      [SA_DIM];
     logic signed [DATA_WIDTH-1:0]  ob_rd_b_data      [SA_DIM];
-    logic signed [DATA_WIDTH-1:0]  bias_rd_data      [SA_DIM];
+    logic signed [BIAS_WIDTH-1:0]  bias_rd_data      [SA_DIM];
     logic signed [DATA_WIDTH-1:0]  ab_rd_a_data      [SA_DIM];  // Port A (SA input A)
     logic signed [DATA_WIDTH-1:0]  ab_rd_b_data      [SA_DIM];  // Port B (SA input B)
     logic signed [DATA_WIDTH-1:0]  ab_sa_a_data      [SA_DIM];
@@ -270,18 +290,30 @@ module processing_core #(
     logic                          ob_rd_b_mode_sel;
     logic                          nl_ln_mode;
     logic signed [DATA_WIDTH-1:0]  twa_requant_data  [SA_DIM];
+    logic signed [DATA_WIDTH-1:0]  post_requant_data [SA_DIM];
     logic                          twa_requant_valid;
-    logic signed [31:0]            twa_requant_multiplier_sel;
-    logic [7:0]                    twa_requant_shift_sel;
-    logic signed [DATA_WIDTH-1:0]  twa_requant_zero_point_sel;
-    logic                          twa_requant_use_dyadic_sel;
+    logic signed [31:0]            twa_requant_multiplier_sel [SA_DIM];
+    logic [7:0]                    twa_requant_shift_sel [SA_DIM];
+    logic signed [DATA_WIDTH-1:0]  twa_requant_zero_point_sel [SA_DIM];
+    logic                          twa_requant_use_dyadic_sel [SA_DIM];
+    logic [3:0]                    requant_phase_id_q;
+    logic signed [DATA_WIDTH-1:0]  residual_a_data_q [SA_DIM];
+    logic signed [DATA_WIDTH-1:0]  residual_b_data_q [SA_DIM];
+    logic signed [BIAS_WIDTH-1:0]  post_requant_bias_q [SA_DIM];
+    logic [BIAS_ADDR_W-1:0]        bias_rd_row_addr_sel;
+    logic signed [7:0]             ln_z_x_sel;
+    logic signed [7:0]             ln_z_y_sel;
+    logic        [4:0]             ln_n_gamma_sel;
     assign ab_out_data = ab_rd_b_data;
 
     // OB read latency alignment.
     logic ctrl_nl_valid_q;
+    logic ctrl_nl_valid_qq;
+    logic ctrl_nl_valid_aligned;
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             ctrl_nl_valid_q      <= 1'b0;
+            ctrl_nl_valid_qq     <= 1'b0;
             ctrl_ob_load_valid_q <= 1'b0;
             nl_use_twa_q         <= 1'b0;
             nl_direct_q          <= 1'b0;
@@ -293,6 +325,7 @@ module processing_core #(
             ob_post_read_b_q     <= 1'b0;
         end else begin
             ctrl_nl_valid_q       <= ctrl_nl_valid;
+            ctrl_nl_valid_qq      <= ctrl_nl_valid_q;
             ctrl_ob_load_valid_q  <= ctrl_ob_load_valid;
             ob_prefill_base_q     <= agu_wr_ob_base;
             ob_prefill_row_addr_q <= agu_rd_ob_row_addr;
@@ -317,12 +350,15 @@ module processing_core #(
     // sees back-pressure the same cycle the beat enters the pipeline.
     logic nl_busy_from_nlb;
     assign nl_ln_mode = (ctrl_nl_mode == 3'd1);
-    assign nl_busy    = nl_busy_from_nlb || (nl_ln_mode && ctrl_nl_valid_q);
+    assign ctrl_nl_valid_aligned = ctrl_nl_valid_q;
+    assign nl_busy    = nl_busy_from_nlb || (nl_ln_mode && (ctrl_nl_valid_q || ctrl_nl_valid_qq));
 
-    assign fmib_rd_a_row_addr = ctrl_ob_load_valid ? FMIB_ADDR_W'(agu_rd_ob_row_addr)
-                                                   : FMIB_ADDR_W'(sa_a_row_addr);
-    assign fmib_rd_a_col_addr = ctrl_ob_load_valid ? FMIB_ADDR_W'(agu_rd_ob_col_addr)
-                                                   : FMIB_ADDR_W'(sa_a_col_addr);
+    assign fmib_rd_a_row_addr = (ctrl_ob_load_valid || (nl_ln_mode && !ctrl_norm_stage_is_mlp && ctrl_nl_valid))
+                              ? FMIB_ADDR_W'(agu_rd_ob_row_addr)
+                              : FMIB_ADDR_W'(sa_a_row_addr);
+    assign fmib_rd_a_col_addr = (ctrl_ob_load_valid || (nl_ln_mode && !ctrl_norm_stage_is_mlp && ctrl_nl_valid))
+                              ? FMIB_ADDR_W'(agu_rd_ob_col_addr)
+                              : FMIB_ADDR_W'(sa_a_col_addr);
     assign fmib_rd_b_row_addr = ctrl_ob_load_valid ? FMIB_ADDR_W'(agu_rd_ob_row_addr)
                                                    : FMIB_ADDR_W'(sa_res_row_addr);
     assign fmib_rd_b_col_addr = ctrl_ob_load_valid ? FMIB_ADDR_W'(agu_rd_ob_col_addr)
@@ -424,6 +460,9 @@ module processing_core #(
         .rd_b_data       (fmib_resid_rd_data)
     );
 
+    assign bias_rd_row_addr_sel = (ctrl_phase_id == P_S) ? BIAS_ADDR_W'(sa_res_row_addr)
+                                                         : agu_rd_bias_row_addr;
+
     bram_sp_top #(
         .DEPTH          (WT_DEPTH),
         .WIDTH_ELEMENTS (SA_DIM),
@@ -448,7 +487,7 @@ module processing_core #(
     bram_sp_top #(
         .DEPTH          (BIAS_DEPTH),
         .WIDTH_ELEMENTS (SA_DIM),
-        .DATA_WIDTH     (DATA_WIDTH),
+        .DATA_WIDTH     (BIAS_WIDTH),
         .ADDR_WIDTH     (BIAS_ADDR_W),
         .ROW_STRIDE     (BIAS_ROW_STRIDE)
     ) u_bias_buf (
@@ -461,7 +500,7 @@ module processing_core #(
         .wr_data      (bias_wr_data),
         .rd_mode      (agu_rd_bias_mode),
         .base_rd_addr (agu_rd_bias_base),
-        .row_rd_addr  (agu_rd_bias_row_addr),            // 0 for 1-D GEMM bias; actual row for 2-D rel-pos bias
+        .row_rd_addr  (bias_rd_row_addr_sel),
         .col_rd_addr  (BIAS_ADDR_W'(sa_res_col_addr)),
         .rd_data      (bias_rd_data)
     );
@@ -494,6 +533,7 @@ module processing_core #(
         .K_size       (ctrl_sa_k),
         .feed_valid   (wt_feed_valid),
         .n_major_order(wt_phase_active),
+        .a_unsigned   (ctrl_phase_id == P_V),
         .a_row_addr   (sa_a_row_addr),
         .a_col_addr   (sa_a_col_addr),
         .a_rd_en      (sa_a_rd_en),
@@ -520,8 +560,13 @@ module processing_core #(
             sa_res_col_addr_q  <= '0;
             ctrl_twa_mode_q    <= '0;
             agu_wr_ob_base_q   <= '0;
-            for (int i = 0; i < SA_DIM; i++)
+            requant_phase_id_q <= '0;
+            for (int i = 0; i < SA_DIM; i++) begin
                 sa_res_data_q[i] <= '0;
+                residual_a_data_q[i] <= '0;
+                residual_b_data_q[i] <= '0;
+                post_requant_bias_q[i] <= '0;
+            end
         end else begin
             sa_res_valid       <= sa_res_valid_raw;
             sa_res_last        <= sa_res_last_raw;
@@ -530,15 +575,20 @@ module processing_core #(
             sa_res_col_addr_q  <= sa_res_col_addr;
             ctrl_twa_mode_q    <= ctrl_twa_mode;
             agu_wr_ob_base_q   <= agu_wr_ob_base;
-            for (int i = 0; i < SA_DIM; i++)
+            requant_phase_id_q <= ctrl_phase_id_q;
+            for (int i = 0; i < SA_DIM; i++) begin
                 sa_res_data_q[i] <= sa_res_data[i];
+                residual_a_data_q[i] <= (ctrl_phase_id_q == P_PROJ) ? fmib_resid_rd_data[i] : ob_rd_b_data[i];
+                residual_b_data_q[i] <= twa_requant_data[i];
+                post_requant_bias_q[i] <= bias_rd_data[i];
+            end
         end
     end
 
     two_way_adder #(
         .SA_DIM      (SA_DIM),
         .ACC_WIDTH   (ACC_WIDTH),
-        .BIAS_WIDTH  (DATA_WIDTH),
+        .BIAS_WIDTH  (BIAS_WIDTH),
         .RES_WIDTH   (DATA_WIDTH),
         .RES_2_WIDTH (DATA_WIDTH)
     ) u_two_way_adder (
@@ -551,13 +601,19 @@ module processing_core #(
     );
 
     always_comb begin
-        twa_requant_multiplier_sel = ctrl_requant_multiplier[ctrl_phase_id_q];
-        twa_requant_shift_sel      = ctrl_requant_shift_by_phase[ctrl_phase_id_q];
-        twa_requant_zero_point_sel = ctrl_requant_zero_point[ctrl_phase_id_q];
-        twa_requant_use_dyadic_sel = ctrl_requant_use_dyadic[ctrl_phase_id_q];
+        for (int i = 0; i < SA_DIM; i++) begin
+            automatic int chan_idx;
+            chan_idx = int'(sa_res_col_addr_q) + i;
+            if (chan_idx >= REQUANT_CHANNELS)
+                chan_idx = REQUANT_CHANNELS - 1;
+            twa_requant_multiplier_sel[i] = ctrl_requant_multiplier[ctrl_phase_id_q][chan_idx];
+            twa_requant_shift_sel[i]      = ctrl_requant_shift_by_phase[ctrl_phase_id_q][chan_idx];
+            twa_requant_zero_point_sel[i] = ctrl_requant_zero_point[ctrl_phase_id_q][chan_idx];
+            twa_requant_use_dyadic_sel[i] = ctrl_requant_use_dyadic[ctrl_phase_id_q][chan_idx];
+        end
     end
 
-    requantizer #(
+    requantizer_vector #(
         .NUM_ELEMENTS (SA_DIM),
         .IN_WIDTH     (ACC_WIDTH),
         .MULT_WIDTH   (32),
@@ -575,13 +631,83 @@ module processing_core #(
         .valid_out   (twa_requant_valid)
     );
 
+    function automatic logic signed [DATA_WIDTH-1:0] clamp_data_width(input longint signed value);
+        localparam longint signed FN_SAT_POS = (64'sd1 <<< (DATA_WIDTH - 1)) - 64'sd1;
+        localparam longint signed FN_SAT_NEG = -(64'sd1 <<< (DATA_WIDTH - 1));
+        if (value > FN_SAT_POS)
+            clamp_data_width = DATA_WIDTH'(FN_SAT_POS);
+        else if (value < FN_SAT_NEG)
+            clamp_data_width = DATA_WIDTH'(FN_SAT_NEG);
+        else
+            clamp_data_width = value[DATA_WIDTH-1:0];
+    endfunction
+
+    function automatic longint signed residual_requant(
+        input logic signed [DATA_WIDTH-1:0] data,
+        input logic signed [DATA_WIDTH-1:0] input_zero_point,
+        input logic signed [31:0] multiplier,
+        input logic [7:0] shift,
+        input logic signed [DATA_WIDTH-1:0] output_zero_point
+    );
+        automatic longint signed centered;
+        automatic longint signed scaled;
+        automatic longint signed rounded;
+        automatic longint signed half;
+        automatic int shift_amt;
+        centered = longint'(data) - longint'(input_zero_point);
+        scaled = centered * longint'(multiplier);
+        shift_amt = int'(shift);
+        half = (shift_amt > 0) ? (64'sd1 <<< (shift_amt - 1)) : 64'sd0;
+        rounded = (shift_amt >= 63) ? ((scaled + half) >>> 63)
+                                    : ((scaled + half) >>> shift_amt);
+        residual_requant = rounded + longint'(output_zero_point);
+    endfunction
+
+    always_comb begin
+        for (int i = 0; i < SA_DIM; i++) begin
+            automatic longint signed value;
+            automatic longint signed res_a;
+            automatic longint signed res_b;
+
+            value = longint'(twa_requant_data[i]);
+            if (requant_phase_id_q == P_S) begin
+                value = value + longint'(post_requant_bias_q[i]);
+            end else if ((requant_phase_id_q == P_PROJ) && ctrl_residual_enable[0]) begin
+                res_a = residual_requant(
+                    residual_a_data_q[i], ctrl_residual_a_zero_point[0],
+                    ctrl_residual_a_multiplier[0], ctrl_residual_a_shift[0],
+                    ctrl_residual_out_zero_point[0]
+                );
+                res_b = residual_requant(
+                    twa_requant_data[i], ctrl_residual_b_zero_point[0],
+                    ctrl_residual_b_multiplier[0], ctrl_residual_b_shift[0],
+                    ctrl_residual_out_zero_point[0]
+                );
+                value = res_a + res_b - longint'(ctrl_residual_out_zero_point[0]);
+            end else if ((requant_phase_id_q == P_MLP_GEMM2) && ctrl_residual_enable[1]) begin
+                res_a = residual_requant(
+                    residual_a_data_q[i], ctrl_residual_a_zero_point[1],
+                    ctrl_residual_a_multiplier[1], ctrl_residual_a_shift[1],
+                    ctrl_residual_out_zero_point[1]
+                );
+                res_b = residual_requant(
+                    twa_requant_data[i], ctrl_residual_b_zero_point[1],
+                    ctrl_residual_b_multiplier[1], ctrl_residual_b_shift[1],
+                    ctrl_residual_out_zero_point[1]
+                );
+                value = res_a + res_b - longint'(ctrl_residual_out_zero_point[1]);
+            end
+            post_requant_data[i] = clamp_data_width(value);
+        end
+    end
+
     always_comb begin
         if (ctrl_ob_load_valid_q) begin
             for (int i = 0; i < SA_DIM; i++)
                 ob_wr_data[i] = ob_prefill_data_q[i];
         end else begin
             for (int i = 0; i < SA_DIM; i++)
-                ob_wr_data[i] = twa_requant_data[i];
+                ob_wr_data[i] = post_requant_data[i];
         end
     end
 
@@ -601,10 +727,13 @@ module processing_core #(
     always_comb begin
         if (nl_use_twa_q) begin
             for (int i = 0; i < SA_DIM; i++)
-                nl_src_data[i] = twa_requant_data[i];
+                nl_src_data[i] = post_requant_data[i];
         end else if (ob_post_read_b_q) begin
             for (int i = 0; i < SA_DIM; i++)
                 nl_src_data[i] = ob_rd_b_data[i];
+        end else if (nl_ln_mode && !ctrl_norm_stage_is_mlp) begin
+            for (int i = 0; i < SA_DIM; i++)
+                nl_src_data[i] = fmib_row_rd_data[i];
         end else begin
             for (int i = 0; i < SA_DIM; i++)
                 nl_src_data[i] = ob_rd_a_data[i];
@@ -637,6 +766,18 @@ module processing_core #(
         .rd_b_data       (ob_rd_b_data)
     );
 
+    always_comb begin
+        if (ctrl_norm_stage_is_mlp) begin
+            ln_z_x_sel     = ctrl_ln2_z_x;
+            ln_z_y_sel     = ctrl_ln2_z_y;
+            ln_n_gamma_sel = ctrl_ln2_n_gamma;
+        end else begin
+            ln_z_x_sel     = ctrl_ln1_z_x;
+            ln_z_y_sel     = ctrl_ln1_z_y;
+            ln_n_gamma_sel = ctrl_ln1_n_gamma;
+        end
+    end
+
     non_linear_block #(
         .DATA_WIDTH     (DATA_WIDTH),
         .SA_DIM         (SA_DIM),
@@ -649,14 +790,14 @@ module processing_core #(
         .rst_n                   (rst_n),
         .nl_src_data             (nl_src_data),
         .ctrl_nl_mode            (ctrl_nl_mode),
-        .ctrl_nl_valid           (ctrl_nl_valid_q),
+        .ctrl_nl_valid           (ctrl_nl_valid_aligned),
         .ctrl_nl_direct          (nl_direct_q),
         .ctrl_nl_row             (nl_row_q),
         .ctrl_nl_col             (nl_col_q),
         .ctrl_ln_num_chunks      (ctrl_ln_num_chunks),
-        .ctrl_ln_z_x             (ctrl_ln_z_x),
-        .ctrl_ln_z_y             (ctrl_ln_z_y),
-        .ctrl_ln_n_gamma         (ctrl_ln_n_gamma),
+        .ctrl_ln_z_x             (ln_z_x_sel),
+        .ctrl_ln_z_y             (ln_z_y_sel),
+        .ctrl_ln_n_gamma         (ln_n_gamma_sel),
         .ln_param_rd_addr        (ln_param_rd_addr),
         .ln_param_gamma          (ln_param_gamma),
         .ln_param_beta           (ln_param_beta),

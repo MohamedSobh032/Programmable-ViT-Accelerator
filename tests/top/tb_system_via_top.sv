@@ -26,20 +26,24 @@ module tb_system_via_top;
     localparam int C_CHUNKS     = C_DIM / SA_DIM;       // 6
     localparam int C_MLP_CHUNKS = C_MLP_DIM / SA_DIM;   // 24
     localparam int M_TILES      = (M_DIM + SA_DIM - 1) / SA_DIM; // 4
+    localparam int SM_VECTOR_DIM   = 49;
+    localparam int RPB_ROW_STRIDE = ((SM_VECTOR_DIM + SA_DIM - 1) / SA_DIM) * SA_DIM;
+    localparam int RPB_ROW_WORDS = RPB_ROW_STRIDE / SA_DIM;
+    localparam int RPB_HEAD_WORDS = SM_VECTOR_DIM * RPB_ROW_WORDS;
+    localparam int REQUANT_CHANNELS = C_MLP_DIM;
+    localparam int PHASE_COUNT = 16;
 
     // Memory layout — must match tb_via_top exactly
     localparam int FMIB_ROW_STRIDE = C_DIM;              // 96
     localparam int WT_ROW_STRIDE   = SA_DIM;             // PIPO tile-local row stride
-    localparam int BIAS_ROW_STRIDE = C_MLP_DIM;          // 384
+    localparam int BIAS_ROW_STRIDE = RPB_ROW_STRIDE;      // 64
     localparam int OB_ROW_STRIDE   = C_MLP_DIM;          // 384
     localparam int AB_ROW_STRIDE   = C_MLP_DIM;          // 384
 
     localparam int FMIB_DEPTH = M_TILES * SA_DIM * C_CHUNKS;      // 384
     localparam int WT_DEPTH   = 2 * C_MLP_DIM;                     // two PIPO slots, max K=C_MLP
-    // BIAS buffer must hold all bias vectors: Q, K, V, M1 (each C_CHUNKS entries)
-    // and M2 (C_MLP_CHUNKS entries).  Round up to next power-of-two so the
-    // BRAM address width is wide enough to avoid bias_col_q overflow.
-    localparam int BIAS_TOTAL_CHUNKS = 4 * C_CHUNKS + C_MLP_CHUNKS;
+    // BIAS buffer holds Q/K/V/PROJ/MLP biases plus per-head RPB matrices.
+    localparam int BIAS_TOTAL_CHUNKS = 64 + NUM_HEADS * RPB_HEAD_WORDS;
     localparam int BIAS_DEPTH = 1 << $clog2(BIAS_TOTAL_CHUNKS);
     localparam int OB_DEPTH   = 2 * M_DIM * C_MLP_CHUNKS;          // 2352 — must hold both OB_BASE (0..1175) and OB_ATTN_BASE (1176..2351)
     localparam int AB_SLOT_WORDS = M_DIM * C_MLP_CHUNKS;           // 1176
@@ -49,8 +53,10 @@ module tb_system_via_top;
     localparam int BIAS_Q_BASE  = 0;
     localparam int BIAS_K_BASE  = C_CHUNKS;                        // 6
     localparam int BIAS_V_BASE  = 2 * C_CHUNKS;                    // 12
-    localparam int BIAS_M1_BASE = 3 * C_CHUNKS;                    // 18
-    localparam int BIAS_M2_BASE = 3 * C_CHUNKS + C_MLP_CHUNKS;     // 42
+    localparam int BIAS_PROJ_BASE = 3 * C_CHUNKS;                  // 18
+    localparam int BIAS_M1_BASE = 4 * C_CHUNKS;                    // 24
+    localparam int BIAS_M2_BASE = 4 * C_CHUNKS + C_MLP_CHUNKS;     // 48
+    localparam int BIAS_RPB_BASE = 64;
 
     localparam int AB_Q_BASE   = 0;
     localparam int AB_K_BASE   = 1 * AB_SLOT_WORDS;
@@ -67,7 +73,6 @@ module tb_system_via_top;
     localparam int LN_CHUNK_CNT_W  = $clog2(LN_MAX_CHUNKS + 1);
     localparam int LN_PARAM_ADDR_W = $clog2(LN_MAX_CHUNKS);
     localparam int LN_PARAM_ROW_W  = SA_DIM * (DATA_WIDTH + 16); // 384b: 16 INT8 M_gamma + 16 INT16 b_int
-    localparam int SM_VECTOR_DIM   = 49;
     localparam int SM_ROW_LEN_W    = $clog2(SM_VECTOR_DIM + 1);
 
     localparam int AXI_LITE_ADDR_W = 8;
@@ -82,6 +87,9 @@ module tb_system_via_top;
     localparam int BYTES_PER_BEAT  = AXI_DATA_W / 8;                 // 8 (AXI=64) or 16 (AXI=128)
     localparam int ELEMS_PER_BEAT  = AXI_DATA_W / DATA_WIDTH;        // bytes/beat (DATA_WIDTH=8)
     localparam int BEATS_PER_ROW   = (SA_DIM * DATA_WIDTH + AXI_DATA_W - 1) / AXI_DATA_W; // 16-elem row span
+    localparam int BIAS_WIDTH      = 32;
+    localparam int ELEMS_PER_BIAS_BEAT = AXI_DATA_W / BIAS_WIDTH;
+    localparam int BIAS_BEATS_PER_ROW = (SA_DIM * BIAS_WIDTH + AXI_DATA_W - 1) / AXI_DATA_W;
     localparam int DRAM_ADDR_SHIFT = $clog2(BYTES_PER_BEAT);         // byte→word index shift
 
     localparam int MAX_BURST_LEN = 15;
@@ -100,6 +108,9 @@ module tb_system_via_top;
     localparam int W_USE_RELU          = 'h1C;
     localparam int W_REQUANT_SHIFT     = 'h20;
     localparam int W_GELU_Q_SCALE      = 'h24;
+    localparam int W_REQUANT_PHASE_SEL = 'h28;
+    localparam int W_REQUANT_MULT      = 'h2C;
+    localparam int W_REQUANT_CFG       = 'h30;
     localparam int W_DRAM_ACT          = 'h34;
     localparam int W_DRAM_OUT          = 'h40;
     localparam int W_LN_NUM_CHUNKS     = 'h44;
@@ -122,6 +133,16 @@ module tb_system_via_top;
     localparam int W_USE_SHIFT_WIN     = 'h98;
     localparam int W_SOFTMAX_SCALE_M   = 'h9C;
     localparam int W_SOFTMAX_SCALE_SHIFT = 'hA0;
+    localparam int W_REQUANT_CHANNEL_SEL = 'hA4;
+    localparam int W_RESIDUAL_SEL      = 'hA8;
+    localparam int W_RESIDUAL_A_MULT   = 'hAC;
+    localparam int W_RESIDUAL_A_CFG    = 'hB0;
+    localparam int W_RESIDUAL_B_MULT   = 'hB4;
+    localparam int W_RESIDUAL_B_CFG    = 'hB8;
+    localparam int W_RESIDUAL_OUT_CFG  = 'hBC;
+    localparam int W_LN2_CFG           = 'hC0;
+    localparam int W_DRAM_BIAS_PROJ    = 'hC4;
+    localparam int W_DRAM_BIAS_RPB     = 'hC8;
 
     // DRAM base addresses — spaced to avoid overlap
     localparam logic [31:0] DRAM_ACT       = 32'h0010_0000;
@@ -135,10 +156,12 @@ module tb_system_via_top;
     localparam logic [31:0] DRAM_BIAS_Q    = 32'h0007_0000;
     localparam logic [31:0] DRAM_BIAS_K    = 32'h0008_0000;
     localparam logic [31:0] DRAM_BIAS_V    = 32'h0009_0000;
-    localparam logic [31:0] DRAM_BIAS_M1   = 32'h000A_0000;
-    localparam logic [31:0] DRAM_BIAS_M2   = 32'h000B_0000;
-    localparam logic [31:0] DRAM_LN_NORM1  = 32'h000C_0000;
-    localparam logic [31:0] DRAM_LN_NORM2  = 32'h000D_0000;
+    localparam logic [31:0] DRAM_BIAS_PROJ = 32'h000A_0000;
+    localparam logic [31:0] DRAM_BIAS_M1   = 32'h000B_0000;
+    localparam logic [31:0] DRAM_BIAS_M2   = 32'h000C_0000;
+    localparam logic [31:0] DRAM_BIAS_RPB  = 32'h000D_0000;
+    localparam logic [31:0] DRAM_LN_NORM1  = 32'h000E_0000;
+    localparam logic [31:0] DRAM_LN_NORM2  = 32'h000F_0000;
 
     // Swin-T config
     localparam logic [15:0] T_M        = 16'd49;
@@ -228,6 +251,7 @@ module tb_system_via_top;
     int         wb_beat_cnt;
 
     // Source vector storage
+    logic [31:0] cfg_words [0:63];
     logic [7:0] mem_fmib_x [0:M_TILES*C_DIM*SA_DIM-1];
     logic [7:0] mem_w_q    [0:C_DIM*C_DIM-1];
     logic [7:0] mem_w_k    [0:C_DIM*C_DIM-1];
@@ -235,11 +259,25 @@ module tb_system_via_top;
     logic [7:0] mem_w_o    [0:C_DIM*C_DIM-1];
     logic [7:0] mem_w_m1   [0:C_DIM*C_MLP_DIM-1];
     logic [7:0] mem_w_m2   [0:C_MLP_DIM*C_DIM-1];
-    logic [7:0] mem_b_q    [0:C_DIM-1];
-    logic [7:0] mem_b_k    [0:C_DIM-1];
-    logic [7:0] mem_b_v    [0:C_DIM-1];
-    logic [7:0] mem_b_m1   [0:C_MLP_DIM-1];
-    logic [7:0] mem_b_m2   [0:C_DIM-1];
+    logic [31:0] mem_b_q   [0:C_DIM-1];
+    logic [31:0] mem_b_k   [0:C_DIM-1];
+    logic [31:0] mem_b_v   [0:C_DIM-1];
+    logic [31:0] mem_b_o   [0:C_DIM-1];
+    logic [31:0] mem_b_m1  [0:C_MLP_DIM-1];
+    logic [31:0] mem_b_m2  [0:C_DIM-1];
+    logic [31:0] mem_b_rpb [0:NUM_HEADS*SM_VECTOR_DIM*RPB_ROW_STRIDE-1];
+    logic [31:0] mem_requant_multiplier [0:PHASE_COUNT*REQUANT_CHANNELS-1];
+    logic [7:0] mem_requant_shift [0:PHASE_COUNT*REQUANT_CHANNELS-1];
+    logic [7:0] mem_requant_zero_point [0:PHASE_COUNT*REQUANT_CHANNELS-1];
+    logic [0:0] mem_requant_use_dyadic [0:PHASE_COUNT*REQUANT_CHANNELS-1];
+    logic [0:0] mem_residual_enable [0:1];
+    logic [31:0] mem_residual_a_multiplier [0:1];
+    logic [7:0] mem_residual_a_shift [0:1];
+    logic [7:0] mem_residual_a_zero_point [0:1];
+    logic [31:0] mem_residual_b_multiplier [0:1];
+    logic [7:0] mem_residual_b_shift [0:1];
+    logic [7:0] mem_residual_b_zero_point [0:1];
+    logic [7:0] mem_residual_out_zero_point [0:1];
     logic [LN_PARAM_ROW_W-1:0] mem_ln1 [0:C_CHUNKS-1];
     logic [LN_PARAM_ROW_W-1:0] mem_ln2 [0:C_CHUNKS-1];
     logic [7:0] mem_expect  [0:M_DIM*C_DIM-1];
@@ -348,8 +386,10 @@ module tb_system_via_top;
         .BIAS_Q_BASE     (BIAS_Q_BASE),
         .BIAS_K_BASE     (BIAS_K_BASE),
         .BIAS_V_BASE     (BIAS_V_BASE),
+        .BIAS_PROJ_BASE  (BIAS_PROJ_BASE),
         .BIAS_M1_BASE    (BIAS_M1_BASE),
         .BIAS_M2_BASE    (BIAS_M2_BASE),
+        .BIAS_RPB_BASE   (BIAS_RPB_BASE),
         .OB_ATTN_BASE    (M_DIM * C_MLP_CHUNKS),
         .AB_Q_BASE       (AB_Q_BASE),
         .AB_K_BASE       (AB_K_BASE),
@@ -542,11 +582,11 @@ module tb_system_via_top;
         $display("[TB] Packed WT %-5s: %0d beats at 0x%08h", name, beat_idx, base_addr);
     endtask
 
-    // Pack bias vector into DRAM. Each 16-element row spans BEATS_PER_ROW beats.
+    // Pack int32 bias vector into DRAM. Each logical SA row spans BIAS_BEATS_PER_ROW beats.
     task automatic pack_bias_to_dram(
         input logic [31:0] base_addr,
         input int length,
-        input logic [7:0] src [],
+        input logic [31:0] src [],
         input string name
     );
         int num_rows;
@@ -554,21 +594,53 @@ module tb_system_via_top;
         num_rows = (length + SA_DIM - 1) / SA_DIM;
         beat_idx = 0;
         for (int row = 0; row < num_rows; row++) begin
-            for (int s = 0; s < BEATS_PER_ROW; s++) begin
+            for (int s = 0; s < BIAS_BEATS_PER_ROW; s++) begin
                 logic [AXI_DATA_W-1:0] word;
                 word = '0;
-                for (int e = 0; e < ELEMS_PER_BEAT; e++) begin
+                for (int e = 0; e < ELEMS_PER_BIAS_BEAT; e++) begin
                     int lane;
                     int idx;
-                    lane = s * ELEMS_PER_BEAT + e;
+                    lane = s * ELEMS_PER_BIAS_BEAT + e;
                     if (lane < SA_DIM) begin
                         idx = row * SA_DIM + lane;
                         if (idx < length)
-                            word[e*8 +: 8] = src[idx];
+                            word[e*BIAS_WIDTH +: BIAS_WIDTH] = src[idx];
                     end
                 end
                 sim_dram[((base_addr >> DRAM_ADDR_SHIFT) + beat_idx) & (DRAM_WORDS-1)] = word;
                 beat_idx++;
+            end
+        end
+        $display("[TB] Packed BIAS %-5s: %0d beats at 0x%08h", name, beat_idx, base_addr);
+    endtask
+
+    task automatic pack_rpb_to_dram(
+        input logic [31:0] base_addr,
+        input logic [31:0] src [],
+        input string name
+    );
+        int beat_idx;
+        beat_idx = 0;
+        for (int head = 0; head < NUM_HEADS; head++) begin
+            for (int row = 0; row < SM_VECTOR_DIM; row++) begin
+                for (int chunk = 0; chunk < RPB_ROW_WORDS; chunk++) begin
+                    for (int s = 0; s < BIAS_BEATS_PER_ROW; s++) begin
+                        logic [AXI_DATA_W-1:0] word;
+                        word = '0;
+                        for (int e = 0; e < ELEMS_PER_BIAS_BEAT; e++) begin
+                            int lane;
+                            int col;
+                            int idx;
+                            lane = s * ELEMS_PER_BIAS_BEAT + e;
+                            col = chunk * SA_DIM + lane;
+                            idx = head * SM_VECTOR_DIM * RPB_ROW_STRIDE + row * RPB_ROW_STRIDE + col;
+                            if (col < SM_VECTOR_DIM)
+                                word[e*BIAS_WIDTH +: BIAS_WIDTH] = src[idx];
+                        end
+                        sim_dram[((base_addr >> DRAM_ADDR_SHIFT) + beat_idx) & (DRAM_WORDS-1)] = word;
+                        beat_idx++;
+                    end
+                end
             end
         end
         $display("[TB] Packed BIAS %-5s: %0d beats at 0x%08h", name, beat_idx, base_addr);
@@ -875,6 +947,7 @@ module tb_system_via_top;
             vec_dir = VEC_DIR_DEFAULT;
         $display("[TB] Loading vectors from %s", vec_dir);
 
+        $readmemh({vec_dir, "/config_words.mem"}, cfg_words);
         $readmemh({vec_dir, "/fmib_x_col.mem"}, mem_fmib_x);
         $readmemh({vec_dir, "/w_q.mem"},  mem_w_q);
         $readmemh({vec_dir, "/w_k.mem"},  mem_w_k);
@@ -885,8 +958,22 @@ module tb_system_via_top;
         $readmemh({vec_dir, "/b_q.mem"},  mem_b_q);
         $readmemh({vec_dir, "/b_k.mem"},  mem_b_k);
         $readmemh({vec_dir, "/b_v.mem"},  mem_b_v);
+        $readmemh({vec_dir, "/b_o.mem"},  mem_b_o);
         $readmemh({vec_dir, "/b_m1.mem"}, mem_b_m1);
         $readmemh({vec_dir, "/b_m2.mem"}, mem_b_m2);
+        $readmemh({vec_dir, "/b_rpb.mem"}, mem_b_rpb);
+        $readmemh({vec_dir, "/requant_multiplier.mem"}, mem_requant_multiplier);
+        $readmemh({vec_dir, "/requant_shift.mem"}, mem_requant_shift);
+        $readmemh({vec_dir, "/requant_zero_point.mem"}, mem_requant_zero_point);
+        $readmemh({vec_dir, "/requant_use_dyadic.mem"}, mem_requant_use_dyadic);
+        $readmemh({vec_dir, "/residual_enable.mem"}, mem_residual_enable);
+        $readmemh({vec_dir, "/residual_a_multiplier.mem"}, mem_residual_a_multiplier);
+        $readmemh({vec_dir, "/residual_a_shift.mem"}, mem_residual_a_shift);
+        $readmemh({vec_dir, "/residual_a_zero_point.mem"}, mem_residual_a_zero_point);
+        $readmemh({vec_dir, "/residual_b_multiplier.mem"}, mem_residual_b_multiplier);
+        $readmemh({vec_dir, "/residual_b_shift.mem"}, mem_residual_b_shift);
+        $readmemh({vec_dir, "/residual_b_zero_point.mem"}, mem_residual_b_zero_point);
+        $readmemh({vec_dir, "/residual_out_zero_point.mem"}, mem_residual_out_zero_point);
         $readmemh({vec_dir, "/ln1_params.mem"}, mem_ln1);
         $readmemh({vec_dir, "/ln2_params.mem"}, mem_ln2);
         $readmemh({vec_dir, "/expected_final.mem"}, mem_expect);
@@ -907,8 +994,10 @@ module tb_system_via_top;
         pack_bias_to_dram(DRAM_BIAS_Q,  C_DIM,     mem_b_q,  "Q");
         pack_bias_to_dram(DRAM_BIAS_K,  C_DIM,     mem_b_k,  "K");
         pack_bias_to_dram(DRAM_BIAS_V,  C_DIM,     mem_b_v,  "V");
+        pack_bias_to_dram(DRAM_BIAS_PROJ, C_DIM,   mem_b_o,  "PROJ");
         pack_bias_to_dram(DRAM_BIAS_M1, C_MLP_DIM, mem_b_m1, "MLP1");
         pack_bias_to_dram(DRAM_BIAS_M2, C_DIM,     mem_b_m2, "MLP2");
+        pack_rpb_to_dram(DRAM_BIAS_RPB, mem_b_rpb, "RPB");
 
         pack_ln_to_dram(DRAM_LN_NORM1, C_CHUNKS, mem_ln1, "NORM1");
         pack_ln_to_dram(DRAM_LN_NORM2, C_CHUNKS, mem_ln2, "NORM2");
@@ -926,21 +1015,44 @@ module tb_system_via_top;
         // -----------------------------------------------------------
         // Step 4: Program CRF via AXI-Lite
         // -----------------------------------------------------------
-        axi_write(AXI_LITE_ADDR_W'(W_M_DIM),       {16'd0, T_M});
-        axi_write(AXI_LITE_ADDR_W'(W_C_DIM),       {16'd0, T_C});
-        axi_write(AXI_LITE_ADDR_W'(W_C_MLP_DIM),   {16'd0, T_C_MLP});
-        axi_write(AXI_LITE_ADDR_W'(W_NUM_HEADS),   {16'd0, T_HEADS});
-        axi_write(AXI_LITE_ADDR_W'(W_HEAD_DIM),    {16'd0, T_HEAD_DIM});
-        axi_write(AXI_LITE_ADDR_W'(W_USE_RELU),      32'h0000_0000); // 0=GELU
-        axi_write(AXI_LITE_ADDR_W'(W_REQUANT_SHIFT), 32'h0000_0008); // shift=8
-        axi_write(AXI_LITE_ADDR_W'(W_GELU_Q_SCALE),  32'h0000_0040); // q_scale=64
-        axi_write(AXI_LITE_ADDR_W'(W_LN_NUM_CHUNKS), {25'd0, T_LN_CHUNKS});
-        axi_write(AXI_LITE_ADDR_W'(W_LN_CFG),         T_LN_CFG);
-        axi_write(AXI_LITE_ADDR_W'(W_AM_IS_LAST_ROW_WIN), 32'h0000_0000);
-        axi_write(AXI_LITE_ADDR_W'(W_AM_IS_LAST_COL_WIN), 32'h0000_0000);
-        axi_write(AXI_LITE_ADDR_W'(W_USE_SHIFT_WIN),      32'h0000_0001);
-        axi_write(AXI_LITE_ADDR_W'(W_SOFTMAX_SCALE_M),    32'h4000_0000);
-        axi_write(AXI_LITE_ADDR_W'(W_SOFTMAX_SCALE_SHIFT),32'h0000_001E);
+        axi_write(AXI_LITE_ADDR_W'(W_M_DIM),       cfg_words[2]);
+        axi_write(AXI_LITE_ADDR_W'(W_C_DIM),       cfg_words[3]);
+        axi_write(AXI_LITE_ADDR_W'(W_C_MLP_DIM),   cfg_words[4]);
+        axi_write(AXI_LITE_ADDR_W'(W_NUM_HEADS),   cfg_words[5]);
+        axi_write(AXI_LITE_ADDR_W'(W_HEAD_DIM),    cfg_words[6]);
+        axi_write(AXI_LITE_ADDR_W'(W_USE_RELU),        cfg_words[7]);
+        axi_write(AXI_LITE_ADDR_W'(W_REQUANT_SHIFT),   cfg_words[8]);
+        axi_write(AXI_LITE_ADDR_W'(W_GELU_Q_SCALE),    cfg_words[9]);
+        for (int phase = 0; phase < PHASE_COUNT; phase++) begin
+            axi_write(AXI_LITE_ADDR_W'(W_REQUANT_PHASE_SEL), 32'(phase));
+            for (int ch = 0; ch < REQUANT_CHANNELS; ch++) begin
+                int idx;
+                idx = phase * REQUANT_CHANNELS + ch;
+                axi_write(AXI_LITE_ADDR_W'(W_REQUANT_CHANNEL_SEL), 32'(ch));
+                axi_write(AXI_LITE_ADDR_W'(W_REQUANT_MULT), mem_requant_multiplier[idx]);
+                axi_write(AXI_LITE_ADDR_W'(W_REQUANT_CFG),
+                    {mem_requant_use_dyadic[idx][0], 15'd0, mem_requant_zero_point[idx], mem_requant_shift[idx]});
+            end
+        end
+        for (int slot = 0; slot < 2; slot++) begin
+            axi_write(AXI_LITE_ADDR_W'(W_RESIDUAL_SEL), 32'(slot));
+            axi_write(AXI_LITE_ADDR_W'(W_RESIDUAL_A_MULT), mem_residual_a_multiplier[slot]);
+            axi_write(AXI_LITE_ADDR_W'(W_RESIDUAL_A_CFG),
+                {16'd0, mem_residual_a_zero_point[slot], mem_residual_a_shift[slot]});
+            axi_write(AXI_LITE_ADDR_W'(W_RESIDUAL_B_MULT), mem_residual_b_multiplier[slot]);
+            axi_write(AXI_LITE_ADDR_W'(W_RESIDUAL_B_CFG),
+                {16'd0, mem_residual_b_zero_point[slot], mem_residual_b_shift[slot]});
+            axi_write(AXI_LITE_ADDR_W'(W_RESIDUAL_OUT_CFG),
+                {mem_residual_enable[slot][0], 23'd0, mem_residual_out_zero_point[slot]});
+        end
+        axi_write(AXI_LITE_ADDR_W'(W_LN_NUM_CHUNKS), cfg_words[17]);
+        axi_write(AXI_LITE_ADDR_W'(W_LN_CFG),        cfg_words[18]);
+        axi_write(AXI_LITE_ADDR_W'(W_LN2_CFG),       cfg_words[48]);
+        axi_write(AXI_LITE_ADDR_W'(W_AM_IS_LAST_ROW_WIN), cfg_words[23]);
+        axi_write(AXI_LITE_ADDR_W'(W_AM_IS_LAST_COL_WIN), cfg_words[24]);
+        axi_write(AXI_LITE_ADDR_W'(W_USE_SHIFT_WIN),      cfg_words[38]);
+        axi_write(AXI_LITE_ADDR_W'(W_SOFTMAX_SCALE_M),    cfg_words[39]);
+        axi_write(AXI_LITE_ADDR_W'(W_SOFTMAX_SCALE_SHIFT),cfg_words[40]);
         // Enable IRQ
         axi_write(AXI_LITE_ADDR_W'(W_CTRL), 32'h0000_0008);
 
@@ -958,8 +1070,10 @@ module tb_system_via_top;
         axi_write(AXI_LITE_ADDR_W'(W_DRAM_BIAS_Q),  DRAM_BIAS_Q);
         axi_write(AXI_LITE_ADDR_W'(W_DRAM_BIAS_K),  DRAM_BIAS_K);
         axi_write(AXI_LITE_ADDR_W'(W_DRAM_BIAS_V),  DRAM_BIAS_V);
+        axi_write(AXI_LITE_ADDR_W'(W_DRAM_BIAS_PROJ), DRAM_BIAS_PROJ);
         axi_write(AXI_LITE_ADDR_W'(W_DRAM_BIAS_M1), DRAM_BIAS_M1);
         axi_write(AXI_LITE_ADDR_W'(W_DRAM_BIAS_M2), DRAM_BIAS_M2);
+        axi_write(AXI_LITE_ADDR_W'(W_DRAM_BIAS_RPB), DRAM_BIAS_RPB);
         axi_write(AXI_LITE_ADDR_W'(W_DRAM_LN_NORM1),DRAM_LN_NORM1);
         axi_write(AXI_LITE_ADDR_W'(W_DRAM_LN_NORM2),DRAM_LN_NORM2);
         $display("[TB] CRF programmed");
