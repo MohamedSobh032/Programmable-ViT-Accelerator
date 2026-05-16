@@ -99,25 +99,26 @@ module system_top_bd_wrapper_zedboard (
         .DATA_WIDTH      (8),
         .ACC_WIDTH       (32),
         .DIM_WIDTH       (16),
-        .SA_DIM          (16),
+        .SA_DIM          (8),
         // BRAM depths
-        .FMIB_DEPTH      (384),
+        .FMIB_DEPTH      (672),
         .WT_DEPTH        (768),
-        .BIAS_DEPTH      (64),
-        .OB_DEPTH        (2352),
-        .AB_DEPTH        (4704),
+        .BIAS_DEPTH      (128),
+        .OB_DEPTH        (4704),
+        .OB_ATTN_BASE    (2352),     // M_DIM * C_MLP_CHUNKS = 49 * 48 (SA_DIM=8)
+        .AB_DEPTH        (9408),
         // Row strides
         .FMIB_ROW_STRIDE (96),
-        .WT_ROW_STRIDE   (16),
+        .WT_ROW_STRIDE   (8),
         .BIAS_ROW_STRIDE (384),
         .OB_ROW_STRIDE   (384),
         .AB_ROW_STRIDE   (384),
         // LN / SoftMax shape
-        .LN_MAX_CHUNKS   (96),
+        .LN_MAX_CHUNKS   (192),
         .LN_PARAM_DEPTH  (1024),
-        .LN_CHUNK_CNT_W  (7),
-        .LN_PARAM_ADDR_W (7),
-        .LN_PARAM_ROW_W  (384),     // SA_DIM*(DATA_WIDTH+16) = 16*(8+16): 16 INT8 M_gamma + 16 INT16 b_int
+        .LN_CHUNK_CNT_W  (8),
+        .LN_PARAM_ADDR_W (8),
+        .LN_PARAM_ROW_W  (192),     // SA_DIM*(DATA_WIDTH+16) = 8*(8+16): 8 INT8 M_gamma + 8 INT16 b_int
         .SM_VECTOR_DIM   (49),
         .SM_ROW_LEN_W    (6),
         // AXI
@@ -131,18 +132,18 @@ module system_top_bd_wrapper_zedboard (
         .MAX_BURST_LEN   (15),
         // Buffer base addresses
         .BIAS_Q_BASE     (0),
-        .BIAS_K_BASE     (6),
-        .BIAS_V_BASE     (12),
-        .BIAS_M1_BASE    (18),
-        .BIAS_M2_BASE    (42),
+        .BIAS_K_BASE     (12),
+        .BIAS_V_BASE     (24),
+        .BIAS_M1_BASE    (36),
+        .BIAS_M2_BASE    (84),
         .AB_Q_BASE       (0),
-        .AB_K_BASE       (1176),
-        .AB_V_BASE       (2352),
-        .AB_S_BASE       (3528),
-        .AB_Z_BASE       (3528),
-        .AB_N1_BASE      (3528),
+        .AB_K_BASE       (2352),
+        .AB_V_BASE       (4704),
+        .AB_S_BASE       (7056),
+        .AB_Z_BASE       (7056),
+        .AB_N1_BASE      (7056),
         .AB_H_BASE       (0),
-        .AB_OUT_BASE     (3528)
+        .AB_OUT_BASE     (7056)
     ) u_system_top (
         .clk               (clk),
         .rst_n             (rst_n),

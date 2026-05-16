@@ -27,6 +27,11 @@ if {$board_part ne ""} {
 puts "INFO: Adding RTL source files..."
 # Make sure to point to the rtl directory relative to where Vivado was launched (presumably via-squared root)
 add_files -scan_for_includes ../rtl/
+# Explicitly add memory initialization files so synthesis can resolve $readmemh paths
+add_files [glob -nocomplain ../rtl/gelu/lut_based/*.mem]
+add_files [glob -nocomplain ../rtl/layer_norm/*.mem]
+add_files [glob -nocomplain ../rtl/softmax/lut_based/*.mem]
+
 set_property top system_top_bd_wrapper [current_fileset]
 update_compile_order -fileset sources_1
 
