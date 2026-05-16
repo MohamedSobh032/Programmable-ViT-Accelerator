@@ -63,5 +63,12 @@ vlog -sv ./rtl/top/system_top.sv
 
 vlog -sv ./tests/top/tb_full_swin_transformer.sv
 
-vsim -wlf vsim.wlf -voptargs=+acc work.tb_full_swin_transformer
+set sim_args {}
+for {set i 1} {$i <= $argc} {incr i} {
+	set arg [set $i]
+	if {[string match "+*" $arg]} {
+		lappend sim_args $arg
+	}
+}
+eval vsim -wlf vsim.wlf -voptargs=+acc work.tb_full_swin_transformer $sim_args
 run -all

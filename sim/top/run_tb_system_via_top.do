@@ -72,7 +72,14 @@ vlog -sv ./rtl/top/system_top.sv
 vlog -sv ./tests/top/tb_system_via_top.sv
 
 # ── Elaborate & run ───────────────────────────────────────────────────────────
-vsim -wlf vsim.wlf -voptargs=+acc work.tb_system_via_top
+set sim_args {}
+for {set i 1} {$i <= $argc} {incr i} {
+	set arg [set $i]
+	if {[string match "+*" $arg]} {
+		lappend sim_args $arg
+	}
+}
+eval vsim -wlf vsim.wlf -voptargs=+acc work.tb_system_via_top $sim_args
 view wave
 
 # ── Waveform groups ───────────────────────────────────────────────────────────

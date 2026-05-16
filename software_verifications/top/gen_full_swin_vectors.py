@@ -525,6 +525,21 @@ def write_scatter_indices(path: Path, indices: list[int]) -> None:
     path.write_text("".join(f"{index:04x}\n" for index in indices))
 
 
+def write_gelu_lut(block_dir: Path, act_entry: dict[str, Any]) -> None:
+    lut_value = act_entry.get("gelu_lut")
+    if lut_value is None:
+        src = REPO_ROOT / "rtl" / "gelu" / "lut_based" / "gelu_lut.mem"
+        if src.exists():
+            shutil.copyfile(src, block_dir / "gelu_lut.mem")
+        return
+
+    if isinstance(lut_value, dict):
+        lut_value = lut_value["data"]
+    if not hasattr(lut_value, "to"):
+        lut_value = torch.tensor(lut_value)
+    write_i8_mem(block_dir / "gelu_lut.mem", as_int_list(lut_value.to(torch.int64)))
+
+
 def write_block_shared(info: BlockInfo, block_dir: Path, phase_requant_cfg: dict[str, list[list[int]]]) -> None:
     cfg = make_cfg(info, 0)
     write_i8_mem(block_dir / "global_input.mem", [int(value) for value in info.global_input.reshape(-1).tolist()])
@@ -559,6 +574,7 @@ def write_block_shared(info: BlockInfo, block_dir: Path, phase_requant_cfg: dict
         as_int_list(tensor_data(info.norm2, "ln_b_int")),
         cfg,
     )
+    write_gelu_lut(block_dir, info.act)
 
     manifest = {
         "stage": info.stage,

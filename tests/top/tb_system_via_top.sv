@@ -689,6 +689,18 @@ module tb_system_via_top;
         $display("[TB] Packed LN %-5s: %0d beats at 0x%08h", name, beat_idx, base_addr);
     endtask
 
+    task automatic maybe_load_gelu_lut(input string lut_path);
+        int fd;
+        fd = $fopen(lut_path, "r");
+        if (fd == 0) begin
+            $display("[TB] GELU LUT not found at %s; keeping current ROM", lut_path);
+            return;
+        end
+        $fclose(fd);
+        $readmemh(lut_path, dut.u_via_top.u_processing_core.u_nl_block.u_gelu.u_gelu_lut_based.rom_data);
+        $display("[TB] Loaded GELU LUT from %s", lut_path);
+    endtask
+
     // =========================================================================
     // DMA & preload monitors
     // =========================================================================
@@ -750,6 +762,16 @@ module tb_system_via_top;
                 dut.u_via_top.u_processing_core.nl_out_data[15]);
             nl_first_dbg[cs]++;
         end
+        if (cs == 4'd8 && dut.u_via_top.u_processing_core.nl_out_valid &&
+            (nl_out_per_phase[cs] inside {1, 2, 3, 4, 5, 6})) begin
+            $display("[DBG] phase=8 NL#%0d: row=%0d col=%0d data[0]=%0d data[1]=%0d data[15]=%0d",
+                nl_out_per_phase[cs],
+                dut.u_via_top.agu_wr_ab_row,
+                dut.u_via_top.agu_wr_ab_col,
+                dut.u_via_top.u_processing_core.nl_out_data[0],
+                dut.u_via_top.u_processing_core.nl_out_data[1],
+                dut.u_via_top.u_processing_core.nl_out_data[15]);
+        end
         // Sample additional NL writes for phase 6 (V) to compare AB[Z] content
         if (cs == 4'd6 && dut.u_via_top.u_processing_core.nl_out_valid &&
             (nl_out_per_phase[cs] inside {1, 5, 49, 50, 100, 200, 293}))
@@ -781,26 +803,50 @@ module tb_system_via_top;
                 dut.u_via_top.bias_wr_data[15],
                 cs);
         end
-        // First SA feed per phase
-        if (dut.u_via_top.u_processing_core.sa_a_rd_en && sa_feed_dbg[cs]==0) begin
-            $display("[DBG] phase=%0d SA FEED: rd_a_base=%0d row=%0d col=%0d a[0]=%0d a[15]=%0d | rd_b_base=%0d row=%0d col=%0d b[0]=%0d b[15]=%0d",
-                cs,
-                dut.u_via_top.agu_rd_ab_base_a,
-                dut.u_via_top.u_processing_core.ab_rd_a_row_addr,
-                dut.u_via_top.u_processing_core.ab_rd_a_col_addr,
-                dut.u_via_top.u_processing_core.ab_rd_a_data[0],
-                dut.u_via_top.u_processing_core.ab_rd_a_data[15],
-                dut.u_via_top.agu_rd_ab_base_b,
-                dut.u_via_top.u_processing_core.ab_rd_b_row_addr,
-                dut.u_via_top.u_processing_core.ab_rd_b_col_addr,
-                dut.u_via_top.u_processing_core.ab_rd_b_data[0],
-                dut.u_via_top.u_processing_core.ab_rd_b_data[15]);
-            $display("[DBG] phase=%0d WT FEED: wt[0]=%0d wt[1]=%0d wt[15]=%0d",
-                cs,
-                dut.u_via_top.u_processing_core.wt_row_rd_data[0],
-                dut.u_via_top.u_processing_core.wt_row_rd_data[1],
-                dut.u_via_top.u_processing_core.wt_row_rd_data[15]);
-            sa_feed_dbg[cs]++;
+        // First SA feed per phase. For phase 1, dump the first six K-chunks
+        // so we can verify the full token-0 Q input/weight stream.
+        if (dut.u_via_top.u_processing_core.sa_a_rd_en) begin
+            if (cs == 4'd1 && sa_feed_dbg[cs] < 6) begin
+                $display("[DBG] phase=1 SA FEED#%0d: rd_a_base=%0d row=%0d col=%0d a[0]=%0d a[1]=%0d a[15]=%0d | rd_b_base=%0d row=%0d col=%0d b[0]=%0d b[1]=%0d b[15]=%0d",
+                    sa_feed_dbg[cs] + 1,
+                    dut.u_via_top.agu_rd_ab_base_a,
+                    dut.u_via_top.u_processing_core.ab_rd_a_row_addr,
+                    dut.u_via_top.u_processing_core.ab_rd_a_col_addr,
+                    dut.u_via_top.u_processing_core.ab_rd_a_data[0],
+                    dut.u_via_top.u_processing_core.ab_rd_a_data[1],
+                    dut.u_via_top.u_processing_core.ab_rd_a_data[15],
+                    dut.u_via_top.agu_rd_ab_base_b,
+                    dut.u_via_top.u_processing_core.ab_rd_b_row_addr,
+                    dut.u_via_top.u_processing_core.ab_rd_b_col_addr,
+                    dut.u_via_top.u_processing_core.ab_rd_b_data[0],
+                    dut.u_via_top.u_processing_core.ab_rd_b_data[1],
+                    dut.u_via_top.u_processing_core.ab_rd_b_data[15]);
+                $display("[DBG] phase=1 WT FEED#%0d: wt[0]=%0d wt[1]=%0d wt[15]=%0d",
+                    sa_feed_dbg[cs] + 1,
+                    dut.u_via_top.u_processing_core.wt_row_rd_data[0],
+                    dut.u_via_top.u_processing_core.wt_row_rd_data[1],
+                    dut.u_via_top.u_processing_core.wt_row_rd_data[15]);
+                sa_feed_dbg[cs]++;
+            end else if (sa_feed_dbg[cs]==0) begin
+                $display("[DBG] phase=%0d SA FEED: rd_a_base=%0d row=%0d col=%0d a[0]=%0d a[15]=%0d | rd_b_base=%0d row=%0d col=%0d b[0]=%0d b[15]=%0d",
+                    cs,
+                    dut.u_via_top.agu_rd_ab_base_a,
+                    dut.u_via_top.u_processing_core.ab_rd_a_row_addr,
+                    dut.u_via_top.u_processing_core.ab_rd_a_col_addr,
+                    dut.u_via_top.u_processing_core.ab_rd_a_data[0],
+                    dut.u_via_top.u_processing_core.ab_rd_a_data[15],
+                    dut.u_via_top.agu_rd_ab_base_b,
+                    dut.u_via_top.u_processing_core.ab_rd_b_row_addr,
+                    dut.u_via_top.u_processing_core.ab_rd_b_col_addr,
+                    dut.u_via_top.u_processing_core.ab_rd_b_data[0],
+                    dut.u_via_top.u_processing_core.ab_rd_b_data[15]);
+                $display("[DBG] phase=%0d WT FEED: wt[0]=%0d wt[1]=%0d wt[15]=%0d",
+                    cs,
+                    dut.u_via_top.u_processing_core.wt_row_rd_data[0],
+                    dut.u_via_top.u_processing_core.wt_row_rd_data[1],
+                    dut.u_via_top.u_processing_core.wt_row_rd_data[15]);
+                sa_feed_dbg[cs]++;
+            end
         end
         if (dut.u_via_top.u_processing_core.sa_res_valid && sa_res_dbg[cs] < 1) begin
             $display("[DBG] phase=%0d first SA result: [0]=%0d [1]=%0d [15]=%0d",
@@ -977,6 +1023,7 @@ module tb_system_via_top;
         $readmemh({vec_dir, "/ln1_params.mem"}, mem_ln1);
         $readmemh({vec_dir, "/ln2_params.mem"}, mem_ln2);
         $readmemh({vec_dir, "/expected_final.mem"}, mem_expect);
+        maybe_load_gelu_lut({vec_dir, "/gelu_lut.mem"});
 
         // -----------------------------------------------------------
         // Step 2: Pack vectors into simulated DRAM
