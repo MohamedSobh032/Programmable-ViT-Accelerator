@@ -22,7 +22,9 @@
 //     7   0x1C    cfg_use_relu            1-bit  1=ReLU, 0=GELU
 //     8   0x20    cfg_requant_shift       8-bit  Right-shift for requant
 //     9   0x24    cfg_gelu_q_scale       16-bit  I-GELU q_scale constant
-//   10-12         (reserved)
+//    10   0x28    cfg_requant_phase_sel   4-bit  Select phase for indexed requant CSR writes
+//    11   0x2C    cfg_requant_multiplier 32-bit  Selected phase Q31 multiplier
+//    12   0x30    cfg_requant_cfg        packed  {use_dyadic[31], zp[15:8], shift[7:0]}
 //    13   0x34    cfg_dram_addr_act      32-bit  DRAM base for activations
 //    14   0x38    cfg_dram_addr_weight   32-bit  DRAM base for weights
 //    15   0x3C    cfg_dram_addr_bias     32-bit  DRAM base for bias
@@ -46,6 +48,8 @@
 //    36   0x90    cfg_dram_ln_norm1      32-bit  DRAM base for LN NORM1 params
 //    37   0x94    cfg_dram_ln_norm2      32-bit  DRAM base for LN NORM2 params
 //    38   0x98    cfg_am_use_shift_win   1-bit   Use shifted attention mask
+//    39   0x9C    cfg_softmax_scale_m    32-bit  Softmax LUT-domain Q31 multiplier
+//    40   0xA0    cfg_softmax_scale_shift 8-bit   Softmax LUT-domain shift
 //
 // =============================================================================
 
@@ -77,6 +81,10 @@ module control_register_file #(
     // Activation / non-linear config
     output logic                        cfg_use_relu,
     output logic [7:0]                  cfg_requant_shift,
+    output logic signed [31:0]          cfg_requant_multiplier [0:15],
+    output logic [7:0]                  cfg_requant_shift_by_phase [0:15],
+    output logic signed [7:0]           cfg_requant_zero_point [0:15],
+    output logic                        cfg_requant_use_dyadic [0:15],
     output logic signed [DIM_WIDTH-1:0] cfg_gelu_q_scale,
 
     // DRAM addresses (32-bit byte addresses)
@@ -96,6 +104,10 @@ module control_register_file #(
     output logic                        cfg_am_is_last_row_win,
     output logic                        cfg_am_is_last_col_win,
 
+    // Softmax LUT-domain scaling
+    output logic signed [31:0]          cfg_softmax_input_scale_m,
+    output logic signed [7:0]           cfg_softmax_input_scale_shift,
+
     // Per-phase DRAM bases for controller-driven DMA loads (words 25..37)
     output logic [31:0]                 cfg_dram_wt_q,
     output logic [31:0]                 cfg_dram_wt_k,
@@ -112,6 +124,10 @@ module control_register_file #(
     output logic [31:0]                 cfg_dram_ln_norm2
 );
 
+    localparam int REQUANT_PHASES = 16;
+
+    logic [3:0] cfg_requant_phase_sel;
+
     // =========================================================================
     // Word-index constants (match AXI-Lite register map)
     // =========================================================================
@@ -123,7 +139,9 @@ module control_register_file #(
     localparam logic [5:0] W_USE_RELU           = 6'd7;         // 1=ReLU, 0=GELU
     localparam logic [5:0] W_REQUANT_SHIFT      = 6'd8;         // Right-shift for requant
     localparam logic [5:0] W_GELU_Q_SCALE       = 6'd9;         // I-GELU q_scale constant
-    // 6'd10 -> 6'd12 might be used for future extensions
+    localparam logic [5:0] W_REQUANT_PHASE_SEL  = 6'd10;        // Selected phase for indexed requant writes
+    localparam logic [5:0] W_REQUANT_MULT       = 6'd11;        // Selected phase Q31 multiplier
+    localparam logic [5:0] W_REQUANT_CFG        = 6'd12;        // Selected phase {use_dyadic,zp,shift}
     localparam logic [5:0] W_DRAM_ACT           = 6'd13;        // DRAM base for activations
     localparam logic [5:0] W_DRAM_WEIGHT        = 6'd14;        // DRAM base for weights
     localparam logic [5:0] W_DRAM_BIAS          = 6'd15;        // DRAM base for bias
@@ -147,6 +165,8 @@ module control_register_file #(
     localparam logic [5:0] W_DRAM_LN_NORM1      = 6'd36;        // DRAM base for LN NORM1 params
     localparam logic [5:0] W_DRAM_LN_NORM2      = 6'd37;        // DRAM base for LN NORM2 params
     localparam logic [5:0] W_AM_USE_SHIFT_WIN   = 6'd38;        // Use shifted attention mask
+    localparam logic [5:0] W_SOFTMAX_SCALE_M    = 6'd39;        // Softmax LUT-domain Q31 multiplier
+    localparam logic [5:0] W_SOFTMAX_SCALE_SHIFT= 6'd40;        // Softmax LUT-domain shift
 
     // =========================================================================
     // Register write
@@ -160,7 +180,16 @@ module control_register_file #(
             cfg_head_dim           <= '0;
             cfg_use_relu           <= 1'b0;
             cfg_requant_shift      <= '0;
+            cfg_requant_phase_sel  <= '0;
             cfg_gelu_q_scale       <= '0;
+            cfg_softmax_input_scale_m     <= 32'sd1073741824;
+            cfg_softmax_input_scale_shift <= 8'sd30;
+            for (int phase = 0; phase < REQUANT_PHASES; phase++) begin
+                cfg_requant_multiplier[phase]     <= 32'sd1;
+                cfg_requant_shift_by_phase[phase] <= '0;
+                cfg_requant_zero_point[phase]     <= '0;
+                cfg_requant_use_dyadic[phase]     <= 1'b0;
+            end
             cfg_dram_addr_act      <= '0;
             cfg_dram_addr_weight   <= '0;
             cfg_dram_addr_bias     <= '0;
@@ -193,8 +222,23 @@ module control_register_file #(
                 W_NUM_HEADS:          cfg_num_heads          <= cfg_wr_data[DIM_WIDTH-1:0];
                 W_HEAD_DIM:           cfg_head_dim           <= cfg_wr_data[DIM_WIDTH-1:0];
                 W_USE_RELU:           cfg_use_relu           <= cfg_wr_data[0];
-                W_REQUANT_SHIFT:      cfg_requant_shift      <= cfg_wr_data[7:0];
+                W_REQUANT_SHIFT: begin
+                    cfg_requant_shift <= cfg_wr_data[7:0];
+                    for (int phase = 0; phase < REQUANT_PHASES; phase++) begin
+                        cfg_requant_multiplier[phase]     <= 32'sd1;
+                        cfg_requant_shift_by_phase[phase] <= cfg_wr_data[7:0];
+                        cfg_requant_zero_point[phase]     <= '0;
+                        cfg_requant_use_dyadic[phase]     <= 1'b0;
+                    end
+                end
                 W_GELU_Q_SCALE:       cfg_gelu_q_scale       <= cfg_wr_data[DIM_WIDTH-1:0];
+                W_REQUANT_PHASE_SEL:  cfg_requant_phase_sel  <= cfg_wr_data[3:0];
+                W_REQUANT_MULT:       cfg_requant_multiplier[cfg_requant_phase_sel] <= cfg_wr_data;
+                W_REQUANT_CFG: begin
+                    cfg_requant_use_dyadic[cfg_requant_phase_sel]     <= cfg_wr_data[31];
+                    cfg_requant_zero_point[cfg_requant_phase_sel]     <= cfg_wr_data[15:8];
+                    cfg_requant_shift_by_phase[cfg_requant_phase_sel] <= cfg_wr_data[7:0];
+                end
                 W_DRAM_ACT:           cfg_dram_addr_act      <= cfg_wr_data;
                 W_DRAM_WEIGHT:        cfg_dram_addr_weight   <= cfg_wr_data;
                 W_DRAM_BIAS:          cfg_dram_addr_bias     <= cfg_wr_data;
@@ -221,6 +265,8 @@ module control_register_file #(
                 W_DRAM_LN_NORM1:      cfg_dram_ln_norm1      <= cfg_wr_data;
                 W_DRAM_LN_NORM2:      cfg_dram_ln_norm2      <= cfg_wr_data;
                 W_AM_USE_SHIFT_WIN:   cfg_am_use_shift_win   <= cfg_wr_data[0];
+                W_SOFTMAX_SCALE_M:    cfg_softmax_input_scale_m <= cfg_wr_data;
+                W_SOFTMAX_SCALE_SHIFT:cfg_softmax_input_scale_shift <= cfg_wr_data[7:0];
                 default: ;
             endcase
         end
@@ -239,6 +285,14 @@ module control_register_file #(
             W_USE_RELU:           cfg_rd_data = {31'd0, cfg_use_relu};
             W_REQUANT_SHIFT:      cfg_rd_data = {24'd0, cfg_requant_shift};
             W_GELU_Q_SCALE:       cfg_rd_data = {16'd0, cfg_gelu_q_scale};
+            W_REQUANT_PHASE_SEL:  cfg_rd_data = {28'd0, cfg_requant_phase_sel};
+            W_REQUANT_MULT:       cfg_rd_data = cfg_requant_multiplier[cfg_requant_phase_sel];
+            W_REQUANT_CFG:        cfg_rd_data = {
+                cfg_requant_use_dyadic[cfg_requant_phase_sel],
+                15'd0,
+                cfg_requant_zero_point[cfg_requant_phase_sel],
+                cfg_requant_shift_by_phase[cfg_requant_phase_sel]
+            };
             W_DRAM_ACT:           cfg_rd_data = cfg_dram_addr_act;
             W_DRAM_WEIGHT:        cfg_rd_data = cfg_dram_addr_weight;
             W_DRAM_BIAS:          cfg_rd_data = cfg_dram_addr_bias;
@@ -261,6 +315,8 @@ module control_register_file #(
             W_DRAM_LN_NORM1:      cfg_rd_data = cfg_dram_ln_norm1;
             W_DRAM_LN_NORM2:      cfg_rd_data = cfg_dram_ln_norm2;
             W_AM_USE_SHIFT_WIN:   cfg_rd_data = {31'd0, cfg_am_use_shift_win};
+            W_SOFTMAX_SCALE_M:    cfg_rd_data = cfg_softmax_input_scale_m;
+            W_SOFTMAX_SCALE_SHIFT:cfg_rd_data = {24'd0, cfg_softmax_input_scale_shift};
             default:              cfg_rd_data = 32'h00000000;
         endcase
     end

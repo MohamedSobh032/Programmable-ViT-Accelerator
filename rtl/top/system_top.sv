@@ -183,6 +183,10 @@ module system_top #(
     logic [DIM_WIDTH-1:0]       cfg_head_dim;
     logic                       cfg_use_relu;
     logic [7:0]                 cfg_requant_shift;
+    logic signed [31:0]         cfg_requant_multiplier [0:15];
+    logic [7:0]                 cfg_requant_shift_by_phase [0:15];
+    logic signed [DATA_WIDTH-1:0] cfg_requant_zero_point [0:15];
+    logic                       cfg_requant_use_dyadic [0:15];
     logic signed [DIM_WIDTH-1:0] cfg_gelu_q_scale;
     logic [31:0]                cfg_dram_addr_act;
     logic [31:0]                cfg_dram_addr_weight;
@@ -196,6 +200,8 @@ module system_top #(
     logic                       cfg_am_use_shift_win;
     logic                       cfg_am_is_last_row_win;
     logic                       cfg_am_is_last_col_win;
+    logic signed [31:0]         cfg_softmax_input_scale_m;
+    logic signed [7:0]          cfg_softmax_input_scale_shift;
 
     // Per-phase DRAM bases (CRF words 25..37)
     logic [31:0]                cfg_dram_wt_q;
@@ -362,6 +368,10 @@ module system_top #(
         .cfg_head_dim           (cfg_head_dim),
         .cfg_use_relu           (cfg_use_relu),
         .cfg_requant_shift      (cfg_requant_shift),
+        .cfg_requant_multiplier (cfg_requant_multiplier),
+        .cfg_requant_shift_by_phase(cfg_requant_shift_by_phase),
+        .cfg_requant_zero_point (cfg_requant_zero_point),
+        .cfg_requant_use_dyadic (cfg_requant_use_dyadic),
         .cfg_gelu_q_scale       (cfg_gelu_q_scale),
         .cfg_dram_addr_act      (cfg_dram_addr_act),
         .cfg_dram_addr_weight   (cfg_dram_addr_weight),
@@ -374,6 +384,8 @@ module system_top #(
         .cfg_am_use_shift_win   (cfg_am_use_shift_win),
         .cfg_am_is_last_row_win (cfg_am_is_last_row_win),
         .cfg_am_is_last_col_win (cfg_am_is_last_col_win),
+        .cfg_softmax_input_scale_m(cfg_softmax_input_scale_m),
+        .cfg_softmax_input_scale_shift(cfg_softmax_input_scale_shift),
         .cfg_dram_wt_q          (cfg_dram_wt_q),
         .cfg_dram_wt_k          (cfg_dram_wt_k),
         .cfg_dram_wt_v          (cfg_dram_wt_v),
@@ -590,6 +602,10 @@ module system_top #(
         .cfg_head_dim           (cfg_head_dim),
         .cfg_use_relu           (cfg_use_relu),
         .cfg_requant_shift      (cfg_requant_shift),
+        .cfg_requant_multiplier (cfg_requant_multiplier),
+        .cfg_requant_shift_by_phase(cfg_requant_shift_by_phase),
+        .cfg_requant_zero_point (cfg_requant_zero_point),
+        .cfg_requant_use_dyadic (cfg_requant_use_dyadic),
         .cfg_gelu_q_scale       (cfg_gelu_q_scale),
         .cfg_ln_num_chunks      (cfg_ln_num_chunks),
         .cfg_ln_z_x             (cfg_ln_z_x),
@@ -598,6 +614,8 @@ module system_top #(
         .cfg_am_use_shift_win   (cfg_am_use_shift_win),
         .cfg_am_is_last_row_win (cfg_am_is_last_row_win),
         .cfg_am_is_last_col_win (cfg_am_is_last_col_win),
+        .cfg_softmax_input_scale_m(cfg_softmax_input_scale_m),
+        .cfg_softmax_input_scale_shift(cfg_softmax_input_scale_shift),
 
         // FMIB preload (from buffer_subsystem)
         .fmib_wr_en        (fmib_wr_en),

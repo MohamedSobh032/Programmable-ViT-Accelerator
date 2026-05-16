@@ -120,6 +120,8 @@ module tb_system_via_top;
     localparam int W_DRAM_LN_NORM1     = 'h90;
     localparam int W_DRAM_LN_NORM2     = 'h94;
     localparam int W_USE_SHIFT_WIN     = 'h98;
+    localparam int W_SOFTMAX_SCALE_M   = 'h9C;
+    localparam int W_SOFTMAX_SCALE_SHIFT = 'hA0;
 
     // DRAM base addresses — spaced to avoid overlap
     localparam logic [31:0] DRAM_ACT       = 32'h0010_0000;
@@ -937,6 +939,8 @@ module tb_system_via_top;
         axi_write(AXI_LITE_ADDR_W'(W_AM_IS_LAST_ROW_WIN), 32'h0000_0000);
         axi_write(AXI_LITE_ADDR_W'(W_AM_IS_LAST_COL_WIN), 32'h0000_0000);
         axi_write(AXI_LITE_ADDR_W'(W_USE_SHIFT_WIN),      32'h0000_0001);
+        axi_write(AXI_LITE_ADDR_W'(W_SOFTMAX_SCALE_M),    32'h4000_0000);
+        axi_write(AXI_LITE_ADDR_W'(W_SOFTMAX_SCALE_SHIFT),32'h0000_001E);
         // Enable IRQ
         axi_write(AXI_LITE_ADDR_W'(W_CTRL), 32'h0000_0008);
 

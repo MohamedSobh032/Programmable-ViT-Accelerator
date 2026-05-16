@@ -5,8 +5,9 @@ via_top verification vector generator and golden model.
 The emitted files are consumed by tests/top/tb_via_top.sv.  Defaults model one
 Swin-T 7x7 window with C=96, 3 heads, head_dim=32, and MLP expansion C_mlp=384.
 Arithmetic mirrors the current RTL datapath: INT8 inputs/weights, INT32 matrix
-accumulators, a shared requantizer shift, LUT softmax, LUT GELU, bit-exact
-LayerNorm, and an INT8 OB image after each two_way_adder + requant stage.
+accumulators, phase-scoped dynamic requantization, LUT softmax, LUT GELU,
+bit-exact LayerNorm, and an INT8 OB image after each two_way_adder + requant
+stage.
 """
 
 from __future__ import annotations
@@ -24,6 +25,16 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TOP_DIR = Path(__file__).resolve().parent
 DEFAULT_OUT_DIR = TOP_DIR / "via_top_vectors"
+
+PHASE_COUNT = 16
+P_QKV_Q = 1
+P_QKV_K = 2
+P_QKV_V = 3
+P_S = 4
+P_V = 6
+P_PROJ = 7
+P_MLP_GEMM1 = 9
+P_MLP_GEMM2 = 11
 
 
 def load_module(module_name: str, module_path: Path):
@@ -83,6 +94,13 @@ class Config:
     requant_shift: int = 8
     use_relu: int = 0
     gelu_q_scale: int = 0
+    requant_multiplier: int = 1
+    requant_zero_point: int = 0
+    requant_use_dyadic: int = 0
+    phase_requant_multiplier: tuple[int, ...] = ()
+    phase_requant_shift: tuple[int, ...] = ()
+    phase_requant_zero_point: tuple[int, ...] = ()
+    phase_requant_use_dyadic: tuple[int, ...] = ()
     # C2 LayerNorm packed cfg fields (shared by both LN ops in this synthetic test).
     ln_z_x: int = 0
     ln_z_y: int = 0
@@ -130,12 +148,72 @@ def to_i8(value: int) -> int:
     return sext(value, 8)
 
 
-def requant(value: int, shift: int, out_bits: int = 8) -> int:
-    return sat(value >> shift, out_bits)
+def tuple_value(values: tuple[int, ...], index: int, default: int) -> int:
+    if 0 <= index < len(values):
+        return values[index]
+    return default
 
 
-def requant_matrix(matrix: list[list[int]], shift: int) -> list[list[int]]:
-    return [[requant(value, shift) for value in row] for row in matrix]
+def requant_params(cfg: Config, phase: int) -> tuple[int, int, int, int]:
+    multiplier = tuple_value(cfg.phase_requant_multiplier, phase, cfg.requant_multiplier)
+    shift = tuple_value(cfg.phase_requant_shift, phase, cfg.requant_shift)
+    zero_point = tuple_value(cfg.phase_requant_zero_point, phase, cfg.requant_zero_point)
+    use_dyadic = tuple_value(cfg.phase_requant_use_dyadic, phase, cfg.requant_use_dyadic)
+    return multiplier, shift, zero_point, use_dyadic
+
+
+def requant(
+    value: int,
+    shift: int,
+    out_bits: int = 8,
+    multiplier: int = 1,
+    zero_point: int = 0,
+    use_dyadic: int = 0,
+) -> int:
+    if use_dyadic:
+        scaled = int(value) * int(multiplier)
+        if shift >= 0:
+            half = (1 << (shift - 1)) if shift > 0 else 0
+            result = (scaled + half) >> shift
+        else:
+            result = scaled << (-shift)
+        result += int(zero_point)
+    else:
+        result = int(value) >> shift
+    return sat(result, out_bits)
+
+
+def requant_matrix(
+    matrix: list[list[int]],
+    shift: int,
+    multiplier: int = 1,
+    zero_point: int = 0,
+    use_dyadic: int = 0,
+) -> list[list[int]]:
+    return [
+        [
+            requant(
+                value,
+                shift,
+                multiplier=multiplier,
+                zero_point=zero_point,
+                use_dyadic=use_dyadic,
+            )
+            for value in row
+        ]
+        for row in matrix
+    ]
+
+
+def requant_matrix_phase(matrix: list[list[int]], cfg: Config, phase: int) -> list[list[int]]:
+    multiplier, shift, zero_point, use_dyadic = requant_params(cfg, phase)
+    return requant_matrix(
+        matrix,
+        shift,
+        multiplier=multiplier,
+        zero_point=zero_point,
+        use_dyadic=use_dyadic,
+    )
 
 
 def matmul_int(a: list[list[int]], b: list[list[int]]) -> list[list[int]]:
@@ -196,11 +274,40 @@ def gelu_lut_apply(q_in: int, gelu_lut: list[int], bits: int = 8) -> int:
 
 
 def activation(matrix: list[list[int]], cfg: Config) -> list[list[int]]:
+    multiplier, shift, zero_point, use_dyadic = requant_params(cfg, P_MLP_GEMM1)
     if cfg.use_relu:
-        return [[max(0, requant(value, cfg.requant_shift)) for value in row] for row in matrix]
+        return [
+            [
+                max(
+                    0,
+                    requant(
+                        value,
+                        shift,
+                        multiplier=multiplier,
+                        zero_point=zero_point,
+                        use_dyadic=use_dyadic,
+                    ),
+                )
+                for value in row
+            ]
+            for row in matrix
+        ]
     gelu_lut = load_gelu_lut(cfg)
     return [
-        [gelu_lut_apply(requant(value, cfg.requant_shift), gelu_lut, cfg.data_width) for value in row]
+        [
+            gelu_lut_apply(
+                requant(
+                    value,
+                    shift,
+                    multiplier=multiplier,
+                    zero_point=zero_point,
+                    use_dyadic=use_dyadic,
+                ),
+                gelu_lut,
+                cfg.data_width,
+            )
+            for value in row
+        ]
         for row in matrix
     ]
 
@@ -411,7 +518,7 @@ def write_param_rows(path: Path, m_gamma: list[int], b_int: list[int], cfg: Conf
 
 
 def make_config_words(cfg: Config) -> list[int]:
-    words = [0 for _ in range(32)]
+    words = [0 for _ in range(64)]
     words[2] = cfg.m_dim
     words[3] = cfg.c_dim
     words[4] = cfg.c_mlp_dim
@@ -424,6 +531,8 @@ def make_config_words(cfg: Config) -> list[int]:
     words[18] = pack_cfg_word(cfg.ln_z_x, cfg.ln_z_y, cfg.ln_n_gamma)
     words[23] = cfg.am_is_last_row_win
     words[24] = cfg.am_is_last_col_win
+    words[39] = cfg.softmax_input_scale_m & 0xFFFFFFFF
+    words[40] = cfg.softmax_input_scale_shift & 0xFF
     return words
 
 
@@ -482,9 +591,9 @@ def run_model(cfg: Config) -> dict[str, object]:
     q_acc = add_bias(matmul_int(norm1, w_q), b_q)
     k_acc = add_bias(matmul_int(norm1, w_k), b_k)
     v_acc = add_bias(matmul_int(norm1, w_v), b_v)
-    q = requant_matrix(q_acc, cfg.requant_shift)
-    k = requant_matrix(k_acc, cfg.requant_shift)
-    v = requant_matrix(v_acc, cfg.requant_shift)
+    q = requant_matrix_phase(q_acc, cfg, P_QKV_Q)
+    k = requant_matrix_phase(k_acc, cfg, P_QKV_K)
+    v = requant_matrix_phase(v_acc, cfg, P_QKV_V)
 
     softmax_rows_by_head: list[list[list[int]]] = []
     score_rows_by_head: list[list[list[int]]] = []
@@ -497,17 +606,17 @@ def run_model(cfg: Config) -> dict[str, object]:
         k_head = [row[col0:col1] for row in k]
         v_head = [row[col0:col1] for row in v]
         scores = matmul_int(q_head, [list(col) for col in zip(*k_head)])
-        scores_i8 = requant_matrix(scores, cfg.requant_shift)
+        scores_i8 = requant_matrix_phase(scores, cfg, P_S)
         probs = softmax_matrix(scores_i8, cfg)
         z_head_acc = matmul_int(probs, v_head)
-        z_head = requant_matrix(z_head_acc, cfg.requant_shift)
+        z_head = requant_matrix_phase(z_head_acc, cfg, P_V)
         for row in range(cfg.m_dim):
             z[row][col0:col1] = z_head[row]
         score_rows_by_head.append(scores_i8)
         softmax_rows_by_head.append(probs)
 
     proj_acc = add_residual(matmul_int(z, w_o), x)
-    proj_norm_in = requant_matrix(proj_acc, cfg.requant_shift)
+    proj_norm_in = requant_matrix_phase(proj_acc, cfg, P_PROJ)
     norm2 = layer_norm_matrix(proj_norm_in, gamma2, beta2, cfg)
 
     mlp1_acc = add_bias(matmul_int(norm2, w_m1), b_m1)
@@ -515,7 +624,7 @@ def run_model(cfg: Config) -> dict[str, object]:
     # OB now retains the post-requant PROJ image, so MLP2's residual add reuses
     # the INT8 value that also feeds the second LayerNorm.
     mlp2_acc = add_residual(add_bias(matmul_int(mlp_act, w_m2), b_m2), proj_norm_in)
-    final = requant_matrix(mlp2_acc, cfg.requant_shift)
+    final = requant_matrix_phase(mlp2_acc, cfg, P_MLP_GEMM2)
 
     return {
         "inputs": {

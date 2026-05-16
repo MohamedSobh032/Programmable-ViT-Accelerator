@@ -88,6 +88,10 @@ module via_top #(
     input  logic [DIM_WIDTH-1:0]              cfg_head_dim,
     input  logic                              cfg_use_relu,
     input  logic [7:0]                        cfg_requant_shift,
+    input  logic signed [31:0]                cfg_requant_multiplier [0:15],
+    input  logic [7:0]                        cfg_requant_shift_by_phase [0:15],
+    input  logic signed [DATA_WIDTH-1:0]      cfg_requant_zero_point [0:15],
+    input  logic                              cfg_requant_use_dyadic [0:15],
     input  logic signed [15:0]                cfg_gelu_q_scale,
     input  logic [LN_CHUNK_CNT_W-1:0]         cfg_ln_num_chunks,
     input  logic signed [7:0]                 cfg_ln_z_x,
@@ -96,6 +100,8 @@ module via_top #(
     input  logic                              cfg_am_use_shift_win,
     input  logic                              cfg_am_is_last_row_win,
     input  logic                              cfg_am_is_last_col_win,
+    input  logic signed [31:0]                cfg_softmax_input_scale_m,
+    input  logic signed [7:0]                 cfg_softmax_input_scale_shift,
 
     // ==== FMIB pre-load (X) ====
     input  logic                              fmib_wr_en,
@@ -429,6 +435,7 @@ module via_top #(
         .ctrl_si_mode            (ctrl_si_mode),
         .ctrl_twa_mode           (ctrl_twa_mode),
         .ctrl_ob_load_valid      (ctrl_ob_load_valid),
+        .ctrl_phase_id           (phase_id),
         .ctrl_nl_mode            (ctrl_nl_mode),
         .ctrl_nl_valid           (ctrl_nl_valid),
         .ctrl_sm_buf_write       (ctrl_sm_buf_write),
@@ -449,7 +456,10 @@ module via_top #(
         .nl_out_valid            (nl_out_valid),
 
         // NL configuration
-        .ctrl_requant_shift      (cfg_requant_shift),
+        .ctrl_requant_multiplier (cfg_requant_multiplier),
+        .ctrl_requant_shift_by_phase(cfg_requant_shift_by_phase),
+        .ctrl_requant_zero_point (cfg_requant_zero_point),
+        .ctrl_requant_use_dyadic (cfg_requant_use_dyadic),
         .ctrl_ln_num_chunks      (cfg_ln_num_chunks),
         .ctrl_ln_z_x             (cfg_ln_z_x),
         .ctrl_ln_z_y             (cfg_ln_z_y),
@@ -458,7 +468,9 @@ module via_top #(
         .ctrl_am_start_mat       (ctrl_am_start_mat),
         .ctrl_am_use_shift_win   (cfg_am_use_shift_win),
         .ctrl_am_is_last_row_win (cfg_am_is_last_row_win),
-        .ctrl_am_is_last_col_win (cfg_am_is_last_col_win)
+        .ctrl_am_is_last_col_win (cfg_am_is_last_col_win),
+        .ctrl_softmax_input_scale_m(cfg_softmax_input_scale_m),
+        .ctrl_softmax_input_scale_shift(cfg_softmax_input_scale_shift)
     );
 
 endmodule

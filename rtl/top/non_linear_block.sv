@@ -50,6 +50,10 @@ module non_linear_block #(
     input  logic                             ctrl_am_is_last_row_win,
     input  logic                             ctrl_am_is_last_col_win,
 
+    // ---- Softmax LUT-domain runtime scale ----
+    input  logic signed [31:0]               ctrl_softmax_input_scale_m,
+    input  logic signed [7:0]                ctrl_softmax_input_scale_shift,
+
     // ---- Status / output ----
     output logic                             nl_busy,
     output logic                             nl_out_valid,
@@ -334,9 +338,11 @@ module non_linear_block #(
         .VECTOR_DIM (SM_VECTOR_DIM),
         .DATA_WIDTH (DATA_WIDTH)
     ) u_softmax (
-        .in_data  (am_data_out),
-        .mask     (sm_mask_in),
-        .out_data (sm_out_unsigned)
+        .in_data           (am_data_out),
+        .mask              (sm_mask_in),
+        .input_scale_m     (ctrl_softmax_input_scale_m),
+        .input_scale_shift (ctrl_softmax_input_scale_shift),
+        .out_data          (sm_out_unsigned)
     );
 
     always_ff @(posedge clk or negedge rst_n) begin

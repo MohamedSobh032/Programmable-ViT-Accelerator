@@ -128,6 +128,7 @@ module processing_core #(
     input  logic [1:0]                       ctrl_si_mode,              // Systolic Input mode
     input  logic [1:0]                       ctrl_twa_mode,             // Two-Way Adder mode
     input  logic                             ctrl_ob_load_valid,        // FMIB->OB prefill beat valid
+    input  logic [3:0]                       ctrl_phase_id,             // Active controller phase for phase-scoped quantization
     input  logic [2:0]                       ctrl_nl_mode,              // Non-Linear Block mode (selects sub-function)
     input  logic                             ctrl_nl_valid,             // Handshake valid for NL
     input  logic                             ctrl_sm_buf_write,         // Capture direct softmax rows locally instead of AB
@@ -149,8 +150,11 @@ module processing_core #(
     output logic                             nl_busy,
     output logic                             nl_out_valid,
 
-    // Quantization control (shared INT32->INT8 requantizer after two_way_adder)
-    input  logic [7:0]                       ctrl_requant_shift,
+    // Quantization control (phase-scoped INT32->INT8 requantizer after two_way_adder)
+    input  logic signed [31:0]               ctrl_requant_multiplier [0:15],
+    input  logic [7:0]                       ctrl_requant_shift_by_phase [0:15],
+    input  logic signed [DATA_WIDTH-1:0]     ctrl_requant_zero_point [0:15],
+    input  logic                             ctrl_requant_use_dyadic [0:15],
 
     // LayerNorm runtime config (C2)
     input  logic [LN_CHUNK_CNT_W-1:0]        ctrl_ln_num_chunks,
@@ -165,7 +169,11 @@ module processing_core #(
     input  logic                             ctrl_am_start_mat,
     input  logic                             ctrl_am_use_shift_win,
     input  logic                             ctrl_am_is_last_row_win,
-    input  logic                             ctrl_am_is_last_col_win
+    input  logic                             ctrl_am_is_last_col_win,
+
+    // Softmax LUT-domain runtime scale
+    input  logic signed [31:0]               ctrl_softmax_input_scale_m,
+    input  logic signed [7:0]                ctrl_softmax_input_scale_shift
 );
 
     localparam logic MODE_ROW = 1'b0;
@@ -190,6 +198,7 @@ module processing_core #(
     logic signed [ACC_WIDTH-1:0]   sa_res_data       [SA_DIM];
     logic                          sa_res_valid_raw;
     logic                          sa_res_last_raw;
+    logic        [3:0]             ctrl_phase_id_q;
     logic        [DIM_WIDTH-1:0]   sa_res_row_addr_q;
     logic        [DIM_WIDTH-1:0]   sa_res_col_addr_q;
     logic signed [ACC_WIDTH-1:0]   sa_res_data_q     [SA_DIM];
@@ -262,6 +271,10 @@ module processing_core #(
     logic                          nl_ln_mode;
     logic signed [DATA_WIDTH-1:0]  twa_requant_data  [SA_DIM];
     logic                          twa_requant_valid;
+    logic signed [31:0]            twa_requant_multiplier_sel;
+    logic [7:0]                    twa_requant_shift_sel;
+    logic signed [DATA_WIDTH-1:0]  twa_requant_zero_point_sel;
+    logic                          twa_requant_use_dyadic_sel;
     assign ab_out_data = ab_rd_b_data;
 
     // OB read latency alignment.
@@ -502,6 +515,7 @@ module processing_core #(
         if (!rst_n) begin
             sa_res_valid       <= 1'b0;
             sa_res_last        <= 1'b0;
+            ctrl_phase_id_q    <= '0;
             sa_res_row_addr_q  <= '0;
             sa_res_col_addr_q  <= '0;
             ctrl_twa_mode_q    <= '0;
@@ -511,6 +525,7 @@ module processing_core #(
         end else begin
             sa_res_valid       <= sa_res_valid_raw;
             sa_res_last        <= sa_res_last_raw;
+            ctrl_phase_id_q    <= ctrl_phase_id;
             sa_res_row_addr_q  <= sa_res_row_addr;
             sa_res_col_addr_q  <= sa_res_col_addr;
             ctrl_twa_mode_q    <= ctrl_twa_mode;
@@ -535,14 +550,25 @@ module processing_core #(
         .result     (twa_res_data)
     );
 
+    always_comb begin
+        twa_requant_multiplier_sel = ctrl_requant_multiplier[ctrl_phase_id_q];
+        twa_requant_shift_sel      = ctrl_requant_shift_by_phase[ctrl_phase_id_q];
+        twa_requant_zero_point_sel = ctrl_requant_zero_point[ctrl_phase_id_q];
+        twa_requant_use_dyadic_sel = ctrl_requant_use_dyadic[ctrl_phase_id_q];
+    end
+
     requantizer #(
         .NUM_ELEMENTS (SA_DIM),
         .IN_WIDTH     (ACC_WIDTH),
+        .MULT_WIDTH   (32),
         .OUT_WIDTH    (DATA_WIDTH)
     ) u_twa_requant (
         .clk         (clk),
         .rst_n       (rst_n),
-        .right_shift (ctrl_requant_shift),
+        .right_shift (twa_requant_shift_sel),
+        .multiplier  (twa_requant_multiplier_sel),
+        .zero_point  (twa_requant_zero_point_sel),
+        .use_dyadic  (twa_requant_use_dyadic_sel),
         .data_in     (twa_res_data),
         .valid_in    (sa_res_valid),
         .data_out    (twa_requant_data),
@@ -639,6 +665,8 @@ module processing_core #(
         .ctrl_am_use_shift_win   (ctrl_am_use_shift_win),
         .ctrl_am_is_last_row_win (ctrl_am_is_last_row_win),
         .ctrl_am_is_last_col_win (ctrl_am_is_last_col_win),
+        .ctrl_softmax_input_scale_m(ctrl_softmax_input_scale_m),
+        .ctrl_softmax_input_scale_shift(ctrl_softmax_input_scale_shift),
         .nl_busy                 (nl_busy_from_nlb),
         .nl_out_valid            (nl_out_valid_raw),
         .nl_out_data             (nl_out_data)

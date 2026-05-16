@@ -104,6 +104,10 @@ module tb_via_top;
     logic [DIM_WIDTH-1:0] cfg_head_dim;
     logic                 cfg_use_relu;
     logic [7:0]           cfg_requant_shift;
+    logic signed [31:0]   cfg_requant_multiplier [0:15];
+    logic [7:0]           cfg_requant_shift_by_phase [0:15];
+    logic signed [DATA_WIDTH-1:0] cfg_requant_zero_point [0:15];
+    logic                 cfg_requant_use_dyadic [0:15];
     logic signed [15:0]   cfg_gelu_q_scale;
     logic [LN_CHUNK_CNT_W-1:0] cfg_ln_num_chunks;
     logic signed [7:0]    cfg_ln_z_x;
@@ -112,6 +116,8 @@ module tb_via_top;
     logic                 cfg_am_use_shift_win;
     logic                 cfg_am_is_last_row_win;
     logic                 cfg_am_is_last_col_win;
+    logic signed [31:0]   cfg_softmax_input_scale_m;
+    logic signed [7:0]    cfg_softmax_input_scale_shift;
 
     logic fmib_wr_en;
     logic [FMIB_ADDR_W-1:0] fmib_wr_row_addr;
@@ -197,6 +203,10 @@ module tb_via_top;
         .cfg_head_dim(cfg_head_dim),
         .cfg_use_relu(cfg_use_relu),
         .cfg_requant_shift(cfg_requant_shift),
+        .cfg_requant_multiplier(cfg_requant_multiplier),
+        .cfg_requant_shift_by_phase(cfg_requant_shift_by_phase),
+        .cfg_requant_zero_point(cfg_requant_zero_point),
+        .cfg_requant_use_dyadic(cfg_requant_use_dyadic),
         .cfg_gelu_q_scale(cfg_gelu_q_scale),
         .cfg_ln_num_chunks(cfg_ln_num_chunks),
         .cfg_ln_z_x(cfg_ln_z_x),
@@ -205,6 +215,8 @@ module tb_via_top;
         .cfg_am_use_shift_win(cfg_am_use_shift_win),
         .cfg_am_is_last_row_win(cfg_am_is_last_row_win),
         .cfg_am_is_last_col_win(cfg_am_is_last_col_win),
+        .cfg_softmax_input_scale_m(cfg_softmax_input_scale_m),
+        .cfg_softmax_input_scale_shift(cfg_softmax_input_scale_shift),
         .fmib_wr_en(fmib_wr_en),
         .fmib_wr_row_addr(fmib_wr_row_addr),
         .fmib_wr_col_addr(fmib_wr_col_addr),
@@ -231,7 +243,7 @@ module tb_via_top;
         .ctrl_mem_wt_tile_col(ctrl_mem_wt_tile_col)
     );
 
-    logic [31:0] cfg_words [0:31];
+    logic [31:0] cfg_words [0:63];
     logic [7:0] mem_fmib_x [0:M_TILES*C_DIM*SA_DIM-1];
     logic [7:0] mem_w_q [0:C_DIM*C_DIM-1];
     logic [7:0] mem_w_k [0:C_DIM*C_DIM-1];
@@ -423,6 +435,12 @@ module tb_via_top;
         cfg_head_dim = DIM_WIDTH'(cfg_words[6]);
         cfg_use_relu = cfg_words[7][0];
         cfg_requant_shift = cfg_words[8][7:0];
+        for (int phase = 0; phase < 16; phase++) begin
+            cfg_requant_multiplier[phase] = 32'sd1;
+            cfg_requant_shift_by_phase[phase] = cfg_words[8][7:0];
+            cfg_requant_zero_point[phase] = '0;
+            cfg_requant_use_dyadic[phase] = 1'b0;
+        end
         cfg_gelu_q_scale = $signed(cfg_words[9][15:0]);
         cfg_ln_num_chunks = LN_CHUNK_CNT_W'(cfg_words[17]);
         cfg_ln_z_x     = cfg_words[18][7:0];
@@ -431,6 +449,8 @@ module tb_via_top;
         cfg_am_use_shift_win = 1'b1;
         cfg_am_is_last_row_win = cfg_words[23][0];
         cfg_am_is_last_col_win = cfg_words[24][0];
+        cfg_softmax_input_scale_m = $signed(cfg_words[39]);
+        cfg_softmax_input_scale_shift = $signed(cfg_words[40][7:0]);
 
         if (cfg_words[2] != M_DIM || cfg_words[3] != C_DIM || cfg_words[4] != C_MLP_DIM ||
             cfg_words[5] != NUM_HEADS || cfg_words[6] != HEAD_DIM || cfg_words[17] != LN_NUM_CHUNKS) begin

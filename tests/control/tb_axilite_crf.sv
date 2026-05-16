@@ -73,6 +73,10 @@ module tb_axilite_crf;
     logic [DIM_WIDTH-1:0]       cfg_head_dim;
     logic                       cfg_use_relu;
     logic [7:0]                 cfg_requant_shift;
+    logic signed [31:0]         cfg_requant_multiplier [0:15];
+    logic [7:0]                 cfg_requant_shift_by_phase [0:15];
+    logic signed [7:0]          cfg_requant_zero_point [0:15];
+    logic                       cfg_requant_use_dyadic [0:15];
     logic signed [DIM_WIDTH-1:0] cfg_gelu_q_scale;
     logic [31:0]                cfg_dram_addr_act;
     logic [31:0]                cfg_dram_addr_weight;
@@ -82,8 +86,11 @@ module tb_axilite_crf;
     logic signed [7:0]          cfg_ln_z_x;
     logic signed [7:0]          cfg_ln_z_y;
     logic        [4:0]          cfg_ln_n_gamma;
+    logic                       cfg_am_use_shift_win;
     logic                       cfg_am_is_last_row_win;
     logic                       cfg_am_is_last_col_win;
+    logic signed [31:0]         cfg_softmax_input_scale_m;
+    logic signed [7:0]          cfg_softmax_input_scale_shift;
 
     // =========================================================================
     // Clock generation
@@ -159,6 +166,10 @@ module tb_axilite_crf;
         .cfg_head_dim           (cfg_head_dim),
         .cfg_use_relu           (cfg_use_relu),
         .cfg_requant_shift      (cfg_requant_shift),
+        .cfg_requant_multiplier (cfg_requant_multiplier),
+        .cfg_requant_shift_by_phase (cfg_requant_shift_by_phase),
+        .cfg_requant_zero_point (cfg_requant_zero_point),
+        .cfg_requant_use_dyadic (cfg_requant_use_dyadic),
         .cfg_gelu_q_scale       (cfg_gelu_q_scale),
         .cfg_dram_addr_act      (cfg_dram_addr_act),
         .cfg_dram_addr_weight   (cfg_dram_addr_weight),
@@ -168,8 +179,11 @@ module tb_axilite_crf;
         .cfg_ln_z_x             (cfg_ln_z_x),
         .cfg_ln_z_y             (cfg_ln_z_y),
         .cfg_ln_n_gamma         (cfg_ln_n_gamma),
+        .cfg_am_use_shift_win   (cfg_am_use_shift_win),
         .cfg_am_is_last_row_win (cfg_am_is_last_row_win),
-        .cfg_am_is_last_col_win (cfg_am_is_last_col_win)
+        .cfg_am_is_last_col_win (cfg_am_is_last_col_win),
+        .cfg_softmax_input_scale_m (cfg_softmax_input_scale_m),
+        .cfg_softmax_input_scale_shift (cfg_softmax_input_scale_shift)
     );
 
     // =========================================================================
@@ -305,10 +319,22 @@ module tb_axilite_crf;
         // Word 8: cfg_requant_shift = 7
         axi_write(8'h20, 32'd7);
         check("cfg_requant_shift", cfg_requant_shift, 8'd7);
+        check("requant phase0 shift", cfg_requant_shift_by_phase[0], 8'd7);
+        check("requant phase15 shift", cfg_requant_shift_by_phase[15], 8'd7);
+        check("requant phase0 dyadic", cfg_requant_use_dyadic[0], 1'b0);
 
         // Word 9: cfg_gelu_q_scale = 1234
         axi_write(8'h24, 32'd1234);
         check("cfg_gelu_q_scale", cfg_gelu_q_scale, 16'd1234);
+
+        // Words 10..12: selected-phase dyadic requant config for phase 6
+        axi_write(8'h28, 32'd6);
+        axi_write(8'h2C, 32'h4000_0000);
+        axi_write(8'h30, 32'h8000_FE0D);
+        check("requant phase6 mult", cfg_requant_multiplier[6], 32'h4000_0000);
+        check("requant phase6 shift", cfg_requant_shift_by_phase[6], 8'd13);
+        check("requant phase6 zp", {24'hFF_FFFF, cfg_requant_zero_point[6]}, -32'sd2);
+        check("requant phase6 dyadic", cfg_requant_use_dyadic[6], 1'b1);
 
         // Word 13: cfg_dram_addr_act = 0x1000_0000
         axi_write(8'h34, 32'h1000_0000);
@@ -344,6 +370,17 @@ module tb_axilite_crf;
         axi_write(8'h60, 32'd0);
         check("cfg_am_is_last_col_win", cfg_am_is_last_col_win, 1'b0);
 
+        // Word 38: shifted attention-mask flag
+        axi_write(8'h98, 32'd1);
+        check("cfg_am_use_shift_win", cfg_am_use_shift_win, 1'b1);
+
+        // Words 39..40: softmax LUT-domain scale
+        axi_write(8'h9C, 32'h4000_0000);
+        check("cfg_softmax_scale_m", cfg_softmax_input_scale_m, 32'h4000_0000);
+
+        axi_write(8'hA0, 32'd30);
+        check("cfg_softmax_scale_shift", cfg_softmax_input_scale_shift, 8'd30);
+
 
         $display("");
         $display("============================================================");
@@ -361,6 +398,9 @@ module tb_axilite_crf;
             axi_read(8'h1C, rd); check("readback cfg_use_relu",     rd, 32'd1);
             axi_read(8'h20, rd); check("readback cfg_requant_shift",rd, 32'd7);
             axi_read(8'h24, rd); check("readback cfg_gelu_q_scale", rd, 32'd1234);
+            axi_read(8'h28, rd); check("readback requant phase",   rd, 32'd6);
+            axi_read(8'h2C, rd); check("readback requant mult",    rd, 32'h4000_0000);
+            axi_read(8'h30, rd); check("readback requant cfg",     rd, 32'h8000_FE0D);
             axi_read(8'h34, rd); check("readback cfg_dram_addr_act",rd, 32'h1000_0000);
             axi_read(8'h38, rd); check("readback dram_addr_weight", rd, 32'h2000_0000);
             axi_read(8'h3C, rd); check("readback cfg_dram_addr_bias",rd, 32'h3000_0000);
@@ -369,6 +409,9 @@ module tb_axilite_crf;
             axi_read(8'h48, rd); check("readback cfg_ln_packed",  rd, 32'h0005_FD04);
             axi_read(8'h5C, rd); check("readback am_is_last_row",   rd, 32'd1);
             axi_read(8'h60, rd); check("readback am_is_last_col",   rd, 32'd0);
+            axi_read(8'h98, rd); check("readback am_use_shift",     rd, 32'd1);
+            axi_read(8'h9C, rd); check("readback softmax scale m",  rd, 32'h4000_0000);
+            axi_read(8'hA0, rd); check("readback softmax shift",    rd, 32'd30);
         end
 
 

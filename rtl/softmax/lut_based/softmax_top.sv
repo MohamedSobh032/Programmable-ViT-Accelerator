@@ -6,14 +6,14 @@ module softmax_top #(
 	parameter int EXP_ADDR_WIDTH = 6,
 	parameter int SIGMA_ADDR1_WIDTH = 6,
 	parameter int SIGMA_ADDR2_WIDTH = 8,
-	parameter int INPUT_SCALE_M = 32'sd1073741824,
-	parameter int INPUT_SCALE_SHIFT = 30,
 	parameter int SUM_WIDTH = DATA_WIDTH + $clog2(VECTOR_DIM) + 1,
 	parameter string EXP_ROM_FILE = "./rtl/softmax/lut_based/exp_lut.mem",
 	parameter string SIGMA_ROM_FILE = "./rtl/softmax/lut_based/sigma_lut.mem"
 ) (
 	input  logic signed [DATA_WIDTH-1:0] in_data  [VECTOR_DIM-1:0],
 	input  logic                         mask     [VECTOR_DIM-1:0],
+	input  logic signed [31:0]           input_scale_m,
+	input  logic signed [7:0]            input_scale_shift,
 	output logic [DATA_WIDTH-1:0]        out_data [VECTOR_DIM-1:0]
 );
 	localparam int MAX_CODE = (1 << DATA_WIDTH) - 1;
@@ -31,13 +31,15 @@ module softmax_top #(
 	);
 		longint signed scaled;
 		longint signed half;
+		int signed shift_amt;
 		begin
-			scaled = longint'(x_abs_raw) * longint'(INPUT_SCALE_M);
-			if (INPUT_SCALE_SHIFT > 0) begin
-				half = 64'sd1 <<< (INPUT_SCALE_SHIFT - 1);
-				scaled = (scaled + half) >>> INPUT_SCALE_SHIFT;
-			end else if (INPUT_SCALE_SHIFT < 0) begin
-				scaled = scaled <<< (-INPUT_SCALE_SHIFT);
+			scaled = longint'(x_abs_raw) * longint'(input_scale_m);
+			shift_amt = int'(input_scale_shift);
+			if (shift_amt > 0) begin
+				half = 64'sd1 <<< (shift_amt - 1);
+				scaled = (scaled + half) >>> shift_amt;
+			end else if (shift_amt < 0) begin
+				scaled = scaled <<< (-shift_amt);
 			end
 
 			if (scaled < 0)
