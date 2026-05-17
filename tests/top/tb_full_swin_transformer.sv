@@ -13,7 +13,7 @@ module system_top_stage_node #(
     parameter int DIM_WIDTH        = 16,
     parameter int BIAS_WIDTH       = 32,
     parameter int SA_DIM           = 16,
-    parameter int REQUANT_CHANNELS = 384,
+    parameter int REQUANT_CHANNELS = 3072,
 
     parameter int FMIB_DEPTH       = 384,
     parameter int WT_DEPTH         = 768,
@@ -40,7 +40,7 @@ module system_top_stage_node #(
     parameter int AXI_LITE_DATA_W  = 32,
     parameter int AXI_DATA_W       = 64,
     parameter int AXI_ADDR_W       = 32,
-    parameter int BUF_ADDR_W       = 12,
+    parameter int BUF_ADDR_W       = 16,
     parameter int MAX_BURST_LEN    = 15,
 
     parameter int BIAS_Q_BASE      = 0,
@@ -87,7 +87,7 @@ module system_top_stage_node #(
 );
 
     localparam int BYTES_PER_BEAT  = AXI_DATA_W / 8;
-    localparam int DRAM_BYTES      = 4 * 1024 * 1024;
+    localparam int DRAM_BYTES      = 16 * 1024 * 1024;
     localparam int DRAM_WORDS      = DRAM_BYTES / BYTES_PER_BEAT;
     localparam int DRAM_ADDR_SHIFT = $clog2(BYTES_PER_BEAT);
 
@@ -349,7 +349,7 @@ module tb_full_swin_transformer;
     localparam int AXI_LITE_DATA_W = 32;
     localparam int AXI_DATA_W      = 64;
     localparam int AXI_ADDR_W      = 32;
-    localparam int BUF_ADDR_W      = 12;
+    localparam int BUF_ADDR_W      = 16;
     localparam int MAX_BURST_LEN   = 15;
 
     localparam int BYTES_PER_BEAT  = AXI_DATA_W / 8;
@@ -357,6 +357,10 @@ module tb_full_swin_transformer;
     localparam int BEATS_PER_ROW   = (SA_DIM * DATA_WIDTH + AXI_DATA_W - 1) / AXI_DATA_W;
     localparam int ELEMS_PER_BIAS_BEAT = AXI_DATA_W / BIAS_WIDTH;
     localparam int BIAS_BEATS_PER_ROW = (SA_DIM * BIAS_WIDTH + AXI_DATA_W - 1) / AXI_DATA_W;
+    localparam int REQUANT_ROW_W   = SA_DIM * (32 + 8 + DATA_WIDTH + 1);
+    localparam int REQUANT_PAD_W   = ((REQUANT_ROW_W + AXI_DATA_W - 1) / AXI_DATA_W) * AXI_DATA_W;
+    localparam int REQUANT_BEATS_PER_ROW = (REQUANT_ROW_W + AXI_DATA_W - 1) / AXI_DATA_W;
+    localparam int REQUANT_PHASE_STRIDE_BEATS = ((MAX_REQUANT_CHANNELS + SA_DIM - 1) / SA_DIM) * REQUANT_BEATS_PER_ROW;
     localparam int DRAM_ADDR_SHIFT = $clog2(BYTES_PER_BEAT);
 
     localparam int MAX_OUTPUT_BEATS = (MAX_M_DIM * MAX_C_DIM + ELEMS_PER_BEAT - 1) / ELEMS_PER_BEAT;
@@ -389,11 +393,8 @@ module tb_full_swin_transformer;
     localparam int W_NUM_HEADS           = 'h14;
     localparam int W_HEAD_DIM            = 'h18;
     localparam int W_USE_RELU            = 'h1C;
-    localparam int W_REQUANT_SHIFT       = 'h20;
+    localparam int W_DRAM_REQUANT        = 'h20;
     localparam int W_GELU_Q_SCALE        = 'h24;
-    localparam int W_REQUANT_PHASE_SEL   = 'h28;
-    localparam int W_REQUANT_MULT        = 'h2C;
-    localparam int W_REQUANT_CFG         = 'h30;
     localparam int W_DRAM_ACT            = 'h34;
     localparam int W_DRAM_OUT            = 'h40;
     localparam int W_LN_NUM_CHUNKS       = 'h44;
@@ -416,7 +417,6 @@ module tb_full_swin_transformer;
     localparam int W_USE_SHIFT_WIN       = 'h98;
     localparam int W_SOFTMAX_SCALE_M     = 'h9C;
     localparam int W_SOFTMAX_SCALE_SHIFT = 'hA0;
-    localparam int W_REQUANT_CHANNEL_SEL = 'hA4;
     localparam int W_RESIDUAL_SEL        = 'hA8;
     localparam int W_RESIDUAL_A_MULT     = 'hAC;
     localparam int W_RESIDUAL_A_CFG      = 'hB0;
@@ -427,23 +427,25 @@ module tb_full_swin_transformer;
     localparam int W_DRAM_BIAS_PROJ      = 'hC4;
     localparam int W_DRAM_BIAS_RPB       = 'hC8;
 
-    localparam logic [31:0] DRAM_ACT       = 32'h0010_0000;
-    localparam logic [31:0] DRAM_OUT       = 32'h0020_0000;
-    localparam logic [31:0] DRAM_WT_Q      = 32'h0001_0000;
-    localparam logic [31:0] DRAM_WT_K      = 32'h0002_0000;
-    localparam logic [31:0] DRAM_WT_V      = 32'h0003_0000;
-    localparam logic [31:0] DRAM_WT_PROJ   = 32'h0004_0000;
-    localparam logic [31:0] DRAM_WT_M1     = 32'h0005_0000;
-    localparam logic [31:0] DRAM_WT_M2     = 32'h0006_0000;
-    localparam logic [31:0] DRAM_BIAS_Q    = 32'h0007_0000;
-    localparam logic [31:0] DRAM_BIAS_K    = 32'h0008_0000;
-    localparam logic [31:0] DRAM_BIAS_V    = 32'h0009_0000;
-    localparam logic [31:0] DRAM_BIAS_PROJ = 32'h000A_0000;
-    localparam logic [31:0] DRAM_BIAS_M1   = 32'h000B_0000;
-    localparam logic [31:0] DRAM_BIAS_M2   = 32'h000C_0000;
-    localparam logic [31:0] DRAM_BIAS_RPB  = 32'h000D_0000;
-    localparam logic [31:0] DRAM_LN_NORM1  = 32'h000E_0000;
-    localparam logic [31:0] DRAM_LN_NORM2  = 32'h000F_0000;
+    // Stage-local DRAM map sized for the largest stage3 payloads.
+    localparam logic [31:0] DRAM_WT_Q      = 32'h0010_0000;
+    localparam logic [31:0] DRAM_WT_K      = 32'h0020_0000;
+    localparam logic [31:0] DRAM_WT_V      = 32'h0030_0000;
+    localparam logic [31:0] DRAM_WT_PROJ   = 32'h0040_0000;
+    localparam logic [31:0] DRAM_WT_M1     = 32'h0050_0000;
+    localparam logic [31:0] DRAM_WT_M2     = 32'h0080_0000;
+    localparam logic [31:0] DRAM_BIAS_Q    = 32'h00B0_0000;
+    localparam logic [31:0] DRAM_BIAS_K    = 32'h00B1_0000;
+    localparam logic [31:0] DRAM_BIAS_V    = 32'h00B2_0000;
+    localparam logic [31:0] DRAM_BIAS_PROJ = 32'h00B3_0000;
+    localparam logic [31:0] DRAM_BIAS_M1   = 32'h00B4_0000;
+    localparam logic [31:0] DRAM_BIAS_M2   = 32'h00B5_0000;
+    localparam logic [31:0] DRAM_BIAS_RPB  = 32'h00B6_0000;
+    localparam logic [31:0] DRAM_LN_NORM1  = 32'h00BC_0000;
+    localparam logic [31:0] DRAM_LN_NORM2  = 32'h00BD_0000;
+    localparam logic [31:0] DRAM_REQUANT   = 32'h00BE_0000;
+    localparam logic [31:0] DRAM_ACT       = 32'h00C4_0000;
+    localparam logic [31:0] DRAM_OUT       = 32'h00C8_0000;
 
     localparam int S0_C_DIM       = 96;
     localparam int S0_C_MLP_DIM   = 384;
@@ -956,6 +958,7 @@ module tb_full_swin_transformer;
     endtask
 
     task automatic program_static_dram_bases(input int stage_slot);
+        axi_write(stage_slot, AXI_LITE_ADDR_W'(W_DRAM_REQUANT),  DRAM_REQUANT);
         axi_write(stage_slot, AXI_LITE_ADDR_W'(W_DRAM_ACT),       DRAM_ACT);
         axi_write(stage_slot, AXI_LITE_ADDR_W'(W_DRAM_OUT),       DRAM_OUT);
         axi_write(stage_slot, AXI_LITE_ADDR_W'(W_DRAM_WT_Q),      DRAM_WT_Q);
@@ -998,7 +1001,6 @@ module tb_full_swin_transformer;
         axi_write(stage_slot, AXI_LITE_ADDR_W'(W_NUM_HEADS),           cfg_words[5]);
         axi_write(stage_slot, AXI_LITE_ADDR_W'(W_HEAD_DIM),            cfg_words[6]);
         axi_write(stage_slot, AXI_LITE_ADDR_W'(W_USE_RELU),            cfg_words[7]);
-        axi_write(stage_slot, AXI_LITE_ADDR_W'(W_REQUANT_SHIFT),       cfg_words[8]);
         axi_write(stage_slot, AXI_LITE_ADDR_W'(W_GELU_Q_SCALE),        cfg_words[9]);
     endtask
 
@@ -1019,25 +1021,56 @@ module tb_full_swin_transformer;
         axi_write(stage_slot, AXI_LITE_ADDR_W'(W_AM_IS_LAST_COL_WIN), cfg_words[24]);
     endtask
 
-    task automatic program_phase_requant_cfg(
+    task automatic pack_requant_to_dram(
         input int stage_slot,
         input int c_dim,
         input int c_mlp_dim,
         input int head_dim
     );
-        int idx;
         for (int phase = 0; phase < PHASE_COUNT; phase++) begin
-            axi_write(stage_slot, AXI_LITE_ADDR_W'(W_REQUANT_PHASE_SEL), 32'(phase));
-            for (int ch = 0; ch < c_mlp_dim; ch++) begin
-                idx = phase * MAX_REQUANT_CHANNELS + ch;
-                axi_write(stage_slot, AXI_LITE_ADDR_W'(W_REQUANT_CHANNEL_SEL), 32'(ch));
-                axi_write(stage_slot, AXI_LITE_ADDR_W'(W_REQUANT_MULT), mem_requant_multiplier[idx]);
-                axi_write(
-                    stage_slot,
-                    AXI_LITE_ADDR_W'(W_REQUANT_CFG),
-                    {mem_requant_use_dyadic[idx][0], 15'd0, mem_requant_zero_point[idx], mem_requant_shift[idx]}
-                );
+            int channels;
+            int rows;
+            int beat_idx;
+
+            channels = phase_channel_count(phase, c_dim, c_mlp_dim, head_dim);
+            rows = (channels + SA_DIM - 1) / SA_DIM;
+            beat_idx = phase * REQUANT_PHASE_STRIDE_BEATS;
+
+            for (int row = 0; row < rows; row++) begin
+                logic [REQUANT_PAD_W-1:0] packed_row;
+
+                packed_row = '0;
+                for (int lane = 0; lane < SA_DIM; lane++) begin
+                    int channel;
+                    int idx;
+
+                    channel = row * SA_DIM + lane;
+                    idx = phase * MAX_REQUANT_CHANNELS
+                        + ((channel < channels) ? channel : ((channels > 0) ? (channels - 1) : 0));
+
+                    packed_row[lane*32 +: 32] = mem_requant_multiplier[idx];
+                    packed_row[SA_DIM*32 + lane*8 +: 8] = mem_requant_shift[idx];
+                    packed_row[SA_DIM*(32 + 8) + lane*DATA_WIDTH +: DATA_WIDTH] = mem_requant_zero_point[idx];
+                    packed_row[SA_DIM*(32 + 8 + DATA_WIDTH) + lane] = mem_requant_use_dyadic[idx][0];
+                end
+
+                for (int beat = 0; beat < REQUANT_BEATS_PER_ROW; beat++) begin
+                    node_set_dram_word(
+                        stage_slot,
+                        (DRAM_REQUANT >> DRAM_ADDR_SHIFT) + beat_idx,
+                        packed_row[beat*AXI_DATA_W +: AXI_DATA_W]
+                    );
+                    beat_idx++;
+                end
             end
+
+            $display(
+                "[TB] Packed REQUANT stage=%0d phase=%0d: %0d beats at 0x%08h",
+                stage_slot,
+                phase,
+                rows * REQUANT_BEATS_PER_ROW,
+                DRAM_REQUANT + (phase * REQUANT_PHASE_STRIDE_BEATS * BYTES_PER_BEAT)
+            );
         end
     endtask
 
@@ -1483,8 +1516,6 @@ module tb_full_swin_transformer;
     endtask
 
     task automatic debug_check_stage0_cfg();
-        int idx;
-
         if (u_stage0.dut.cfg_m_dim !== cfg_words[2])
             $display("[TB][DBG] cfg_m_dim mismatch got=%0d exp=%0d", u_stage0.dut.cfg_m_dim, cfg_words[2]);
         if (u_stage0.dut.cfg_c_dim !== cfg_words[3])
@@ -1499,23 +1530,11 @@ module tb_full_swin_transformer;
             $display("[TB][DBG] cfg_dram_wt_q mismatch got=0x%08h exp=0x%08h", u_stage0.dut.cfg_dram_wt_q, DRAM_WT_Q);
         if (u_stage0.dut.cfg_dram_bias_rpb !== DRAM_BIAS_RPB)
             $display("[TB][DBG] cfg_dram_bias_rpb mismatch got=0x%08h exp=0x%08h", u_stage0.dut.cfg_dram_bias_rpb, DRAM_BIAS_RPB);
-
-        idx = P_QKV_Q * MAX_REQUANT_CHANNELS;
-        if (u_stage0.dut.cfg_requant_multiplier[P_QKV_Q][0] !== mem_requant_multiplier[idx])
-            $display("[TB][DBG] Q requant mult mismatch got=%0d exp=%0d", u_stage0.dut.cfg_requant_multiplier[P_QKV_Q][0], mem_requant_multiplier[idx]);
-        if (u_stage0.dut.cfg_requant_shift_by_phase[P_QKV_Q][0] !== mem_requant_shift[idx])
-            $display("[TB][DBG] Q requant shift mismatch got=%0d exp=%0d", u_stage0.dut.cfg_requant_shift_by_phase[P_QKV_Q][0], mem_requant_shift[idx]);
-        if (u_stage0.dut.cfg_requant_zero_point[P_QKV_Q][0] !== mem_requant_zero_point[idx])
-            $display("[TB][DBG] Q requant zp mismatch got=%0d exp=%0d", u_stage0.dut.cfg_requant_zero_point[P_QKV_Q][0], mem_requant_zero_point[idx]);
-
-        idx = P_MLP_GEMM1 * MAX_REQUANT_CHANNELS;
-        if (u_stage0.dut.cfg_requant_multiplier[P_MLP_GEMM1][0] !== mem_requant_multiplier[idx])
-            $display("[TB][DBG] MLP1 requant mult mismatch got=%0d exp=%0d", u_stage0.dut.cfg_requant_multiplier[P_MLP_GEMM1][0], mem_requant_multiplier[idx]);
+        if (u_stage0.dut.cfg_dram_requant !== DRAM_REQUANT)
+            $display("[TB][DBG] cfg_dram_requant mismatch got=0x%08h exp=0x%08h", u_stage0.dut.cfg_dram_requant, DRAM_REQUANT);
     endtask
 
     task automatic debug_check_stage0_block1_cfg();
-        int idx;
-
         if (u_stage0.dut.cfg_am_use_shift_win !== cfg_words[38][0])
             $display("[TB][DBG] block1 cfg_am_use_shift_win mismatch got=%0d exp=%0d", u_stage0.dut.cfg_am_use_shift_win, cfg_words[38][0]);
         if (u_stage0.dut.cfg_softmax_input_scale_m !== $signed(cfg_words[39]))
@@ -1541,22 +1560,6 @@ module tb_full_swin_transformer;
             if (u_stage0.dut.cfg_residual_out_zero_point[slot] !== $signed(mem_residual_out_zero_point[slot]))
                 $display("[TB][DBG] block1 residual_out_zero_point[%0d] mismatch got=%0d exp=%0d", slot, $signed(u_stage0.dut.cfg_residual_out_zero_point[slot]), $signed(mem_residual_out_zero_point[slot]));
         end
-
-        idx = P_PROJ * MAX_REQUANT_CHANNELS;
-        if (u_stage0.dut.cfg_requant_multiplier[P_PROJ][0] !== mem_requant_multiplier[idx])
-            $display("[TB][DBG] block1 proj requant_mult[0] mismatch got=%0d exp=%0d", u_stage0.dut.cfg_requant_multiplier[P_PROJ][0], mem_requant_multiplier[idx]);
-        if (u_stage0.dut.cfg_requant_shift_by_phase[P_PROJ][0] !== mem_requant_shift[idx])
-            $display("[TB][DBG] block1 proj requant_shift[0] mismatch got=%0d exp=%0d", u_stage0.dut.cfg_requant_shift_by_phase[P_PROJ][0], mem_requant_shift[idx]);
-        if (u_stage0.dut.cfg_requant_zero_point[P_PROJ][0] !== mem_requant_zero_point[idx])
-            $display("[TB][DBG] block1 proj requant_zp[0] mismatch got=%0d exp=%0d", u_stage0.dut.cfg_requant_zero_point[P_PROJ][0], mem_requant_zero_point[idx]);
-
-        idx = P_MLP_GEMM2 * MAX_REQUANT_CHANNELS;
-        if (u_stage0.dut.cfg_requant_multiplier[P_MLP_GEMM2][0] !== mem_requant_multiplier[idx])
-            $display("[TB][DBG] block1 mlp2 requant_mult[0] mismatch got=%0d exp=%0d", u_stage0.dut.cfg_requant_multiplier[P_MLP_GEMM2][0], mem_requant_multiplier[idx]);
-        if (u_stage0.dut.cfg_requant_shift_by_phase[P_MLP_GEMM2][0] !== mem_requant_shift[idx])
-            $display("[TB][DBG] block1 mlp2 requant_shift[0] mismatch got=%0d exp=%0d", u_stage0.dut.cfg_requant_shift_by_phase[P_MLP_GEMM2][0], mem_requant_shift[idx]);
-        if (u_stage0.dut.cfg_requant_zero_point[P_MLP_GEMM2][0] !== mem_requant_zero_point[idx])
-            $display("[TB][DBG] block1 mlp2 requant_zp[0] mismatch got=%0d exp=%0d", u_stage0.dut.cfg_requant_zero_point[P_MLP_GEMM2][0], mem_requant_zero_point[idx]);
     endtask
 
     task automatic debug_check_stage0_block1_fmib();
@@ -1645,8 +1648,6 @@ module tb_full_swin_transformer;
     endtask
 
     task automatic debug_check_stage1_cfg();
-        int idx;
-
         if (u_stage1.dut.cfg_m_dim !== cfg_words[2])
             $display("[TB][DBG] s1 cfg_m_dim mismatch got=%0d exp=%0d", u_stage1.dut.cfg_m_dim, cfg_words[2]);
         if (u_stage1.dut.cfg_c_dim !== cfg_words[3])
@@ -1661,18 +1662,8 @@ module tb_full_swin_transformer;
             $display("[TB][DBG] s1 cfg_dram_wt_q mismatch got=0x%08h exp=0x%08h", u_stage1.dut.cfg_dram_wt_q, DRAM_WT_Q);
         if (u_stage1.dut.cfg_dram_bias_rpb !== DRAM_BIAS_RPB)
             $display("[TB][DBG] s1 cfg_dram_bias_rpb mismatch got=0x%08h exp=0x%08h", u_stage1.dut.cfg_dram_bias_rpb, DRAM_BIAS_RPB);
-
-        idx = P_QKV_Q * MAX_REQUANT_CHANNELS;
-        if (u_stage1.dut.cfg_requant_multiplier[P_QKV_Q][0] !== mem_requant_multiplier[idx])
-            $display("[TB][DBG] s1 Q requant mult mismatch got=%0d exp=%0d", u_stage1.dut.cfg_requant_multiplier[P_QKV_Q][0], mem_requant_multiplier[idx]);
-        if (u_stage1.dut.cfg_requant_shift_by_phase[P_QKV_Q][0] !== mem_requant_shift[idx])
-            $display("[TB][DBG] s1 Q requant shift mismatch got=%0d exp=%0d", u_stage1.dut.cfg_requant_shift_by_phase[P_QKV_Q][0], mem_requant_shift[idx]);
-        if (u_stage1.dut.cfg_requant_zero_point[P_QKV_Q][0] !== mem_requant_zero_point[idx])
-            $display("[TB][DBG] s1 Q requant zp mismatch got=%0d exp=%0d", u_stage1.dut.cfg_requant_zero_point[P_QKV_Q][0], mem_requant_zero_point[idx]);
-
-        idx = P_MLP_GEMM1 * MAX_REQUANT_CHANNELS;
-        if (u_stage1.dut.cfg_requant_multiplier[P_MLP_GEMM1][0] !== mem_requant_multiplier[idx])
-            $display("[TB][DBG] s1 MLP1 requant mult mismatch got=%0d exp=%0d", u_stage1.dut.cfg_requant_multiplier[P_MLP_GEMM1][0], mem_requant_multiplier[idx]);
+        if (u_stage1.dut.cfg_dram_requant !== DRAM_REQUANT)
+            $display("[TB][DBG] s1 cfg_dram_requant mismatch got=0x%08h exp=0x%08h", u_stage1.dut.cfg_dram_requant, DRAM_REQUANT);
     endtask
 
     task automatic debug_check_stage1_block0_fmib();
@@ -1762,7 +1753,7 @@ module tb_full_swin_transformer;
 
     system_top_stage_node #(
         .DATA_WIDTH(DATA_WIDTH), .ACC_WIDTH(ACC_WIDTH), .DIM_WIDTH(DIM_WIDTH), .BIAS_WIDTH(BIAS_WIDTH), .SA_DIM(SA_DIM),
-        .REQUANT_CHANNELS(S0_C_MLP_DIM), .FMIB_DEPTH(S0_FMIB_DEPTH), .WT_DEPTH(S0_WT_DEPTH), .BIAS_DEPTH(S0_BIAS_DEPTH),
+        .REQUANT_CHANNELS(MAX_REQUANT_CHANNELS), .FMIB_DEPTH(S0_FMIB_DEPTH), .WT_DEPTH(S0_WT_DEPTH), .BIAS_DEPTH(S0_BIAS_DEPTH),
         .OB_DEPTH(S0_OB_DEPTH), .AB_DEPTH(S0_AB_DEPTH), .FMIB_ROW_STRIDE(S0_C_DIM), .WT_ROW_STRIDE(SA_DIM),
         .BIAS_ROW_STRIDE(RPB_ROW_STRIDE), .OB_ROW_STRIDE(S0_C_MLP_DIM), .AB_ROW_STRIDE(S0_C_MLP_DIM),
         .LN_MAX_CHUNKS(LN_MAX_CHUNKS), .LN_PARAM_DEPTH(LN_PARAM_DEPTH), .LN_CHUNK_CNT_W(LN_CHUNK_CNT_W),
@@ -1785,7 +1776,7 @@ module tb_full_swin_transformer;
 
     system_top_stage_node #(
         .DATA_WIDTH(DATA_WIDTH), .ACC_WIDTH(ACC_WIDTH), .DIM_WIDTH(DIM_WIDTH), .BIAS_WIDTH(BIAS_WIDTH), .SA_DIM(SA_DIM),
-        .REQUANT_CHANNELS(S1_C_MLP_DIM), .FMIB_DEPTH(S1_FMIB_DEPTH), .WT_DEPTH(S1_WT_DEPTH), .BIAS_DEPTH(S1_BIAS_DEPTH),
+        .REQUANT_CHANNELS(MAX_REQUANT_CHANNELS), .FMIB_DEPTH(S1_FMIB_DEPTH), .WT_DEPTH(S1_WT_DEPTH), .BIAS_DEPTH(S1_BIAS_DEPTH),
         .OB_DEPTH(S1_OB_DEPTH), .AB_DEPTH(S1_AB_DEPTH), .FMIB_ROW_STRIDE(S1_C_DIM), .WT_ROW_STRIDE(SA_DIM),
         .BIAS_ROW_STRIDE(RPB_ROW_STRIDE), .OB_ROW_STRIDE(S1_C_MLP_DIM), .AB_ROW_STRIDE(S1_C_MLP_DIM),
         .LN_MAX_CHUNKS(LN_MAX_CHUNKS), .LN_PARAM_DEPTH(LN_PARAM_DEPTH), .LN_CHUNK_CNT_W(LN_CHUNK_CNT_W),
@@ -1808,7 +1799,7 @@ module tb_full_swin_transformer;
 
     system_top_stage_node #(
         .DATA_WIDTH(DATA_WIDTH), .ACC_WIDTH(ACC_WIDTH), .DIM_WIDTH(DIM_WIDTH), .BIAS_WIDTH(BIAS_WIDTH), .SA_DIM(SA_DIM),
-        .REQUANT_CHANNELS(S2_C_MLP_DIM), .FMIB_DEPTH(S2_FMIB_DEPTH), .WT_DEPTH(S2_WT_DEPTH), .BIAS_DEPTH(S2_BIAS_DEPTH),
+        .REQUANT_CHANNELS(MAX_REQUANT_CHANNELS), .FMIB_DEPTH(S2_FMIB_DEPTH), .WT_DEPTH(S2_WT_DEPTH), .BIAS_DEPTH(S2_BIAS_DEPTH),
         .OB_DEPTH(S2_OB_DEPTH), .AB_DEPTH(S2_AB_DEPTH), .FMIB_ROW_STRIDE(S2_C_DIM), .WT_ROW_STRIDE(SA_DIM),
         .BIAS_ROW_STRIDE(RPB_ROW_STRIDE), .OB_ROW_STRIDE(S2_C_MLP_DIM), .AB_ROW_STRIDE(S2_C_MLP_DIM),
         .LN_MAX_CHUNKS(LN_MAX_CHUNKS), .LN_PARAM_DEPTH(LN_PARAM_DEPTH), .LN_CHUNK_CNT_W(LN_CHUNK_CNT_W),
@@ -1831,7 +1822,7 @@ module tb_full_swin_transformer;
 
     system_top_stage_node #(
         .DATA_WIDTH(DATA_WIDTH), .ACC_WIDTH(ACC_WIDTH), .DIM_WIDTH(DIM_WIDTH), .BIAS_WIDTH(BIAS_WIDTH), .SA_DIM(SA_DIM),
-        .REQUANT_CHANNELS(S3_C_MLP_DIM), .FMIB_DEPTH(S3_FMIB_DEPTH), .WT_DEPTH(S3_WT_DEPTH), .BIAS_DEPTH(S3_BIAS_DEPTH),
+        .REQUANT_CHANNELS(MAX_REQUANT_CHANNELS), .FMIB_DEPTH(S3_FMIB_DEPTH), .WT_DEPTH(S3_WT_DEPTH), .BIAS_DEPTH(S3_BIAS_DEPTH),
         .OB_DEPTH(S3_OB_DEPTH), .AB_DEPTH(S3_AB_DEPTH), .FMIB_ROW_STRIDE(S3_C_DIM), .WT_ROW_STRIDE(SA_DIM),
         .BIAS_ROW_STRIDE(RPB_ROW_STRIDE), .OB_ROW_STRIDE(S3_C_MLP_DIM), .AB_ROW_STRIDE(S3_C_MLP_DIM),
         .LN_MAX_CHUNKS(LN_MAX_CHUNKS), .LN_PARAM_DEPTH(LN_PARAM_DEPTH), .LN_CHUNK_CNT_W(LN_CHUNK_CNT_W),
@@ -1907,6 +1898,7 @@ module tb_full_swin_transformer;
                 reset_stage_node_for_block(stage);
                 clear_global_buffers(token_count, c_dim);
                 load_block_shared(stage, block_dir, c_dim, c_mlp_dim, num_heads);
+                pack_requant_to_dram(stage, c_dim, c_mlp_dim, HEAD_DIM);
 
                 for (window_index = window_start_idx; window_index < stage_num_windows(stage); window_index++) begin
                     window_dir = $sformatf("%s/%s", block_dir, window_subdir(window_index));
@@ -1917,7 +1909,6 @@ module tb_full_swin_transformer;
                     if (window_index == window_start_idx) begin
                         hard_reset_dut();
                         program_window_cfg(stage);
-                        program_phase_requant_cfg(stage, c_dim, c_mlp_dim, HEAD_DIM);
                         program_residual_cfg(stage);
                         program_window_tail_cfg(stage);
                         program_static_dram_bases(stage);

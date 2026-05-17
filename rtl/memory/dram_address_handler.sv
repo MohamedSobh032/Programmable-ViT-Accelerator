@@ -8,6 +8,7 @@ module dram_address_handler #(
     parameter BIAS_WIDTH = 32,
     parameter SM_VECTOR_DIM = 49,
     parameter AXI_DATA_W = 128,
+    parameter int REQUANT_CHANNELS = 384,
     // Number of INT8 elements packed in one AXI beat. For (AXI=128,DATA=8) → 16,
     // which happens to equal SA_DIM=16 on the ZCU104 build. On smaller PS-PL
     // ports (e.g. Zedboard's 64-bit S_AXI_HP) it is 8 and a single SA_DIM-wide
@@ -80,7 +81,9 @@ module dram_address_handler #(
                                 * 32'(SM_VECTOR_DIM)
                                 * (((32'(SM_VECTOR_DIM) + 32'(SA_DIM) - 1) / 32'(SA_DIM)) * 32'(SA_DIM))
                                 * 32'(BIAS_WIDTH / 8);
-    assign requant_phase_span_beats = ((32'(cfg_C_mlp) + 32'(SA_DIM) - 1) / 32'(SA_DIM))
+    // Each phase occupies a fixed compile-time slot in DRAM so phase offsets
+    // remain stable even when the active phase fetches fewer runtime channels.
+    assign requant_phase_span_beats = ((32'(REQUANT_CHANNELS) + 32'(SA_DIM) - 1) / 32'(SA_DIM))
                                     * 32'(REQUANT_BEATS_PER_ROW);
     assign requant_phase_byte_offset = 32'(mem_target_phase)
                                      * requant_phase_span_beats

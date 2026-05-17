@@ -5,17 +5,17 @@ module tb_via_top;
     localparam int ACC_WIDTH  = 32;
     localparam int DIM_WIDTH  = 16;
     localparam int BIAS_WIDTH = 32;
-    localparam int REQUANT_CHANNELS = 384;
+    localparam int REQUANT_CHANNELS = 3072;
     localparam int PHASE_COUNT = 16;
     localparam int SA_DIM     = 16;
     localparam int AXI_BUS_BIT_DIM = 64;
 
     localparam int M_DIM        = 49;
-    localparam int C_DIM        = 96;
-    localparam int C_MLP_DIM    = 384;
-    localparam int NUM_HEADS    = 3;
-    localparam int HEAD_DIM     = 32;
-    localparam int LN_NUM_CHUNKS = C_DIM / SA_DIM;
+    localparam int MAX_C_DIM        = 192;
+    localparam int MAX_C_MLP_DIM    = 768;
+    localparam int MAX_NUM_HEADS    = 6;
+    localparam int MAX_HEAD_DIM     = 32;
+    localparam int MAX_LN_NUM_CHUNKS = MAX_C_DIM / SA_DIM;
     localparam int LN_RECIP_C    = 683;
 
     localparam int SM_VECTOR_DIM = 49;
@@ -30,28 +30,29 @@ module tb_via_top;
     localparam int REQUANT_PARAM_ADDR_W = (REQUANT_SLOT_DEPTH > 1) ? $clog2(REQUANT_SLOT_DEPTH) : 1;
     localparam int REQUANT_ROW_W = SA_DIM * (32 + 8 + DATA_WIDTH + 1);
 
-    localparam int C_CHUNKS     = C_DIM / SA_DIM;
-    localparam int C_MLP_CHUNKS = C_MLP_DIM / SA_DIM;
+    localparam int MAX_C_CHUNKS     = MAX_C_DIM / SA_DIM;
+    localparam int MAX_C_MLP_CHUNKS = MAX_C_MLP_DIM / SA_DIM;
     localparam int M_TILES      = (M_DIM + SA_DIM - 1) / SA_DIM;
     localparam int RPB_ROW_STRIDE = ((SM_VECTOR_DIM + SA_DIM - 1) / SA_DIM) * SA_DIM;
     localparam int RPB_ROW_WORDS = RPB_ROW_STRIDE / SA_DIM;
     localparam int RPB_HEAD_WORDS = SM_VECTOR_DIM * RPB_ROW_WORDS;
-    localparam int BIAS_TOTAL_CHUNKS = 64 + NUM_HEADS * RPB_HEAD_WORDS;
+    localparam int BIAS_RPB_BASE = 128;
+    localparam int BIAS_TOTAL_CHUNKS = BIAS_RPB_BASE + MAX_NUM_HEADS * RPB_HEAD_WORDS;
 
-    localparam int FMIB_ROW_STRIDE = C_DIM;
+    localparam int FMIB_ROW_STRIDE = MAX_C_DIM;
     localparam int WT_ROW_STRIDE   = SA_DIM;
     localparam int BIAS_ROW_STRIDE = RPB_ROW_STRIDE;
-    localparam int OB_ROW_STRIDE   = C_MLP_DIM;
-    localparam int AB_ROW_STRIDE   = C_MLP_DIM;
+    localparam int OB_ROW_STRIDE   = MAX_C_MLP_DIM;
+    localparam int AB_ROW_STRIDE   = MAX_C_MLP_DIM;
 
-    localparam int FMIB_DEPTH = M_TILES * SA_DIM * C_CHUNKS;
-    localparam int WT_DEPTH   = 2 * C_MLP_DIM;
-    localparam int BIAS_DEPTH = 1024;
+    localparam int FMIB_DEPTH = M_TILES * SA_DIM * MAX_C_CHUNKS;
+    localparam int WT_DEPTH   = 2 * MAX_C_MLP_DIM;
+    localparam int BIAS_DEPTH = 1 << $clog2(BIAS_TOTAL_CHUNKS);
     localparam int OB_ROW_WORDS = OB_ROW_STRIDE / SA_DIM;
     localparam int OB_ATTN_WORDS = M_DIM * OB_ROW_WORDS;
-    localparam int OB_DEPTH   = M_DIM * C_MLP_CHUNKS + OB_ATTN_WORDS;
-    localparam int OB_ATTN_BASE = M_DIM * C_MLP_CHUNKS;
-    localparam int AB_SLOT_WORDS = M_DIM * C_MLP_CHUNKS;
+    localparam int OB_DEPTH   = M_DIM * MAX_C_MLP_CHUNKS + OB_ATTN_WORDS;
+    localparam int OB_ATTN_BASE = M_DIM * MAX_C_MLP_CHUNKS;
+    localparam int AB_SLOT_WORDS = M_DIM * MAX_C_MLP_CHUNKS;
     localparam int AB_DEPTH   = 4 * AB_SLOT_WORDS;
 
     localparam int FMIB_ADDR_W = $clog2(FMIB_DEPTH);
@@ -62,12 +63,11 @@ module tb_via_top;
     localparam int AB_ADDR_W   = $clog2(AB_DEPTH);
 
     localparam int BIAS_Q_BASE  = 0;
-    localparam int BIAS_K_BASE  = C_CHUNKS;
-    localparam int BIAS_V_BASE  = 2 * C_CHUNKS;
-    localparam int BIAS_PROJ_BASE = 3 * C_CHUNKS;
-    localparam int BIAS_M1_BASE = 4 * C_CHUNKS;
-    localparam int BIAS_M2_BASE = 4 * C_CHUNKS + C_MLP_CHUNKS;
-    localparam int BIAS_RPB_BASE = 64;
+    localparam int BIAS_K_BASE  = MAX_C_CHUNKS;
+    localparam int BIAS_V_BASE  = 2 * MAX_C_CHUNKS;
+    localparam int BIAS_PROJ_BASE = 3 * MAX_C_CHUNKS;
+    localparam int BIAS_M1_BASE = 4 * MAX_C_CHUNKS;
+    localparam int BIAS_M2_BASE = 4 * MAX_C_CHUNKS + MAX_C_MLP_CHUNKS;
 
     localparam int AB_Q_BASE   = 0;
     localparam int AB_K_BASE   = 1 * AB_SLOT_WORDS;
@@ -78,7 +78,7 @@ module tb_via_top;
     localparam int AB_N1_BASE  = AB_REUSE_BASE;
     localparam int AB_H_BASE   = AB_Q_BASE;
     localparam int AB_OUT_BASE = AB_REUSE_BASE;
-    localparam int WRITEBACK_BEATS = M_DIM * C_CHUNKS;
+    localparam int MAX_WRITEBACK_BEATS = M_DIM * MAX_C_CHUNKS;
 
     localparam int XFER_CYCLES_PER_LINE = ((SA_DIM * DATA_WIDTH) + AXI_BUS_BIT_DIM - 1) / AXI_BUS_BIT_DIM;
     localparam int XFER_CYCLES_PER_BIAS_LINE = ((SA_DIM * BIAS_WIDTH) + AXI_BUS_BIT_DIM - 1) / AXI_BUS_BIT_DIM;
@@ -94,6 +94,7 @@ module tb_via_top;
     localparam string VEC_DIR_DEFAULT = "software_verifications/top/via_top_vectors";
 
     string vec_dir;
+    string shared_vec_dir;
     int dbg_norm1_fd;
     int dbg_norm1_in_fd;
     int dbg_norm2_in_fd;
@@ -313,20 +314,20 @@ module tb_via_top;
     );
 
     logic [31:0] cfg_words [0:63];
-    logic [7:0] mem_fmib_x [0:M_TILES*C_DIM*SA_DIM-1];
-    logic [7:0] mem_w_q [0:C_DIM*C_DIM-1];
-    logic [7:0] mem_w_k [0:C_DIM*C_DIM-1];
-    logic [7:0] mem_w_v [0:C_DIM*C_DIM-1];
-    logic [7:0] mem_w_o [0:C_DIM*C_DIM-1];
-    logic [7:0] mem_w_m1 [0:C_DIM*C_MLP_DIM-1];
-    logic [7:0] mem_w_m2 [0:C_MLP_DIM*C_DIM-1];
-    logic [31:0] mem_b_q [0:C_CHUNKS*SA_DIM-1];
-    logic [31:0] mem_b_k [0:C_CHUNKS*SA_DIM-1];
-    logic [31:0] mem_b_v [0:C_CHUNKS*SA_DIM-1];
-    logic [31:0] mem_b_o [0:C_CHUNKS*SA_DIM-1];
-    logic [31:0] mem_b_m1 [0:C_MLP_CHUNKS*SA_DIM-1];
-    logic [31:0] mem_b_m2 [0:C_CHUNKS*SA_DIM-1];
-    logic [31:0] mem_b_rpb [0:NUM_HEADS*SM_VECTOR_DIM*RPB_ROW_STRIDE-1];
+    logic [7:0] mem_fmib_x [0:M_TILES*MAX_C_DIM*SA_DIM-1];
+    logic [7:0] mem_w_q [0:MAX_C_DIM*MAX_C_DIM-1];
+    logic [7:0] mem_w_k [0:MAX_C_DIM*MAX_C_DIM-1];
+    logic [7:0] mem_w_v [0:MAX_C_DIM*MAX_C_DIM-1];
+    logic [7:0] mem_w_o [0:MAX_C_DIM*MAX_C_DIM-1];
+    logic [7:0] mem_w_m1 [0:MAX_C_DIM*MAX_C_MLP_DIM-1];
+    logic [7:0] mem_w_m2 [0:MAX_C_MLP_DIM*MAX_C_DIM-1];
+    logic [31:0] mem_b_q [0:MAX_C_CHUNKS*SA_DIM-1];
+    logic [31:0] mem_b_k [0:MAX_C_CHUNKS*SA_DIM-1];
+    logic [31:0] mem_b_v [0:MAX_C_CHUNKS*SA_DIM-1];
+    logic [31:0] mem_b_o [0:MAX_C_CHUNKS*SA_DIM-1];
+    logic [31:0] mem_b_m1 [0:MAX_C_MLP_CHUNKS*SA_DIM-1];
+    logic [31:0] mem_b_m2 [0:MAX_C_CHUNKS*SA_DIM-1];
+    logic [31:0] mem_b_rpb [0:MAX_NUM_HEADS*SM_VECTOR_DIM*RPB_ROW_STRIDE-1];
     logic [31:0] mem_requant_multiplier [0:PHASE_COUNT*REQUANT_CHANNELS-1];
     logic [7:0] mem_requant_shift [0:PHASE_COUNT*REQUANT_CHANNELS-1];
     logic [7:0] mem_requant_zero_point [0:PHASE_COUNT*REQUANT_CHANNELS-1];
@@ -339,9 +340,9 @@ module tb_via_top;
     logic [7:0] mem_residual_b_shift [0:1];
     logic [7:0] mem_residual_b_zero_point [0:1];
     logic [7:0] mem_residual_out_zero_point [0:1];
-    logic [LN_PARAM_ROW_W-1:0] mem_ln1 [0:LN_NUM_CHUNKS-1];
-    logic [LN_PARAM_ROW_W-1:0] mem_ln2 [0:LN_NUM_CHUNKS-1];
-    logic [7:0] mem_expect [0:M_DIM*C_DIM-1];
+    logic [LN_PARAM_ROW_W-1:0] mem_ln1 [0:MAX_LN_NUM_CHUNKS-1];
+    logic [LN_PARAM_ROW_W-1:0] mem_ln2 [0:MAX_LN_NUM_CHUNKS-1];
+    logic [7:0] mem_expect [0:M_DIM*MAX_C_DIM-1];
 
     int wt_xfer_idx;
     int bias_xfer_idx;
@@ -353,7 +354,7 @@ module tb_via_top;
     int unknown_cnt;
     int value_err_cnt;
     int row_err_cnt [0:M_DIM-1];
-    int col_err_cnt [0:C_DIM-1];
+    int col_err_cnt [0:MAX_C_DIM-1];
 
     function automatic string phase_name(input logic [3:0] phase);
         case (phase)
@@ -447,6 +448,38 @@ module tb_via_top;
         endcase
     endfunction
 
+    function automatic int vec_c_dim();
+        vec_c_dim = int'(cfg_words[3]);
+    endfunction
+
+    function automatic int vec_c_mlp_dim();
+        vec_c_mlp_dim = int'(cfg_words[4]);
+    endfunction
+
+    function automatic int vec_num_heads();
+        vec_num_heads = int'(cfg_words[5]);
+    endfunction
+
+    function automatic int vec_head_dim();
+        vec_head_dim = int'(cfg_words[6]);
+    endfunction
+
+    function automatic int vec_ln_num_chunks();
+        vec_ln_num_chunks = int'(cfg_words[17]);
+    endfunction
+
+    function automatic int vec_c_chunks();
+        vec_c_chunks = (vec_c_dim() + SA_DIM - 1) / SA_DIM;
+    endfunction
+
+    function automatic int vec_c_mlp_chunks();
+        vec_c_mlp_chunks = (vec_c_mlp_dim() + SA_DIM - 1) / SA_DIM;
+    endfunction
+
+    function automatic int vec_writeback_beats();
+        vec_writeback_beats = M_DIM * vec_c_chunks();
+    endfunction
+
     task automatic clear_drivers();
         start = 1'b0;
         cfg_M = '0;
@@ -501,41 +534,65 @@ module tb_via_top;
         end
     endtask
 
+    task automatic maybe_load_gelu_lut(input string lut_path);
+        int fd;
+
+        fd = $fopen(lut_path, "r");
+        if (fd == 0) begin
+            $display("[%0t] GELU LUT not found at %s; keeping current ROM", $time, lut_path);
+            return;
+        end
+
+        $fclose(fd);
+        $readmemh(lut_path, dut.u_processing_core.u_nl_block.u_gelu.u_gelu_lut_based.rom_data);
+        $display("[%0t] Loaded GELU LUT from %s", $time, lut_path);
+    endtask
+
     task automatic load_vector_files();
+        int shared_probe_fd;
+
         if (!$value$plusargs("VEC_DIR=%s", vec_dir))
             vec_dir = VEC_DIR_DEFAULT;
 
-        $display("[%0t] Loading via_top vectors from %s", $time, vec_dir);
+        shared_vec_dir = vec_dir;
+        shared_probe_fd = $fopen({shared_vec_dir, "/w_q.mem"}, "r");
+        if (shared_probe_fd == 0)
+            shared_vec_dir = $sformatf("%s/..", vec_dir);
+        else
+            $fclose(shared_probe_fd);
+
+        $display("[%0t] Loading via_top vectors window=%s shared=%s", $time, vec_dir, shared_vec_dir);
         $readmemh({vec_dir, "/config_words.mem"}, cfg_words);
         $readmemh({vec_dir, "/fmib_x_col.mem"}, mem_fmib_x);
-        $readmemh({vec_dir, "/w_q.mem"}, mem_w_q);
-        $readmemh({vec_dir, "/w_k.mem"}, mem_w_k);
-        $readmemh({vec_dir, "/w_v.mem"}, mem_w_v);
-        $readmemh({vec_dir, "/w_o.mem"}, mem_w_o);
-        $readmemh({vec_dir, "/w_m1.mem"}, mem_w_m1);
-        $readmemh({vec_dir, "/w_m2.mem"}, mem_w_m2);
-        $readmemh({vec_dir, "/b_q.mem"}, mem_b_q);
-        $readmemh({vec_dir, "/b_k.mem"}, mem_b_k);
-        $readmemh({vec_dir, "/b_v.mem"}, mem_b_v);
-        $readmemh({vec_dir, "/b_o.mem"}, mem_b_o);
-        $readmemh({vec_dir, "/b_m1.mem"}, mem_b_m1);
-        $readmemh({vec_dir, "/b_m2.mem"}, mem_b_m2);
+        $readmemh({shared_vec_dir, "/w_q.mem"}, mem_w_q);
+        $readmemh({shared_vec_dir, "/w_k.mem"}, mem_w_k);
+        $readmemh({shared_vec_dir, "/w_v.mem"}, mem_w_v);
+        $readmemh({shared_vec_dir, "/w_o.mem"}, mem_w_o);
+        $readmemh({shared_vec_dir, "/w_m1.mem"}, mem_w_m1);
+        $readmemh({shared_vec_dir, "/w_m2.mem"}, mem_w_m2);
+        $readmemh({shared_vec_dir, "/b_q.mem"}, mem_b_q);
+        $readmemh({shared_vec_dir, "/b_k.mem"}, mem_b_k);
+        $readmemh({shared_vec_dir, "/b_v.mem"}, mem_b_v);
+        $readmemh({shared_vec_dir, "/b_o.mem"}, mem_b_o);
+        $readmemh({shared_vec_dir, "/b_m1.mem"}, mem_b_m1);
+        $readmemh({shared_vec_dir, "/b_m2.mem"}, mem_b_m2);
         $readmemh({vec_dir, "/b_rpb.mem"}, mem_b_rpb);
-        $readmemh({vec_dir, "/requant_multiplier.mem"}, mem_requant_multiplier);
-        $readmemh({vec_dir, "/requant_shift.mem"}, mem_requant_shift);
-        $readmemh({vec_dir, "/requant_zero_point.mem"}, mem_requant_zero_point);
-        $readmemh({vec_dir, "/requant_use_dyadic.mem"}, mem_requant_use_dyadic);
-        $readmemh({vec_dir, "/residual_enable.mem"}, mem_residual_enable);
-        $readmemh({vec_dir, "/residual_a_multiplier.mem"}, mem_residual_a_multiplier);
-        $readmemh({vec_dir, "/residual_a_shift.mem"}, mem_residual_a_shift);
-        $readmemh({vec_dir, "/residual_a_zero_point.mem"}, mem_residual_a_zero_point);
-        $readmemh({vec_dir, "/residual_b_multiplier.mem"}, mem_residual_b_multiplier);
-        $readmemh({vec_dir, "/residual_b_shift.mem"}, mem_residual_b_shift);
-        $readmemh({vec_dir, "/residual_b_zero_point.mem"}, mem_residual_b_zero_point);
-        $readmemh({vec_dir, "/residual_out_zero_point.mem"}, mem_residual_out_zero_point);
-        $readmemh({vec_dir, "/ln1_params.mem"}, mem_ln1);
-        $readmemh({vec_dir, "/ln2_params.mem"}, mem_ln2);
+        $readmemh({shared_vec_dir, "/requant_multiplier.mem"}, mem_requant_multiplier);
+        $readmemh({shared_vec_dir, "/requant_shift.mem"}, mem_requant_shift);
+        $readmemh({shared_vec_dir, "/requant_zero_point.mem"}, mem_requant_zero_point);
+        $readmemh({shared_vec_dir, "/requant_use_dyadic.mem"}, mem_requant_use_dyadic);
+        $readmemh({shared_vec_dir, "/residual_enable.mem"}, mem_residual_enable);
+        $readmemh({shared_vec_dir, "/residual_a_multiplier.mem"}, mem_residual_a_multiplier);
+        $readmemh({shared_vec_dir, "/residual_a_shift.mem"}, mem_residual_a_shift);
+        $readmemh({shared_vec_dir, "/residual_a_zero_point.mem"}, mem_residual_a_zero_point);
+        $readmemh({shared_vec_dir, "/residual_b_multiplier.mem"}, mem_residual_b_multiplier);
+        $readmemh({shared_vec_dir, "/residual_b_shift.mem"}, mem_residual_b_shift);
+        $readmemh({shared_vec_dir, "/residual_b_zero_point.mem"}, mem_residual_b_zero_point);
+        $readmemh({shared_vec_dir, "/residual_out_zero_point.mem"}, mem_residual_out_zero_point);
+        $readmemh({shared_vec_dir, "/ln1_params.mem"}, mem_ln1);
+        $readmemh({shared_vec_dir, "/ln2_params.mem"}, mem_ln2);
         $readmemh({vec_dir, "/expected_final.mem"}, mem_expect);
+        maybe_load_gelu_lut({shared_vec_dir, "/gelu_lut.mem"});
 
         dbg_norm1_fd      = $fopen({vec_dir, "/actual_norm1.mem"}, "w");
         dbg_norm1_in_fd   = $fopen({vec_dir, "/actual_norm1_input.mem"}, "w");
@@ -735,6 +792,12 @@ module tb_via_top;
     end
 
     task automatic program_config();
+        int cfg_c;
+        int cfg_c_mlp;
+        int cfg_heads;
+        int cfg_head_dim_local;
+        int cfg_ln_chunks_expected;
+
         $display("[%0t] Applying runtime config inputs", $time);
 
         @(negedge clk);
@@ -768,9 +831,19 @@ module tb_via_top;
         cfg_softmax_input_scale_m = $signed(cfg_words[39]);
         cfg_softmax_input_scale_shift = $signed(cfg_words[40][7:0]);
 
-        if (cfg_words[2] != M_DIM || cfg_words[3] != C_DIM || cfg_words[4] != C_MLP_DIM ||
-            cfg_words[5] != NUM_HEADS || cfg_words[6] != HEAD_DIM || cfg_words[17] != LN_NUM_CHUNKS) begin
-            $display("[%0t] ERROR: config_words.mem does not match tb_via_top localparams", $time);
+        cfg_c = int'(cfg_words[3]);
+        cfg_c_mlp = int'(cfg_words[4]);
+        cfg_heads = int'(cfg_words[5]);
+        cfg_head_dim_local = int'(cfg_words[6]);
+        cfg_ln_chunks_expected = (cfg_c + SA_DIM - 1) / SA_DIM;
+
+        if (cfg_words[2] != M_DIM ||
+            cfg_c > MAX_C_DIM || cfg_c_mlp > MAX_C_MLP_DIM ||
+            cfg_heads > MAX_NUM_HEADS || cfg_head_dim_local > MAX_HEAD_DIM ||
+            int'(cfg_words[17]) > MAX_LN_NUM_CHUNKS ||
+            (cfg_c % SA_DIM) != 0 || (cfg_c_mlp % SA_DIM) != 0 ||
+            int'(cfg_words[17]) != cfg_ln_chunks_expected) begin
+            $display("[%0t] ERROR: config_words.mem exceeds tb_via_top bench capacities", $time);
             $finish;
         end
     endtask
@@ -789,9 +862,9 @@ module tb_via_top;
     function automatic int requant_phase_channels(input int phase);
         case (phase)
             4:  requant_phase_channels = M_DIM;
-            6:  requant_phase_channels = HEAD_DIM;
-            9:  requant_phase_channels = C_MLP_DIM;
-            default: requant_phase_channels = C_DIM;
+            6:  requant_phase_channels = vec_head_dim();
+            9:  requant_phase_channels = vec_c_mlp_dim();
+            default: requant_phase_channels = vec_c_dim();
         endcase
     endfunction
 
@@ -833,17 +906,20 @@ module tb_via_top;
     endtask
 
     task automatic load_fmib_window();
+        int c_dim;
+
+        c_dim = vec_c_dim();
         $display("[%0t] Mock DMA FMIB window (%0d M-tiles x %0d C)",
-                 $time, M_TILES, C_DIM);
+                 $time, M_TILES, c_dim);
         for (int mt = 0; mt < M_TILES; mt++) begin
-            for (int col = 0; col < C_DIM; col++) begin
+            for (int col = 0; col < c_dim; col++) begin
                 idle_dma_bus(XFER_CYCLES_PER_LINE - 1);
                 @(negedge clk);
                 fmib_wr_en = 1'b1;
                 fmib_wr_row_addr = FMIB_ADDR_W'(mt * SA_DIM);
                 fmib_wr_col_addr = FMIB_ADDR_W'(col);
                 for (int lane = 0; lane < SA_DIM; lane++)
-                    fmib_wr_data[lane] = $signed(mem_fmib_x[(mt*C_DIM + col)*SA_DIM + lane]);
+                    fmib_wr_data[lane] = $signed(mem_fmib_x[(mt*c_dim + col)*SA_DIM + lane]);
             end
         end
         @(negedge clk);
@@ -931,10 +1007,10 @@ module tb_via_top;
         end
         if (head_id == 0) begin
             $display("[DBG] RPB_STORE head0 lane0 rows0..3 = %0d %0d %0d %0d",
-                     dut.u_processing_core.u_bias_buf.u_bram_sp.g_bank[0].mem[64],
-                     dut.u_processing_core.u_bias_buf.u_bram_sp.g_bank[1].mem[68],
-                     dut.u_processing_core.u_bias_buf.u_bram_sp.g_bank[2].mem[72],
-                     dut.u_processing_core.u_bias_buf.u_bram_sp.g_bank[3].mem[76]);
+                     dut.u_processing_core.u_bias_buf.u_bram_sp.g_bank[0].mem[BIAS_RPB_BASE],
+                     dut.u_processing_core.u_bias_buf.u_bram_sp.g_bank[1].mem[BIAS_RPB_BASE + 4],
+                     dut.u_processing_core.u_bias_buf.u_bram_sp.g_bank[2].mem[BIAS_RPB_BASE + 8],
+                     dut.u_processing_core.u_bias_buf.u_bram_sp.g_bank[3].mem[BIAS_RPB_BASE + 12]);
         end
         @(negedge clk);
         bias_wr_en = 1'b0;
@@ -945,8 +1021,11 @@ module tb_via_top;
     endtask
 
     task automatic load_ln_params(input int sel, input string name);
-        $display("[%0t] Mock DMA LN[%0d] %-5s chunks=%0d", $time, sel, name, LN_NUM_CHUNKS);
-        for (int chunk = 0; chunk < LN_NUM_CHUNKS; chunk++) begin
+        int ln_chunks;
+
+        ln_chunks = vec_ln_num_chunks();
+        $display("[%0t] Mock DMA LN[%0d] %-5s chunks=%0d", $time, sel, name, ln_chunks);
+        for (int chunk = 0; chunk < ln_chunks; chunk++) begin
             idle_dma_bus(LN_XFER_CYCLES_PER_ROW - 1);
             @(negedge clk);
             ln_param_wr_en = 1'b1;
@@ -961,12 +1040,12 @@ module tb_via_top;
 
     task automatic service_weight_xfer();
         case (ctrl_mem_target_phase)
-            4'd1:  load_weight_tile(0, C_DIM,     C_DIM,     "Q",    int'(ctrl_mem_wt_tile_col));
-            4'd2:  load_weight_tile(1, C_DIM,     C_DIM,     "K",    int'(ctrl_mem_wt_tile_col));
-            4'd3:  load_weight_tile(2, C_DIM,     C_DIM,     "V",    int'(ctrl_mem_wt_tile_col));
-            4'd7:  load_weight_tile(3, C_DIM,     C_DIM,     "O",    int'(ctrl_mem_wt_tile_col));
-            4'd9:  load_weight_tile(4, C_DIM,     C_MLP_DIM, "MLP1", int'(ctrl_mem_wt_tile_col));
-            4'd11: load_weight_tile(5, C_MLP_DIM, C_DIM,     "MLP2", int'(ctrl_mem_wt_tile_col));
+            4'd1:  load_weight_tile(0, vec_c_dim(),     vec_c_dim(),     "Q",    int'(ctrl_mem_wt_tile_col));
+            4'd2:  load_weight_tile(1, vec_c_dim(),     vec_c_dim(),     "K",    int'(ctrl_mem_wt_tile_col));
+            4'd3:  load_weight_tile(2, vec_c_dim(),     vec_c_dim(),     "V",    int'(ctrl_mem_wt_tile_col));
+            4'd7:  load_weight_tile(3, vec_c_dim(),     vec_c_dim(),     "O",    int'(ctrl_mem_wt_tile_col));
+            4'd9:  load_weight_tile(4, vec_c_dim(),     vec_c_mlp_dim(), "MLP1", int'(ctrl_mem_wt_tile_col));
+            4'd11: load_weight_tile(5, vec_c_mlp_dim(), vec_c_dim(),     "MLP2", int'(ctrl_mem_wt_tile_col));
             default: begin
                 $display("[%0t] ERROR: unexpected WT target phase %0d tile_col=%0d", $time, ctrl_mem_target_phase, ctrl_mem_wt_tile_col);
                 $finish;
@@ -977,13 +1056,13 @@ module tb_via_top;
 
     task automatic service_bias_xfer();
         case (ctrl_mem_target_phase)
-            4'd1:  load_bias_vector(0, C_DIM, "Q");
-            4'd2:  load_bias_vector(1, C_DIM, "K");
-            4'd3:  load_bias_vector(2, C_DIM, "V");
+            4'd1:  load_bias_vector(0, vec_c_dim(), "Q");
+            4'd2:  load_bias_vector(1, vec_c_dim(), "K");
+            4'd3:  load_bias_vector(2, vec_c_dim(), "V");
             4'd4:  load_rpb_matrix(int'(ctrl_active_head_id));
-            4'd7:  load_bias_vector(3, C_DIM, "O");
-            4'd9:  load_bias_vector(4, C_MLP_DIM, "MLP1");
-            4'd11: load_bias_vector(5, C_DIM, "MLP2");
+            4'd7:  load_bias_vector(3, vec_c_dim(), "O");
+            4'd9:  load_bias_vector(4, vec_c_mlp_dim(), "MLP1");
+            4'd11: load_bias_vector(5, vec_c_dim(), "MLP2");
             default: begin
                 $display("[%0t] ERROR: unexpected BIAS target phase %0d index %0d", $time, ctrl_mem_target_phase, bias_xfer_idx);
                 $finish;
@@ -1010,7 +1089,7 @@ module tb_via_top;
 
     task automatic service_write_xfer();
         $display("[%0t] Mock DMA WRITEBACK from AB_OUT", $time);
-        idle_dma_bus(WRITEBACK_BEATS * XFER_CYCLES_PER_LINE);
+        idle_dma_bus(vec_writeback_beats() * XFER_CYCLES_PER_LINE);
         write_xfer_count++;
     endtask
 
@@ -1083,20 +1162,25 @@ module tb_via_top;
     endtask
 
     task automatic readback_and_check();
+        int c_dim;
+        int c_chunks;
         int actual_fd;
+
+        c_dim = vec_c_dim();
+        c_chunks = vec_c_chunks();
         err_cnt = 0;
         chk_cnt = 0;
         unknown_cnt = 0;
         value_err_cnt = 0;
         for (int row = 0; row < M_DIM; row++)
             row_err_cnt[row] = 0;
-        for (int col = 0; col < C_DIM; col++)
+        for (int col = 0; col < c_dim; col++)
             col_err_cnt[col] = 0;
 
         actual_fd = $fopen({vec_dir, "/actual_final.mem"}, "w");
         $display("[%0t] Reading AB OUT slot through via_top Port C", $time);
         for (int row = 0; row < M_DIM; row++) begin
-            for (int chunk = 0; chunk < C_CHUNKS; chunk++) begin
+            for (int chunk = 0; chunk < c_chunks; chunk++) begin
                 @(negedge clk);
                 ab_rd_row = AB_ADDR_W'(row);
                 ab_rd_col = AB_ADDR_W'(chunk * SA_DIM);
@@ -1107,8 +1191,10 @@ module tb_via_top;
                     logic signed [7:0] got;
                     logic signed [7:0] exp;
                     col = chunk * SA_DIM + lane;
+                    if (col >= c_dim)
+                        continue;
                     got = ab_rd_data[lane];
-                    exp = $signed(mem_expect[row*C_DIM + col]);
+                    exp = $signed(mem_expect[row*c_dim + col]);
                     if (actual_fd)
                         $fdisplay(actual_fd, "%02h", got);
                     chk_cnt++;
@@ -1135,7 +1221,7 @@ module tb_via_top;
             if (row_err_cnt[row] != 0)
                 $display("  ROW_ERR row=%0d count=%0d", row, row_err_cnt[row]);
         end
-        for (int col = 0; col < C_DIM; col++) begin
+        for (int col = 0; col < c_dim; col++) begin
             if (col_err_cnt[col] != 0)
                 $display("  COL_ERR col=%0d count=%0d", col, col_err_cnt[col]);
         end

@@ -723,7 +723,8 @@ module system_top #(
         .DATA_WIDTH      (DATA_WIDTH),
         .BIAS_WIDTH      (BIAS_WIDTH),
         .SM_VECTOR_DIM   (SM_VECTOR_DIM),
-        .AXI_DATA_W      (AXI_DATA_W)
+        .AXI_DATA_W      (AXI_DATA_W),
+        .REQUANT_CHANNELS(REQUANT_CHANNELS)
     ) u_dram_address_handler (
         .xfer_type         (via_xfer_type),
         .xfer_addr         (via_xfer_addr),

@@ -62,7 +62,15 @@ vlog -sv ./rtl/top/via_top.sv
 # ---- Testbench ----
 vlog -sv ./tests/top/tb_via_top.sv
 
-vsim -wlf vsim.wlf -voptargs=+acc work.tb_via_top
+set sim_args {}
+for {set i 1} {$i <= $argc} {incr i} {
+	set arg [set $i]
+	if {[string match "+*" $arg]} {
+		lappend sim_args $arg
+	}
+}
+
+eval vsim -wlf vsim.wlf -voptargs=+acc work.tb_via_top $sim_args
 
 view wave
 
