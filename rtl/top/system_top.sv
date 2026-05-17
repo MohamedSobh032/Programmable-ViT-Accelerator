@@ -33,7 +33,7 @@ module system_top #(
     parameter int ACC_WIDTH       = 32,
     parameter int DIM_WIDTH       = 16,
     parameter int BIAS_WIDTH      = 32,
-    parameter int REQUANT_CHANNELS = 384,
+    parameter int REQUANT_CHANNELS = 3072,
     parameter int SA_DIM          = 16,
 
     // ── via_top BRAM depths (must match processing_core) ────────────────────
