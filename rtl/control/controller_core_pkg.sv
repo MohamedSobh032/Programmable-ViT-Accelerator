@@ -23,6 +23,7 @@ package controller_core_pkg;
     localparam logic [2:0] XFER_LN_PARAMS = 3'b011;
     localparam logic [2:0] XFER_WRITEBACK = 3'b100;
     localparam logic [2:0] XFER_REQUANT   = 3'b101;
+    localparam logic [2:0] XFER_GELU      = 3'b110;
 
     function automatic logic is_sa_phase(input logic [3:0] phase);
         is_sa_phase =  (phase == P_QKV_Q)

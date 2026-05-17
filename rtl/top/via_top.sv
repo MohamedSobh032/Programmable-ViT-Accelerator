@@ -47,6 +47,7 @@ module via_top #(
     parameter int REQUANT_SLOT_DEPTH = (REQUANT_CHANNELS + SA_DIM - 1) / SA_DIM,
     parameter int REQUANT_ADDR_W     = (REQUANT_SLOT_DEPTH > 1) ? $clog2(REQUANT_SLOT_DEPTH) : 1,
     parameter int REQUANT_ROW_W      = SA_DIM * (32 + 8 + DATA_WIDTH + 1),
+    parameter int GELU_LUT_LOAD_W    = 64,
 
     // AXI DMA interface widths
     parameter int AXI_ADDR_W      = 32,
@@ -94,6 +95,7 @@ module via_top #(
     input  logic [DIM_WIDTH-1:0]              cfg_num_heads,
     input  logic [DIM_WIDTH-1:0]              cfg_head_dim,
     input  logic                              cfg_use_relu,
+    input  logic                              cfg_new_block,
     input  logic                              cfg_residual_enable [0:1],
     input  logic signed [31:0]                cfg_residual_a_multiplier [0:1],
     input  logic [7:0]                        cfg_residual_a_shift [0:1],
@@ -144,6 +146,11 @@ module via_top #(
     input  logic                              requant_param_wr_slot,
     input  logic [REQUANT_ADDR_W-1:0]        requant_param_wr_addr,
     input  logic [REQUANT_ROW_W-1:0]         requant_param_wr_data,
+
+    // ==== GELU LUT pre-load ====
+    input  logic                              gelu_lut_wr_en,
+    input  logic [DATA_WIDTH-1:0]             gelu_lut_wr_beat_idx,
+    input  logic [GELU_LUT_LOAD_W-1:0]        gelu_lut_wr_data,
 
     // ==== Activation Buffer host readback (shared Port B) ====
     input  logic [AB_ADDR_W-1:0]              ab_rd_row,
@@ -261,6 +268,7 @@ module via_top #(
         .cfg_head_dim            (cfg_head_dim),
         .cfg_use_relu            (cfg_use_relu),
         .cfg_ln_num_chunks       (cfg_ln_num_chunks),
+        .cfg_new_block           (cfg_new_block),
         .sa_busy                 (sa_busy),
         .sa_res_valid            (sa_res_valid),
         .sa_res_last             (sa_res_last),
@@ -405,7 +413,8 @@ module via_top #(
         .OB_ROW_STRIDE  (OB_ROW_STRIDE),
         .AB_DEPTH       (AB_DEPTH),
         .AB_ADDR_W      (AB_ADDR_W),
-        .AB_ROW_STRIDE  (AB_ROW_STRIDE)
+        .AB_ROW_STRIDE  (AB_ROW_STRIDE),
+        .GELU_LUT_LOAD_W(GELU_LUT_LOAD_W)
     ) u_processing_core (
         .clk                     (clk),
         .rst_n                   (rst_n),
@@ -437,6 +446,9 @@ module via_top #(
         .requant_param_wr_slot   (requant_param_wr_slot),
         .requant_param_wr_addr   (requant_param_wr_addr),
         .requant_param_wr_data   (requant_param_wr_data),
+        .gelu_lut_wr_en          (gelu_lut_wr_en),
+        .gelu_lut_wr_beat_idx    (gelu_lut_wr_beat_idx),
+        .gelu_lut_wr_data        (gelu_lut_wr_data),
 
         // AGU base addresses
         .agu_rd_fmib_base        (agu_rd_fmib_base),

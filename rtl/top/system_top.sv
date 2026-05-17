@@ -213,6 +213,7 @@ module system_top #(
     logic                       cfg_am_is_last_col_win;
     logic signed [31:0]         cfg_softmax_input_scale_m;
     logic signed [7:0]          cfg_softmax_input_scale_shift;
+    logic                       cfg_new_block;
 
     // Per-phase DRAM bases (CRF words 25..37)
     logic [31:0]                cfg_dram_wt_q;
@@ -233,6 +234,7 @@ module system_top #(
     logic [31:0]                cfg_dram_bias_rpb;
     logic [31:0]                cfg_dram_ln_norm1;
     logic [31:0]                cfg_dram_ln_norm2;
+    logic [31:0]                cfg_dram_gelu_lut;
 
     // mem_controller ↔ buffer_subsystem
     logic                       buf_act_a_wr_en;
@@ -267,6 +269,9 @@ module system_top #(
     logic                                 requant_param_wr_slot;
     logic [REQUANT_PARAM_ADDR_W-1:0]      requant_param_wr_addr;
     logic [REQUANT_ROW_W-1:0]             requant_param_wr_data;
+    logic                                 gelu_lut_wr_en;
+    logic [DATA_WIDTH-1:0]                gelu_lut_wr_beat_idx;
+    logic [AXI_DATA_W-1:0]                gelu_lut_wr_data;
 
     // AB read-back: buffer_subsystem drives row/col, via_top returns data
     logic [AB_ADDR_W-1:0]                 ab_rd_row;
@@ -415,6 +420,7 @@ module system_top #(
         .cfg_am_is_last_col_win (cfg_am_is_last_col_win),
         .cfg_softmax_input_scale_m(cfg_softmax_input_scale_m),
         .cfg_softmax_input_scale_shift(cfg_softmax_input_scale_shift),
+        .cfg_new_block          (cfg_new_block),
         .cfg_dram_wt_q          (cfg_dram_wt_q),
         .cfg_dram_wt_k          (cfg_dram_wt_k),
         .cfg_dram_wt_v          (cfg_dram_wt_v),
@@ -429,7 +435,8 @@ module system_top #(
         .cfg_dram_bias_m2       (cfg_dram_bias_m2),
         .cfg_dram_bias_rpb      (cfg_dram_bias_rpb),
         .cfg_dram_ln_norm1      (cfg_dram_ln_norm1),
-        .cfg_dram_ln_norm2      (cfg_dram_ln_norm2)
+        .cfg_dram_ln_norm2      (cfg_dram_ln_norm2),
+        .cfg_dram_gelu_lut      (cfg_dram_gelu_lut)
     );
 
     // =========================================================================
@@ -577,6 +584,9 @@ module system_top #(
         .requant_param_wr_slot (requant_param_wr_slot),
         .requant_param_wr_addr (requant_param_wr_addr),
         .requant_param_wr_data (requant_param_wr_data),
+        .gelu_lut_wr_en        (gelu_lut_wr_en),
+        .gelu_lut_wr_beat_idx  (gelu_lut_wr_beat_idx),
+        .gelu_lut_wr_data      (gelu_lut_wr_data),
 
         .unpack_busy       (),
         .pack_busy         ()
@@ -628,6 +638,7 @@ module system_top #(
         .AB_N1_BASE      (AB_N1_BASE),
         .AB_H_BASE       (AB_H_BASE),
         .AB_OUT_BASE     (AB_OUT_BASE),
+        .GELU_LUT_LOAD_W (AXI_DATA_W),
         .AXI_ADDR_W      (AXI_ADDR_W),
         .BUF_ADDR_W      (BUF_ADDR_W)
     ) u_via_top (
@@ -645,6 +656,7 @@ module system_top #(
         .cfg_num_heads          (cfg_num_heads),
         .cfg_head_dim           (cfg_head_dim),
         .cfg_use_relu           (cfg_use_relu),
+        .cfg_new_block          (cfg_new_block),
         .cfg_residual_enable    (cfg_residual_enable),
         .cfg_residual_a_multiplier(cfg_residual_a_multiplier),
         .cfg_residual_a_shift   (cfg_residual_a_shift),
@@ -694,6 +706,9 @@ module system_top #(
         .requant_param_wr_slot (requant_param_wr_slot),
         .requant_param_wr_addr (requant_param_wr_addr),
         .requant_param_wr_data (requant_param_wr_data),
+        .gelu_lut_wr_en        (gelu_lut_wr_en),
+        .gelu_lut_wr_beat_idx  (gelu_lut_wr_beat_idx),
+        .gelu_lut_wr_data      (gelu_lut_wr_data),
 
         // AB read-back path — base driven by AGU inside via_top (AB_OUT_BASE)
         .ab_rd_row  (ab_rd_row),
@@ -738,6 +753,7 @@ module system_top #(
         .cfg_dram_act      (cfg_dram_addr_act),
         .cfg_dram_out      (cfg_dram_addr_out),
         .cfg_dram_requant  (cfg_dram_requant),
+        .cfg_dram_gelu_lut (cfg_dram_gelu_lut),
 
         .cfg_dram_wt_q     (cfg_dram_wt_q),
         .cfg_dram_wt_k     (cfg_dram_wt_k),

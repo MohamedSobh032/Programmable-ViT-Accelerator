@@ -417,6 +417,7 @@ module tb_full_swin_transformer;
     localparam int W_USE_SHIFT_WIN       = 'h98;
     localparam int W_SOFTMAX_SCALE_M     = 'h9C;
     localparam int W_SOFTMAX_SCALE_SHIFT = 'hA0;
+    localparam int W_NEW_BLOCK           = 'hA4;
     localparam int W_RESIDUAL_SEL        = 'hA8;
     localparam int W_RESIDUAL_A_MULT     = 'hAC;
     localparam int W_RESIDUAL_A_CFG      = 'hB0;
@@ -426,6 +427,7 @@ module tb_full_swin_transformer;
     localparam int W_LN2_CFG             = 'hC0;
     localparam int W_DRAM_BIAS_PROJ      = 'hC4;
     localparam int W_DRAM_BIAS_RPB       = 'hC8;
+    localparam int W_DRAM_GELU_LUT       = 'hCC;
 
     // Stage-local DRAM map sized for the largest stage3 payloads.
     localparam logic [31:0] DRAM_WT_Q      = 32'h0010_0000;
@@ -444,6 +446,7 @@ module tb_full_swin_transformer;
     localparam logic [31:0] DRAM_LN_NORM1  = 32'h00BC_0000;
     localparam logic [31:0] DRAM_LN_NORM2  = 32'h00BD_0000;
     localparam logic [31:0] DRAM_REQUANT   = 32'h00BE_0000;
+    localparam logic [31:0] DRAM_GELU_LUT  = 32'h00C3_0000;
     localparam logic [31:0] DRAM_ACT       = 32'h00C4_0000;
     localparam logic [31:0] DRAM_OUT       = 32'h00C8_0000;
 
@@ -561,6 +564,7 @@ module tb_full_swin_transformer;
     logic [LN_PARAM_ROW_W-1:0] mem_ln2 [0:LN_MAX_CHUNKS-1];
 
     logic [7:0]  mem_i8_buf [0:MAX_WEIGHT_ELEMS-1];
+    logic [7:0]  mem_gelu_lut [0:(1 << DATA_WIDTH)-1];
     logic [31:0] mem_i32_buf [0:MAX_C_MLP_DIM-1];
 
     logic [7:0] mem_global_ref [0:MAX_GLOBAL_ELEMS-1];
@@ -811,24 +815,35 @@ module tb_full_swin_transformer;
         endcase
     endtask
 
-    task automatic node_maybe_load_gelu_lut(
+    task automatic load_gelu_lut_to_dram(
         input int stage_slot,
         input string lut_path
     );
         int fd;
+        int beat_idx;
         fd = $fopen(lut_path, "r");
         if (fd == 0) begin
-            $display("[TB] GELU LUT not found at %s; keeping current ROM", lut_path);
+            $display("[TB] GELU LUT not found at %s", lut_path);
             return;
         end
         $fclose(fd);
-        case (stage_slot)
-            0: $readmemh(lut_path, u_stage0.dut.u_via_top.u_processing_core.u_nl_block.u_gelu.u_gelu_lut_based.rom_data);
-            1: $readmemh(lut_path, u_stage1.dut.u_via_top.u_processing_core.u_nl_block.u_gelu.u_gelu_lut_based.rom_data);
-            2: $readmemh(lut_path, u_stage2.dut.u_via_top.u_processing_core.u_nl_block.u_gelu.u_gelu_lut_based.rom_data);
-            default: $readmemh(lut_path, u_stage3.dut.u_via_top.u_processing_core.u_nl_block.u_gelu.u_gelu_lut_based.rom_data);
-        endcase
-        $display("[TB] Loaded GELU LUT from %s", lut_path);
+        $readmemh(lut_path, mem_gelu_lut);
+
+        beat_idx = 0;
+        for (int idx = 0; idx < (1 << DATA_WIDTH); idx += ELEMS_PER_BEAT) begin
+            logic [AXI_DATA_W-1:0] word;
+
+            word = '0;
+            for (int e = 0; e < ELEMS_PER_BEAT; e++) begin
+                if ((idx + e) < (1 << DATA_WIDTH))
+                    word[e*DATA_WIDTH +: DATA_WIDTH] = mem_gelu_lut[idx + e];
+            end
+            node_set_dram_word(stage_slot, (DRAM_GELU_LUT >> DRAM_ADDR_SHIFT) + beat_idx, word);
+            beat_idx++;
+        end
+
+        $display("[TB] Packed GELU LUT: stage=%0d beats=%0d addr=0x%08h from %s",
+            stage_slot, beat_idx, DRAM_GELU_LUT, lut_path);
     endtask
 
     always_ff @(posedge clk) begin
@@ -959,6 +974,7 @@ module tb_full_swin_transformer;
 
     task automatic program_static_dram_bases(input int stage_slot);
         axi_write(stage_slot, AXI_LITE_ADDR_W'(W_DRAM_REQUANT),  DRAM_REQUANT);
+        axi_write(stage_slot, AXI_LITE_ADDR_W'(W_DRAM_GELU_LUT), DRAM_GELU_LUT);
         axi_write(stage_slot, AXI_LITE_ADDR_W'(W_DRAM_ACT),       DRAM_ACT);
         axi_write(stage_slot, AXI_LITE_ADDR_W'(W_DRAM_OUT),       DRAM_OUT);
         axi_write(stage_slot, AXI_LITE_ADDR_W'(W_DRAM_WT_Q),      DRAM_WT_Q);
@@ -1013,6 +1029,7 @@ module tb_full_swin_transformer;
         axi_write(stage_slot, AXI_LITE_ADDR_W'(W_USE_SHIFT_WIN),       cfg_words[38]);
         axi_write(stage_slot, AXI_LITE_ADDR_W'(W_SOFTMAX_SCALE_M),     cfg_words[39]);
         axi_write(stage_slot, AXI_LITE_ADDR_W'(W_SOFTMAX_SCALE_SHIFT), cfg_words[40]);
+        axi_write(stage_slot, AXI_LITE_ADDR_W'(W_NEW_BLOCK),           cfg_words[41]);
         axi_write(stage_slot, AXI_LITE_ADDR_W'(W_CTRL), 32'h0000_0008);
     endtask
 
@@ -1322,7 +1339,7 @@ module tb_full_swin_transformer;
         $readmemh({block_dir, "/residual_b_shift.mem"},        mem_residual_b_shift);
         $readmemh({block_dir, "/residual_b_zero_point.mem"},   mem_residual_b_zero_point);
         $readmemh({block_dir, "/residual_out_zero_point.mem"}, mem_residual_out_zero_point);
-        node_maybe_load_gelu_lut(stage_slot, {block_dir, "/gelu_lut.mem"});
+        load_gelu_lut_to_dram(stage_slot, {block_dir, "/gelu_lut.mem"});
     endtask
 
     task automatic load_window_vectors(

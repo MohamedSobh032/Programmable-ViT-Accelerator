@@ -133,6 +133,7 @@ module tb_system_via_top;
     localparam int W_USE_SHIFT_WIN     = 'h98;
     localparam int W_SOFTMAX_SCALE_M   = 'h9C;
     localparam int W_SOFTMAX_SCALE_SHIFT = 'hA0;
+    localparam int W_NEW_BLOCK         = 'hA4;
     localparam int W_RESIDUAL_SEL      = 'hA8;
     localparam int W_RESIDUAL_A_MULT   = 'hAC;
     localparam int W_RESIDUAL_A_CFG    = 'hB0;
@@ -142,6 +143,7 @@ module tb_system_via_top;
     localparam int W_LN2_CFG           = 'hC0;
     localparam int W_DRAM_BIAS_PROJ    = 'hC4;
     localparam int W_DRAM_BIAS_RPB     = 'hC8;
+    localparam int W_DRAM_GELU_LUT     = 'hCC;
 
     // DRAM base addresses — spaced for the largest staged stage1 payloads.
     localparam logic [31:0] DRAM_WT_Q      = 32'h0001_0000;
@@ -160,6 +162,7 @@ module tb_system_via_top;
     localparam logic [31:0] DRAM_LN_NORM1  = 32'h0028_0000;
     localparam logic [31:0] DRAM_LN_NORM2  = 32'h002B_0000;
     localparam logic [31:0] DRAM_REQUANT   = 32'h002E_0000;
+    localparam logic [31:0] DRAM_GELU_LUT  = 32'h0033_0000;
     localparam logic [31:0] DRAM_ACT       = 32'h0034_0000;
     localparam logic [31:0] DRAM_OUT       = 32'h0038_0000;
 
@@ -267,6 +270,7 @@ module tb_system_via_top;
     logic [31:0] mem_b_m1  [0:MAX_C_MLP_DIM-1];
     logic [31:0] mem_b_m2  [0:MAX_C_DIM-1];
     logic [31:0] mem_b_rpb [0:MAX_NUM_HEADS*SM_VECTOR_DIM*RPB_ROW_STRIDE-1];
+    logic [7:0] mem_gelu_lut [0:(1 << DATA_WIDTH)-1];
     logic [31:0] mem_requant_multiplier [0:PHASE_COUNT*REQUANT_CHANNELS-1];
     logic [7:0] mem_requant_shift [0:PHASE_COUNT*REQUANT_CHANNELS-1];
     logic [7:0] mem_requant_zero_point [0:PHASE_COUNT*REQUANT_CHANNELS-1];
@@ -812,16 +816,35 @@ module tb_system_via_top;
         end
     endtask
 
-    task automatic maybe_load_gelu_lut(input string lut_path);
+    task automatic load_gelu_lut_to_dram(
+        input string lut_path,
+        input logic [31:0] base_addr
+    );
         int fd;
+        int beat_idx;
+
         fd = $fopen(lut_path, "r");
         if (fd == 0) begin
-            $display("[TB] GELU LUT not found at %s; keeping current ROM", lut_path);
+            $display("[TB] GELU LUT not found at %s", lut_path);
             return;
         end
         $fclose(fd);
-        $readmemh(lut_path, dut.u_via_top.u_processing_core.u_nl_block.u_gelu.u_gelu_lut_based.rom_data);
-        $display("[TB] Loaded GELU LUT from %s", lut_path);
+
+        $readmemh(lut_path, mem_gelu_lut);
+        beat_idx = 0;
+        for (int idx = 0; idx < (1 << DATA_WIDTH); idx += ELEMS_PER_BEAT) begin
+            logic [AXI_DATA_W-1:0] word;
+
+            word = '0;
+            for (int e = 0; e < ELEMS_PER_BEAT; e++) begin
+                if ((idx + e) < (1 << DATA_WIDTH))
+                    word[e*DATA_WIDTH +: DATA_WIDTH] = mem_gelu_lut[idx + e];
+            end
+            sim_dram[((base_addr >> DRAM_ADDR_SHIFT) + beat_idx) & (DRAM_WORDS-1)] = word;
+            beat_idx++;
+        end
+
+        $display("[TB] Packed GELU LUT: %0d beats at 0x%08h from %s", beat_idx, base_addr, lut_path);
     endtask
 
     // =========================================================================
@@ -829,12 +852,15 @@ module tb_system_via_top;
     // =========================================================================
     int xfer_start_count = 0;
     int xfer_count_fmib = 0, xfer_count_wt = 0, xfer_count_bias = 0;
-    int xfer_count_ln = 0, xfer_count_wb = 0;
+    int xfer_count_ln = 0, xfer_count_wb = 0, xfer_count_gelu = 0;
+    int first_xfer_type = -1;
     int fmib_wr_en_count = 0, wt_wr_en_count = 0;
     int bias_wr_en_count = 0, ln_wr_en_count = 0;
 
     always @(posedge clk) begin
         if (dut.xfer_start) begin
+            if (first_xfer_type < 0)
+                first_xfer_type = dut.xfer_type;
             xfer_start_count++;
             case (dut.xfer_type)
                 3'b000: xfer_count_fmib++;
@@ -842,6 +868,7 @@ module tb_system_via_top;
                 3'b010: xfer_count_bias++;
                 3'b011: xfer_count_ln++;
                 3'b100: xfer_count_wb++;
+                3'b110: xfer_count_gelu++;
             endcase
         end
     end
@@ -1156,7 +1183,6 @@ module tb_system_via_top;
         $readmemh({shared_vec_dir, "/ln1_params.mem"}, mem_ln1);
         $readmemh({shared_vec_dir, "/ln2_params.mem"}, mem_ln2);
         $readmemh({vec_dir, "/expected_final.mem"}, mem_expect);
-        maybe_load_gelu_lut({shared_vec_dir, "/gelu_lut.mem"});
 
         // -----------------------------------------------------------
         // Step 2: Pack vectors into simulated DRAM
@@ -1182,6 +1208,7 @@ module tb_system_via_top;
         pack_ln_to_dram(DRAM_LN_NORM1, vec_ln_num_chunks(), mem_ln1, "NORM1");
         pack_ln_to_dram(DRAM_LN_NORM2, vec_ln_num_chunks(), mem_ln2, "NORM2");
         pack_requant_to_dram(DRAM_REQUANT);
+    load_gelu_lut_to_dram({shared_vec_dir, "/gelu_lut.mem"}, DRAM_GELU_LUT);
         $display("[TB] DRAM population complete");
 
         // -----------------------------------------------------------
@@ -1222,11 +1249,13 @@ module tb_system_via_top;
         axi_write(AXI_LITE_ADDR_W'(W_USE_SHIFT_WIN),      cfg_words[38]);
         axi_write(AXI_LITE_ADDR_W'(W_SOFTMAX_SCALE_M),    cfg_words[39]);
         axi_write(AXI_LITE_ADDR_W'(W_SOFTMAX_SCALE_SHIFT),cfg_words[40]);
+        axi_write(AXI_LITE_ADDR_W'(W_NEW_BLOCK),          cfg_words[41]);
         // Enable IRQ
         axi_write(AXI_LITE_ADDR_W'(W_CTRL), 32'h0000_0008);
 
         // DRAM bases
         axi_write(AXI_LITE_ADDR_W'(W_DRAM_REQUANT), DRAM_REQUANT);
+        axi_write(AXI_LITE_ADDR_W'(W_DRAM_GELU_LUT), DRAM_GELU_LUT);
         axi_write(AXI_LITE_ADDR_W'(W_DRAM_ACT),  DRAM_ACT);
         axi_write(AXI_LITE_ADDR_W'(W_DRAM_OUT),  DRAM_OUT);
 
@@ -1286,6 +1315,7 @@ module tb_system_via_top;
         $display("[TB]   BIAS (010)       : %0d", xfer_count_bias);
         $display("[TB]   LN   (011)       : %0d", xfer_count_ln);
         $display("[TB]   WB   (100)       : %0d", xfer_count_wb);
+        $display("[TB]   GELU (110)       : %0d", xfer_count_gelu);
         $display("[TB] == Preload WE Summary ==");
         $display("[TB]   FMIB wr_en       : %0d", fmib_wr_en_count);
         $display("[TB]   WT   wr_en       : %0d", wt_wr_en_count);
@@ -1298,6 +1328,13 @@ module tb_system_via_top;
         if (xfer_count_bias < 5) begin errors++; $display("[TB] ERR: BIAS < 5"); end
         if (xfer_count_ln   < 2) begin errors++; $display("[TB] ERR: LN < 2"); end
         if (xfer_count_wb   < 1) begin errors++; $display("[TB] ERR: WB < 1"); end
+        if (cfg_words[41][0]) begin
+            if (xfer_count_gelu != 1) begin errors++; $display("[TB] ERR: expected exactly one GELU prefetch"); end
+            if (first_xfer_type != 3'b110) begin errors++; $display("[TB] ERR: GELU prefetch did not occur before FMIB"); end
+        end else if (xfer_count_gelu != 0) begin
+            errors++;
+            $display("[TB] ERR: GELU prefetch occurred with cfg_new_block=0");
+        end
 
         // -----------------------------------------------------------
         // Step 8: Verify writeback against expected_final.mem

@@ -174,6 +174,11 @@ module buffer_subsystem #(
     output logic [REQUANT_PARAM_ADDR_W-1:0]   requant_param_wr_addr,
     output logic [REQUANT_ROW_W-1:0]          requant_param_wr_data,
 
+    // GELU LUT preload (packed AXI beats forwarded to local LUT storage)
+    output logic                              gelu_lut_wr_en,
+    output logic [DATA_WIDTH-1:0]             gelu_lut_wr_beat_idx,
+    output logic [AXI_DATA_W-1:0]             gelu_lut_wr_data,
+
     // Status (informational)
     output logic                              unpack_busy,
     output logic                              pack_busy
@@ -208,6 +213,7 @@ module buffer_subsystem #(
             3'b010:  begin dma_beat_valid = buf_bias_a_wr_en;  dma_beat_data = buf_bias_a_wr_data;  end
             3'b011:  begin dma_beat_valid = buf_wt_a_wr_en;   dma_beat_data = buf_wt_a_wr_data;   end // LN uses WT channel
             3'b101:  begin dma_beat_valid = buf_wt_a_wr_en;   dma_beat_data = buf_wt_a_wr_data;   end // requant uses WT channel
+            3'b110:  begin dma_beat_valid = buf_wt_a_wr_en;   dma_beat_data = buf_wt_a_wr_data;   end // GELU LUT uses WT channel
             default: begin dma_beat_valid = 1'b0;              dma_beat_data = '0; end
         endcase
     end
@@ -221,15 +227,21 @@ module buffer_subsystem #(
 
     assign unpack_beats_per_row = (unpack_type_r == 3'b010)
                                 ? $clog2(MAX_UNPACK_BEATS + 1)'(BIAS_BEATS_PER_ROW)
+                                : (unpack_type_r == 3'b110)
+                                ? $clog2(MAX_UNPACK_BEATS + 1)'(1)
                                 : (unpack_type_r == 3'b101)
                                 ? $clog2(MAX_UNPACK_BEATS + 1)'(REQUANT_BEATS_PER_ROW)
                                 : $clog2(MAX_UNPACK_BEATS + 1)'(BEATS_PER_ROW);
     assign commit_row     = dma_beat_valid && unpack_busy
                             && (unpack_type_r != 3'b011)
                             && (unpack_type_r != 3'b101)
+                            && (unpack_type_r != 3'b110)
                             && (beat_in_row == unpack_beats_per_row - 1'b1);
     assign commit_type    = unpack_type_r;
     assign commit_row_idx = row_count;
+    assign gelu_lut_wr_en = dma_beat_valid && unpack_busy && (unpack_type_r == 3'b110);
+    assign gelu_lut_wr_beat_idx = DATA_WIDTH'(row_count);
+    assign gelu_lut_wr_data = dma_beat_data;
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin

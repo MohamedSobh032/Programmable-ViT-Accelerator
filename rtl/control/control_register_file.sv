@@ -47,6 +47,8 @@
 //    38   0x98    cfg_am_use_shift_win   1-bit   Use shifted attention mask
 //    39   0x9C    cfg_softmax_scale_m    32-bit  Softmax LUT-domain Q31 multiplier
 //    40   0xA0    cfg_softmax_scale_shift 8-bit   Softmax LUT-domain shift
+//    41   0xA4    cfg_new_block          1-bit   1=Prefetch GELU LUT before FMIB
+//    51   0xCC    cfg_dram_gelu_lut      32-bit  DRAM base for packed GELU LUT
 //
 // =============================================================================
 
@@ -112,6 +114,7 @@ module control_register_file #(
     // Softmax LUT-domain scaling
     output logic signed [31:0]          cfg_softmax_input_scale_m,
     output logic signed [7:0]           cfg_softmax_input_scale_shift,
+    output logic                        cfg_new_block,
 
     // Per-phase DRAM bases for controller-driven DMA loads (words 25..37)
     output logic [31:0]                 cfg_dram_wt_q,
@@ -128,7 +131,8 @@ module control_register_file #(
     output logic [31:0]                 cfg_dram_bias_m2,
     output logic [31:0]                 cfg_dram_bias_rpb,
     output logic [31:0]                 cfg_dram_ln_norm1,
-    output logic [31:0]                 cfg_dram_ln_norm2
+    output logic [31:0]                 cfg_dram_ln_norm2,
+    output logic [31:0]                 cfg_dram_gelu_lut
 );
 
     logic                               cfg_residual_sel;
@@ -169,6 +173,7 @@ module control_register_file #(
     localparam logic [5:0] W_AM_USE_SHIFT_WIN   = 6'd38;        // Use shifted attention mask
     localparam logic [5:0] W_SOFTMAX_SCALE_M    = 6'd39;        // Softmax LUT-domain Q31 multiplier
     localparam logic [5:0] W_SOFTMAX_SCALE_SHIFT= 6'd40;        // Softmax LUT-domain shift
+    localparam logic [5:0] W_NEW_BLOCK         = 6'd41;        // 1=Prefetch GELU LUT before FMIB
     localparam logic [5:0] W_RESIDUAL_SEL       = 6'd42;        // 0=PROJ residual, 1=MLP2 residual
     localparam logic [5:0] W_RESIDUAL_A_MULT    = 6'd43;
     localparam logic [5:0] W_RESIDUAL_A_CFG     = 6'd44;        // {input_zp[15:8], shift[7:0]}
@@ -178,6 +183,7 @@ module control_register_file #(
     localparam logic [5:0] W_LN2_CFG            = 6'd48;        // LN2 packed cfg {n_gamma,z_y,z_x}
     localparam logic [5:0] W_DRAM_BIAS_PROJ     = 6'd49;
     localparam logic [5:0] W_DRAM_BIAS_RPB      = 6'd50;
+    localparam logic [5:0] W_DRAM_GELU_LUT      = 6'd51;
 
     // =========================================================================
     // Register write
@@ -194,6 +200,7 @@ module control_register_file #(
             cfg_gelu_q_scale       <= '0;
             cfg_softmax_input_scale_m     <= 32'sd1073741824;
             cfg_softmax_input_scale_shift <= 8'sd30;
+            cfg_new_block          <= 1'b0;
             for (int slot = 0; slot < 2; slot++) begin
                 cfg_residual_enable[slot]          <= 1'b0;
                 cfg_residual_a_multiplier[slot]    <= 32'sd1;
@@ -233,6 +240,7 @@ module control_register_file #(
             cfg_dram_bias_rpb      <= '0;
             cfg_dram_ln_norm1      <= '0;
             cfg_dram_ln_norm2      <= '0;
+            cfg_dram_gelu_lut      <= '0;
             cfg_am_use_shift_win   <= 1'b0;
         end else if (cfg_wr_en) begin
             case (cfg_wr_addr)
@@ -272,6 +280,7 @@ module control_register_file #(
                 W_AM_USE_SHIFT_WIN:   cfg_am_use_shift_win   <= cfg_wr_data[0];
                 W_SOFTMAX_SCALE_M:    cfg_softmax_input_scale_m <= cfg_wr_data;
                 W_SOFTMAX_SCALE_SHIFT:cfg_softmax_input_scale_shift <= cfg_wr_data[7:0];
+                W_NEW_BLOCK:          cfg_new_block <= cfg_wr_data[0];
                 W_RESIDUAL_SEL:       cfg_residual_sel <= cfg_wr_data[0];
                 W_RESIDUAL_A_MULT:    cfg_residual_a_multiplier[cfg_residual_sel] <= cfg_wr_data;
                 W_RESIDUAL_A_CFG: begin
@@ -294,6 +303,7 @@ module control_register_file #(
                 end
                 W_DRAM_BIAS_PROJ:    cfg_dram_bias_proj <= cfg_wr_data;
                 W_DRAM_BIAS_RPB:     cfg_dram_bias_rpb  <= cfg_wr_data;
+                W_DRAM_GELU_LUT:     cfg_dram_gelu_lut  <= cfg_wr_data;
                 default: ;
             endcase
         end
@@ -338,6 +348,7 @@ module control_register_file #(
             W_AM_USE_SHIFT_WIN:   cfg_rd_data = {31'd0, cfg_am_use_shift_win};
             W_SOFTMAX_SCALE_M:    cfg_rd_data = cfg_softmax_input_scale_m;
             W_SOFTMAX_SCALE_SHIFT:cfg_rd_data = {24'd0, cfg_softmax_input_scale_shift};
+            W_NEW_BLOCK:          cfg_rd_data = {31'd0, cfg_new_block};
             W_RESIDUAL_SEL:       cfg_rd_data = {31'd0, cfg_residual_sel};
             W_RESIDUAL_A_MULT:    cfg_rd_data = cfg_residual_a_multiplier[cfg_residual_sel];
             W_RESIDUAL_A_CFG:     cfg_rd_data = {16'd0, cfg_residual_a_zero_point[cfg_residual_sel], cfg_residual_a_shift[cfg_residual_sel]};
@@ -345,6 +356,7 @@ module control_register_file #(
             W_RESIDUAL_B_CFG:     cfg_rd_data = {16'd0, cfg_residual_b_zero_point[cfg_residual_sel], cfg_residual_b_shift[cfg_residual_sel]};
             W_RESIDUAL_OUT_CFG:   cfg_rd_data = {cfg_residual_enable[cfg_residual_sel], 23'd0, cfg_residual_out_zero_point[cfg_residual_sel]};
             W_LN2_CFG:            cfg_rd_data = {11'd0, cfg_ln2_n_gamma, cfg_ln2_z_y, cfg_ln2_z_x};
+            W_DRAM_GELU_LUT:      cfg_rd_data = cfg_dram_gelu_lut;
             default:              cfg_rd_data = 32'h00000000;
         endcase
     end

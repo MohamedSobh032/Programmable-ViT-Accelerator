@@ -11,6 +11,7 @@ module non_linear_block #(
     // General type shii
     parameter int DATA_WIDTH      = 8,           // narrow (INT8) datapath width
     parameter int SA_DIM          = 16,
+    parameter int GELU_LUT_LOAD_W = 64,
 
     // layer norm type shii
     parameter int LN_MAX_CHUNKS   = 96,
@@ -43,6 +44,9 @@ module non_linear_block #(
     // ---- GELU runtime config ----
     // Retained for register-map compatibility; LUT-based GELU ignores q_scale.
     input  logic signed [15:0]               ctrl_gelu_q_scale,
+    input  logic                             gelu_lut_wr_en,
+    input  logic [DATA_WIDTH-1:0]            gelu_lut_wr_beat_idx,
+    input  logic [GELU_LUT_LOAD_W-1:0]       gelu_lut_wr_data,
 
     // ---- AttnMask runtime config ----
     input  logic                             ctrl_am_start_mat,
@@ -132,14 +136,18 @@ module non_linear_block #(
 
     gelu_vector #(
         .VECTOR_SIZE (SA_DIM),
-        .DATA_WIDTH  (DATA_WIDTH)
+        .DATA_WIDTH  (DATA_WIDTH),
+        .LOAD_BUS_W  (GELU_LUT_LOAD_W)
     ) u_gelu (
-        .clk       (clk),
-        .rst_n     (rst_n),
-        .valid_in  (gelu_path_active),
-        .data_in   (nl_pipe_data_q),
-        .data_out  (gelu_out),
-        .valid_out (gelu_valid)
+        .clk                  (clk),
+        .rst_n                (rst_n),
+        .valid_in             (gelu_path_active),
+        .gelu_lut_wr_en       (gelu_lut_wr_en),
+        .gelu_lut_wr_beat_idx (gelu_lut_wr_beat_idx),
+        .gelu_lut_wr_data     (gelu_lut_wr_data),
+        .data_in              (nl_pipe_data_q),
+        .data_out             (gelu_out),
+        .valid_out            (gelu_valid)
     );
     // ------------------------------------------------------------------------------------
 

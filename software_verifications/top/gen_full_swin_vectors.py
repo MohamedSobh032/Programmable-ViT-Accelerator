@@ -518,6 +518,7 @@ def make_cfg(info: BlockInfo, window_index: int) -> Config:
         am_is_last_col_win=int(win_col == (info.w_dim // WINDOW_SIZE) - 1),
         softmax_input_scale_m=int(softmax_m.item()),
         softmax_input_scale_shift=int(softmax_shift.item()),
+        new_block=int(window_index == 0),
     )
 
 

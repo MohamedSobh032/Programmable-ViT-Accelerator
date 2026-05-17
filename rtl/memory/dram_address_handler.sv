@@ -35,6 +35,7 @@ module dram_address_handler #(
     input  logic [AXI_ADDR_W-1:0]             cfg_dram_act,
     input  logic [AXI_ADDR_W-1:0]             cfg_dram_out,
     input  logic [AXI_ADDR_W-1:0]             cfg_dram_requant,
+    input  logic [AXI_ADDR_W-1:0]             cfg_dram_gelu_lut,
     
     // ==== Per-phase DRAM bases (supplied by system_top CRF, words 25..37) ====
     input  logic [AXI_ADDR_W-1:0]             cfg_dram_wt_q,
@@ -122,6 +123,7 @@ module dram_address_handler #(
     //   3'b011  LN       — LayerNorm gamma+beta,     triggered on NORM1/NORM2
     //   3'b100  WRITEBACK— AB_OUT → DRAM,            triggered on VT_P_WRITEBACK
     //   3'b101  REQUANT  — packed per-row requant tables for SA phases
+    //   3'b110  GELU     — packed 256xINT8 LUT,      triggered before FMIB when cfg_new_block=1
     always_comb begin
         xfer_addr         = '0;
         via_xfer_len_wide = '0;
@@ -292,6 +294,11 @@ module dram_address_handler #(
                                           * 32'(REQUANT_BEATS_PER_ROW);
                     end
                 endcase
+            end
+
+            3'b110: begin
+                xfer_addr         = cfg_dram_gelu_lut;
+                via_xfer_len_wide = (32'(1) << DATA_WIDTH) / 32'(ELEMS_PER_BEAT);
             end
 
             default: begin

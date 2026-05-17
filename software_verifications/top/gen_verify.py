@@ -74,6 +74,7 @@ class Config:
     am_is_last_col_win: int = 0
     softmax_input_scale_m: int = 1 << 30
     softmax_input_scale_shift: int = 30
+    new_block: int = 1
 
     @property
     def ln_num_chunks(self) -> int:
@@ -375,6 +376,7 @@ def make_config_words(cfg: Config) -> list[int]:
     words[38] = cfg.am_use_shift_win
     words[39] = cfg.softmax_input_scale_m & 0xFFFFFFFF
     words[40] = cfg.softmax_input_scale_shift & 0xFF
+    words[41] = cfg.new_block & 0x1
     words[48] = pack_cfg_word(cfg.ln2_z_x, cfg.ln2_z_y, cfg.ln2_n_gamma)
     return words
 
@@ -434,7 +436,6 @@ def copy_lookup_tables(out_dir: Path, trace: dict[str, Any]) -> None:
             lut_value = torch.tensor(lut_value)
         values = as_int_list(lut_value.to(torch.int64))
         write_i8_mem(out_dir / "gelu_lut.mem", values)
-        write_i8_mem(REPO_ROOT / "rtl" / "gelu" / "lut_based" / "gelu_lut.mem", values)
     else:
         src = REPO_ROOT / "rtl" / "gelu" / "lut_based" / "gelu_lut.mem"
         if src.exists():

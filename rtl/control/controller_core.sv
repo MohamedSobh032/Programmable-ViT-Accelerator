@@ -21,6 +21,7 @@ module controller_core #(
     input  logic [DIM_WIDTH-1:0]          cfg_head_dim,      // per-head channel span
     input  logic                          cfg_use_relu,      // 1 = ReLU, 0 = GELU
     input  logic [LN_CHUNK_CNT_W-1:0]     cfg_ln_num_chunks, // chunks/row for LN
+    input  logic                          cfg_new_block,
 
     // ---- Status from processing_core ----
     input  logic                          sa_busy,
@@ -69,9 +70,9 @@ module controller_core #(
     output logic [DIM_WIDTH-1:0]          ctrl_mem_wt_tile_col,
 
     // ---- Memory controller interface ----
-    // Outputs: commands issued to mem_controller for FMIB / WT / BIAS / LN / final writeback DMA.
+    // Outputs: commands issued to mem_controller for GELU / FMIB / WT / BIAS / LN / final writeback DMA.
     output logic                          xfer_start,       // 1-cycle pulse to launch a transfer
-    output logic [2:0]                    xfer_type,        // 000=FMIB, 001=WT, 010=BIAS, 011=LN, 100=AB->DRAM
+    output logic [2:0]                    xfer_type,        // 000=FMIB, 001=WT, 010=BIAS, 011=LN, 100=AB->DRAM, 101=requant, 110=GELU LUT
     // Inputs: status fed back from mem_controller.
     input  logic                          xfer_done,        // transfer complete pulse
     input  logic                          xfer_busy,         // DMA engine occupied
@@ -244,6 +245,7 @@ module controller_core #(
         .next_state           (next_state),
         .cfg_C                (cfg_C),
         .cfg_C_mlp            (cfg_C_mlp),
+        .cfg_new_block        (cfg_new_block),
         .wt_read_slot         (wt_read_slot),
         .wt_read_active       (wt_read_active),
         .xfer_done            (xfer_done),

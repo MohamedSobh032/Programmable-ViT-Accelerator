@@ -50,7 +50,8 @@ module processing_core #(
     parameter int LN_PARAM_ROW_W  = SA_DIM * (LN_GAMMA_W + LN_BETA_W),
     parameter int REQUANT_SLOT_DEPTH = (REQUANT_CHANNELS + SA_DIM - 1) / SA_DIM,
     parameter int REQUANT_ADDR_W     = (REQUANT_SLOT_DEPTH > 1) ? $clog2(REQUANT_SLOT_DEPTH) : 1,
-    parameter int REQUANT_ROW_W      = SA_DIM * (32 + 8 + DATA_WIDTH + 1)
+    parameter int REQUANT_ROW_W      = SA_DIM * (32 + 8 + DATA_WIDTH + 1),
+    parameter int GELU_LUT_LOAD_W    = 64
 ) (
     input  logic                             clk,
     input  logic                             rst_n,
@@ -86,6 +87,11 @@ module processing_core #(
     input  logic                             requant_param_wr_slot,
     input  logic [REQUANT_ADDR_W-1:0]       requant_param_wr_addr,
     input  logic [REQUANT_ROW_W-1:0]        requant_param_wr_data,
+
+    // ---- GELU LUT preload interface ----
+    input  logic                             gelu_lut_wr_en,
+    input  logic [DATA_WIDTH-1:0]           gelu_lut_wr_beat_idx,
+    input  logic [GELU_LUT_LOAD_W-1:0]      gelu_lut_wr_data,
 
     // ---- Feature Map Input Buffer read interface ----
     input  logic [FMIB_ADDR_W-1:0]           agu_rd_fmib_base,          // SA Matrix A (FMIB read Port A)
@@ -826,6 +832,7 @@ module processing_core #(
     non_linear_block #(
         .DATA_WIDTH     (DATA_WIDTH),
         .SA_DIM         (SA_DIM),
+        .GELU_LUT_LOAD_W(GELU_LUT_LOAD_W),
         .LN_MAX_CHUNKS  (LN_MAX_CHUNKS),
         .LN_CHUNK_CNT_W (LN_CHUNK_CNT_W),
         .SM_VECTOR_DIM  (SM_VECTOR_DIM),
@@ -847,6 +854,9 @@ module processing_core #(
         .ln_param_gamma          (ln_param_gamma),
         .ln_param_beta           (ln_param_beta),
         .ctrl_gelu_q_scale       (ctrl_gelu_q_scale),
+        .gelu_lut_wr_en          (gelu_lut_wr_en),
+        .gelu_lut_wr_beat_idx    (gelu_lut_wr_beat_idx),
+        .gelu_lut_wr_data        (gelu_lut_wr_data),
         .ctrl_am_start_mat       (ctrl_am_start_mat),
         .ctrl_am_use_shift_win   (ctrl_am_use_shift_win),
         .ctrl_am_is_last_row_win (ctrl_am_is_last_row_win),
