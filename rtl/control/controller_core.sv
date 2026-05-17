@@ -62,6 +62,10 @@ module controller_core #(
     output logic [DIM_WIDTH-1:0]          ctrl_wt_slot0_col,
     output logic [DIM_WIDTH-1:0]          ctrl_wt_slot1_col,
     output logic                          ctrl_wt_wr_slot,
+    output logic [1:0]                    ctrl_requant_slot_valid,
+    output logic [3:0]                    ctrl_requant_slot0_phase,
+    output logic [3:0]                    ctrl_requant_slot1_phase,
+    output logic                          ctrl_requant_wr_slot,
     output logic [DIM_WIDTH-1:0]          ctrl_mem_wt_tile_col,
 
     // ---- Memory controller interface ----
@@ -85,6 +89,7 @@ module controller_core #(
     logic       wt_load_done;      // 1-cycle pulse: WT matrix load finished
     logic       bias_load_done;    // 1-cycle pulse: bias-only load finished
     logic       ln_load_done;      // 1-cycle pulse: LN-param load finished
+    logic       requant_load_done; // 1-cycle pulse: requant row-table load finished
     logic       fmib_load_done;    // 1-cycle pulse: FMIB preload finished
     logic       writeback_done;    // 1-cycle pulse: final AB->DRAM writeback finished
     logic       ln_load_pending;
@@ -146,6 +151,11 @@ module controller_core #(
         .bias_load_done_phase     (mem_target_phase_out),
         .ln_load_done             (ln_load_done),
         .ln_load_done_phase       (mem_target_phase_out),
+        .requant_load_done        (requant_load_done),
+        .requant_load_done_phase  (mem_target_phase_out),
+        .requant_slot_valid       (ctrl_requant_slot_valid),
+        .requant_slot0_phase      (ctrl_requant_slot0_phase),
+        .requant_slot1_phase      (ctrl_requant_slot1_phase),
         .prefetched_ln_phase      (prefetched_ln_phase),
         .cfg_head_dim_eff         (cfg_head_dim_eff),
         .pre_attn_ob_fill_last    (pre_attn_ob_fill_last),
@@ -243,6 +253,7 @@ module controller_core #(
         .wt_load_done         (wt_load_done),
         .bias_load_done       (bias_load_done),
         .ln_load_done         (ln_load_done),
+        .requant_load_done    (requant_load_done),
         .fmib_load_done       (fmib_load_done),
         .writeback_done       (writeback_done),
         .prefetched_ln_phase  (prefetched_ln_phase),
@@ -250,6 +261,10 @@ module controller_core #(
         .wt_slot0_col         (ctrl_wt_slot0_col),
         .wt_slot1_col         (ctrl_wt_slot1_col),
         .wt_wr_slot           (ctrl_wt_wr_slot),
+        .requant_slot_valid   (ctrl_requant_slot_valid),
+        .requant_slot0_phase  (ctrl_requant_slot0_phase),
+        .requant_slot1_phase  (ctrl_requant_slot1_phase),
+        .requant_wr_slot      (ctrl_requant_wr_slot),
         .mem_wt_tile_col      (ctrl_mem_wt_tile_col),
         .mem_state_dbg        (mem_state),
         .mem_target_phase_out (mem_target_phase_out)

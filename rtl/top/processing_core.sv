@@ -47,7 +47,10 @@ module processing_core #(
     parameter int LN_PARAM_ADDR_W = $clog2(LN_MAX_CHUNKS),
     parameter int LN_GAMMA_W      = 8,
     parameter int LN_BETA_W       = 16,
-    parameter int LN_PARAM_ROW_W  = SA_DIM * (LN_GAMMA_W + LN_BETA_W)
+    parameter int LN_PARAM_ROW_W  = SA_DIM * (LN_GAMMA_W + LN_BETA_W),
+    parameter int REQUANT_SLOT_DEPTH = (REQUANT_CHANNELS + SA_DIM - 1) / SA_DIM,
+    parameter int REQUANT_ADDR_W     = (REQUANT_SLOT_DEPTH > 1) ? $clog2(REQUANT_SLOT_DEPTH) : 1,
+    parameter int REQUANT_ROW_W      = SA_DIM * (32 + 8 + DATA_WIDTH + 1)
 ) (
     input  logic                             clk,
     input  logic                             rst_n,
@@ -77,6 +80,12 @@ module processing_core #(
     input  logic                             ln_param_wr_en,
     input  logic [LN_PARAM_ADDR_W-1:0]       ln_param_wr_addr,
     input  logic [LN_PARAM_ROW_W-1:0]        ln_param_wr_data,
+
+    // ---- Requant parameter buffer write interface ----
+    input  logic                             requant_param_wr_en,
+    input  logic                             requant_param_wr_slot,
+    input  logic [REQUANT_ADDR_W-1:0]       requant_param_wr_addr,
+    input  logic [REQUANT_ROW_W-1:0]        requant_param_wr_data,
 
     // ---- Feature Map Input Buffer read interface ----
     input  logic [FMIB_ADDR_W-1:0]           agu_rd_fmib_base,          // SA Matrix A (FMIB read Port A)
@@ -153,11 +162,10 @@ module processing_core #(
     output logic                             nl_busy,
     output logic                             nl_out_valid,
 
-    // Quantization control (phase-scoped INT32->INT8 requantizer after two_way_adder)
-    input  logic signed [31:0]               ctrl_requant_multiplier [0:15][0:REQUANT_CHANNELS-1],
-    input  logic [7:0]                       ctrl_requant_shift_by_phase [0:15][0:REQUANT_CHANNELS-1],
-    input  logic signed [DATA_WIDTH-1:0]     ctrl_requant_zero_point [0:15][0:REQUANT_CHANNELS-1],
-    input  logic                             ctrl_requant_use_dyadic [0:15][0:REQUANT_CHANNELS-1],
+    // Requant slot metadata
+    input  logic [1:0]                       ctrl_requant_slot_valid,
+    input  logic [3:0]                       ctrl_requant_slot0_phase,
+    input  logic [3:0]                       ctrl_requant_slot1_phase,
 
     // Residual branch requantization: 0=residual after PROJ, 1=residual after MLP2
     input  logic                             ctrl_residual_enable [0:1],
@@ -296,11 +304,18 @@ module processing_core #(
     logic [7:0]                    twa_requant_shift_sel [SA_DIM];
     logic signed [DATA_WIDTH-1:0]  twa_requant_zero_point_sel [SA_DIM];
     logic                          twa_requant_use_dyadic_sel [SA_DIM];
+    logic signed [31:0]            requant_multiplier_row [SA_DIM];
+    logic [7:0]                    requant_shift_row [SA_DIM];
+    logic signed [DATA_WIDTH-1:0]  requant_zero_point_row [SA_DIM];
+    logic                          requant_use_dyadic_row [SA_DIM];
+    logic                          requant_rd_slot;
+    logic [REQUANT_ADDR_W-1:0]     requant_rd_addr;
     logic [3:0]                    requant_phase_id_q;
     logic signed [DATA_WIDTH-1:0]  residual_a_data_q [SA_DIM];
     logic signed [DATA_WIDTH-1:0]  residual_b_data_q [SA_DIM];
     logic signed [BIAS_WIDTH-1:0]  post_requant_bias_q [SA_DIM];
     logic [BIAS_ADDR_W-1:0]        bias_rd_row_addr_sel;
+    logic [BIAS_ADDR_W-1:0]        bias_rd_col_addr_sel;
     logic signed [7:0]             ln_z_x_sel;
     logic signed [7:0]             ln_z_y_sel;
     logic        [4:0]             ln_n_gamma_sel;
@@ -434,6 +449,38 @@ module processing_core #(
         .beta_out  (ln_param_beta)
     );
 
+    always_comb begin
+        automatic int row_idx;
+
+        requant_rd_slot = ctrl_requant_slot_valid[1] && (ctrl_requant_slot1_phase == ctrl_phase_id)
+                        && !(ctrl_requant_slot_valid[0] && (ctrl_requant_slot0_phase == ctrl_phase_id));
+        row_idx = int'(sa_res_col_addr) / SA_DIM;
+        if (row_idx >= REQUANT_SLOT_DEPTH)
+            row_idx = REQUANT_SLOT_DEPTH - 1;
+        requant_rd_addr = REQUANT_ADDR_W'(row_idx);
+    end
+
+    requant_param_buf #(
+        .SA_DIM           (SA_DIM),
+        .DATA_WIDTH       (DATA_WIDTH),
+        .REQUANT_CHANNELS (REQUANT_CHANNELS),
+        .SLOT_DEPTH       (REQUANT_SLOT_DEPTH),
+        .ADDR_W           (REQUANT_ADDR_W),
+        .ROW_W            (REQUANT_ROW_W)
+    ) u_requant_param_buf (
+        .clk            (clk),
+        .wr_en          (requant_param_wr_en),
+        .wr_slot        (requant_param_wr_slot),
+        .wr_addr        (requant_param_wr_addr),
+        .wr_data        (requant_param_wr_data),
+        .rd_slot        (requant_rd_slot),
+        .rd_addr        (requant_rd_addr),
+        .rd_multiplier  (requant_multiplier_row),
+        .rd_shift       (requant_shift_row),
+        .rd_zero_point  (requant_zero_point_row),
+        .rd_use_dyadic  (requant_use_dyadic_row)
+    );
+
     bram_dp_top #(
         .DEPTH          (FMIB_DEPTH),
         .WIDTH_ELEMENTS (SA_DIM),
@@ -460,8 +507,10 @@ module processing_core #(
         .rd_b_data       (fmib_resid_rd_data)
     );
 
-    assign bias_rd_row_addr_sel = (ctrl_phase_id == P_S) ? BIAS_ADDR_W'(sa_res_row_addr)
+    assign bias_rd_row_addr_sel = (ctrl_phase_id == P_S) ? BIAS_ADDR_W'(sa_res_row_addr_q)
                                                          : agu_rd_bias_row_addr;
+    assign bias_rd_col_addr_sel = (ctrl_phase_id == P_S) ? BIAS_ADDR_W'(sa_res_col_addr_q)
+                                                         : BIAS_ADDR_W'(sa_res_col_addr);
 
     bram_sp_top #(
         .DEPTH          (WT_DEPTH),
@@ -501,7 +550,7 @@ module processing_core #(
         .rd_mode      (agu_rd_bias_mode),
         .base_rd_addr (agu_rd_bias_base),
         .row_rd_addr  (bias_rd_row_addr_sel),
-        .col_rd_addr  (BIAS_ADDR_W'(sa_res_col_addr)),
+        .col_rd_addr  (bias_rd_col_addr_sel),
         .rd_data      (bias_rd_data)
     );
 
@@ -602,14 +651,10 @@ module processing_core #(
 
     always_comb begin
         for (int i = 0; i < SA_DIM; i++) begin
-            automatic int chan_idx;
-            chan_idx = int'(sa_res_col_addr_q) + i;
-            if (chan_idx >= REQUANT_CHANNELS)
-                chan_idx = REQUANT_CHANNELS - 1;
-            twa_requant_multiplier_sel[i] = ctrl_requant_multiplier[ctrl_phase_id_q][chan_idx];
-            twa_requant_shift_sel[i]      = ctrl_requant_shift_by_phase[ctrl_phase_id_q][chan_idx];
-            twa_requant_zero_point_sel[i] = ctrl_requant_zero_point[ctrl_phase_id_q][chan_idx];
-            twa_requant_use_dyadic_sel[i] = ctrl_requant_use_dyadic[ctrl_phase_id_q][chan_idx];
+            twa_requant_multiplier_sel[i] = requant_multiplier_row[i];
+            twa_requant_shift_sel[i]      = requant_shift_row[i];
+            twa_requant_zero_point_sel[i] = requant_zero_point_row[i];
+            twa_requant_use_dyadic_sel[i] = requant_use_dyadic_row[i];
         end
     end
 
@@ -671,7 +716,7 @@ module processing_core #(
 
             value = longint'(twa_requant_data[i]);
             if (requant_phase_id_q == P_S) begin
-                value = value + longint'(post_requant_bias_q[i]);
+                value = value + longint'(bias_rd_data[i]);
             end else if ((requant_phase_id_q == P_PROJ) && ctrl_residual_enable[0]) begin
                 res_a = residual_requant(
                     residual_a_data_q[i], ctrl_residual_a_zero_point[0],

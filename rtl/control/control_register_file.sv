@@ -20,11 +20,8 @@
 //     5   0x14    cfg_num_heads          16-bit  Number of attention heads
 //     6   0x18    cfg_head_dim           16-bit  Dimension per head
 //     7   0x1C    cfg_use_relu            1-bit  1=ReLU, 0=GELU
-//     8   0x20    cfg_requant_shift       8-bit  Right-shift for requant
+//     8   0x20    cfg_dram_requant       32-bit  DRAM base for packed requant rows
 //     9   0x24    cfg_gelu_q_scale       16-bit  I-GELU q_scale constant
-//    10   0x28    cfg_requant_phase_sel   4-bit  Select phase for indexed requant CSR writes
-//    11   0x2C    cfg_requant_multiplier 32-bit  Selected phase Q31 multiplier
-//    12   0x30    cfg_requant_cfg        packed  {use_dyadic[31], zp[15:8], shift[7:0]}
 //    13   0x34    cfg_dram_addr_act      32-bit  DRAM base for activations
 //    14   0x38    cfg_dram_addr_weight   32-bit  DRAM base for weights
 //    15   0x3C    cfg_dram_addr_bias     32-bit  DRAM base for bias
@@ -81,11 +78,6 @@ module control_register_file #(
 
     // Activation / non-linear config
     output logic                        cfg_use_relu,
-    output logic [7:0]                  cfg_requant_shift,
-    output logic signed [31:0]          cfg_requant_multiplier [0:15][0:REQUANT_CHANNELS-1],
-    output logic [7:0]                  cfg_requant_shift_by_phase [0:15][0:REQUANT_CHANNELS-1],
-    output logic signed [7:0]           cfg_requant_zero_point [0:15][0:REQUANT_CHANNELS-1],
-    output logic                        cfg_requant_use_dyadic [0:15][0:REQUANT_CHANNELS-1],
     output logic                        cfg_residual_enable [0:1],
     output logic signed [31:0]          cfg_residual_a_multiplier [0:1],
     output logic [7:0]                  cfg_residual_a_shift [0:1],
@@ -101,6 +93,7 @@ module control_register_file #(
     output logic [31:0]                 cfg_dram_addr_weight,
     output logic [31:0]                 cfg_dram_addr_bias,
     output logic [31:0]                 cfg_dram_addr_out,
+    output logic [31:0]                 cfg_dram_requant,
 
     // LayerNorm config (C2 packed: {n_gamma[20:16], z_y[15:8], z_x[7:0]})
     output logic [6:0]                  cfg_ln_num_chunks,
@@ -138,10 +131,6 @@ module control_register_file #(
     output logic [31:0]                 cfg_dram_ln_norm2
 );
 
-    localparam int REQUANT_PHASES = 16;
-
-    logic [3:0] cfg_requant_phase_sel;
-    logic [$clog2(REQUANT_CHANNELS)-1:0] cfg_requant_channel_sel;
     logic                               cfg_residual_sel;
 
     // =========================================================================
@@ -153,11 +142,8 @@ module control_register_file #(
     localparam logic [5:0] W_NUM_HEADS          = 6'd5;         // Number of attention heads
     localparam logic [5:0] W_HEAD_DIM           = 6'd6;         // Dimension per head
     localparam logic [5:0] W_USE_RELU           = 6'd7;         // 1=ReLU, 0=GELU
-    localparam logic [5:0] W_REQUANT_SHIFT      = 6'd8;         // Right-shift for requant
+    localparam logic [5:0] W_DRAM_REQUANT       = 6'd8;         // DRAM base for packed requant rows
     localparam logic [5:0] W_GELU_Q_SCALE       = 6'd9;         // I-GELU q_scale constant
-    localparam logic [5:0] W_REQUANT_PHASE_SEL  = 6'd10;        // Selected phase for indexed requant writes
-    localparam logic [5:0] W_REQUANT_MULT       = 6'd11;        // Selected phase Q31 multiplier
-    localparam logic [5:0] W_REQUANT_CFG        = 6'd12;        // Selected phase {use_dyadic,zp,shift}
     localparam logic [5:0] W_DRAM_ACT           = 6'd13;        // DRAM base for activations
     localparam logic [5:0] W_DRAM_WEIGHT        = 6'd14;        // DRAM base for weights
     localparam logic [5:0] W_DRAM_BIAS          = 6'd15;        // DRAM base for bias
@@ -183,7 +169,6 @@ module control_register_file #(
     localparam logic [5:0] W_AM_USE_SHIFT_WIN   = 6'd38;        // Use shifted attention mask
     localparam logic [5:0] W_SOFTMAX_SCALE_M    = 6'd39;        // Softmax LUT-domain Q31 multiplier
     localparam logic [5:0] W_SOFTMAX_SCALE_SHIFT= 6'd40;        // Softmax LUT-domain shift
-    localparam logic [5:0] W_REQUANT_CHANNEL_SEL= 6'd41;        // Selected output channel for indexed requant writes
     localparam logic [5:0] W_RESIDUAL_SEL       = 6'd42;        // 0=PROJ residual, 1=MLP2 residual
     localparam logic [5:0] W_RESIDUAL_A_MULT    = 6'd43;
     localparam logic [5:0] W_RESIDUAL_A_CFG     = 6'd44;        // {input_zp[15:8], shift[7:0]}
@@ -205,21 +190,10 @@ module control_register_file #(
             cfg_num_heads          <= '0;
             cfg_head_dim           <= '0;
             cfg_use_relu           <= 1'b0;
-            cfg_requant_shift      <= '0;
-            cfg_requant_phase_sel  <= '0;
-            cfg_requant_channel_sel <= '0;
             cfg_residual_sel       <= 1'b0;
             cfg_gelu_q_scale       <= '0;
             cfg_softmax_input_scale_m     <= 32'sd1073741824;
             cfg_softmax_input_scale_shift <= 8'sd30;
-            for (int phase = 0; phase < REQUANT_PHASES; phase++) begin
-                for (int ch = 0; ch < REQUANT_CHANNELS; ch++) begin
-                    cfg_requant_multiplier[phase][ch]     <= 32'sd1;
-                    cfg_requant_shift_by_phase[phase][ch] <= '0;
-                    cfg_requant_zero_point[phase][ch]     <= '0;
-                    cfg_requant_use_dyadic[phase][ch]     <= 1'b0;
-                end
-            end
             for (int slot = 0; slot < 2; slot++) begin
                 cfg_residual_enable[slot]          <= 1'b0;
                 cfg_residual_a_multiplier[slot]    <= 32'sd1;
@@ -234,6 +208,7 @@ module control_register_file #(
             cfg_dram_addr_weight   <= '0;
             cfg_dram_addr_bias     <= '0;
             cfg_dram_addr_out      <= '0;
+            cfg_dram_requant       <= '0;
             cfg_ln_num_chunks      <= '0;
             cfg_ln1_z_x            <= '0;
             cfg_ln1_z_y            <= '0;
@@ -267,25 +242,8 @@ module control_register_file #(
                 W_NUM_HEADS:          cfg_num_heads          <= cfg_wr_data[DIM_WIDTH-1:0];
                 W_HEAD_DIM:           cfg_head_dim           <= cfg_wr_data[DIM_WIDTH-1:0];
                 W_USE_RELU:           cfg_use_relu           <= cfg_wr_data[0];
-                W_REQUANT_SHIFT: begin
-                    cfg_requant_shift <= cfg_wr_data[7:0];
-                    for (int phase = 0; phase < REQUANT_PHASES; phase++) begin
-                        for (int ch = 0; ch < REQUANT_CHANNELS; ch++) begin
-                            cfg_requant_multiplier[phase][ch]     <= 32'sd1;
-                            cfg_requant_shift_by_phase[phase][ch] <= cfg_wr_data[7:0];
-                            cfg_requant_zero_point[phase][ch]     <= '0;
-                            cfg_requant_use_dyadic[phase][ch]     <= 1'b0;
-                        end
-                    end
-                end
+                W_DRAM_REQUANT:       cfg_dram_requant       <= cfg_wr_data;
                 W_GELU_Q_SCALE:       cfg_gelu_q_scale       <= cfg_wr_data[DIM_WIDTH-1:0];
-                W_REQUANT_PHASE_SEL:  cfg_requant_phase_sel  <= cfg_wr_data[3:0];
-                W_REQUANT_MULT:       cfg_requant_multiplier[cfg_requant_phase_sel][cfg_requant_channel_sel] <= cfg_wr_data;
-                W_REQUANT_CFG: begin
-                    cfg_requant_use_dyadic[cfg_requant_phase_sel][cfg_requant_channel_sel]     <= cfg_wr_data[31];
-                    cfg_requant_zero_point[cfg_requant_phase_sel][cfg_requant_channel_sel]     <= cfg_wr_data[15:8];
-                    cfg_requant_shift_by_phase[cfg_requant_phase_sel][cfg_requant_channel_sel] <= cfg_wr_data[7:0];
-                end
                 W_DRAM_ACT:           cfg_dram_addr_act      <= cfg_wr_data;
                 W_DRAM_WEIGHT:        cfg_dram_addr_weight   <= cfg_wr_data;
                 W_DRAM_BIAS:          cfg_dram_addr_bias     <= cfg_wr_data;
@@ -314,10 +272,6 @@ module control_register_file #(
                 W_AM_USE_SHIFT_WIN:   cfg_am_use_shift_win   <= cfg_wr_data[0];
                 W_SOFTMAX_SCALE_M:    cfg_softmax_input_scale_m <= cfg_wr_data;
                 W_SOFTMAX_SCALE_SHIFT:cfg_softmax_input_scale_shift <= cfg_wr_data[7:0];
-                W_REQUANT_CHANNEL_SEL: begin
-                    if (cfg_wr_data[$clog2(REQUANT_CHANNELS)-1:0] < REQUANT_CHANNELS)
-                        cfg_requant_channel_sel <= cfg_wr_data[$clog2(REQUANT_CHANNELS)-1:0];
-                end
                 W_RESIDUAL_SEL:       cfg_residual_sel <= cfg_wr_data[0];
                 W_RESIDUAL_A_MULT:    cfg_residual_a_multiplier[cfg_residual_sel] <= cfg_wr_data;
                 W_RESIDUAL_A_CFG: begin
@@ -356,16 +310,8 @@ module control_register_file #(
             W_NUM_HEADS:          cfg_rd_data = {16'd0, cfg_num_heads};
             W_HEAD_DIM:           cfg_rd_data = {16'd0, cfg_head_dim};
             W_USE_RELU:           cfg_rd_data = {31'd0, cfg_use_relu};
-            W_REQUANT_SHIFT:      cfg_rd_data = {24'd0, cfg_requant_shift};
+            W_DRAM_REQUANT:       cfg_rd_data = cfg_dram_requant;
             W_GELU_Q_SCALE:       cfg_rd_data = {16'd0, cfg_gelu_q_scale};
-            W_REQUANT_PHASE_SEL:  cfg_rd_data = {28'd0, cfg_requant_phase_sel};
-            W_REQUANT_MULT:       cfg_rd_data = cfg_requant_multiplier[cfg_requant_phase_sel][cfg_requant_channel_sel];
-            W_REQUANT_CFG:        cfg_rd_data = {
-                cfg_requant_use_dyadic[cfg_requant_phase_sel][cfg_requant_channel_sel],
-                15'd0,
-                cfg_requant_zero_point[cfg_requant_phase_sel][cfg_requant_channel_sel],
-                cfg_requant_shift_by_phase[cfg_requant_phase_sel][cfg_requant_channel_sel]
-            };
             W_DRAM_ACT:           cfg_rd_data = cfg_dram_addr_act;
             W_DRAM_WEIGHT:        cfg_rd_data = cfg_dram_addr_weight;
             W_DRAM_BIAS:          cfg_rd_data = cfg_dram_addr_bias;
@@ -392,7 +338,6 @@ module control_register_file #(
             W_AM_USE_SHIFT_WIN:   cfg_rd_data = {31'd0, cfg_am_use_shift_win};
             W_SOFTMAX_SCALE_M:    cfg_rd_data = cfg_softmax_input_scale_m;
             W_SOFTMAX_SCALE_SHIFT:cfg_rd_data = {24'd0, cfg_softmax_input_scale_shift};
-            W_REQUANT_CHANNEL_SEL:cfg_rd_data = {{(CFG_DATA_W-$clog2(REQUANT_CHANNELS)){1'b0}}, cfg_requant_channel_sel};
             W_RESIDUAL_SEL:       cfg_rd_data = {31'd0, cfg_residual_sel};
             W_RESIDUAL_A_MULT:    cfg_rd_data = cfg_residual_a_multiplier[cfg_residual_sel];
             W_RESIDUAL_A_CFG:     cfg_rd_data = {16'd0, cfg_residual_a_zero_point[cfg_residual_sel], cfg_residual_a_shift[cfg_residual_sel]};

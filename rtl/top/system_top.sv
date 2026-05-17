@@ -186,11 +186,6 @@ module system_top #(
     logic [DIM_WIDTH-1:0]       cfg_num_heads;
     logic [DIM_WIDTH-1:0]       cfg_head_dim;
     logic                       cfg_use_relu;
-    logic [7:0]                 cfg_requant_shift;
-    logic signed [31:0]         cfg_requant_multiplier [0:15][0:REQUANT_CHANNELS-1];
-    logic [7:0]                 cfg_requant_shift_by_phase [0:15][0:REQUANT_CHANNELS-1];
-    logic signed [DATA_WIDTH-1:0] cfg_requant_zero_point [0:15][0:REQUANT_CHANNELS-1];
-    logic                       cfg_requant_use_dyadic [0:15][0:REQUANT_CHANNELS-1];
     logic                       cfg_residual_enable [0:1];
     logic signed [31:0]         cfg_residual_a_multiplier [0:1];
     logic [7:0]                 cfg_residual_a_shift [0:1];
@@ -204,6 +199,7 @@ module system_top #(
     logic [31:0]                cfg_dram_addr_weight;
     logic [31:0]                cfg_dram_addr_bias;
     logic [31:0]                cfg_dram_addr_out;
+    logic [31:0]                cfg_dram_requant;
     logic [6:0]                 cfg_ln_num_chunks_raw;
     logic [LN_CHUNK_CNT_W-1:0]  cfg_ln_num_chunks;
     logic signed [7:0]          cfg_ln1_z_x;
@@ -230,6 +226,9 @@ module system_top #(
     logic [31:0]                cfg_dram_bias_v;
     logic [31:0]                cfg_dram_bias_proj;
     logic [31:0]                cfg_dram_bias_m1;
+    localparam int REQUANT_SLOT_DEPTH = (REQUANT_CHANNELS + SA_DIM - 1) / SA_DIM;
+    localparam int REQUANT_PARAM_ADDR_W = (REQUANT_SLOT_DEPTH > 1) ? $clog2(REQUANT_SLOT_DEPTH) : 1;
+    localparam int REQUANT_ROW_W = SA_DIM * (32 + 8 + DATA_WIDTH + 1);
     logic [31:0]                cfg_dram_bias_m2;
     logic [31:0]                cfg_dram_bias_rpb;
     logic [31:0]                cfg_dram_ln_norm1;
@@ -264,6 +263,10 @@ module system_top #(
     logic                                 ln_param_wr_en;
     logic [LN_PARAM_ADDR_W-1:0]           ln_param_wr_addr;
     logic [LN_PARAM_ROW_W-1:0]            ln_param_wr_data;
+    logic                                 requant_param_wr_en;
+    logic                                 requant_param_wr_slot;
+    logic [REQUANT_PARAM_ADDR_W-1:0]      requant_param_wr_addr;
+    logic [REQUANT_ROW_W-1:0]             requant_param_wr_data;
 
     // AB read-back: buffer_subsystem drives row/col, via_top returns data
     logic [AB_ADDR_W-1:0]                 ab_rd_row;
@@ -288,6 +291,7 @@ module system_top #(
     logic [BUF_ADDR_W-1:0]      via_xfer_len;
     logic [3:0]                 via_xfer_mem_phase;
     logic [DIM_WIDTH-1:0]       via_xfer_wt_tile_col;
+    logic                       via_xfer_requant_wr_slot;
     logic [DIM_WIDTH-1:0]       via_active_head_id;
 
     // =========================================================================
@@ -329,7 +333,6 @@ module system_top #(
     ) u_axilite_regs (
         .s_axi_aclk     (clk),
         .s_axi_aresetn  (rst_n),
-
         .s_axi_awaddr   (s_axi_awaddr),
         .s_axi_awvalid  (s_axi_awvalid),
         .s_axi_awready  (s_axi_awready),
@@ -386,11 +389,6 @@ module system_top #(
         .cfg_num_heads          (cfg_num_heads),
         .cfg_head_dim           (cfg_head_dim),
         .cfg_use_relu           (cfg_use_relu),
-        .cfg_requant_shift      (cfg_requant_shift),
-        .cfg_requant_multiplier (cfg_requant_multiplier),
-        .cfg_requant_shift_by_phase(cfg_requant_shift_by_phase),
-        .cfg_requant_zero_point (cfg_requant_zero_point),
-        .cfg_requant_use_dyadic (cfg_requant_use_dyadic),
         .cfg_residual_enable    (cfg_residual_enable),
         .cfg_residual_a_multiplier(cfg_residual_a_multiplier),
         .cfg_residual_a_shift   (cfg_residual_a_shift),
@@ -404,6 +402,7 @@ module system_top #(
         .cfg_dram_addr_weight   (cfg_dram_addr_weight),
         .cfg_dram_addr_bias     (cfg_dram_addr_bias),
         .cfg_dram_addr_out      (cfg_dram_addr_out),
+        .cfg_dram_requant       (cfg_dram_requant),
         .cfg_ln_num_chunks      (cfg_ln_num_chunks_raw),
         .cfg_ln1_z_x            (cfg_ln1_z_x),
         .cfg_ln1_z_y            (cfg_ln1_z_y),
@@ -518,6 +517,7 @@ module system_top #(
         .BIAS_ADDR_W     (BIAS_ADDR_W),
         .AB_ADDR_W       (AB_ADDR_W),
         .LN_MAX_CHUNKS   (LN_MAX_CHUNKS),
+        .REQUANT_CHANNELS(REQUANT_CHANNELS),
         .DIM_W           (DIM_WIDTH),
         .SM_VECTOR_DIM   (SM_VECTOR_DIM)
     ) u_buffer_subsystem (
@@ -533,6 +533,7 @@ module system_top #(
         .unpack_type  (unpack_type),
         .unpack_target_phase (via_xfer_mem_phase),
         .unpack_wt_tile_col (via_xfer_wt_tile_col),
+        .unpack_requant_slot (via_xfer_requant_wr_slot),
 
         // From mem_controller (DMA write fanout)
         .buf_act_a_wr_en   (buf_act_a_wr_en),
@@ -571,6 +572,11 @@ module system_top #(
         .ln_param_wr_en    (ln_param_wr_en),
         .ln_param_wr_addr  (ln_param_wr_addr),
         .ln_param_wr_data  (ln_param_wr_data),
+
+        .requant_param_wr_en   (requant_param_wr_en),
+        .requant_param_wr_slot (requant_param_wr_slot),
+        .requant_param_wr_addr (requant_param_wr_addr),
+        .requant_param_wr_data (requant_param_wr_data),
 
         .unpack_busy       (),
         .pack_busy         ()
@@ -639,11 +645,6 @@ module system_top #(
         .cfg_num_heads          (cfg_num_heads),
         .cfg_head_dim           (cfg_head_dim),
         .cfg_use_relu           (cfg_use_relu),
-        .cfg_requant_shift      (cfg_requant_shift),
-        .cfg_requant_multiplier (cfg_requant_multiplier),
-        .cfg_requant_shift_by_phase(cfg_requant_shift_by_phase),
-        .cfg_requant_zero_point (cfg_requant_zero_point),
-        .cfg_requant_use_dyadic (cfg_requant_use_dyadic),
         .cfg_residual_enable    (cfg_residual_enable),
         .cfg_residual_a_multiplier(cfg_residual_a_multiplier),
         .cfg_residual_a_shift   (cfg_residual_a_shift),
@@ -689,6 +690,11 @@ module system_top #(
         .ln_param_wr_addr (ln_param_wr_addr),
         .ln_param_wr_data (ln_param_wr_data),
 
+        .requant_param_wr_en   (requant_param_wr_en),
+        .requant_param_wr_slot (requant_param_wr_slot),
+        .requant_param_wr_addr (requant_param_wr_addr),
+        .requant_param_wr_data (requant_param_wr_data),
+
         // AB read-back path — base driven by AGU inside via_top (AB_OUT_BASE)
         .ab_rd_row  (ab_rd_row),
         .ab_rd_col  (ab_rd_col),
@@ -701,6 +707,7 @@ module system_top #(
         .xfer_busy              (xfer_busy),
         .ctrl_mem_target_phase  (via_xfer_mem_phase),
         .ctrl_mem_wt_tile_col   (via_xfer_wt_tile_col),
+        .ctrl_mem_requant_wr_slot(via_xfer_requant_wr_slot),
         .ctrl_active_head_id    (via_active_head_id)
     );
 
@@ -725,9 +732,11 @@ module system_top #(
         .cfg_M             (cfg_m_dim),
         .cfg_C             (cfg_c_dim),
         .cfg_C_mlp         (cfg_c_mlp_dim),
+        .cfg_head_dim      (cfg_head_dim),
         .cfg_ln_num_chunks (cfg_ln_num_chunks),
         .cfg_dram_act      (cfg_dram_addr_act),
         .cfg_dram_out      (cfg_dram_addr_out),
+        .cfg_dram_requant  (cfg_dram_requant),
 
         .cfg_dram_wt_q     (cfg_dram_wt_q),
         .cfg_dram_wt_k     (cfg_dram_wt_k),

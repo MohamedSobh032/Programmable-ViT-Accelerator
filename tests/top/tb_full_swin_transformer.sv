@@ -378,6 +378,7 @@ module tb_full_swin_transformer;
     localparam int P_S              = 4;
     localparam int P_V              = 6;
     localparam int P_PROJ           = 7;
+    localparam int P_NORM1          = 8;
     localparam int P_MLP_GEMM1      = 9;
     localparam int P_MLP_GEMM2      = 11;
 
@@ -577,11 +578,17 @@ module tb_full_swin_transformer;
 
     bit block_watchdog_active = 1'b0;
     bit window_watchdog_active = 1'b0;
+    bit dbg_stage1_probe_active = 1'b0;
     int watchdog_stage = -1;
     int watchdog_block = -1;
     int watchdog_window = -1;
     longint unsigned block_deadline_cycle = 0;
     longint unsigned window_deadline_cycle = 0;
+    int dbg_stage1_nl_seen_pre_norm1 = 0;
+    int dbg_stage1_nl_seen_q = 0;
+    int dbg_stage1_nl_seen_norm2 = 0;
+    int dbg_stage1_nl_seen_mlp1 = 0;
+    int dbg_stage1_nl_seen_mlp2 = 0;
 
     always_ff @(posedge clk) begin
         int active_busy_count;
@@ -738,6 +745,19 @@ module tb_full_swin_transformer;
         window_deadline_cycle = 0;
     endtask
 
+    task automatic arm_stage1_probe();
+        dbg_stage1_probe_active = 1'b1;
+        dbg_stage1_nl_seen_pre_norm1 = 0;
+        dbg_stage1_nl_seen_q = 0;
+        dbg_stage1_nl_seen_norm2 = 0;
+        dbg_stage1_nl_seen_mlp1 = 0;
+        dbg_stage1_nl_seen_mlp2 = 0;
+    endtask
+
+    task automatic disarm_stage1_probe();
+        dbg_stage1_probe_active = 1'b0;
+    endtask
+
     task automatic wait_cycles_with_watchdog(input int cycles, input string ctx);
         for (int i = 0; i < cycles; i++) begin
             @(posedge clk);
@@ -808,6 +828,106 @@ module tb_full_swin_transformer;
         endcase
         $display("[TB] Loaded GELU LUT from %s", lut_path);
     endtask
+
+    always_ff @(posedge clk) begin
+        automatic logic [3:0] cs;
+
+        if (rst_n && dbg_stage1_probe_active) begin
+            cs = u_stage1.dut.u_via_top.phase_id;
+            if (u_stage1.dut.u_via_top.u_processing_core.nl_out_valid) begin
+                if ((cs == P_NORM1) && !u_stage1.dut.u_via_top.ctrl_norm_stage_is_mlp
+                        && (dbg_stage1_nl_seen_pre_norm1 == 0)) begin
+                    $display(
+                        "[TB][DBG] s1 pre_norm1 first NL: row=%0d col=%0d data[0]=%0d data[1]=%0d data[15]=%0d src[0]=%0d src[1]=%0d src[15]=%0d",
+                        u_stage1.dut.u_via_top.agu_wr_ab_row,
+                        u_stage1.dut.u_via_top.agu_wr_ab_col,
+                        u_stage1.dut.u_via_top.u_processing_core.nl_out_data[0],
+                        u_stage1.dut.u_via_top.u_processing_core.nl_out_data[1],
+                        u_stage1.dut.u_via_top.u_processing_core.nl_out_data[15],
+                        u_stage1.dut.u_via_top.u_processing_core.nl_src_data[0],
+                        u_stage1.dut.u_via_top.u_processing_core.nl_src_data[1],
+                        u_stage1.dut.u_via_top.u_processing_core.nl_src_data[15]
+                    );
+                    $display(
+                        "[TB][DBG] s1 pre_norm1 LN cfg: chunks=%0d z_x=%0d z_y=%0d n_gamma=%0d rd_addr=%0d gamma[0]=%0d gamma[1]=%0d gamma[15]=%0d beta[0]=%0d beta[1]=%0d beta[15]=%0d",
+                        u_stage1.dut.cfg_ln_num_chunks,
+                        $signed(u_stage1.dut.cfg_ln1_z_x),
+                        $signed(u_stage1.dut.cfg_ln1_z_y),
+                        u_stage1.dut.cfg_ln1_n_gamma,
+                        u_stage1.dut.u_via_top.u_processing_core.ln_param_rd_addr,
+                        u_stage1.dut.u_via_top.u_processing_core.ln_param_gamma[0],
+                        u_stage1.dut.u_via_top.u_processing_core.ln_param_gamma[1],
+                        u_stage1.dut.u_via_top.u_processing_core.ln_param_gamma[15],
+                        u_stage1.dut.u_via_top.u_processing_core.ln_param_beta[0],
+                        u_stage1.dut.u_via_top.u_processing_core.ln_param_beta[1],
+                        u_stage1.dut.u_via_top.u_processing_core.ln_param_beta[15]
+                    );
+                    dbg_stage1_nl_seen_pre_norm1 <= 1;
+                end
+
+                if ((cs == P_QKV_Q) && (dbg_stage1_nl_seen_q == 0)) begin
+                    $display(
+                        "[TB][DBG] s1 q first NL: row=%0d col=%0d data[0]=%0d data[1]=%0d data[15]=%0d src[0]=%0d src[1]=%0d src[15]=%0d",
+                        u_stage1.dut.u_via_top.agu_wr_ab_row,
+                        u_stage1.dut.u_via_top.agu_wr_ab_col,
+                        u_stage1.dut.u_via_top.u_processing_core.nl_out_data[0],
+                        u_stage1.dut.u_via_top.u_processing_core.nl_out_data[1],
+                        u_stage1.dut.u_via_top.u_processing_core.nl_out_data[15],
+                        u_stage1.dut.u_via_top.u_processing_core.nl_src_data[0],
+                        u_stage1.dut.u_via_top.u_processing_core.nl_src_data[1],
+                        u_stage1.dut.u_via_top.u_processing_core.nl_src_data[15]
+                    );
+                    dbg_stage1_nl_seen_q <= 1;
+                end
+
+                if ((cs == P_NORM1) && u_stage1.dut.u_via_top.ctrl_norm_stage_is_mlp
+                        && (dbg_stage1_nl_seen_norm2 == 0)) begin
+                    $display(
+                        "[TB][DBG] s1 norm2 first NL: row=%0d col=%0d data[0]=%0d data[1]=%0d data[15]=%0d src[0]=%0d src[1]=%0d src[15]=%0d",
+                        u_stage1.dut.u_via_top.agu_wr_ab_row,
+                        u_stage1.dut.u_via_top.agu_wr_ab_col,
+                        u_stage1.dut.u_via_top.u_processing_core.nl_out_data[0],
+                        u_stage1.dut.u_via_top.u_processing_core.nl_out_data[1],
+                        u_stage1.dut.u_via_top.u_processing_core.nl_out_data[15],
+                        u_stage1.dut.u_via_top.u_processing_core.nl_src_data[0],
+                        u_stage1.dut.u_via_top.u_processing_core.nl_src_data[1],
+                        u_stage1.dut.u_via_top.u_processing_core.nl_src_data[15]
+                    );
+                    dbg_stage1_nl_seen_norm2 <= 1;
+                end
+
+                if ((cs == P_MLP_GEMM1) && (dbg_stage1_nl_seen_mlp1 == 0)) begin
+                    $display(
+                        "[TB][DBG] s1 mlp1 first NL: row=%0d col=%0d data[0]=%0d data[1]=%0d data[15]=%0d src[0]=%0d src[1]=%0d src[15]=%0d",
+                        u_stage1.dut.u_via_top.agu_wr_ab_row,
+                        u_stage1.dut.u_via_top.agu_wr_ab_col,
+                        u_stage1.dut.u_via_top.u_processing_core.nl_out_data[0],
+                        u_stage1.dut.u_via_top.u_processing_core.nl_out_data[1],
+                        u_stage1.dut.u_via_top.u_processing_core.nl_out_data[15],
+                        u_stage1.dut.u_via_top.u_processing_core.nl_src_data[0],
+                        u_stage1.dut.u_via_top.u_processing_core.nl_src_data[1],
+                        u_stage1.dut.u_via_top.u_processing_core.nl_src_data[15]
+                    );
+                    dbg_stage1_nl_seen_mlp1 <= 1;
+                end
+
+                if ((cs == P_MLP_GEMM2) && (dbg_stage1_nl_seen_mlp2 == 0)) begin
+                    $display(
+                        "[TB][DBG] s1 mlp2 first NL: row=%0d col=%0d data[0]=%0d data[1]=%0d data[15]=%0d src[0]=%0d src[1]=%0d src[15]=%0d",
+                        u_stage1.dut.u_via_top.agu_wr_ab_row,
+                        u_stage1.dut.u_via_top.agu_wr_ab_col,
+                        u_stage1.dut.u_via_top.u_processing_core.nl_out_data[0],
+                        u_stage1.dut.u_via_top.u_processing_core.nl_out_data[1],
+                        u_stage1.dut.u_via_top.u_processing_core.nl_out_data[15],
+                        u_stage1.dut.u_via_top.u_processing_core.nl_src_data[0],
+                        u_stage1.dut.u_via_top.u_processing_core.nl_src_data[1],
+                        u_stage1.dut.u_via_top.u_processing_core.nl_src_data[15]
+                    );
+                    dbg_stage1_nl_seen_mlp2 <= 1;
+                end
+            end
+        end
+    end
 
     task automatic axi_write(
         input int stage_slot,
@@ -1524,6 +1644,122 @@ module tb_full_swin_transformer;
         end
     endtask
 
+    task automatic debug_check_stage1_cfg();
+        int idx;
+
+        if (u_stage1.dut.cfg_m_dim !== cfg_words[2])
+            $display("[TB][DBG] s1 cfg_m_dim mismatch got=%0d exp=%0d", u_stage1.dut.cfg_m_dim, cfg_words[2]);
+        if (u_stage1.dut.cfg_c_dim !== cfg_words[3])
+            $display("[TB][DBG] s1 cfg_c_dim mismatch got=%0d exp=%0d", u_stage1.dut.cfg_c_dim, cfg_words[3]);
+        if (u_stage1.dut.cfg_c_mlp_dim !== cfg_words[4])
+            $display("[TB][DBG] s1 cfg_c_mlp_dim mismatch got=%0d exp=%0d", u_stage1.dut.cfg_c_mlp_dim, cfg_words[4]);
+        if (u_stage1.dut.cfg_num_heads !== cfg_words[5])
+            $display("[TB][DBG] s1 cfg_num_heads mismatch got=%0d exp=%0d", u_stage1.dut.cfg_num_heads, cfg_words[5]);
+        if (u_stage1.dut.cfg_head_dim !== cfg_words[6])
+            $display("[TB][DBG] s1 cfg_head_dim mismatch got=%0d exp=%0d", u_stage1.dut.cfg_head_dim, cfg_words[6]);
+        if (u_stage1.dut.cfg_dram_wt_q !== DRAM_WT_Q)
+            $display("[TB][DBG] s1 cfg_dram_wt_q mismatch got=0x%08h exp=0x%08h", u_stage1.dut.cfg_dram_wt_q, DRAM_WT_Q);
+        if (u_stage1.dut.cfg_dram_bias_rpb !== DRAM_BIAS_RPB)
+            $display("[TB][DBG] s1 cfg_dram_bias_rpb mismatch got=0x%08h exp=0x%08h", u_stage1.dut.cfg_dram_bias_rpb, DRAM_BIAS_RPB);
+
+        idx = P_QKV_Q * MAX_REQUANT_CHANNELS;
+        if (u_stage1.dut.cfg_requant_multiplier[P_QKV_Q][0] !== mem_requant_multiplier[idx])
+            $display("[TB][DBG] s1 Q requant mult mismatch got=%0d exp=%0d", u_stage1.dut.cfg_requant_multiplier[P_QKV_Q][0], mem_requant_multiplier[idx]);
+        if (u_stage1.dut.cfg_requant_shift_by_phase[P_QKV_Q][0] !== mem_requant_shift[idx])
+            $display("[TB][DBG] s1 Q requant shift mismatch got=%0d exp=%0d", u_stage1.dut.cfg_requant_shift_by_phase[P_QKV_Q][0], mem_requant_shift[idx]);
+        if (u_stage1.dut.cfg_requant_zero_point[P_QKV_Q][0] !== mem_requant_zero_point[idx])
+            $display("[TB][DBG] s1 Q requant zp mismatch got=%0d exp=%0d", u_stage1.dut.cfg_requant_zero_point[P_QKV_Q][0], mem_requant_zero_point[idx]);
+
+        idx = P_MLP_GEMM1 * MAX_REQUANT_CHANNELS;
+        if (u_stage1.dut.cfg_requant_multiplier[P_MLP_GEMM1][0] !== mem_requant_multiplier[idx])
+            $display("[TB][DBG] s1 MLP1 requant mult mismatch got=%0d exp=%0d", u_stage1.dut.cfg_requant_multiplier[P_MLP_GEMM1][0], mem_requant_multiplier[idx]);
+    endtask
+
+    task automatic debug_check_stage1_block0_fmib();
+        int mismatch_count;
+
+        mismatch_count = 0;
+        for (int beat = 0; beat < S1_C_DIM * MAX_M_TILES * BEATS_PER_ROW; beat++) begin
+            logic [AXI_DATA_W-1:0] got_word;
+            logic [AXI_DATA_W-1:0] exp_word;
+            int col;
+            int m_tile;
+            int s;
+
+            exp_word = '0;
+            col = beat / (MAX_M_TILES * BEATS_PER_ROW);
+            m_tile = (beat / BEATS_PER_ROW) % MAX_M_TILES;
+            s = beat % BEATS_PER_ROW;
+            for (int e = 0; e < ELEMS_PER_BEAT; e++) begin
+                int lane;
+                int src_idx;
+                lane = s * ELEMS_PER_BEAT + e;
+                if (lane < SA_DIM) begin
+                    src_idx = (m_tile * S1_C_DIM + col) * SA_DIM + lane;
+                    exp_word[e*8 +: 8] = mem_fmib_x[src_idx];
+                end
+            end
+
+            node_get_dram_word(1, (DRAM_ACT >> DRAM_ADDR_SHIFT) + beat, got_word);
+            if (got_word !== exp_word) begin
+                if (mismatch_count < 8) begin
+                    $display(
+                        "[TB][DBG] s1 fmib beat %0d mismatch got=%h exp=%h col=%0d tile=%0d s=%0d",
+                        beat,
+                        got_word,
+                        exp_word,
+                        col,
+                        m_tile,
+                        s
+                    );
+                end
+                mismatch_count++;
+            end
+        end
+        if (mismatch_count != 0)
+            $display("[TB][DBG] s1 fmib total mismatches=%0d", mismatch_count);
+    endtask
+
+    task automatic debug_check_stage1_block0_rpb();
+        for (int beat = 0; beat < 4; beat++) begin
+            logic [AXI_DATA_W-1:0] got_word;
+            logic [AXI_DATA_W-1:0] exp_word;
+            int head;
+            int row;
+            int chunk;
+            int s;
+
+            exp_word = '0;
+            head = 0;
+            row = (beat / (RPB_ROW_WORDS * BIAS_BEATS_PER_ROW)) % SM_VECTOR_DIM;
+            chunk = (beat / BIAS_BEATS_PER_ROW) % RPB_ROW_WORDS;
+            s = beat % BIAS_BEATS_PER_ROW;
+            for (int e = 0; e < ELEMS_PER_BIAS_BEAT; e++) begin
+                int lane;
+                int col;
+                int idx;
+                lane = s * ELEMS_PER_BIAS_BEAT + e;
+                col = chunk * SA_DIM + lane;
+                idx = head * SM_VECTOR_DIM * RPB_ROW_STRIDE + row * RPB_ROW_STRIDE + col;
+                if (col < SM_VECTOR_DIM)
+                    exp_word[e*BIAS_WIDTH +: BIAS_WIDTH] = mem_b_rpb[idx];
+            end
+
+            node_get_dram_word(1, (DRAM_BIAS_RPB >> DRAM_ADDR_SHIFT) + beat, got_word);
+            if (got_word !== exp_word) begin
+                $display(
+                    "[TB][DBG] s1 rpb beat %0d mismatch got=%h exp=%h row=%0d chunk=%0d s=%0d",
+                    beat,
+                    got_word,
+                    exp_word,
+                    row,
+                    chunk,
+                    s
+                );
+            end
+        end
+    endtask
+
     system_top_stage_node #(
         .DATA_WIDTH(DATA_WIDTH), .ACC_WIDTH(ACC_WIDTH), .DIM_WIDTH(DIM_WIDTH), .BIAS_WIDTH(BIAS_WIDTH), .SA_DIM(SA_DIM),
         .REQUANT_CHANNELS(S0_C_MLP_DIM), .FMIB_DEPTH(S0_FMIB_DEPTH), .WT_DEPTH(S0_WT_DEPTH), .BIAS_DEPTH(S0_BIAS_DEPTH),
@@ -1692,12 +1928,21 @@ module tb_full_swin_transformer;
                             debug_check_stage0_block1_fmib();
                             debug_check_stage0_block1_rpb();
                         end
+                        if ((stage == 1) && (block == 0) && (window_start_idx == 0)) begin
+                            debug_check_stage1_cfg();
+                            debug_check_stage1_block0_fmib();
+                            debug_check_stage1_block0_rpb();
+                        end
                     end else begin
                         program_window_edge_cfg(stage);
                     end
                     node_clear_output_capture(stage);
+                    if ((stage == 1) && (block == 0) && (window_index == 0))
+                        arm_stage1_probe();
                     wait_for_irq_rise(stage, stage, block, window_index);
                     verify_window_output(stage, stage, block, window_index, c_dim);
+                    if ((stage == 1) && (block == 0) && (window_index == 0))
+                        disarm_stage1_probe();
                     stop_window_watchdog();
                 end
 

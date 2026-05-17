@@ -24,6 +24,7 @@
 //                   011: MRU → LN param (LayerNorm parameter buffer; assembled
 //                                        by buffer_subsystem from 2-beat pairs)
 //                   100: MWU ← AB       (Activation Buffer write-back to DRAM)
+//                   101: MRU → requant  (packed requant rows via buffer_subsystem)
 //     xfer_addr   = DRAM byte address
 //     xfer_len    = number of 128-bit beats
 //
@@ -52,7 +53,7 @@ module mem_controller #(
 
     // ── From Control Unit ───────────────────────────────────────────────────
     input  logic                        xfer_start,
-    input  logic [2:0]                  xfer_type,      // 000=FMIB, 001=WT, 010=BIAS, 011=LN, 100=write
+    input  logic [2:0]                  xfer_type,      // 000=FMIB, 001=WT, 010=BIAS, 011=LN, 100=write, 101=requant
     input  logic [AXI_ADDR_W-1:0]       xfer_addr,      // DRAM address
     input  logic [BUF_ADDR_W-1:0]       xfer_len,       // num beats
 
@@ -201,9 +202,9 @@ module mem_controller #(
     // MRU buffer write port routing
     // =========================================================================
     // Route MRU's write output to the correct buffer based on xfer_type_r.
-    // For LN param transfers (011), beats are routed through the WT channel
-    // so buffer_subsystem can see the DMA beat pulses and assemble them into
-    // LN parameter rows internally.
+    // For LN param transfers (011) and requant transfers (101), beats are
+    // routed through the WT channel so buffer_subsystem can assemble the
+    // wider logical rows internally.
     always_comb begin
         // Default: all buffer writes disabled
         buf_act_a_wr_en   = 1'b0;
@@ -220,6 +221,7 @@ module mem_controller #(
             3'b001:  buf_wt_a_wr_en   = mru_buf_wr_en;  // MRU → WT
             3'b010:  buf_bias_a_wr_en = mru_buf_wr_en;   // MRU → BIAS
             3'b011:  buf_wt_a_wr_en   = mru_buf_wr_en;   // MRU → LN params (via WT channel)
+            3'b101:  buf_wt_a_wr_en   = mru_buf_wr_en;   // MRU → requant params (via WT channel)
             default: ;  // 3'b100 = MWU write transfer, MRU not used
         endcase
     end

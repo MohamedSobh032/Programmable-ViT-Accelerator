@@ -64,6 +64,7 @@ vlog -sv ./rtl/control/agu_core.sv
 
 # ── Processing core + top ─────────────────────────────────────────────────────
 vlog -sv ./rtl/top/non_linear_block.sv
+vlog -sv ./rtl/top/requant_param_buf.sv
 vlog -sv ./rtl/top/processing_core.sv
 vlog -sv ./rtl/top/via_top.sv
 vlog -sv ./rtl/top/system_top.sv

@@ -16,7 +16,9 @@ module dram_address_handler #(
     parameter int ELEMS_PER_BEAT = AXI_DATA_W / DATA_WIDTH,
     parameter int BIAS_BEATS_PER_ROW = (SA_DIM * BIAS_WIDTH + AXI_DATA_W - 1) / AXI_DATA_W,
     // Beats required to deliver one SA_DIM-wide logical row.
-    parameter int BEATS_PER_ROW  = (SA_DIM * DATA_WIDTH + AXI_DATA_W - 1) / AXI_DATA_W
+    parameter int BEATS_PER_ROW  = (SA_DIM * DATA_WIDTH + AXI_DATA_W - 1) / AXI_DATA_W,
+    parameter int REQUANT_ROW_W  = SA_DIM * (32 + 8 + DATA_WIDTH + 1),
+    parameter int REQUANT_BEATS_PER_ROW = (REQUANT_ROW_W + AXI_DATA_W - 1) / AXI_DATA_W
 )(
     // ==== Memory controller interface (controller-driven DMA) ====
     input logic  [2:0]                        xfer_type,
@@ -27,9 +29,11 @@ module dram_address_handler #(
     input  logic [DIM_WIDTH-1:0]              cfg_M,
     input  logic [DIM_WIDTH-1:0]              cfg_C,
     input  logic [DIM_WIDTH-1:0]              cfg_C_mlp,
+    input  logic [DIM_WIDTH-1:0]              cfg_head_dim,
     input  logic [LN_CHUNK_CNT_W-1:0]         cfg_ln_num_chunks,
     input  logic [AXI_ADDR_W-1:0]             cfg_dram_act,
     input  logic [AXI_ADDR_W-1:0]             cfg_dram_out,
+    input  logic [AXI_ADDR_W-1:0]             cfg_dram_requant,
     
     // ==== Per-phase DRAM bases (supplied by system_top CRF, words 25..37) ====
     input  logic [AXI_ADDR_W-1:0]             cfg_dram_wt_q,
@@ -68,12 +72,19 @@ module dram_address_handler #(
     logic [31:0]                      wt_tile_idx;
     logic [31:0]                      wt_tile_byte_offset;
     logic [31:0]                      rpb_head_byte_offset;
+    logic [31:0]                      requant_phase_span_beats;
+    logic [31:0]                      requant_phase_byte_offset;
     assign xfer_len = BUF_ADDR_W'(via_xfer_len_wide);
     assign wt_tile_idx = 32'(mem_wt_tile_col) / 32'(SA_DIM);
     assign rpb_head_byte_offset = 32'(active_head_id)
                                 * 32'(SM_VECTOR_DIM)
                                 * (((32'(SM_VECTOR_DIM) + 32'(SA_DIM) - 1) / 32'(SA_DIM)) * 32'(SA_DIM))
                                 * 32'(BIAS_WIDTH / 8);
+    assign requant_phase_span_beats = ((32'(cfg_C_mlp) + 32'(SA_DIM) - 1) / 32'(SA_DIM))
+                                    * 32'(REQUANT_BEATS_PER_ROW);
+    assign requant_phase_byte_offset = 32'(mem_target_phase)
+                                     * requant_phase_span_beats
+                                     * 32'(AXI_DATA_W / 8);
 
     // Phase encoding — must match controller_core localparams exactly.
     localparam logic [3:0] VT_P_IDLE       = 4'd0;
@@ -107,6 +118,7 @@ module dram_address_handler #(
     //   3'b010  BIAS     — bias vector,              triggered on Q/K/V/GEMM1/GEMM2 (no PROJ bias)
     //   3'b011  LN       — LayerNorm gamma+beta,     triggered on NORM1/NORM2
     //   3'b100  WRITEBACK— AB_OUT → DRAM,            triggered on VT_P_WRITEBACK
+    //   3'b101  REQUANT  — packed per-row requant tables for SA phases
     always_comb begin
         xfer_addr         = '0;
         via_xfer_len_wide = '0;
@@ -255,6 +267,28 @@ module dram_address_handler #(
                                   * ((32'(cfg_C) + 32'(SA_DIM) - 1) / 32'(SA_DIM))
                                   * 32'(SA_DIM)
                                   / 32'(ELEMS_PER_BEAT);
+            end
+
+            3'b101: begin
+                xfer_addr = cfg_dram_requant + AXI_ADDR_W'(requant_phase_byte_offset);
+                case (mem_target_phase)
+                    VT_P_S: begin
+                        via_xfer_len_wide = ((32'(cfg_M) + 32'(SA_DIM) - 1) / 32'(SA_DIM))
+                                          * 32'(REQUANT_BEATS_PER_ROW);
+                    end
+                    VT_P_V: begin
+                        via_xfer_len_wide = ((32'(cfg_head_dim) + 32'(SA_DIM) - 1) / 32'(SA_DIM))
+                                          * 32'(REQUANT_BEATS_PER_ROW);
+                    end
+                    VT_P_MLP_GEMM1: begin
+                        via_xfer_len_wide = ((32'(cfg_C_mlp) + 32'(SA_DIM) - 1) / 32'(SA_DIM))
+                                          * 32'(REQUANT_BEATS_PER_ROW);
+                    end
+                    default: begin
+                        via_xfer_len_wide = ((32'(cfg_C) + 32'(SA_DIM) - 1) / 32'(SA_DIM))
+                                          * 32'(REQUANT_BEATS_PER_ROW);
+                    end
+                endcase
             end
 
             default: begin

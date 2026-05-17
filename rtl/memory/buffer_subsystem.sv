@@ -24,6 +24,7 @@
 //     010 → BIAS  (bias_wr_*)
 //     011 → LN param buffer (BEATS_PER_ROW γ-beats then BEATS_PER_ROW β-beats
 //                            assembled into one (γ ‖ β) row)
+//     101 → requant parameter buffer (packed multiplier/shift/zp/dyadic rows)
 //
 // ── MWU Packer (Compute → DMA) ─────────────────────────────────────────────
 //
@@ -69,7 +70,11 @@ module buffer_subsystem #(
     parameter int BEATS_PER_ROW   = (SA_DIM * DATA_WIDTH) / AXI_DATA_W,   // e.g. 1 for SA_DIM=16
     parameter int BIAS_ELEMS_PER_BEAT = AXI_DATA_W / BIAS_WIDTH,
     parameter int BIAS_BEATS_PER_ROW  = (SA_DIM * BIAS_WIDTH + AXI_DATA_W - 1) / AXI_DATA_W,
-    parameter int MAX_UNPACK_BEATS    = (BIAS_BEATS_PER_ROW > BEATS_PER_ROW) ? BIAS_BEATS_PER_ROW : BEATS_PER_ROW,
+        parameter int MAX_UNPACK_BEATS    = (BIAS_BEATS_PER_ROW > BEATS_PER_ROW)
+                                                                            ? ((BIAS_BEATS_PER_ROW > ((SA_DIM * (32 + 8 + DATA_WIDTH + 1) + AXI_DATA_W - 1) / AXI_DATA_W))
+                                                                                ? BIAS_BEATS_PER_ROW : ((SA_DIM * (32 + 8 + DATA_WIDTH + 1) + AXI_DATA_W - 1) / AXI_DATA_W))
+                                                                            : ((BEATS_PER_ROW > ((SA_DIM * (32 + 8 + DATA_WIDTH + 1) + AXI_DATA_W - 1) / AXI_DATA_W))
+                                                                                ? BEATS_PER_ROW : ((SA_DIM * (32 + 8 + DATA_WIDTH + 1) + AXI_DATA_W - 1) / AXI_DATA_W)),
 
     // LN parameter buffer (C2: signed INT8 M_gamma + signed INT16 b_int)
     parameter int LN_MAX_CHUNKS    = 96,
@@ -83,6 +88,15 @@ module buffer_subsystem #(
     parameter int LN_BEATS_BETA    = (LN_BETA_BITS  + AXI_DATA_W - 1) / AXI_DATA_W,
     parameter int LN_BEAT_CNT_W    = $clog2((LN_BEATS_BETA > LN_BEATS_GAMMA ?
                                              LN_BEATS_BETA : LN_BEATS_GAMMA) + 1),
+
+    // Requant parameter buffer row assembly
+    parameter int REQUANT_CHANNELS   = 384,
+    parameter int REQUANT_ROW_W      = SA_DIM * (32 + 8 + DATA_WIDTH + 1),
+    parameter int REQUANT_PAD_W      = ((REQUANT_ROW_W + AXI_DATA_W - 1) / AXI_DATA_W) * AXI_DATA_W,
+    parameter int REQUANT_BEATS_PER_ROW = (REQUANT_ROW_W + AXI_DATA_W - 1) / AXI_DATA_W,
+    parameter int REQUANT_PARAM_ADDR_W = (((REQUANT_CHANNELS + SA_DIM - 1) / SA_DIM) > 1)
+                                      ? $clog2((REQUANT_CHANNELS + SA_DIM - 1) / SA_DIM) : 1,
+    parameter int REQUANT_BEAT_CNT_W = $clog2(REQUANT_BEATS_PER_ROW + 1),
 
     // Runtime M-dimension width (element-space)
     parameter int DIM_W = 16
@@ -102,6 +116,7 @@ module buffer_subsystem #(
     input  logic [2:0]                        unpack_type,   // 000/001/010/011 selector
     input  logic [3:0]                        unpack_target_phase, // controller P_* phase id (live)
     input  logic [DIM_W-1:0]                  unpack_wt_tile_col,
+    input  logic                              unpack_requant_slot,
 
     // ── DMA side: from mem_controller ────────────────────────────────────
     input  logic                              buf_act_a_wr_en,
@@ -153,6 +168,12 @@ module buffer_subsystem #(
     output logic [LN_PARAM_ADDR_W-1:0]        ln_param_wr_addr,
     output logic [LN_PARAM_ROW_W-1:0]         ln_param_wr_data,
 
+    // Requant parameter buffer write port (assembled from packed rows)
+    output logic                              requant_param_wr_en,
+    output logic                              requant_param_wr_slot,
+    output logic [REQUANT_PARAM_ADDR_W-1:0]   requant_param_wr_addr,
+    output logic [REQUANT_ROW_W-1:0]          requant_param_wr_data,
+
     // Status (informational)
     output logic                              unpack_busy,
     output logic                              pack_busy
@@ -186,6 +207,7 @@ module buffer_subsystem #(
             3'b001:  begin dma_beat_valid = buf_wt_a_wr_en;   dma_beat_data = buf_wt_a_wr_data;   end
             3'b010:  begin dma_beat_valid = buf_bias_a_wr_en;  dma_beat_data = buf_bias_a_wr_data;  end
             3'b011:  begin dma_beat_valid = buf_wt_a_wr_en;   dma_beat_data = buf_wt_a_wr_data;   end // LN uses WT channel
+            3'b101:  begin dma_beat_valid = buf_wt_a_wr_en;   dma_beat_data = buf_wt_a_wr_data;   end // requant uses WT channel
             default: begin dma_beat_valid = 1'b0;              dma_beat_data = '0; end
         endcase
     end
@@ -199,9 +221,12 @@ module buffer_subsystem #(
 
     assign unpack_beats_per_row = (unpack_type_r == 3'b010)
                                 ? $clog2(MAX_UNPACK_BEATS + 1)'(BIAS_BEATS_PER_ROW)
+                                : (unpack_type_r == 3'b101)
+                                ? $clog2(MAX_UNPACK_BEATS + 1)'(REQUANT_BEATS_PER_ROW)
                                 : $clog2(MAX_UNPACK_BEATS + 1)'(BEATS_PER_ROW);
     assign commit_row     = dma_beat_valid && unpack_busy
                             && (unpack_type_r != 3'b011)
+                            && (unpack_type_r != 3'b101)
                             && (beat_in_row == unpack_beats_per_row - 1'b1);
     assign commit_type    = unpack_type_r;
     assign commit_row_idx = row_count;
@@ -220,7 +245,7 @@ module buffer_subsystem #(
                 beat_in_row   <= '0;
                 row_count     <= '0;
                 unpack_busy   <= 1'b1;
-            end else if (dma_beat_valid && unpack_busy && unpack_type_r != 3'b011) begin
+            end else if (dma_beat_valid && unpack_busy && unpack_type_r != 3'b011 && unpack_type_r != 3'b101) begin
                 beat_buf[beat_in_row] <= dma_beat_data;
 
                 if (beat_in_row == unpack_beats_per_row - 1'b1) begin
@@ -281,6 +306,7 @@ module buffer_subsystem #(
     localparam logic [3:0] PH_MLP_GEMM1 = 4'd9;
     logic [3:0]            unpack_phase_q;
     logic [DIM_W-1:0]      wt_tile_col_q;
+    logic                  unpack_requant_slot_q;
     logic [DIM_W-1:0]      wt_n_out;
     logic [DIM_W-1:0]      bias_n_out;
     assign wt_n_out   = (unpack_phase_q == PH_MLP_GEMM1) ? cfg_c_mlp_dim : cfg_c_dim;
@@ -374,9 +400,11 @@ module buffer_subsystem #(
         if (!rst_n) begin
             unpack_phase_q  <= '0;
             wt_tile_col_q   <= '0;
+            unpack_requant_slot_q <= 1'b0;
         end else if (unpack_start) begin
             unpack_phase_q  <= unpack_target_phase;
             wt_tile_col_q   <= unpack_wt_tile_col;
+            unpack_requant_slot_q <= unpack_requant_slot;
         end
     end
 
@@ -495,11 +523,15 @@ module buffer_subsystem #(
     logic [LN_PARAM_ADDR_W-1:0]      ln_chunk_idx;
     logic [LN_GAMMA_BITS-1:0]        ln_gamma_buf;
     logic [LN_BETA_BITS-1:0]         ln_beta_buf;
+    logic [REQUANT_BEAT_CNT_W-1:0]   requant_beat_in_row;
+    logic [REQUANT_PARAM_ADDR_W-1:0] requant_row_idx;
+    logic [REQUANT_PAD_W-1:0]        requant_row_buf;
 
     // Combinational view of the chunk after this beat is shifted in (used
     // on the final beat so the write enable aligns with the data).
     logic [LN_GAMMA_BITS-1:0]        ln_gamma_next;
     logic [LN_BETA_BITS-1:0]         ln_beta_next;
+    logic [REQUANT_PAD_W-1:0]        requant_row_next;
     always_comb begin
         ln_gamma_next = ln_gamma_buf;
         ln_beta_next  = ln_beta_buf;
@@ -521,18 +553,34 @@ module buffer_subsystem #(
         end
     end
 
+    always_comb begin
+        requant_row_next = requant_row_buf;
+        for (int s = 0; s < REQUANT_BEATS_PER_ROW; s++) begin
+            if (s == requant_beat_in_row)
+                requant_row_next[s*AXI_DATA_W +: AXI_DATA_W] = AXI_DATA_W'(dma_beat_data);
+        end
+    end
+
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             ln_param_wr_en    <= 1'b0;
             ln_param_wr_addr  <= '0;
             ln_param_wr_data  <= '0;
+            requant_param_wr_en   <= 1'b0;
+            requant_param_wr_slot <= 1'b0;
+            requant_param_wr_addr <= '0;
+            requant_param_wr_data <= '0;
             ln_beat_in_chunk  <= '0;
             ln_chunk_phase    <= 1'b0;
             ln_chunk_idx      <= '0;
             ln_gamma_buf      <= '0;
             ln_beta_buf       <= '0;
+            requant_beat_in_row <= '0;
+            requant_row_idx     <= '0;
+            requant_row_buf     <= '0;
         end else begin
             ln_param_wr_en <= 1'b0;
+            requant_param_wr_en <= 1'b0;
 
             if (unpack_start) begin
                 ln_beat_in_chunk <= '0;
@@ -540,6 +588,9 @@ module buffer_subsystem #(
                 ln_chunk_idx     <= '0;
                 ln_gamma_buf     <= '0;
                 ln_beta_buf      <= '0;
+                requant_beat_in_row <= '0;
+                requant_row_idx     <= '0;
+                requant_row_buf     <= '0;
             end else if (dma_beat_valid && unpack_busy &&
                          unpack_type_r == 3'b011) begin
                 if (ln_chunk_phase == 1'b0) begin
@@ -564,6 +615,19 @@ module buffer_subsystem #(
                     end else begin
                         ln_beat_in_chunk <= ln_beat_in_chunk + 1'b1;
                     end
+                end
+            end else if (dma_beat_valid && unpack_busy &&
+                         unpack_type_r == 3'b101) begin
+                requant_row_buf <= requant_row_next;
+                if (requant_beat_in_row == REQUANT_BEAT_CNT_W'(REQUANT_BEATS_PER_ROW - 1)) begin
+                    requant_param_wr_en   <= 1'b1;
+                    requant_param_wr_slot <= unpack_requant_slot_q;
+                    requant_param_wr_addr <= requant_row_idx;
+                    requant_param_wr_data <= requant_row_next[REQUANT_ROW_W-1:0];
+                    requant_row_idx       <= requant_row_idx + 1'b1;
+                    requant_beat_in_row   <= '0;
+                end else begin
+                    requant_beat_in_row <= requant_beat_in_row + 1'b1;
                 end
             end
         end

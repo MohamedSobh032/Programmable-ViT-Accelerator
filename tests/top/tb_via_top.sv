@@ -26,6 +26,9 @@ module tb_via_top;
     localparam int LN_CHUNK_CNT_W = $clog2(LN_MAX_CHUNKS + 1);
     localparam int LN_PARAM_ADDR_W = $clog2(LN_MAX_CHUNKS);
     localparam int LN_PARAM_ROW_W  = SA_DIM * (DATA_WIDTH + 16);
+    localparam int REQUANT_SLOT_DEPTH = (REQUANT_CHANNELS + SA_DIM - 1) / SA_DIM;
+    localparam int REQUANT_PARAM_ADDR_W = (REQUANT_SLOT_DEPTH > 1) ? $clog2(REQUANT_SLOT_DEPTH) : 1;
+    localparam int REQUANT_ROW_W = SA_DIM * (32 + 8 + DATA_WIDTH + 1);
 
     localparam int C_CHUNKS     = C_DIM / SA_DIM;
     localparam int C_MLP_CHUNKS = C_MLP_DIM / SA_DIM;
@@ -86,6 +89,7 @@ module tb_via_top;
     localparam logic [2:0] XFER_BIAS = 3'b010;
     localparam logic [2:0] XFER_LN   = 3'b011;
     localparam logic [2:0] XFER_WRITE = 3'b100;
+    localparam logic [2:0] XFER_REQUANT = 3'b101;
 
     localparam string VEC_DIR_DEFAULT = "software_verifications/top/via_top_vectors";
 
@@ -116,6 +120,8 @@ module tb_via_top;
     int dbg_mlp_act_fd;
     int dbg_mlp2_linear_fd;
     int dbg_final_fd;
+    int dbg_score_chunk_count;
+    int dbg_ctrl_s_count;
 
     logic clk;
     logic rst_n;
@@ -138,11 +144,6 @@ module tb_via_top;
     logic [DIM_WIDTH-1:0] cfg_num_heads;
     logic [DIM_WIDTH-1:0] cfg_head_dim;
     logic                 cfg_use_relu;
-    logic [7:0]           cfg_requant_shift;
-    logic signed [31:0]   cfg_requant_multiplier [0:15][0:REQUANT_CHANNELS-1];
-    logic [7:0]           cfg_requant_shift_by_phase [0:15][0:REQUANT_CHANNELS-1];
-    logic signed [DATA_WIDTH-1:0] cfg_requant_zero_point [0:15][0:REQUANT_CHANNELS-1];
-    logic                 cfg_requant_use_dyadic [0:15][0:REQUANT_CHANNELS-1];
     logic                 cfg_residual_enable [0:1];
     logic signed [31:0]   cfg_residual_a_multiplier [0:1];
     logic [7:0]           cfg_residual_a_shift [0:1];
@@ -183,6 +184,10 @@ module tb_via_top;
     logic ln_param_wr_en;
     logic [LN_PARAM_ADDR_W-1:0] ln_param_wr_addr;
     logic [LN_PARAM_ROW_W-1:0] ln_param_wr_data;
+    logic requant_param_wr_en;
+    logic requant_param_wr_slot;
+    logic [REQUANT_PARAM_ADDR_W-1:0] requant_param_wr_addr;
+    logic [REQUANT_ROW_W-1:0] requant_param_wr_data;
 
     logic [AB_ADDR_W-1:0] ab_rd_row;
     logic [AB_ADDR_W-1:0] ab_rd_col;
@@ -194,6 +199,7 @@ module tb_via_top;
     logic xfer_busy;
     logic [3:0] ctrl_mem_target_phase;
     logic [DIM_WIDTH-1:0] ctrl_mem_wt_tile_col;
+    logic ctrl_mem_requant_wr_slot;
     logic [DIM_WIDTH-1:0] ctrl_active_head_id;
 
     via_top #(
@@ -253,11 +259,6 @@ module tb_via_top;
         .cfg_num_heads(cfg_num_heads),
         .cfg_head_dim(cfg_head_dim),
         .cfg_use_relu(cfg_use_relu),
-        .cfg_requant_shift(cfg_requant_shift),
-        .cfg_requant_multiplier(cfg_requant_multiplier),
-        .cfg_requant_shift_by_phase(cfg_requant_shift_by_phase),
-        .cfg_requant_zero_point(cfg_requant_zero_point),
-        .cfg_requant_use_dyadic(cfg_requant_use_dyadic),
         .cfg_residual_enable(cfg_residual_enable),
         .cfg_residual_a_multiplier(cfg_residual_a_multiplier),
         .cfg_residual_a_shift(cfg_residual_a_shift),
@@ -294,6 +295,10 @@ module tb_via_top;
         .ln_param_wr_en(ln_param_wr_en),
         .ln_param_wr_addr(ln_param_wr_addr),
         .ln_param_wr_data(ln_param_wr_data),
+        .requant_param_wr_en(requant_param_wr_en),
+        .requant_param_wr_slot(requant_param_wr_slot),
+        .requant_param_wr_addr(requant_param_wr_addr),
+        .requant_param_wr_data(requant_param_wr_data),
         .ab_rd_row(ab_rd_row),
         .ab_rd_col(ab_rd_col),
         .ab_rd_data(ab_rd_data),
@@ -303,6 +308,7 @@ module tb_via_top;
         .xfer_busy(xfer_busy),
         .ctrl_mem_target_phase(ctrl_mem_target_phase),
         .ctrl_mem_wt_tile_col(ctrl_mem_wt_tile_col),
+        .ctrl_mem_requant_wr_slot(ctrl_mem_requant_wr_slot),
         .ctrl_active_head_id(ctrl_active_head_id)
     );
 
@@ -449,7 +455,6 @@ module tb_via_top;
         cfg_num_heads = '0;
         cfg_head_dim = '0;
         cfg_use_relu = 1'b0;
-        cfg_requant_shift = '0;
         cfg_gelu_q_scale = '0;
         cfg_ln_num_chunks = '0;
         cfg_ln1_z_x = '0;
@@ -473,6 +478,10 @@ module tb_via_top;
         ln_param_wr_en = 1'b0;
         ln_param_wr_addr = '0;
         ln_param_wr_data = '0;
+        requant_param_wr_en = 1'b0;
+        requant_param_wr_slot = 1'b0;
+        requant_param_wr_addr = '0;
+        requant_param_wr_data = '0;
         ab_rd_row = '0;
         ab_rd_col = '0;
         for (int lane = 0; lane < SA_DIM; lane++) begin
@@ -561,8 +570,42 @@ module tb_via_top;
             $fdisplay(fd, "%02h", value);
     endtask
 
-    always_ff @(posedge clk) begin
-        if (rst_n) begin
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            dbg_score_chunk_count <= 0;
+            dbg_ctrl_s_count <= 0;
+        end else begin
+            if (dbg_ctrl_s_count < 10 &&
+                (dut.ctrl_sa_start ||
+                 (dut.xfer_done && dut.ctrl_mem_target_phase == 4'd4) ||
+                 (dut.u_controller.requant_load_done && dut.ctrl_mem_target_phase == 4'd4) ||
+                 (dut.u_controller.bias_load_done && dut.ctrl_mem_target_phase == 4'd4))) begin
+                $display("[DBG] CTRL_S #%0d: state=%0d next=%0d sa_start=%0b bias_done=%0b rq_done=%0b xfer_start=%0b xfer_done=%0b xfer_busy=%0b mem_phase=%0d mem_state=%0d cycle=%0d",
+                         dbg_ctrl_s_count,
+                         dut.u_controller.state,
+                         dut.u_controller.next_state,
+                         dut.ctrl_sa_start,
+                         dut.u_controller.bias_load_done,
+                         dut.u_controller.requant_load_done,
+                         dut.xfer_start,
+                         dut.xfer_done,
+                         dut.xfer_busy,
+                         dut.ctrl_mem_target_phase,
+                         dut.u_controller.u_dma_sequencer.mem_state,
+                         cycle_count);
+                dbg_ctrl_s_count <= dbg_ctrl_s_count + 1;
+            end
+
+            if (bias_wr_en && dut.agu_wr_bias_base == BIAS_ADDR_W'(BIAS_RPB_BASE) &&
+                bias_wr_col_addr == '0 && (bias_wr_row_addr == BIAS_ADDR_W'(2) || bias_wr_row_addr == BIAS_ADDR_W'(3))) begin
+                $display("[DBG] RPB_WR row=%0d col=%0d data0=%0d data15=%0d cycle=%0d",
+                         bias_wr_row_addr,
+                         bias_wr_col_addr,
+                         bias_wr_data[0],
+                         bias_wr_data[15],
+                         cycle_count);
+            end
+
             if (dut.u_processing_core.ab_wr_en) begin
                 for (int lane = 0; lane < SA_DIM; lane++) begin
                     unique case (dut.u_processing_core.ctrl_phase_id)
@@ -610,6 +653,34 @@ module tb_via_top;
                     dump_debug_lane(dbg_scores_corr_fd, dut.u_processing_core.post_requant_bias_q[lane][7:0]);
                     dump_debug_lane(dbg_scores_fd, dut.u_processing_core.nl_src_data[lane]);
                 end
+            end
+
+            if (dut.u_processing_core.twa_requant_valid &&
+                dut.u_processing_core.requant_phase_id_q == 4'd4 &&
+                dbg_score_chunk_count < 4) begin
+                $display("[DBG] SCORE_CHUNK#%0d raw_row=%0d raw_col=%0d q_row=%0d q_col=%0d bias_sel_row=%0d bias_base=%0d rd_addr0=%0d rd_bank0=%0d rd_bankq0=%0d bank2_addr=%0d bank2_rdq=%0d bank2_mem72=%0d bias_now[0]=%0d bias_now[15]=%0d bias_q[0]=%0d bias_q[15]=%0d base[0]=%0d base[15]=%0d score[0]=%0d score[15]=%0d",
+                         dbg_score_chunk_count,
+                         dut.u_processing_core.sa_res_row_addr,
+                         dut.u_processing_core.sa_res_col_addr,
+                         dut.u_processing_core.sa_res_row_addr_q,
+                         dut.u_processing_core.sa_res_col_addr_q,
+                         dut.u_processing_core.bias_rd_row_addr_sel,
+                         dut.agu_rd_bias_base,
+                         dut.u_processing_core.u_bias_buf.u_bram_sp.rd_addr[0],
+                         dut.u_processing_core.u_bias_buf.u_bram_sp.rd_bank[0],
+                         dut.u_processing_core.u_bias_buf.u_bram_sp.rd_bank_q[0],
+                         dut.u_processing_core.u_bias_buf.u_bram_sp.g_bank[2].bank_rd_addr_sel,
+                         dut.u_processing_core.u_bias_buf.u_bram_sp.g_bank[2].rd_q,
+                         dut.u_processing_core.u_bias_buf.u_bram_sp.g_bank[2].mem[72],
+                         dut.u_processing_core.bias_rd_data[0],
+                         dut.u_processing_core.bias_rd_data[15],
+                         dut.u_processing_core.post_requant_bias_q[0],
+                         dut.u_processing_core.post_requant_bias_q[15],
+                         dut.u_processing_core.twa_requant_data[0],
+                         dut.u_processing_core.twa_requant_data[15],
+                         dut.u_processing_core.nl_src_data[0],
+                         dut.u_processing_core.nl_src_data[15]);
+                dbg_score_chunk_count <= dbg_score_chunk_count + 1;
             end
 
             if (dut.u_processing_core.sm_score_wr_en) begin
@@ -673,17 +744,6 @@ module tb_via_top;
         cfg_num_heads = DIM_WIDTH'(cfg_words[5]);
         cfg_head_dim = DIM_WIDTH'(cfg_words[6]);
         cfg_use_relu = cfg_words[7][0];
-        cfg_requant_shift = cfg_words[8][7:0];
-        for (int phase = 0; phase < 16; phase++) begin
-            for (int ch = 0; ch < REQUANT_CHANNELS; ch++) begin
-                int idx;
-                idx = phase * REQUANT_CHANNELS + ch;
-                cfg_requant_multiplier[phase][ch] = $signed(mem_requant_multiplier[idx]);
-                cfg_requant_shift_by_phase[phase][ch] = mem_requant_shift[idx];
-                cfg_requant_zero_point[phase][ch] = $signed(mem_requant_zero_point[idx]);
-                cfg_requant_use_dyadic[phase][ch] = mem_requant_use_dyadic[idx][0];
-            end
-        end
         for (int slot = 0; slot < 2; slot++) begin
             cfg_residual_enable[slot] = mem_residual_enable[slot][0];
             cfg_residual_a_multiplier[slot] = $signed(mem_residual_a_multiplier[slot]);
@@ -722,7 +782,54 @@ module tb_via_top;
             wt_wr_en = 1'b0;
             bias_wr_en = 1'b0;
             ln_param_wr_en = 1'b0;
+            requant_param_wr_en = 1'b0;
         end
+    endtask
+
+    function automatic int requant_phase_channels(input int phase);
+        case (phase)
+            4:  requant_phase_channels = M_DIM;
+            6:  requant_phase_channels = HEAD_DIM;
+            9:  requant_phase_channels = C_MLP_DIM;
+            default: requant_phase_channels = C_DIM;
+        endcase
+    endfunction
+
+    task automatic load_requant_params(input logic slot, input int phase);
+        int channels;
+        int rows;
+        int idx;
+
+        channels = requant_phase_channels(phase);
+        rows = (channels + SA_DIM - 1) / SA_DIM;
+        $display("[%0t] Mock DMA REQUANT phase=%0d slot=%0d rows=%0d channels=%0d", $time, phase, slot, rows, channels);
+        for (int row = 0; row < rows; row++) begin
+            logic [REQUANT_ROW_W-1:0] packed_row;
+
+            packed_row = '0;
+            for (int lane = 0; lane < SA_DIM; lane++) begin
+                int channel;
+                channel = row * SA_DIM + lane;
+                idx = phase * REQUANT_CHANNELS + ((channel < channels) ? channel : ((channels > 0) ? (channels - 1) : 0));
+                packed_row[lane*32 +: 32] = mem_requant_multiplier[idx];
+                packed_row[SA_DIM*32 + lane*8 +: 8] = mem_requant_shift[idx];
+                packed_row[SA_DIM*(32 + 8) + lane*DATA_WIDTH +: DATA_WIDTH] = mem_requant_zero_point[idx];
+                packed_row[SA_DIM*(32 + 8 + DATA_WIDTH) + lane] = mem_requant_use_dyadic[idx][0];
+            end
+
+            idle_dma_bus(0);
+            @(negedge clk);
+            requant_param_wr_en = 1'b1;
+            requant_param_wr_slot = slot;
+            requant_param_wr_addr = REQUANT_PARAM_ADDR_W'(row);
+            requant_param_wr_data = packed_row;
+        end
+
+        @(negedge clk);
+        requant_param_wr_en = 1'b0;
+        requant_param_wr_slot = '0;
+        requant_param_wr_addr = '0;
+        requant_param_wr_data = '0;
     endtask
 
     task automatic load_fmib_window();
@@ -822,6 +929,13 @@ module tb_via_top;
                 end
             end
         end
+        if (head_id == 0) begin
+            $display("[DBG] RPB_STORE head0 lane0 rows0..3 = %0d %0d %0d %0d",
+                     dut.u_processing_core.u_bias_buf.u_bram_sp.g_bank[0].mem[64],
+                     dut.u_processing_core.u_bias_buf.u_bram_sp.g_bank[1].mem[68],
+                     dut.u_processing_core.u_bias_buf.u_bram_sp.g_bank[2].mem[72],
+                     dut.u_processing_core.u_bias_buf.u_bram_sp.g_bank[3].mem[76]);
+        end
         @(negedge clk);
         bias_wr_en = 1'b0;
         bias_wr_row_addr = '0;
@@ -890,6 +1004,10 @@ module tb_via_top;
         ln_xfer_idx++;
     endtask
 
+    task automatic service_requant_xfer();
+        load_requant_params(ctrl_mem_requant_wr_slot, int'(ctrl_mem_target_phase));
+    endtask
+
     task automatic service_write_xfer();
         $display("[%0t] Mock DMA WRITEBACK from AB_OUT", $time);
         idle_dma_bus(WRITEBACK_BEATS * XFER_CYCLES_PER_LINE);
@@ -912,6 +1030,7 @@ module tb_via_top;
             XFER_BIAS: service_bias_xfer();
             XFER_LN:   service_ln_xfer();
             XFER_WRITE: service_write_xfer();
+            XFER_REQUANT: service_requant_xfer();
             default: begin
                 $display("[%0t] ERROR: unsupported xfer_type=%03b", $time, req_type);
                 $finish;

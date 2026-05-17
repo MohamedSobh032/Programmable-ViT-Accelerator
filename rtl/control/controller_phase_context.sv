@@ -15,6 +15,11 @@ module controller_phase_context #(
     input  logic [3:0]                bias_load_done_phase,
     input  logic                      ln_load_done,
     input  logic [3:0]                ln_load_done_phase,
+    input  logic                      requant_load_done,
+    input  logic [3:0]                requant_load_done_phase,
+    input  logic [1:0]                requant_slot_valid,
+    input  logic [3:0]                requant_slot0_phase,
+    input  logic [3:0]                requant_slot1_phase,
     input  logic [3:0]                prefetched_ln_phase,
     input  logic [DIM_WIDTH-1:0]      cfg_head_dim_eff,
     input  logic                      pre_attn_ob_fill_last,
@@ -37,11 +42,19 @@ module controller_phase_context #(
     logic current_bias_load_done;
     logic [3:0] entering_ln_phase;
     logic entering_loaded_ln_phase;
+    logic entering_loaded_requant_phase;
     logic entering_norm1_from_fmib;
     logic entering_norm1_from_proj;
     logic leaving_to_idle;
     logic reset_head_tracking;
     logic advance_head_tracking;
+    logic current_requant_load_done;
+    logic next_phase_requant_ready;
+    logic current_phase_requant_ready;
+    logic next_phase_wt_ready;
+    logic next_phase_bias_ready;
+    logic current_phase_wt_ready;
+    logic current_phase_bias_ready;
 
     assign entering_norm1_from_fmib = phase_change && (state == P_FMIB_LOAD) && (next_state == P_NORM1);
     assign entering_norm1_from_proj = phase_change && (state == P_PROJ) && (next_state == P_NORM1);
@@ -67,12 +80,27 @@ module controller_phase_context #(
                                     && needs_ln_load(next_state)
                                     && ((prefetched_ln_phase == entering_ln_phase)
                                     || (ln_load_done && (ln_load_done_phase == entering_ln_phase)));
+    assign next_phase_requant_ready = !needs_requant_load(next_state)
+                                    || (requant_slot_valid[0] && (requant_slot0_phase == next_state))
+                                    || (requant_slot_valid[1] && (requant_slot1_phase == next_state))
+                                    || (requant_load_done && (requant_load_done_phase == next_state));
+    assign entering_loaded_requant_phase = phase_change && needs_requant_load(next_state) && next_phase_requant_ready;
+    assign current_requant_load_done = requant_load_done && needs_requant_load(state);
+    assign current_phase_requant_ready = !needs_requant_load(state)
+                                      || (requant_slot_valid[0] && (requant_slot0_phase == state))
+                                      || (requant_slot_valid[1] && (requant_slot1_phase == state))
+                                      || current_requant_load_done;
+    assign next_phase_wt_ready   = !needs_wt_load(next_state) || entering_loaded_wt_phase;
+    assign next_phase_bias_ready = (!needs_bias_load(next_state) || needs_wt_load(next_state)) || entering_loaded_bias_phase;
+    assign current_phase_wt_ready   = !needs_wt_load(state) || current_wt_load_done;
+    assign current_phase_bias_ready = (!needs_bias_load(state) || needs_wt_load(state)) || current_bias_load_done;
     assign ctrl_sa_start            = (phase_change && is_sa_phase(next_state)
-                                    && ((!needs_wt_load(next_state) && !needs_bias_load(next_state))
-                                     || entering_loaded_wt_phase
-                                     || entering_loaded_bias_phase))
-                                    || current_wt_load_done
-                                    || current_bias_load_done;
+                                    && next_phase_wt_ready
+                                    && next_phase_bias_ready
+                                    && entering_loaded_requant_phase)
+                                    || (current_wt_load_done && current_phase_bias_ready && current_phase_requant_ready)
+                                    || (current_bias_load_done && current_phase_wt_ready && current_phase_requant_ready)
+                                    || (current_requant_load_done && current_phase_wt_ready && current_phase_bias_ready);
     assign ctrl_am_start_mat        = phase_change && (next_state == P_S);
 
     always_ff @(posedge clk or negedge rst_n) begin

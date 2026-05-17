@@ -55,6 +55,7 @@ vlog -sv ./rtl/control/agu_core.sv
 
 # ---- Top-level DUT ----
 vlog -sv ./rtl/top/non_linear_block.sv
+vlog -sv ./rtl/top/requant_param_buf.sv
 vlog -sv ./rtl/top/processing_core.sv
 vlog -sv ./rtl/top/via_top.sv
 
@@ -77,7 +78,6 @@ add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_C_mlp
 add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_num_heads
 add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_head_dim
 add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_use_relu
-add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_requant_shift
 add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_gelu_q_scale
 add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_ln_num_chunks
 add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_ln1_z_x
@@ -103,6 +103,10 @@ add wave -group VIA_TOP -radix decimal sim:/tb_via_top/dut/bias_wr_data
 add wave -group VIA_TOP sim:/tb_via_top/dut/ln_param_wr_en
 add wave -group VIA_TOP sim:/tb_via_top/dut/ln_param_wr_addr
 add wave -group VIA_TOP sim:/tb_via_top/dut/ln_param_wr_data
+add wave -group VIA_TOP sim:/tb_via_top/dut/requant_param_wr_en
+add wave -group VIA_TOP sim:/tb_via_top/dut/requant_param_wr_slot
+add wave -group VIA_TOP sim:/tb_via_top/dut/requant_param_wr_addr
+add wave -group VIA_TOP sim:/tb_via_top/dut/requant_param_wr_data
 add wave -group VIA_TOP sim:/tb_via_top/dut/ab_rd_row
 add wave -group VIA_TOP sim:/tb_via_top/dut/ab_rd_col
 add wave -group VIA_TOP -radix decimal sim:/tb_via_top/dut/ab_rd_data
@@ -111,6 +115,7 @@ add wave -group VIA_TOP sim:/tb_via_top/dut/xfer_type
 add wave -group VIA_TOP sim:/tb_via_top/dut/xfer_done
 add wave -group VIA_TOP sim:/tb_via_top/dut/xfer_busy
 add wave -group VIA_TOP sim:/tb_via_top/dut/ctrl_mem_target_phase
+add wave -group VIA_TOP sim:/tb_via_top/dut/ctrl_mem_requant_wr_slot
 
 run -all
 wave zoom full

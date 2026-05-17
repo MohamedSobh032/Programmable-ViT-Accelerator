@@ -32,6 +32,15 @@ module tb_system_via_top;
     localparam int RPB_HEAD_WORDS = SM_VECTOR_DIM * RPB_ROW_WORDS;
     localparam int REQUANT_CHANNELS = C_MLP_DIM;
     localparam int PHASE_COUNT = 16;
+    localparam int AXI_LITE_ADDR_W = 8;
+    localparam int AXI_LITE_DATA_W = 32;
+    localparam int AXI_DATA_W      = 64;
+    localparam int AXI_ADDR_W      = 32;
+    localparam int BUF_ADDR_W      = 12;
+    localparam int REQUANT_ROW_W = SA_DIM * (32 + 8 + DATA_WIDTH + 1);
+    localparam int REQUANT_PAD_W = ((REQUANT_ROW_W + AXI_DATA_W - 1) / AXI_DATA_W) * AXI_DATA_W;
+    localparam int REQUANT_BEATS_PER_ROW = (REQUANT_ROW_W + AXI_DATA_W - 1) / AXI_DATA_W;
+    localparam int REQUANT_PHASE_STRIDE_BEATS = ((C_MLP_DIM + SA_DIM - 1) / SA_DIM) * REQUANT_BEATS_PER_ROW;
 
     // Memory layout — must match tb_via_top exactly
     localparam int FMIB_ROW_STRIDE = C_DIM;              // 96
@@ -75,12 +84,6 @@ module tb_system_via_top;
     localparam int LN_PARAM_ROW_W  = SA_DIM * (DATA_WIDTH + 16); // 384b: 16 INT8 M_gamma + 16 INT16 b_int
     localparam int SM_ROW_LEN_W    = $clog2(SM_VECTOR_DIM + 1);
 
-    localparam int AXI_LITE_ADDR_W = 8;
-    localparam int AXI_LITE_DATA_W = 32;
-    localparam int AXI_DATA_W      = 64;
-    localparam int AXI_ADDR_W      = 32;
-    localparam int BUF_ADDR_W      = 12;
-
     // Derived AXI packing constants — used everywhere DRAM/sim_dram is
     // touched so the TB transparently supports any AXI_DATA_W (e.g. 128
     // for ZCU104, 64 for Zedboard).
@@ -106,11 +109,8 @@ module tb_system_via_top;
     localparam int W_NUM_HEADS         = 'h14;
     localparam int W_HEAD_DIM          = 'h18;
     localparam int W_USE_RELU          = 'h1C;
-    localparam int W_REQUANT_SHIFT     = 'h20;
+    localparam int W_DRAM_REQUANT      = 'h20;
     localparam int W_GELU_Q_SCALE      = 'h24;
-    localparam int W_REQUANT_PHASE_SEL = 'h28;
-    localparam int W_REQUANT_MULT      = 'h2C;
-    localparam int W_REQUANT_CFG       = 'h30;
     localparam int W_DRAM_ACT          = 'h34;
     localparam int W_DRAM_OUT          = 'h40;
     localparam int W_LN_NUM_CHUNKS     = 'h44;
@@ -133,7 +133,6 @@ module tb_system_via_top;
     localparam int W_USE_SHIFT_WIN     = 'h98;
     localparam int W_SOFTMAX_SCALE_M   = 'h9C;
     localparam int W_SOFTMAX_SCALE_SHIFT = 'hA0;
-    localparam int W_REQUANT_CHANNEL_SEL = 'hA4;
     localparam int W_RESIDUAL_SEL      = 'hA8;
     localparam int W_RESIDUAL_A_MULT   = 'hAC;
     localparam int W_RESIDUAL_A_CFG    = 'hB0;
@@ -162,6 +161,7 @@ module tb_system_via_top;
     localparam logic [31:0] DRAM_BIAS_RPB  = 32'h000D_0000;
     localparam logic [31:0] DRAM_LN_NORM1  = 32'h000E_0000;
     localparam logic [31:0] DRAM_LN_NORM2  = 32'h000F_0000;
+    localparam logic [31:0] DRAM_REQUANT   = 32'h0011_0000;
 
     // Swin-T config
     localparam logic [15:0] T_M        = 16'd49;
@@ -454,6 +454,7 @@ module tb_system_via_top;
         input logic [AXI_LITE_ADDR_W-1:0] addr,
         input logic [AXI_LITE_DATA_W-1:0] data
     );
+        int b_wait_cycles;
         @(posedge clk);
         s_axi_awaddr  <= addr;
         s_axi_awvalid <= 1'b1;
@@ -461,10 +462,39 @@ module tb_system_via_top;
         s_axi_wstrb   <= 4'hF;
         s_axi_wvalid  <= 1'b1;
         fork
-            begin @(posedge clk iff s_axi_awready); s_axi_awvalid <= 1'b0; end
-            begin @(posedge clk iff s_axi_wready);  s_axi_wvalid  <= 1'b0; end
+            begin
+                int aw_wait_cycles;
+                aw_wait_cycles = 0;
+                while (!s_axi_awready && aw_wait_cycles < 256) begin
+                    @(posedge clk);
+                    aw_wait_cycles++;
+                end
+                if (!s_axi_awready)
+                    $fatal(1, "[TB] AXI-Lite AW timeout addr=0x%0h", addr);
+                @(posedge clk);
+                s_axi_awvalid <= 1'b0;
+            end
+            begin
+                int w_wait_cycles;
+                w_wait_cycles = 0;
+                while (!s_axi_wready && w_wait_cycles < 256) begin
+                    @(posedge clk);
+                    w_wait_cycles++;
+                end
+                if (!s_axi_wready)
+                    $fatal(1, "[TB] AXI-Lite W timeout addr=0x%0h data=0x%0h", addr, data);
+                @(posedge clk);
+                s_axi_wvalid <= 1'b0;
+            end
         join
-        @(posedge clk iff s_axi_bvalid);
+        b_wait_cycles = 0;
+        while (!s_axi_bvalid && b_wait_cycles < 256) begin
+            @(posedge clk);
+            b_wait_cycles++;
+        end
+        if (!s_axi_bvalid)
+            $fatal(1, "[TB] AXI-Lite B timeout addr=0x%0h data=0x%0h", addr, data);
+        @(posedge clk);
     endtask
 
     // =========================================================================
@@ -474,12 +504,27 @@ module tb_system_via_top;
         input  logic [AXI_LITE_ADDR_W-1:0] addr,
         output logic [AXI_LITE_DATA_W-1:0] rdata
     );
+        int ar_wait_cycles;
+        int r_wait_cycles;
         @(posedge clk);
         s_axi_araddr  <= addr;
         s_axi_arvalid <= 1'b1;
-        @(posedge clk iff s_axi_arready);
+        ar_wait_cycles = 0;
+        while (!s_axi_arready && ar_wait_cycles < 256) begin
+            @(posedge clk);
+            ar_wait_cycles++;
+        end
+        if (!s_axi_arready)
+            $fatal(1, "[TB] AXI-Lite AR timeout addr=0x%0h", addr);
+        @(posedge clk);
         s_axi_arvalid <= 1'b0;
-        @(posedge clk iff s_axi_rvalid);
+        r_wait_cycles = 0;
+        while (!s_axi_rvalid && r_wait_cycles < 256) begin
+            @(posedge clk);
+            r_wait_cycles++;
+        end
+        if (!s_axi_rvalid)
+            $fatal(1, "[TB] AXI-Lite R timeout addr=0x%0h", addr);
         rdata = s_axi_rdata;
     endtask
 
@@ -687,6 +732,56 @@ module tb_system_via_top;
             end
         end
         $display("[TB] Packed LN %-5s: %0d beats at 0x%08h", name, beat_idx, base_addr);
+    endtask
+
+    function automatic int requant_phase_channels(input int phase);
+        case (phase)
+            4:  requant_phase_channels = M_DIM;
+            6:  requant_phase_channels = HEAD_DIM;
+            9:  requant_phase_channels = C_MLP_DIM;
+            default: requant_phase_channels = C_DIM;
+        endcase
+    endfunction
+
+    task automatic pack_requant_to_dram(input logic [31:0] base_addr);
+        for (int phase = 0; phase < PHASE_COUNT; phase++) begin
+            int channels;
+            int rows;
+            int beat_idx;
+
+            channels = requant_phase_channels(phase);
+            rows = (channels + SA_DIM - 1) / SA_DIM;
+            beat_idx = phase * REQUANT_PHASE_STRIDE_BEATS;
+
+            for (int row = 0; row < rows; row++) begin
+                logic [REQUANT_PAD_W-1:0] packed_row;
+
+                packed_row = '0;
+                for (int lane = 0; lane < SA_DIM; lane++) begin
+                    int channel;
+                    int idx;
+
+                    channel = row * SA_DIM + lane;
+                    idx = phase * REQUANT_CHANNELS
+                        + ((channel < channels) ? channel : ((channels > 0) ? (channels - 1) : 0));
+
+                    packed_row[lane*32 +: 32] = mem_requant_multiplier[idx];
+                    packed_row[SA_DIM*32 + lane*8 +: 8] = mem_requant_shift[idx];
+                    packed_row[SA_DIM*(32 + 8) + lane*DATA_WIDTH +: DATA_WIDTH] = mem_requant_zero_point[idx];
+                    packed_row[SA_DIM*(32 + 8 + DATA_WIDTH) + lane] = mem_requant_use_dyadic[idx][0];
+                end
+
+                for (int beat = 0; beat < REQUANT_BEATS_PER_ROW; beat++) begin
+                    sim_dram[((base_addr >> DRAM_ADDR_SHIFT) + beat_idx) & (DRAM_WORDS-1)] =
+                        packed_row[beat*AXI_DATA_W +: AXI_DATA_W];
+                    beat_idx++;
+                end
+            end
+
+            $display("[TB] Packed REQUANT phase=%0d: %0d beats at 0x%08h",
+                     phase, rows * REQUANT_BEATS_PER_ROW,
+                     base_addr + (phase * REQUANT_PHASE_STRIDE_BEATS * BYTES_PER_BEAT));
+        end
     endtask
 
     task automatic maybe_load_gelu_lut(input string lut_path);
@@ -1048,6 +1143,7 @@ module tb_system_via_top;
 
         pack_ln_to_dram(DRAM_LN_NORM1, C_CHUNKS, mem_ln1, "NORM1");
         pack_ln_to_dram(DRAM_LN_NORM2, C_CHUNKS, mem_ln2, "NORM2");
+        pack_requant_to_dram(DRAM_REQUANT);
         $display("[TB] DRAM population complete");
 
         // -----------------------------------------------------------
@@ -1068,19 +1164,7 @@ module tb_system_via_top;
         axi_write(AXI_LITE_ADDR_W'(W_NUM_HEADS),   cfg_words[5]);
         axi_write(AXI_LITE_ADDR_W'(W_HEAD_DIM),    cfg_words[6]);
         axi_write(AXI_LITE_ADDR_W'(W_USE_RELU),        cfg_words[7]);
-        axi_write(AXI_LITE_ADDR_W'(W_REQUANT_SHIFT),   cfg_words[8]);
         axi_write(AXI_LITE_ADDR_W'(W_GELU_Q_SCALE),    cfg_words[9]);
-        for (int phase = 0; phase < PHASE_COUNT; phase++) begin
-            axi_write(AXI_LITE_ADDR_W'(W_REQUANT_PHASE_SEL), 32'(phase));
-            for (int ch = 0; ch < REQUANT_CHANNELS; ch++) begin
-                int idx;
-                idx = phase * REQUANT_CHANNELS + ch;
-                axi_write(AXI_LITE_ADDR_W'(W_REQUANT_CHANNEL_SEL), 32'(ch));
-                axi_write(AXI_LITE_ADDR_W'(W_REQUANT_MULT), mem_requant_multiplier[idx]);
-                axi_write(AXI_LITE_ADDR_W'(W_REQUANT_CFG),
-                    {mem_requant_use_dyadic[idx][0], 15'd0, mem_requant_zero_point[idx], mem_requant_shift[idx]});
-            end
-        end
         for (int slot = 0; slot < 2; slot++) begin
             axi_write(AXI_LITE_ADDR_W'(W_RESIDUAL_SEL), 32'(slot));
             axi_write(AXI_LITE_ADDR_W'(W_RESIDUAL_A_MULT), mem_residual_a_multiplier[slot]);
@@ -1104,6 +1188,7 @@ module tb_system_via_top;
         axi_write(AXI_LITE_ADDR_W'(W_CTRL), 32'h0000_0008);
 
         // DRAM bases
+        axi_write(AXI_LITE_ADDR_W'(W_DRAM_REQUANT), DRAM_REQUANT);
         axi_write(AXI_LITE_ADDR_W'(W_DRAM_ACT),  DRAM_ACT);
         axi_write(AXI_LITE_ADDR_W'(W_DRAM_OUT),  DRAM_OUT);
 

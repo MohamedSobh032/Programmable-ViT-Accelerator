@@ -44,6 +44,9 @@ module via_top #(
     parameter int LN_GAMMA_W      = 8,
     parameter int LN_BETA_W       = 16,
     parameter int LN_PARAM_ROW_W  = SA_DIM * (LN_GAMMA_W + LN_BETA_W),
+    parameter int REQUANT_SLOT_DEPTH = (REQUANT_CHANNELS + SA_DIM - 1) / SA_DIM,
+    parameter int REQUANT_ADDR_W     = (REQUANT_SLOT_DEPTH > 1) ? $clog2(REQUANT_SLOT_DEPTH) : 1,
+    parameter int REQUANT_ROW_W      = SA_DIM * (32 + 8 + DATA_WIDTH + 1),
 
     // AXI DMA interface widths
     parameter int AXI_ADDR_W      = 32,
@@ -91,11 +94,6 @@ module via_top #(
     input  logic [DIM_WIDTH-1:0]              cfg_num_heads,
     input  logic [DIM_WIDTH-1:0]              cfg_head_dim,
     input  logic                              cfg_use_relu,
-    input  logic [7:0]                        cfg_requant_shift,
-    input  logic signed [31:0]                cfg_requant_multiplier [0:15][0:REQUANT_CHANNELS-1],
-    input  logic [7:0]                        cfg_requant_shift_by_phase [0:15][0:REQUANT_CHANNELS-1],
-    input  logic signed [DATA_WIDTH-1:0]      cfg_requant_zero_point [0:15][0:REQUANT_CHANNELS-1],
-    input  logic                              cfg_requant_use_dyadic [0:15][0:REQUANT_CHANNELS-1],
     input  logic                              cfg_residual_enable [0:1],
     input  logic signed [31:0]                cfg_residual_a_multiplier [0:1],
     input  logic [7:0]                        cfg_residual_a_shift [0:1],
@@ -141,6 +139,12 @@ module via_top #(
     input  logic [LN_PARAM_ADDR_W-1:0]        ln_param_wr_addr,
     input  logic [LN_PARAM_ROW_W-1:0]         ln_param_wr_data,
 
+    // ==== Requant parameter pre-load ====
+    input  logic                              requant_param_wr_en,
+    input  logic                              requant_param_wr_slot,
+    input  logic [REQUANT_ADDR_W-1:0]        requant_param_wr_addr,
+    input  logic [REQUANT_ROW_W-1:0]         requant_param_wr_data,
+
     // ==== Activation Buffer host readback (shared Port B) ====
     input  logic [AB_ADDR_W-1:0]              ab_rd_row,
     input  logic [AB_ADDR_W-1:0]              ab_rd_col,
@@ -153,6 +157,7 @@ module via_top #(
     input  logic                              xfer_busy,
     output logic [3:0]                        ctrl_mem_target_phase,
     output logic [DIM_WIDTH-1:0]              ctrl_mem_wt_tile_col,
+    output logic                              ctrl_mem_requant_wr_slot,
     output logic [DIM_WIDTH-1:0]              ctrl_active_head_id
 );
 
@@ -225,6 +230,10 @@ module via_top #(
     logic [DIM_WIDTH-1:0]             ctrl_wt_slot0_col;
     logic [DIM_WIDTH-1:0]             ctrl_wt_slot1_col;
     logic                             ctrl_wt_wr_slot;
+    logic [1:0]                       ctrl_requant_slot_valid;
+    logic [3:0]                       ctrl_requant_slot0_phase;
+    logic [3:0]                       ctrl_requant_slot1_phase;
+    logic                             ctrl_requant_wr_slot;
     logic                             wt_read_slot;
     logic                             wt_read_active;
 
@@ -283,6 +292,10 @@ module via_top #(
         .ctrl_wt_slot0_col       (ctrl_wt_slot0_col),
         .ctrl_wt_slot1_col       (ctrl_wt_slot1_col),
         .ctrl_wt_wr_slot         (ctrl_wt_wr_slot),
+        .ctrl_requant_slot_valid (ctrl_requant_slot_valid),
+        .ctrl_requant_slot0_phase(ctrl_requant_slot0_phase),
+        .ctrl_requant_slot1_phase(ctrl_requant_slot1_phase),
+        .ctrl_requant_wr_slot    (ctrl_requant_wr_slot),
         .ctrl_mem_wt_tile_col    (ctrl_mem_wt_tile_col),
         .xfer_start              (xfer_start),
         .xfer_type               (xfer_type),
@@ -290,6 +303,8 @@ module via_top #(
         .xfer_busy               (xfer_busy),
         .mem_target_phase_out    (ctrl_mem_target_phase)
     );
+
+    assign ctrl_mem_requant_wr_slot = ctrl_requant_wr_slot;
 
     // ------------------------------- AGU -------------------------------
     agu_core #(
@@ -418,6 +433,11 @@ module via_top #(
         .ln_param_wr_addr        (ln_param_wr_addr),
         .ln_param_wr_data        (ln_param_wr_data),
 
+        .requant_param_wr_en     (requant_param_wr_en),
+        .requant_param_wr_slot   (requant_param_wr_slot),
+        .requant_param_wr_addr   (requant_param_wr_addr),
+        .requant_param_wr_data   (requant_param_wr_data),
+
         // AGU base addresses
         .agu_rd_fmib_base        (agu_rd_fmib_base),
         .agu_rd_fmib_resid_base  (agu_rd_fmib_resid_base),
@@ -480,10 +500,9 @@ module via_top #(
         .nl_out_valid            (nl_out_valid),
 
         // NL configuration
-        .ctrl_requant_multiplier (cfg_requant_multiplier),
-        .ctrl_requant_shift_by_phase(cfg_requant_shift_by_phase),
-        .ctrl_requant_zero_point (cfg_requant_zero_point),
-        .ctrl_requant_use_dyadic (cfg_requant_use_dyadic),
+        .ctrl_requant_slot_valid (ctrl_requant_slot_valid),
+        .ctrl_requant_slot0_phase(ctrl_requant_slot0_phase),
+        .ctrl_requant_slot1_phase(ctrl_requant_slot1_phase),
         .ctrl_residual_enable    (cfg_residual_enable),
         .ctrl_residual_a_multiplier(cfg_residual_a_multiplier),
         .ctrl_residual_a_shift   (cfg_residual_a_shift),

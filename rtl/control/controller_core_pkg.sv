@@ -22,6 +22,7 @@ package controller_core_pkg;
     localparam logic [2:0] XFER_BIAS      = 3'b010;
     localparam logic [2:0] XFER_LN_PARAMS = 3'b011;
     localparam logic [2:0] XFER_WRITEBACK = 3'b100;
+    localparam logic [2:0] XFER_REQUANT   = 3'b101;
 
     function automatic logic is_sa_phase(input logic [3:0] phase);
         is_sa_phase =  (phase == P_QKV_Q)
@@ -74,6 +75,10 @@ package controller_core_pkg;
 
     function automatic logic needs_fmib_load(input logic [3:0] phase);
         needs_fmib_load = (phase == P_FMIB_LOAD);
+    endfunction
+
+    function automatic logic needs_requant_load(input logic [3:0] phase);
+        needs_requant_load = is_sa_phase(phase);
     endfunction
 
     function automatic logic needs_writeback(input logic [3:0] phase);
