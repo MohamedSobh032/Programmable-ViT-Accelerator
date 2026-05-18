@@ -1,5 +1,3 @@
-// Row/column progress tracker for NL and SA-writeback streams.
-// Generates AGU-facing coordinates and completion flags for streamed beats.
 module controller_nl_tracker #(
     parameter int DIM_WIDTH      = 16,
     parameter int SA_DIM         = 16,
@@ -31,6 +29,13 @@ module controller_nl_tracker #(
     import controller_core_pkg::*;
 
     localparam logic [DIM_WIDTH-1:0] SM_STREAM_LAST_COL = (SM_VECTOR_DIM > SA_DIM) ? DIM_WIDTH'(SM_VECTOR_DIM - SA_DIM) : '0;
+    localparam logic [DIM_WIDTH-1:0] NEVER_WRAP_COL     = {DIM_WIDTH{1'b1}};
+
+    typedef struct packed {
+        logic [DIM_WIDTH-1:0] row;
+        logic [DIM_WIDTH-1:0] col;
+        logic                 done;
+    } stream_counter_t;
 
     function automatic logic [DIM_WIDTH-1:0] last_col_start(input logic [DIM_WIDTH-1:0] width);
         if (width > DIM_WIDTH'(SA_DIM)) begin
@@ -40,36 +45,66 @@ module controller_nl_tracker #(
         end
     endfunction
 
-    logic                      nl_in_row_wrap;
-    logic                      nl_out_row_wrap;
+    function automatic stream_counter_t stream_counter_advance(
+        input stream_counter_t        current,
+        input logic                   beat,
+        input logic                   row_first,
+        input logic [DIM_WIDTH-1:0]   last_row,
+        input logic [DIM_WIDTH-1:0]   last_col
+    );
+        stream_counter_t next;
+        logic at_last_row;
+        logic at_last_col;
+        begin
+            next        = current;
+            at_last_row = (current.row == last_row);
+            at_last_col = (current.col >= last_col);
+
+            if (beat && !current.done) begin
+                if (at_last_row && at_last_col) begin
+                    next.done = 1'b1;
+                end else if (row_first) begin
+                    if (at_last_row) begin
+                        next.row = '0;
+                        next.col = current.col + DIM_WIDTH'(SA_DIM);
+                    end else begin
+                        next.row = current.row + DIM_WIDTH'(1);
+                    end
+                end else if (at_last_col) begin
+                    next.col = '0;
+                    next.row = current.row + DIM_WIDTH'(1);
+                end else begin
+                    next.col = current.col + DIM_WIDTH'(SA_DIM);
+                end
+            end
+
+            stream_counter_advance = next;
+        end
+    endfunction
+
+    stream_counter_t           prefill_ctr_q;
+    stream_counter_t           nl_in_ctr_q;
+    stream_counter_t           nl_out_ctr_q;
+    logic                      prefill_beat;
+    logic                      prefill_last_beat;
     logic                      nl_in_beat;
     logic                      nl_out_beat;
-    logic                      sa_stream_order;
+    logic                      nl_in_row_first;
+    logic                      nl_out_row_first;
     logic [DIM_WIDTH-1:0]      m_last_row;
     logic [DIM_WIDTH-1:0]      sa_stream_width;
     logic [DIM_WIDTH-1:0]      ln_stream_width;
     logic [DIM_WIDTH-1:0]      sa_stream_last_col;
     logic [DIM_WIDTH-1:0]      ln_stream_last_col;
     logic [DIM_WIDTH-1:0]      head_stream_last_col;
-    logic [DIM_WIDTH-1:0]      nl_in_tile_m_base;
-    logic [DIM_WIDTH-1:0]      nl_out_tile_m_base;
-    logic [DIM_WIDTH-1:0]      nl_in_tile_last_row;
-    logic [DIM_WIDTH-1:0]      nl_out_tile_last_row;
-    logic                      nl_in_stream_last_row;
-    logic                      nl_in_stream_last_col;
-    logic                      nl_in_stream_last;
-    logic                      nl_out_stream_last_row;
-    logic                      nl_out_stream_last_col;
-    logic                      nl_out_stream_last;
+    logic [DIM_WIDTH-1:0]      nl_in_last_col;
+    logic [DIM_WIDTH-1:0]      nl_out_last_col;
 
-    assign sa_stream_order = is_sa_direct_nl_phase(phase_id);
     assign m_last_row      = (cfg_M != '0) ? (cfg_M - DIM_WIDTH'(1)) : '0;
     assign ln_stream_width = DIM_WIDTH'(cfg_ln_num_chunks) * DIM_WIDTH'(SA_DIM);
     assign sa_stream_last_col   = last_col_start(sa_stream_width);
     assign ln_stream_last_col   = last_col_start(ln_stream_width);
     assign head_stream_last_col = last_col_start(cfg_head_dim_eff);
-    assign nl_in_tile_last_row  = nl_in_tile_m_base + DIM_WIDTH'(SA_DIM - 1);
-    assign nl_out_tile_last_row = nl_out_tile_m_base + DIM_WIDTH'(SA_DIM - 1);
 
     always_comb begin
         unique case (phase_id)
@@ -79,116 +114,91 @@ module controller_nl_tracker #(
         endcase
     end
 
-    assign nl_in_stream_last_row  = sa_stream_order
-                                  ? (nl_in_row == m_last_row)
-                                  : ((nl_in_row == m_last_row)
-                                  || (nl_in_row == nl_in_tile_last_row));
-    assign nl_in_stream_last_col  = (nl_in_col >= sa_stream_last_col);
-    assign nl_in_stream_last      = nl_in_stream_last_row
-                                  && nl_in_stream_last_col
-                                  && (sa_stream_order || (nl_in_tile_last_row >= m_last_row));
-
-    assign nl_out_stream_last_row = sa_stream_order
-                                  ? (nl_out_row == m_last_row)
-                                  : ((nl_out_row == m_last_row)
-                                  || (nl_out_row == nl_out_tile_last_row));
-    assign nl_out_stream_last_col = (nl_out_col >= sa_stream_last_col);
-    assign nl_out_stream_last     = nl_out_stream_last_row
-                                  && nl_out_stream_last_col
-                                  && (sa_stream_order || (nl_out_tile_last_row >= m_last_row));
-
     always_comb begin
-        unique case (phase_id)
-            P_NORM1 :
-                nl_in_row_wrap = (nl_in_col >= ln_stream_last_col);
-            P_V :
-                nl_in_row_wrap = (nl_in_col >= head_stream_last_col);
-            default :
-                nl_in_row_wrap = 1'b0;
-        endcase
+        nl_in_row_first = is_sa_direct_nl_phase(phase_id);
+        nl_in_last_col  = nl_in_row_first ? sa_stream_last_col : NEVER_WRAP_COL;
 
         unique case (phase_id)
-            P_S :
-                nl_out_row_wrap = (nl_out_col >= SM_STREAM_LAST_COL);
-            P_NORM1 :
-                nl_out_row_wrap = (nl_out_col >= ln_stream_last_col);
-            P_V :
-                nl_out_row_wrap = (nl_out_col >= head_stream_last_col);
-            default :
-                nl_out_row_wrap = 1'b0;
+            P_NORM1 : nl_in_last_col = ln_stream_last_col;
+            P_V     : nl_in_last_col = head_stream_last_col;
+            default : begin
+            end
         endcase
     end
 
-    assign pre_attn_ob_fill_last = pre_attn_ob_fill_active
-                                && ctrl_ob_load_valid
-                                && nl_in_row_wrap
-                                && (nl_in_row == m_last_row);
-    assign nl_in_beat            = ctrl_nl_valid || ctrl_ob_load_valid;
+    always_comb begin
+        nl_out_row_first = is_sa_direct_nl_phase(phase_id);
+        nl_out_last_col  = nl_out_row_first ? sa_stream_last_col : NEVER_WRAP_COL;
+
+        unique case (phase_id)
+            P_S     : nl_out_last_col = SM_STREAM_LAST_COL;
+            P_NORM1 : nl_out_last_col = ln_stream_last_col;
+            P_V     : nl_out_last_col = head_stream_last_col;
+            default : begin
+            end
+        endcase
+    end
+
+    assign prefill_beat          = pre_attn_ob_fill_active && ctrl_ob_load_valid;
+    assign prefill_last_beat     = prefill_beat
+                                && !prefill_ctr_q.done
+                                && (prefill_ctr_q.row == m_last_row)
+                                && (prefill_ctr_q.col >= ln_stream_last_col);
+    assign pre_attn_ob_fill_last = prefill_last_beat;
+    assign nl_in_beat            = ctrl_nl_valid;
     assign nl_out_beat           = nl_out_valid && (uses_nl_counters(phase_id) || (phase_id == P_S));
+    assign nl_in_done            = nl_in_ctr_q.done;
+    assign nl_out_done           = nl_out_ctr_q.done;
+    assign nl_in_row             = pre_attn_ob_fill_active ? prefill_ctr_q.row : nl_in_ctr_q.row;
+    assign nl_in_col             = pre_attn_ob_fill_active ? prefill_ctr_q.col : nl_in_ctr_q.col;
+    assign nl_out_row            = nl_out_ctr_q.row;
+    assign nl_out_col            = nl_out_ctr_q.col;
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            nl_in_row        <= '0;
-            nl_in_col        <= '0;
-            nl_out_row       <= '0;
-            nl_out_col       <= '0;
-            nl_in_tile_m_base  <= '0;
-            nl_out_tile_m_base <= '0;
-            nl_in_done       <= 1'b0;
-            nl_out_done      <= 1'b0;
-        end else if (phase_change || pre_attn_ob_fill_last) begin
-            nl_in_row        <= '0;
-            nl_in_col        <= '0;
-            nl_out_row       <= '0;
-            nl_out_col       <= '0;
-            nl_in_tile_m_base  <= '0;
-            nl_out_tile_m_base <= '0;
-            nl_in_done       <= 1'b0;
-            nl_out_done      <= 1'b0;
+            prefill_ctr_q <= '0;
+        end else if (phase_change || prefill_last_beat) begin
+            prefill_ctr_q <= '0;
         end else begin
-            if (nl_in_beat && !nl_in_done) begin
-                if (sa_stream_order) begin
-                    if (nl_in_stream_last) begin
-                        nl_in_done <= 1'b1;
-                    end else if (nl_in_stream_last_row) begin
-                        nl_in_row <= '0;
-                        nl_in_col <= nl_in_col + DIM_WIDTH'(SA_DIM);
-                    end else begin
-                        nl_in_row <= nl_in_row + DIM_WIDTH'(1);
-                    end
-                end else if (nl_in_row_wrap) begin
-                    nl_in_col <= '0;
-                    if (nl_in_row == m_last_row) begin
-                        nl_in_done <= 1'b1;
-                    end else begin
-                        nl_in_row <= nl_in_row + 1'b1;
-                    end
-                end else begin
-                    nl_in_col <= nl_in_col + DIM_WIDTH'(SA_DIM);
-                end
-            end
+            prefill_ctr_q <= stream_counter_advance(
+                prefill_ctr_q,
+                prefill_beat,
+                1'b0,
+                m_last_row,
+                ln_stream_last_col
+            );
+        end
+    end
 
-            if (nl_out_beat && !nl_out_done) begin
-                if (sa_stream_order) begin
-                    if (nl_out_stream_last) begin
-                        nl_out_done <= 1'b1;
-                    end else if (nl_out_stream_last_row) begin
-                        nl_out_row <= '0;
-                        nl_out_col <= nl_out_col + DIM_WIDTH'(SA_DIM);
-                    end else begin
-                        nl_out_row <= nl_out_row + DIM_WIDTH'(1);
-                    end
-                end else if (nl_out_row_wrap) begin
-                    nl_out_col <= '0;
-                    if (nl_out_row == m_last_row) begin
-                        nl_out_done <= 1'b1;
-                    end else begin
-                        nl_out_row <= nl_out_row + 1'b1;
-                    end
-                end else begin
-                    nl_out_col <= nl_out_col + DIM_WIDTH'(SA_DIM);
-                end
-            end
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            nl_in_ctr_q <= '0;
+        end else if (phase_change) begin
+            nl_in_ctr_q <= '0;
+        end else begin
+            nl_in_ctr_q <= stream_counter_advance(
+                nl_in_ctr_q,
+                nl_in_beat,
+                nl_in_row_first,
+                m_last_row,
+                nl_in_last_col
+            );
+        end
+    end
+
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            nl_out_ctr_q <= '0;
+        end else if (phase_change) begin
+            nl_out_ctr_q <= '0;
+        end else begin
+            nl_out_ctr_q <= stream_counter_advance(
+                nl_out_ctr_q,
+                nl_out_beat,
+                nl_out_row_first,
+                m_last_row,
+                nl_out_last_col
+            );
         end
     end
 
