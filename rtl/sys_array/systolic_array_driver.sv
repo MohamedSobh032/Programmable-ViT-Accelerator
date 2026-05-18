@@ -30,14 +30,12 @@ module systolic_array_driver #(
     // A-matrix read port
     output logic [DIM_WIDTH-1:0]         a_row_addr,
     output logic [DIM_WIDTH-1:0]         a_col_addr,
-    output logic                         a_rd_en,
     input  logic signed [DATA_WIDTH-1:0] a_row_data [ROW],
 
     // B-matrix read port
     output logic [DIM_WIDTH-1:0]         b_row_addr,
     output logic [DIM_WIDTH-1:0]         b_col_addr,
     output logic [DIM_WIDTH-1:0]         b_req_col_addr,
-    output logic                         b_rd_en,
     input  logic signed [DATA_WIDTH-1:0] b_col_data [COL],
 
     // Result write port
@@ -81,8 +79,6 @@ module systolic_array_driver #(
     end
 
     always_comb begin
-        a_rd_en    = feed_issue_valid;
-        b_rd_en    = feed_issue_valid;
         a_row_addr = feed_m_offset;
         a_col_addr = feed_count;
         b_row_addr = feed_count;

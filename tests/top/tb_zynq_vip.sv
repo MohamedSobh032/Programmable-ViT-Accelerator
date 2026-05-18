@@ -442,7 +442,7 @@ module tb_zynq_vip;
                 cs);
         end
         // First SA feed per phase
-        if (DUT.zcu104_via_bd_i.system_top_0.inst.u_system_top.u_via_top.u_processing_core.sa_a_rd_en && sa_feed_dbg[cs]==0) begin
+        if (sa_feed_dbg[cs]==0) begin
             $display("[DBG] phase=%0d SA FEED: rd_a_base=%0d row=%0d col=%0d a[0]=%0d a[15]=%0d | rd_b_base=%0d row=%0d col=%0d b[0]=%0d b[15]=%0d",
                 cs,
                 DUT.zcu104_via_bd_i.system_top_0.inst.u_system_top.u_via_top.agu_rd_ab_base_a,

@@ -955,49 +955,48 @@ module tb_system_via_top;
         end
         // First SA feed per phase. For phase 1, dump the first six K-chunks
         // so we can verify the full token-0 Q input/weight stream.
-        if (dut.u_via_top.u_processing_core.sa_a_rd_en) begin
-            if (cs == 4'd1 && sa_feed_dbg[cs] < 6) begin
-                $display("[DBG] phase=1 SA FEED#%0d: rd_a_base=%0d row=%0d col=%0d a[0]=%0d a[1]=%0d a[15]=%0d | rd_b_base=%0d row=%0d col=%0d b[0]=%0d b[1]=%0d b[15]=%0d",
-                    sa_feed_dbg[cs] + 1,
-                    dut.u_via_top.agu_rd_ab_base_a,
-                    dut.u_via_top.u_processing_core.ab_rd_a_row_addr,
-                    dut.u_via_top.u_processing_core.ab_rd_a_col_addr,
-                    dut.u_via_top.u_processing_core.ab_rd_a_data[0],
-                    dut.u_via_top.u_processing_core.ab_rd_a_data[1],
-                    dut.u_via_top.u_processing_core.ab_rd_a_data[15],
-                    dut.u_via_top.agu_rd_ab_base_b,
-                    dut.u_via_top.u_processing_core.ab_rd_b_row_addr,
-                    dut.u_via_top.u_processing_core.ab_rd_b_col_addr,
-                    dut.u_via_top.u_processing_core.ab_rd_b_data[0],
-                    dut.u_via_top.u_processing_core.ab_rd_b_data[1],
-                    dut.u_via_top.u_processing_core.ab_rd_b_data[15]);
-                $display("[DBG] phase=1 WT FEED#%0d: wt[0]=%0d wt[1]=%0d wt[15]=%0d",
-                    sa_feed_dbg[cs] + 1,
-                    dut.u_via_top.u_processing_core.wt_row_rd_data[0],
-                    dut.u_via_top.u_processing_core.wt_row_rd_data[1],
-                    dut.u_via_top.u_processing_core.wt_row_rd_data[15]);
-                sa_feed_dbg[cs]++;
-            end else if (sa_feed_dbg[cs]==0) begin
-                $display("[DBG] phase=%0d SA FEED: rd_a_base=%0d row=%0d col=%0d a[0]=%0d a[15]=%0d | rd_b_base=%0d row=%0d col=%0d b[0]=%0d b[15]=%0d",
-                    cs,
-                    dut.u_via_top.agu_rd_ab_base_a,
-                    dut.u_via_top.u_processing_core.ab_rd_a_row_addr,
-                    dut.u_via_top.u_processing_core.ab_rd_a_col_addr,
-                    dut.u_via_top.u_processing_core.ab_rd_a_data[0],
-                    dut.u_via_top.u_processing_core.ab_rd_a_data[15],
-                    dut.u_via_top.agu_rd_ab_base_b,
-                    dut.u_via_top.u_processing_core.ab_rd_b_row_addr,
-                    dut.u_via_top.u_processing_core.ab_rd_b_col_addr,
-                    dut.u_via_top.u_processing_core.ab_rd_b_data[0],
-                    dut.u_via_top.u_processing_core.ab_rd_b_data[15]);
-                $display("[DBG] phase=%0d WT FEED: wt[0]=%0d wt[1]=%0d wt[15]=%0d",
-                    cs,
-                    dut.u_via_top.u_processing_core.wt_row_rd_data[0],
-                    dut.u_via_top.u_processing_core.wt_row_rd_data[1],
-                    dut.u_via_top.u_processing_core.wt_row_rd_data[15]);
-                sa_feed_dbg[cs]++;
-            end
+        if (cs == 4'd1 && sa_feed_dbg[cs] < 6) begin
+            $display("[DBG] phase=1 SA FEED#%0d: rd_a_base=%0d row=%0d col=%0d a[0]=%0d a[1]=%0d a[15]=%0d | rd_b_base=%0d row=%0d col=%0d b[0]=%0d b[1]=%0d b[15]=%0d",
+                sa_feed_dbg[cs] + 1,
+                dut.u_via_top.agu_rd_ab_base_a,
+                dut.u_via_top.u_processing_core.ab_rd_a_row_addr,
+                dut.u_via_top.u_processing_core.ab_rd_a_col_addr,
+                dut.u_via_top.u_processing_core.ab_rd_a_data[0],
+                dut.u_via_top.u_processing_core.ab_rd_a_data[1],
+                dut.u_via_top.u_processing_core.ab_rd_a_data[15],
+                dut.u_via_top.agu_rd_ab_base_b,
+                dut.u_via_top.u_processing_core.ab_rd_b_row_addr,
+                dut.u_via_top.u_processing_core.ab_rd_b_col_addr,
+                dut.u_via_top.u_processing_core.ab_rd_b_data[0],
+                dut.u_via_top.u_processing_core.ab_rd_b_data[1],
+                dut.u_via_top.u_processing_core.ab_rd_b_data[15]);
+            $display("[DBG] phase=1 WT FEED#%0d: wt[0]=%0d wt[1]=%0d wt[15]=%0d",
+                sa_feed_dbg[cs] + 1,
+                dut.u_via_top.u_processing_core.wt_row_rd_data[0],
+                dut.u_via_top.u_processing_core.wt_row_rd_data[1],
+                dut.u_via_top.u_processing_core.wt_row_rd_data[15]);
+            sa_feed_dbg[cs]++;
+        end else if (sa_feed_dbg[cs]==0) begin
+            $display("[DBG] phase=%0d SA FEED: rd_a_base=%0d row=%0d col=%0d a[0]=%0d a[15]=%0d | rd_b_base=%0d row=%0d col=%0d b[0]=%0d b[15]=%0d",
+                cs,
+                dut.u_via_top.agu_rd_ab_base_a,
+                dut.u_via_top.u_processing_core.ab_rd_a_row_addr,
+                dut.u_via_top.u_processing_core.ab_rd_a_col_addr,
+                dut.u_via_top.u_processing_core.ab_rd_a_data[0],
+                dut.u_via_top.u_processing_core.ab_rd_a_data[15],
+                dut.u_via_top.agu_rd_ab_base_b,
+                dut.u_via_top.u_processing_core.ab_rd_b_row_addr,
+                dut.u_via_top.u_processing_core.ab_rd_b_col_addr,
+                dut.u_via_top.u_processing_core.ab_rd_b_data[0],
+                dut.u_via_top.u_processing_core.ab_rd_b_data[15]);
+            $display("[DBG] phase=%0d WT FEED: wt[0]=%0d wt[1]=%0d wt[15]=%0d",
+                cs,
+                dut.u_via_top.u_processing_core.wt_row_rd_data[0],
+                dut.u_via_top.u_processing_core.wt_row_rd_data[1],
+                dut.u_via_top.u_processing_core.wt_row_rd_data[15]);
+            sa_feed_dbg[cs]++;
         end
+        
         if (dut.u_via_top.u_processing_core.sa_res_valid && sa_res_dbg[cs] < 1) begin
             $display("[DBG] phase=%0d first SA result: [0]=%0d [1]=%0d [15]=%0d",
                 cs,

@@ -258,7 +258,6 @@ module processing_core #(
     logic        [AB_ADDR_W-1:0]   ab_rd_b_row_addr;
     logic        [AB_ADDR_W-1:0]   ab_rd_b_col_addr;
     logic                          ab_rd_b_mode_sel;
-    logic                          sa_a_rd_en;
     logic                          wt_phase_active;
     logic                          wt_req_slot0_ready;
     logic                          wt_req_slot1_ready;
@@ -591,12 +590,10 @@ module processing_core #(
         .a_unsigned   (ctrl_phase_id == P_V),
         .a_row_addr   (sa_a_row_addr),
         .a_col_addr   (sa_a_col_addr),
-        .a_rd_en      (sa_a_rd_en),
         .a_row_data   (sa_a_mux_data),
         .b_row_addr   (sa_b_row_addr),
         .b_col_addr   (sa_b_col_addr),
         .b_req_col_addr(sa_b_req_col_addr),
-        .b_rd_en      (),
         .b_col_data   (sa_b_mux_data),
         .res_row_addr (sa_res_row_addr),
         .res_col_addr (sa_res_col_addr),
