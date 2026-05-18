@@ -210,8 +210,8 @@ module processing_core #(
     localparam logic [3:0] P_PROJ      = 4'd7;
     localparam logic [3:0] P_MLP_GEMM2 = 4'd11;
     localparam int SM_SCORE_ROW_WORDS = (SM_VECTOR_DIM + SA_DIM - 1) / SA_DIM;
-    localparam int SM_SCORE_DEPTH     = SM_VECTOR_DIM * SM_SCORE_ROW_WORDS;
-    localparam int SM_SCORE_ADDR_W    = (SM_SCORE_DEPTH > 1) ? $clog2(SM_SCORE_DEPTH) : 1;
+    localparam int SM_SCORE_COL_SPAN  = SM_SCORE_ROW_WORDS * SA_DIM;
+    localparam int SM_SCORE_COL_BASE  = (AB_ROW_STRIDE > SM_SCORE_COL_SPAN) ? (AB_ROW_STRIDE - SM_SCORE_COL_SPAN) : 0;
 
     // Internal Signals
     logic signed [DATA_WIDTH-1:0]  fmib_row_rd_data   [SA_DIM];
@@ -247,6 +247,7 @@ module processing_core #(
     logic        [FMIB_ADDR_W-1:0] fmib_rd_a_col_addr;
     logic        [FMIB_ADDR_W-1:0] fmib_rd_b_row_addr;
     logic        [FMIB_ADDR_W-1:0] fmib_rd_b_col_addr;
+    logic        [AB_ADDR_W-1:0]   ab_rd_a_base_addr;
     logic        [AB_ADDR_W-1:0]   ab_rd_a_row_addr;
     logic        [AB_ADDR_W-1:0]   ab_rd_a_col_addr;
     logic        [AB_ADDR_W-1:0]   ab_rd_b_base_addr;
@@ -287,17 +288,19 @@ module processing_core #(
     logic        [OB_ADDR_W-1:0]   ob_result_col_q;
     logic        [AB_ADDR_W-1:0]   ab_wr_row_addr;
     logic        [AB_ADDR_W-1:0]   ab_wr_col_addr;
-    logic signed [DATA_WIDTH-1:0]  sm_score_rd_data_q [SA_DIM];
     logic        [SM_ROW_LEN_W-1:0] sm_score_wr_row;
     logic        [SM_ROW_LEN_W-1:0] sm_score_wr_col;
     logic                          sm_score_wr_en;
     logic                          sm_output_active;
+    logic                          sa_feed_valid;
     logic                          ob_post_read_b;
     logic                          ob_post_read_b_q;
     logic        [OB_ADDR_W-1:0]   ob_rd_b_base_addr_sel;
     logic        [OB_ADDR_W-1:0]   ob_rd_b_row_addr_sel;
     logic        [OB_ADDR_W-1:0]   ob_rd_b_col_addr_sel;
     logic                          ob_rd_b_mode_sel;
+    logic        [AB_ADDR_W-1:0]   ab_wr_base_addr;
+    logic        [AB_ADDR_W-1:0]   sm_score_base_addr_q;
     logic                          nl_ln_mode;
     logic signed [DATA_WIDTH-1:0]  twa_requant_data  [SA_DIM];
     logic signed [DATA_WIDTH-1:0]  post_requant_data [SA_DIM];
@@ -339,6 +342,7 @@ module processing_core #(
             ob_result_base_q     <= '0;
             ob_result_row_q      <= '0;
             ob_result_col_q      <= '0;
+            sm_score_base_addr_q <= '0;
             ob_post_read_b_q     <= 1'b0;
         end else begin
             ctrl_nl_valid_q       <= ctrl_nl_valid;
@@ -357,6 +361,8 @@ module processing_core #(
             ob_result_base_q <= agu_wr_ob_base_q;
             ob_result_row_q  <= OB_ADDR_W'(sa_res_row_addr_q);
             ob_result_col_q  <= OB_ADDR_W'(sa_res_col_addr_q);
+            if (ctrl_am_start_mat)
+                sm_score_base_addr_q <= agu_wr_ab_base;
             ob_post_read_b_q <= ob_post_read_b;
         end
     end
@@ -381,8 +387,16 @@ module processing_core #(
     assign fmib_rd_b_col_addr = ctrl_ob_load_valid ? FMIB_ADDR_W'(agu_rd_ob_col_addr)
                                                    : FMIB_ADDR_W'(sa_res_col_addr);
 
-    assign ab_rd_a_row_addr = AB_ADDR_W'(sa_a_row_addr);
-    assign ab_rd_a_col_addr = AB_ADDR_W'(sa_a_col_addr) + agu_rd_ab_a_col_offset;
+    always_comb begin
+        ab_rd_a_base_addr = agu_rd_ab_base_a;
+        ab_rd_a_row_addr  = AB_ADDR_W'(sa_a_row_addr);
+        ab_rd_a_col_addr  = AB_ADDR_W'(sa_a_col_addr) + agu_rd_ab_a_col_offset;
+
+        if (ctrl_sm_buf_read_a) begin
+            ab_rd_a_base_addr = sm_score_base_addr_q;
+            ab_rd_a_col_addr  = AB_ADDR_W'(SM_SCORE_COL_BASE) + AB_ADDR_W'(sa_a_col_addr);
+        end
+    end
 
     always_comb begin
         if (agu_rd_ab_b_transpose) begin
@@ -415,11 +429,7 @@ module processing_core #(
 
     always_comb begin
         for (int i = 0; i < SA_DIM; i++) begin
-            if (ctrl_sm_buf_read_a) begin
-                ab_sa_a_data[i] = sm_score_rd_data_q[i];
-            end else begin
-                ab_sa_a_data[i] = (ctrl_si_mode == 2'b01) ? ab_rd_b_data[i] : ab_rd_a_data[i];
-            end
+            ab_sa_a_data[i] = (ctrl_si_mode == 2'b01) ? ab_rd_b_data[i] : ab_rd_a_data[i];
         end
     end
 
@@ -430,6 +440,7 @@ module processing_core #(
     assign wt_rd_slot0_hit    = ctrl_wt_slot_valid[0] && (ctrl_wt_slot0_col == sa_b_col_addr);
     assign wt_rd_slot1_hit    = ctrl_wt_slot_valid[1] && (ctrl_wt_slot1_col == sa_b_col_addr);
     assign wt_feed_valid      = !wt_phase_active || wt_req_ready;
+    assign sa_feed_valid      = wt_feed_valid && !sm_score_wr_en;
     assign wt_read_slot       = wt_rd_slot1_hit && !wt_rd_slot0_hit;
     assign wt_read_active     = sa_busy && wt_phase_active;
 
@@ -582,7 +593,7 @@ module processing_core #(
         .M_size       (ctrl_sa_m),
         .N_size       (ctrl_sa_n),
         .K_size       (ctrl_sa_k),
-        .feed_valid   (wt_feed_valid),
+        .feed_valid   (sa_feed_valid),
         .n_major_order(wt_phase_active),
         .a_unsigned   (ctrl_phase_id == P_V),
         .a_row_addr   (sa_a_row_addr),
@@ -865,32 +876,6 @@ module processing_core #(
     assign sm_score_wr_en   = nl_out_valid_raw && sm_output_active && !sm_buf_full;
     assign nl_out_valid = nl_out_valid_raw && !sm_output_active;
 
-    bram_dp_top #(
-        .DEPTH          (SM_SCORE_DEPTH),
-        .WIDTH_ELEMENTS (SA_DIM),
-        .DATA_WIDTH     (DATA_WIDTH),
-        .ADDR_WIDTH     (SM_SCORE_ADDR_W),
-        .ROW_STRIDE     (SM_VECTOR_DIM)
-    ) u_sm_score_buf (
-        .clk             (clk),
-        .wr_en           (sm_score_wr_en),
-        .wr_mode         (MODE_ROW),
-        .base_wr_addr    ('0),
-        .row_wr_addr     (SM_SCORE_ADDR_W'(sm_score_wr_row)),
-        .col_wr_addr     (SM_SCORE_ADDR_W'(sm_score_wr_col)),
-        .wr_data         (nl_out_data),
-        .rd_a_mode       (MODE_ROW),
-        .base_rd_a_addr  ('0),
-        .row_rd_a_addr   ('0),
-        .col_rd_a_addr   ('0),
-        .rd_a_data       (),
-        .rd_b_mode       (MODE_COL),
-        .base_rd_b_addr  ('0),
-        .row_rd_b_addr   (SM_SCORE_ADDR_W'(sa_a_row_addr)),
-        .col_rd_b_addr   (SM_SCORE_ADDR_W'(sa_a_col_addr)),
-        .rd_b_data       (sm_score_rd_data_q)
-    );
-
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             sm_score_wr_row          <= '0;
@@ -922,9 +907,22 @@ module processing_core #(
         end
     end
 
-    assign ab_wr_en = nl_out_valid_raw && !sm_output_active;
-    assign ab_wr_row_addr = agu_wr_ab_row;
-    assign ab_wr_col_addr = agu_wr_ab_col;
+    always_comb begin
+        if (sm_score_wr_en) begin
+            // Pack softmax scores into the unused tail columns of the V slot.
+            // This keeps the data inside u_act_buf without colliding with the
+            // low-column V activations that P_V still reads on Port B.
+            ab_wr_base_addr = sm_score_base_addr_q;
+            ab_wr_row_addr  = AB_ADDR_W'(sm_score_wr_row);
+            ab_wr_col_addr  = AB_ADDR_W'(SM_SCORE_COL_BASE) + AB_ADDR_W'(sm_score_wr_col);
+        end else begin
+            ab_wr_base_addr = agu_wr_ab_base;
+            ab_wr_row_addr  = agu_wr_ab_row;
+            ab_wr_col_addr  = agu_wr_ab_col;
+        end
+    end
+
+    assign ab_wr_en = sm_score_wr_en || (nl_out_valid_raw && !sm_output_active);
 
     bram_dp_top #(
         .DEPTH          (AB_DEPTH),
@@ -937,13 +935,13 @@ module processing_core #(
         // Write port: NL block output → AB.
         .wr_en           (ab_wr_en),
         .wr_mode         (MODE_ROW),
-        .base_wr_addr    (agu_wr_ab_base),
+        .base_wr_addr    (ab_wr_base_addr),
         .row_wr_addr     (ab_wr_row_addr),
         .col_wr_addr     (ab_wr_col_addr),
         .wr_data         (nl_out_data),
         // Read Port A: SA input A.
         .rd_a_mode       (agu_rd_ab_mode_a),
-        .base_rd_a_addr  (agu_rd_ab_base_a),
+        .base_rd_a_addr  (ab_rd_a_base_addr),
         .row_rd_a_addr   (ab_rd_a_row_addr),
         .col_rd_a_addr   (ab_rd_a_col_addr),
         .rd_a_data       (ab_rd_a_data),

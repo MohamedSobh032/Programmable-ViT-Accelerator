@@ -87,6 +87,7 @@ module systolic_array_controller #(
     logic                 can_launch_follow;
     logic                 current_feed_bank;
     logic                 current_feed_last_tile;
+    logic                 feed_step;
 
     always_comb begin
         issue_advance_m_offset = next_issue_m_offset;
@@ -153,7 +154,8 @@ module systolic_array_controller #(
         end
     end
 
-    assign feed_last_beat        = feed_active && (K_size != '0) && (feed_count == K_size - 1'b1);
+    assign feed_step             = feed_active && feed_ready;
+    assign feed_last_beat        = feed_step && (K_size != '0) && (feed_count == K_size - 1'b1);
     assign drain_last_row        = drain_active && (write_row + 1'b1 >= drain_row_limit);
     assign launch_path_available = !drain_active || drain_last_row || (K_size >= DIM_WIDTH'(COL));
     assign can_launch_idle       = run_active && !clear_pending && !feed_active && next_issue_valid
@@ -164,7 +166,7 @@ module systolic_array_controller #(
     assign current_feed_bank     = ~next_launch_bank;
     assign current_feed_last_tile = !next_issue_valid;
 
-    assign feed_valid = run_active && feed_active;
+    assign feed_valid = run_active && feed_step;
     assign clear_acc  = clear_pending;
     assign res_valid  = run_active && drain_active;
     assign res_last   = run_active && drain_active && drain_last_row && drain_last_tile;
@@ -242,28 +244,30 @@ module systolic_array_controller #(
                 clear_pending_n = 1'b0;
 
             if (feed_active) begin
-                if (feed_last_beat) begin
-                    retire_wait_valid_n     = 1'b1;
-                    retire_wait_m_offset_n  = feed_m_offset;
-                    retire_wait_n_offset_n  = feed_n_offset;
-                    retire_wait_bank_n      = current_feed_bank;
-                    retire_wait_last_tile_n = current_feed_last_tile;
+                if (feed_step) begin
+                    if (feed_last_beat) begin
+                        retire_wait_valid_n     = 1'b1;
+                        retire_wait_m_offset_n  = feed_m_offset;
+                        retire_wait_n_offset_n  = feed_n_offset;
+                        retire_wait_bank_n      = current_feed_bank;
+                        retire_wait_last_tile_n = current_feed_last_tile;
 
-                    if (can_launch_follow) begin
-                        feed_active_n         = 1'b1;
-                        feed_m_offset_n       = next_issue_m_offset;
-                        feed_n_offset_n       = next_issue_n_offset;
-                        feed_count_n          = '0;
-                        next_issue_valid_n    = issue_advance_valid;
-                        next_issue_m_offset_n = issue_advance_m_offset;
-                        next_issue_n_offset_n = issue_advance_n_offset;
-                        next_launch_bank_n    = ~next_launch_bank;
+                        if (can_launch_follow) begin
+                            feed_active_n         = 1'b1;
+                            feed_m_offset_n       = next_issue_m_offset;
+                            feed_n_offset_n       = next_issue_n_offset;
+                            feed_count_n          = '0;
+                            next_issue_valid_n    = issue_advance_valid;
+                            next_issue_m_offset_n = issue_advance_m_offset;
+                            next_issue_n_offset_n = issue_advance_n_offset;
+                            next_launch_bank_n    = ~next_launch_bank;
+                        end else begin
+                            feed_active_n = 1'b0;
+                            feed_count_n  = '0;
+                        end
                     end else begin
-                        feed_active_n = 1'b0;
-                        feed_count_n  = '0;
+                        feed_count_n = feed_count + 1'b1;
                     end
-                end else begin
-                    feed_count_n = feed_count + 1'b1;
                 end
             end else if (can_launch_idle) begin
                 feed_active_n         = 1'b1;
