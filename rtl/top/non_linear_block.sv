@@ -44,8 +44,6 @@ module non_linear_block #(
     localparam logic [2:0] NL_MODE_SOFTMAX     = 3'd4;
     localparam int SM_OUT_CHUNKS = (SM_VECTOR_DIM + SA_DIM - 1) / SA_DIM;
     localparam int SM_OUT_CHUNK_W = (SM_OUT_CHUNKS > 1) ? $clog2(SM_OUT_CHUNKS) : 1;
-    localparam int SM_DIRECT_BANKS = (SM_VECTOR_DIM + SA_DIM - 1) / SA_DIM;
-    localparam int SM_DIRECT_BANK_W = (SM_DIRECT_BANKS > 1) ? $clog2(SM_DIRECT_BANKS) : 1;
     localparam logic [SM_ROW_LEN_W-1:0] SM_LAST_COL =
         (SM_VECTOR_DIM > SA_DIM) ? SM_ROW_LEN_W'(SM_VECTOR_DIM - SA_DIM) : '0;
 
@@ -87,11 +85,12 @@ module non_linear_block #(
     logic                            ln_valid_out;
     logic signed [DATA_WIDTH-1:0]    ln_out [SA_DIM];
 
+    logic signed [DATA_WIDTH-1:0]    sm_row_buf [SM_VECTOR_DIM-1:0];
     logic signed [DATA_WIDTH-1:0]    svb_dispatch_data [SM_VECTOR_DIM-1:0];
     logic [SM_ROW_LEN_W-1:0]         svb_count;
     logic                            svb_row_ready;
     logic                            softmax_consume;
-    logic                            softmax_dispatch_ready;
+    logic                            softmax_can_accept_chunk;
     logic                            softmax_launch_row;
     logic                            am_row_valid_in;
     logic signed [DATA_WIDTH-1:0]    am_data_out [SM_VECTOR_DIM-1:0];
@@ -106,13 +105,10 @@ module non_linear_block #(
     logic                            sm_stream_active;
     logic                            softmax_last_chunk;
     softmax_state_t                  softmax_state_q;
-    logic signed [DATA_WIDTH-1:0]    svb_direct_buf [SM_DIRECT_BANKS][SA_DIM][SM_VECTOR_DIM-1:0];
-    logic                            svb_direct_row_ready [SM_DIRECT_BANKS][SA_DIM];
-    logic [SM_ROW_LEN_W-1:0]         svb_direct_dispatch_row;
-    logic [SM_DIRECT_BANK_W-1:0]     svb_direct_write_bank;
-    logic [SM_DIRECT_BANK_W-1:0]     svb_direct_dispatch_bank;
-    logic [$clog2(SA_DIM)-1:0]       svb_direct_write_slot;
-    logic [$clog2(SA_DIM)-1:0]       svb_direct_dispatch_slot;
+    logic [SM_ROW_LEN_W-1:0]         softmax_row_q;
+    logic [SM_ROW_LEN_W-1:0]         softmax_col_q;
+    logic                            softmax_row_active_q;
+    logic                            softmax_row_ready_q;
 
     assign pipe_is_passthrough = (nl_pipe_mode_q == NL_MODE_PASSTHROUGH);
     assign pipe_is_ln          = (nl_pipe_mode_q == NL_MODE_LAYER_NORM);
@@ -123,7 +119,9 @@ module non_linear_block #(
     assign unary_consume       = nl_pipe_valid_q && (pipe_is_passthrough || pipe_is_relu);
     assign gelu_consume        = nl_pipe_valid_q && pipe_is_gelu;
     assign ln_consume          = nl_pipe_valid_q && pipe_is_ln && ln_ready;
-    assign softmax_consume     = nl_pipe_valid_q && pipe_is_softmax;
+    assign softmax_can_accept_chunk = !softmax_row_ready_q
+                                   && (!softmax_row_active_q || (nl_pipe_row_q == softmax_row_q));
+    assign softmax_consume     = nl_pipe_valid_q && pipe_is_softmax && softmax_can_accept_chunk;
     assign nl_pipe_consume     = unary_consume || gelu_consume || ln_consume || softmax_consume;
     assign nl_pipe_ready       = !nl_pipe_valid_q || nl_pipe_consume;
     assign nl_pipe_accept      = ctrl_nl_valid && nl_pipe_ready;
@@ -213,16 +211,9 @@ module non_linear_block #(
         .param_beta      (ln_param_beta)
     );
 
-    assign svb_direct_write_bank    = SM_DIRECT_BANK_W'(nl_pipe_row_q >> $clog2(SA_DIM));
-    assign svb_direct_dispatch_bank = SM_DIRECT_BANK_W'(svb_direct_dispatch_row >> $clog2(SA_DIM));
-    assign svb_direct_write_slot    = nl_pipe_row_q[$clog2(SA_DIM)-1:0];
-    assign svb_direct_dispatch_slot = svb_direct_dispatch_row[$clog2(SA_DIM)-1:0];
-    assign softmax_dispatch_ready   = (softmax_state_q == SOFTMAX_IDLE)
-                                   && (svb_direct_dispatch_row < SM_ROW_LEN_W'(SM_VECTOR_DIM))
-                                   && svb_direct_row_ready[svb_direct_dispatch_bank][svb_direct_dispatch_slot];
-    assign svb_count          = svb_direct_dispatch_row;
-    assign svb_row_ready      = softmax_dispatch_ready;
-    assign softmax_launch_row = softmax_dispatch_ready;
+    assign svb_count          = softmax_col_q;
+    assign svb_row_ready      = softmax_row_ready_q;
+    assign softmax_launch_row = (softmax_state_q == SOFTMAX_IDLE) && softmax_row_ready_q;
     assign am_row_valid_in   = softmax_launch_row;
     assign softmax_last_chunk = (sm_stream_chunk == SM_OUT_CHUNK_W'(SM_OUT_CHUNKS - 1));
     assign sm_stream_active  = (softmax_state_q == SOFTMAX_STREAM);
@@ -230,7 +221,7 @@ module non_linear_block #(
 
     always_comb begin
         for (int i = 0; i < SM_VECTOR_DIM; i++)
-            svb_dispatch_data[i] = svb_direct_buf[svb_direct_dispatch_bank][svb_direct_dispatch_slot][i];
+            svb_dispatch_data[i] = sm_row_buf[i];
     end
 
     attnmask #(
@@ -270,51 +261,59 @@ module non_linear_block #(
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            softmax_state_q       <= SOFTMAX_IDLE;
-            svb_direct_dispatch_row <= '0;
-            sm_stream_chunk       <= '0;
+            softmax_state_q      <= SOFTMAX_IDLE;
+            softmax_row_q        <= '0;
+            softmax_col_q        <= '0;
+            softmax_row_active_q <= 1'b0;
+            softmax_row_ready_q  <= 1'b0;
+            sm_stream_chunk      <= '0;
             for (int i = 0; i < SM_VECTOR_DIM; i++) begin
+                sm_row_buf[i]    <= '0;
                 sm_stream_buf[i] <= '0;
                 sm_eval_data[i]  <= '0;
                 sm_eval_mask[i]  <= 1'b1;
-            end
-            for (int bank = 0; bank < SM_DIRECT_BANKS; bank++) begin
-                for (int row = 0; row < SA_DIM; row++) begin
-                    svb_direct_row_ready[bank][row] <= 1'b0;
-                end
             end
         end else if (ctrl_am_start_mat) begin
-            softmax_state_q         <= SOFTMAX_IDLE;
-            svb_direct_dispatch_row <= '0;
-            sm_stream_chunk         <= '0;
+            softmax_state_q      <= SOFTMAX_IDLE;
+            softmax_row_q        <= '0;
+            softmax_col_q        <= '0;
+            softmax_row_active_q <= 1'b0;
+            softmax_row_ready_q  <= 1'b0;
+            sm_stream_chunk      <= '0;
             for (int i = 0; i < SM_VECTOR_DIM; i++) begin
+                sm_row_buf[i]    <= '0;
                 sm_stream_buf[i] <= '0;
                 sm_eval_data[i]  <= '0;
                 sm_eval_mask[i]  <= 1'b1;
-            end
-            for (int bank = 0; bank < SM_DIRECT_BANKS; bank++) begin
-                for (int row = 0; row < SA_DIM; row++) begin
-                    svb_direct_row_ready[bank][row] <= 1'b0;
-                end
             end
         end else begin
             if (softmax_consume) begin
-                for (int i = 0; i < SA_DIM; i++) begin
-                    if ((int'(nl_pipe_col_q) + i) < SM_VECTOR_DIM)
-                        svb_direct_buf[svb_direct_write_bank][svb_direct_write_slot][int'(nl_pipe_col_q) + i] <= nl_pipe_data_q[i];
+                if (!softmax_row_active_q || (nl_pipe_row_q != softmax_row_q)) begin
+                    softmax_row_q        <= nl_pipe_row_q;
+                    softmax_row_active_q <= 1'b1;
                 end
 
-                if (nl_pipe_col_q >= SM_LAST_COL)
-                    svb_direct_row_ready[svb_direct_write_bank][svb_direct_write_slot] <= 1'b1;
+                for (int i = 0; i < SA_DIM; i++) begin
+                    if ((int'(nl_pipe_col_q) + i) < SM_VECTOR_DIM)
+                        sm_row_buf[int'(nl_pipe_col_q) + i] <= nl_pipe_data_q[i];
+                end
+
+                if (nl_pipe_col_q >= SM_LAST_COL) begin
+                    softmax_col_q       <= '0;
+                    softmax_row_ready_q <= 1'b1;
+                end else begin
+                    softmax_col_q <= nl_pipe_col_q + SM_ROW_LEN_W'(SA_DIM);
+                end
             end
 
             unique case (softmax_state_q)
                 SOFTMAX_IDLE: begin
                     sm_stream_chunk <= '0;
                     if (softmax_launch_row) begin
-                        softmax_state_q <= SOFTMAX_WAIT_ROW;
-                        svb_direct_row_ready[svb_direct_dispatch_bank][svb_direct_dispatch_slot] <= 1'b0;
-                        svb_direct_dispatch_row <= svb_direct_dispatch_row + SM_ROW_LEN_W'(1);
+                        softmax_state_q      <= SOFTMAX_WAIT_ROW;
+                        softmax_row_active_q <= 1'b0;
+                        softmax_row_ready_q  <= 1'b0;
+                        softmax_col_q        <= '0;
                     end
                 end
                 SOFTMAX_WAIT_ROW: begin

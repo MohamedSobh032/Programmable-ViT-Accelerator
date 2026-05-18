@@ -232,8 +232,12 @@ module processing_core #(
     localparam int WT_SLOT_DEPTH = WT_DEPTH / 2;
     localparam int WT_SLOT_ADDR_W = (WT_SLOT_DEPTH > 1) ? $clog2(WT_SLOT_DEPTH) : 1;
     localparam int SM_SCORE_ROW_WORDS = (SM_VECTOR_DIM + SA_DIM - 1) / SA_DIM;
+    localparam int SM_DIRECT_BANKS = (SM_VECTOR_DIM + SA_DIM - 1) / SA_DIM;
+    localparam int SM_DIRECT_BANK_W = (SM_DIRECT_BANKS > 1) ? $clog2(SM_DIRECT_BANKS) : 1;
     localparam int SM_SCORE_COL_SPAN  = SM_SCORE_ROW_WORDS * SA_DIM;
     localparam int SM_SCORE_COL_BASE  = (AB_ROW_STRIDE > SM_SCORE_COL_SPAN) ? (AB_ROW_STRIDE - SM_SCORE_COL_SPAN) : 0;
+    localparam logic [SM_ROW_LEN_W-1:0] SM_LAST_COL =
+        (SM_VECTOR_DIM > SA_DIM) ? SM_ROW_LEN_W'(SM_VECTOR_DIM - SA_DIM) : '0;
     localparam int REQUANT_LATENCY    = 2;
     localparam int RESID_CENTER_W     = DATA_WIDTH + 1;
     localparam int RESID_PRODUCT_W    = RESID_CENTER_W + 32;
@@ -320,6 +324,23 @@ module processing_core #(
     logic        [SM_ROW_LEN_W-1:0] nl_feed_col;
     logic                          nl_ln_issue_q;
     logic                          nl_ln_issue_qq;
+    logic signed [DATA_WIDTH-1:0]  ps_direct_buf [SM_DIRECT_BANKS][SA_DIM][SM_VECTOR_DIM-1:0];
+    logic                          ps_direct_row_ready [SM_DIRECT_BANKS][SA_DIM];
+    logic                          ps_replay_armed_q;
+    logic                          ps_replay_active_q;
+    logic        [SM_ROW_LEN_W-1:0] ps_dispatch_row_q;
+    logic        [SM_ROW_LEN_W-1:0] ps_replay_row_q;
+    logic        [SM_ROW_LEN_W-1:0] ps_replay_col_q;
+    logic        [SM_DIRECT_BANK_W-1:0] ps_write_bank;
+    logic        [SM_DIRECT_BANK_W-1:0] ps_dispatch_bank;
+    logic        [SM_DIRECT_BANK_W-1:0] ps_replay_bank;
+    logic [$clog2(SA_DIM)-1:0]     ps_write_slot;
+    logic [$clog2(SA_DIM)-1:0]     ps_dispatch_slot;
+    logic [$clog2(SA_DIM)-1:0]     ps_replay_slot;
+    logic                          ps_replay_launch;
+    logic                          ps_replay_fire;
+    logic                          ps_replay_pending;
+    logic signed [DATA_WIDTH-1:0]  ps_replay_data [SA_DIM];
     logic [LN_CHUNK_CNT_W-1:0]     ln_param_rd_addr;
     logic signed [DATA_WIDTH-1:0]  ln_param_gamma    [SA_DIM];
     logic signed [LN_BETA_W-1:0]   ln_param_beta     [SA_DIM];
@@ -399,6 +420,7 @@ module processing_core #(
     logic signed [7:0]             ln_z_x_sel;
     logic signed [7:0]             ln_z_y_sel;
     logic        [4:0]             ln_n_gamma_sel;
+    logic                          nl_busy_from_nlb;
     assign ab_out_data = ab_rd_b_data;
     assign requant_phase_id_q = requant_phase_qq;
 
@@ -424,14 +446,14 @@ module processing_core #(
             for (int i = 0; i < SA_DIM; i++)
                 nl_post_data_q[i] <= '0;
         end else begin
-            nl_issue_q.valid      <= ctrl_nl_valid;
-            nl_issue_q.direct     <= ctrl_nl_valid && sa_res_valid;
+            nl_issue_q.valid      <= ctrl_nl_valid && (ctrl_phase_id != P_S);
+            nl_issue_q.direct     <= ctrl_nl_valid && sa_res_valid && (ctrl_phase_id != P_S);
             nl_issue_q.row        <= SM_ROW_LEN_W'(ob_result_row_q);
             nl_issue_q.col        <= SM_ROW_LEN_W'(ob_result_col_q);
             nl_issue_q.src        <= nl_issue_src;
-            nl_post_selected_q    <= ctrl_nl_valid && sa_res_valid
+            nl_post_selected_q    <= (ctrl_phase_id != P_S) && ctrl_nl_valid && sa_res_valid
                                   && (!ctrl_sm_buf_read_a || ctrl_sm_buf_write || (ctrl_phase_id == P_V));
-            nl_ln_issue_q         <= ctrl_nl_valid && (ctrl_nl_mode == 3'd1);
+            nl_ln_issue_q         <= (ctrl_phase_id != P_S) && ctrl_nl_valid && (ctrl_nl_mode == 3'd1);
             nl_ln_issue_qq        <= nl_ln_issue_q;
             ctrl_ob_load_valid_q  <= ctrl_ob_load_valid;
             ob_prefill_base_q     <= agu_wr_ob_base;
@@ -448,7 +470,82 @@ module processing_core #(
         end
     end
 
-    logic nl_busy_from_nlb;
+    assign ps_write_bank    = SM_DIRECT_BANK_W'(ob_result_row_q >> $clog2(SA_DIM));
+    assign ps_dispatch_bank = SM_DIRECT_BANK_W'(ps_dispatch_row_q >> $clog2(SA_DIM));
+    assign ps_replay_bank   = SM_DIRECT_BANK_W'(ps_replay_row_q >> $clog2(SA_DIM));
+    assign ps_write_slot    = ob_result_row_q[$clog2(SA_DIM)-1:0];
+    assign ps_dispatch_slot = ps_dispatch_row_q[$clog2(SA_DIM)-1:0];
+    assign ps_replay_slot   = ps_replay_row_q[$clog2(SA_DIM)-1:0];
+    assign ps_replay_launch = !ps_replay_active_q && ps_replay_armed_q
+                           && (ps_dispatch_row_q < SM_ROW_LEN_W'(SM_VECTOR_DIM))
+                           && ps_direct_row_ready[ps_dispatch_bank][ps_dispatch_slot];
+    assign ps_replay_fire   = ps_replay_active_q && !nl_busy_from_nlb;
+    assign ps_replay_pending = ps_replay_armed_q
+                            && (ps_replay_active_q || (ps_dispatch_row_q < SM_ROW_LEN_W'(SM_VECTOR_DIM)));
+
+    always_comb begin
+        for (int i = 0; i < SA_DIM; i++) begin
+            automatic int replay_idx = int'(ps_replay_col_q) + i;
+            if (replay_idx < SM_VECTOR_DIM)
+                ps_replay_data[i] = ps_direct_buf[ps_replay_bank][ps_replay_slot][replay_idx];
+            else
+                ps_replay_data[i] = '0;
+        end
+    end
+
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            ps_replay_armed_q  <= 1'b0;
+            ps_replay_active_q <= 1'b0;
+            ps_dispatch_row_q  <= '0;
+            ps_replay_row_q    <= '0;
+            ps_replay_col_q    <= '0;
+            for (int bank = 0; bank < SM_DIRECT_BANKS; bank++) begin
+                for (int row = 0; row < SA_DIM; row++) begin
+                    ps_direct_row_ready[bank][row] <= 1'b0;
+                end
+            end
+        end else if (ctrl_am_start_mat) begin
+            ps_replay_armed_q  <= 1'b0;
+            ps_replay_active_q <= 1'b0;
+            ps_dispatch_row_q  <= '0;
+            ps_replay_row_q    <= '0;
+            ps_replay_col_q    <= '0;
+            for (int bank = 0; bank < SM_DIRECT_BANKS; bank++) begin
+                for (int row = 0; row < SA_DIM; row++) begin
+                    ps_direct_row_ready[bank][row] <= 1'b0;
+                end
+            end
+        end else begin
+            if (p_s_direct_active) begin
+                ps_replay_armed_q <= 1'b1;
+                for (int i = 0; i < SA_DIM; i++) begin
+                    if ((int'(ob_result_col_q) + i) < SM_VECTOR_DIM)
+                        ps_direct_buf[ps_write_bank][ps_write_slot][int'(ob_result_col_q) + i] <= post_requant_data[i];
+                end
+
+                if (ob_result_col_q >= SM_LAST_COL)
+                    ps_direct_row_ready[ps_write_bank][ps_write_slot] <= 1'b1;
+            end
+
+            if (ps_replay_launch) begin
+                ps_replay_active_q <= 1'b1;
+                ps_replay_row_q    <= ps_dispatch_row_q;
+                ps_replay_col_q    <= '0;
+                ps_direct_row_ready[ps_dispatch_bank][ps_dispatch_slot] <= 1'b0;
+                ps_dispatch_row_q  <= ps_dispatch_row_q + SM_ROW_LEN_W'(1);
+            end else if (ps_replay_fire) begin
+                if (ps_replay_col_q >= SM_LAST_COL) begin
+                    ps_replay_active_q <= 1'b0;
+                    if (ps_dispatch_row_q == SM_ROW_LEN_W'(SM_VECTOR_DIM))
+                        ps_replay_armed_q <= 1'b0;
+                end else begin
+                    ps_replay_col_q <= ps_replay_col_q + SM_ROW_LEN_W'(SA_DIM);
+                end
+            end
+        end
+    end
+
     assign nl_ln_mode = (ctrl_nl_mode == 3'd1);
     always_comb begin
         if (ctrl_nl_valid && sa_res_valid
@@ -464,11 +561,12 @@ module processing_core #(
     end
     assign p_s_direct_active = (ctrl_phase_id == P_S) && sa_res_valid;
     assign nl_issue_reads_ob_b = ctrl_sm_buf_read_a && !ctrl_sm_buf_write && ctrl_nl_valid;
-    assign nl_feed_valid = p_s_direct_active ? 1'b1 : nl_issue_q.valid;
-    assign nl_feed_direct = p_s_direct_active ? 1'b1 : nl_issue_q.direct;
-    assign nl_feed_row = p_s_direct_active ? SM_ROW_LEN_W'(ob_result_row_q) : nl_issue_q.row;
-    assign nl_feed_col = p_s_direct_active ? SM_ROW_LEN_W'(ob_result_col_q) : nl_issue_q.col;
-    assign nl_busy = nl_busy_from_nlb || nl_ln_issue_q || nl_ln_issue_qq;
+    assign nl_feed_valid = ps_replay_active_q ? 1'b1 : nl_issue_q.valid;
+    assign nl_feed_direct = ps_replay_active_q ? 1'b1 : nl_issue_q.direct;
+    assign nl_feed_row = ps_replay_active_q ? ps_replay_row_q : nl_issue_q.row;
+    assign nl_feed_col = ps_replay_active_q ? ps_replay_col_q : nl_issue_q.col;
+    assign nl_busy = (ctrl_phase_id == P_S) ? 1'b0
+                   : (ps_replay_pending || nl_busy_from_nlb || nl_ln_issue_q || nl_ln_issue_qq);
 
     assign fmib_rd_a_row_addr = (ctrl_ob_load_valid || (nl_ln_mode && !ctrl_norm_stage_is_mlp && ctrl_nl_valid))
                               ? FMIB_ADDR_W'(agu_rd_ob_row_addr)
@@ -1012,7 +1110,10 @@ module processing_core #(
     assign ob_rd_b_row_addr_sel  = nl_issue_reads_ob_b ? agu_rd_ob_row_addr  : OB_ADDR_W'(sa_res_row_addr);
     assign ob_rd_b_col_addr_sel  = nl_issue_reads_ob_b ? agu_rd_ob_col_addr  : OB_ADDR_W'(sa_res_col_addr);
     always_comb begin
-        if (p_s_direct_active) begin
+        if (ps_replay_active_q) begin
+            for (int i = 0; i < SA_DIM; i++)
+                nl_src_data[i] = ps_replay_data[i];
+        end else if (p_s_direct_active) begin
             for (int i = 0; i < SA_DIM; i++)
                 nl_src_data[i] = post_requant_data[i];
         end else if (nl_issue_reads_ob_b) begin
