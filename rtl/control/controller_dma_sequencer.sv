@@ -9,11 +9,16 @@ module controller_dma_sequencer #(
     input  logic        phase_change,
     input  logic [3:0]  state,
     input  logic [3:0]  next_state,
+    input  logic [DIM_WIDTH-1:0] cfg_M,
     input  logic [DIM_WIDTH-1:0] cfg_C,
     input  logic [DIM_WIDTH-1:0] cfg_C_mlp,
+    input  logic [DIM_WIDTH-1:0] cfg_head_dim,
     input  logic        cfg_new_block,
     input  logic        wt_read_slot,
     input  logic        wt_read_active,
+    input  logic [DIM_WIDTH-1:0] requant_req_row_base,
+    input  logic        requant_read_slot,
+    input  logic        requant_read_active,
     input  logic        xfer_done,
     input  logic        xfer_busy,
     output logic        xfer_start,
@@ -32,8 +37,11 @@ module controller_dma_sequencer #(
     output logic [1:0]  requant_slot_valid,
     output logic [3:0]  requant_slot0_phase,
     output logic [3:0]  requant_slot1_phase,
+    output logic [DIM_WIDTH-1:0] requant_slot0_row_base,
+    output logic [DIM_WIDTH-1:0] requant_slot1_row_base,
     output logic        requant_wr_slot,
     output logic [DIM_WIDTH-1:0] mem_wt_tile_col,
+    output logic [DIM_WIDTH-1:0] mem_requant_row_base,
     output logic [3:0]  mem_state_dbg,
     output logic [3:0]  mem_target_phase_out
 );
@@ -113,9 +121,19 @@ module controller_dma_sequencer #(
     logic [1:0]           requant_slot_valid_q;
     logic [3:0]           requant_slot0_phase_q;
     logic [3:0]           requant_slot1_phase_q;
-    logic                 requant_next_slot_q;
+    logic [DIM_WIDTH-1:0] requant_slot0_row_base_q;
+    logic [DIM_WIDTH-1:0] requant_slot1_row_base_q;
     logic                 mem_target_requant_slot;
+    logic [DIM_WIDTH-1:0] mem_target_requant_row_base;
     logic                 next_phase_requant_available;
+    logic [DIM_WIDTH-1:0] requant_request_row_base;
+    logic                 requant_request_slot;
+    logic                 requant_request_slot_free;
+    logic                 requant_req_slot0_hit;
+    logic                 requant_req_slot1_hit;
+    logic                 requant_req_hit;
+    logic                 requant_req_in_range;
+    logic                 requant_window_mem_req;
     logic [3:0]           fmib_request_phase;
     logic                 gelu_load_done;
 
@@ -130,6 +148,19 @@ module controller_dma_sequencer #(
 
     function automatic logic wt_slot_for_col(input logic [DIM_WIDTH-1:0] tile_col);
         wt_slot_for_col = tile_col[WT_TILE_SHIFT];
+    endfunction
+
+    function automatic logic [DIM_WIDTH-1:0] requant_rows_out(input logic [3:0] requested_phase);
+        unique case (requested_phase)
+            P_S        : requant_rows_out = (cfg_M + DIM_WIDTH'(SA_DIM) - DIM_WIDTH'(1)) / DIM_WIDTH'(SA_DIM);
+            P_V        : requant_rows_out = (cfg_head_dim + DIM_WIDTH'(SA_DIM) - DIM_WIDTH'(1)) / DIM_WIDTH'(SA_DIM);
+            P_MLP_GEMM1: requant_rows_out = (cfg_C_mlp + DIM_WIDTH'(SA_DIM) - DIM_WIDTH'(1)) / DIM_WIDTH'(SA_DIM);
+            default    : requant_rows_out = (cfg_C + DIM_WIDTH'(SA_DIM) - DIM_WIDTH'(1)) / DIM_WIDTH'(SA_DIM);
+        endcase
+    endfunction
+
+    function automatic logic requant_slot_for_row_base(input logic [DIM_WIDTH-1:0] row_base);
+        requant_slot_for_row_base = ((int'(row_base) / SA_DIM) % 2) != 0;
     endfunction
 
     function automatic logic [3:0] issue_wait_state(input logic [3:0] current_state);
@@ -188,8 +219,10 @@ module controller_dma_sequencer #(
     assign next_ln_target_phase     = (next_state == P_NORM1 && state == P_PROJ) ? P_NORM2 : P_NORM1;
     assign next_phase_ln_prefetched   = (prefetched_ln_phase_q == next_ln_target_phase);
     assign next_phase_ln_completing   = ln_load_done && (mem_target_phase == next_ln_target_phase);
-    assign next_phase_requant_available = (requant_slot_valid_q[0] && (requant_slot0_phase_q == next_state))
-                                        || (requant_slot_valid_q[1] && (requant_slot1_phase_q == next_state));
+    assign next_phase_requant_available = (requant_slot_valid_q[0] && (requant_slot0_phase_q == next_state)
+                                        && (requant_slot0_row_base_q == '0))
+                                        || (requant_slot_valid_q[1] && (requant_slot1_phase_q == next_state)
+                                        && (requant_slot1_row_base_q == '0));
     assign phase_fmib_pending  = phase_fmib_pending_q && !((mem_state == MEM_FMIB_WAIT) && xfer_done);
     assign phase_gelu_pending  = phase_gelu_pending_q && !gelu_load_done;
     assign fmib_request_phase  = needs_fmib_load(state) ? state : next_state;
@@ -200,7 +233,8 @@ module controller_dma_sequencer #(
     assign phase_ln_req        = phase_change && needs_ln_load(next_state) && !(next_phase_ln_prefetched || next_phase_ln_completing);
     assign phase_writeback_req = phase_change && needs_writeback(next_state) && !writeback_started_q && !writeback_done_q;
     assign phase_bias_pending  = phase_bias_pending_q && !(mem_state_is_bias_wait && xfer_done && !needs_wt_load(mem_target_phase));
-    assign phase_requant_pending = phase_requant_pending_q && !(mem_state == MEM_RQ_WAIT && xfer_done);
+    assign phase_requant_pending = phase_requant_pending_q
+                                 && !((mem_state == MEM_RQ_WAIT) && xfer_done && (mem_target_requant_row_base == '0));
     assign prefetch_target_ready = needs_ln_load(prefetch_target_phase) && (prefetched_ln_phase_q == prefetch_effective_phase);
     assign prefetch_target_inflight = needs_ln_load(prefetch_target_phase)
                                     && is_ln_dma_phase(mem_target_phase)
@@ -222,6 +256,23 @@ module controller_dma_sequencer #(
                                 && !phase_change
                                 && (wt_next_tile_col < wt_n_out(state))
                                 && wt_request_slot_free;
+    assign requant_request_row_base = phase_requant_pending ? '0 : requant_req_row_base;
+    assign requant_request_slot = requant_slot_for_row_base(requant_request_row_base);
+    assign requant_request_slot_free = !requant_read_active || (requant_read_slot != requant_request_slot);
+    assign requant_req_slot0_hit = requant_slot_valid_q[0]
+                                && (requant_slot0_phase_q == state)
+                                && (requant_slot0_row_base_q == requant_req_row_base);
+    assign requant_req_slot1_hit = requant_slot_valid_q[1]
+                                && (requant_slot1_phase_q == state)
+                                && (requant_slot1_row_base_q == requant_req_row_base);
+    assign requant_req_hit = requant_req_slot0_hit || requant_req_slot1_hit;
+    assign requant_req_in_range = (requant_req_row_base < requant_rows_out(state));
+    assign requant_window_mem_req = needs_requant_load(state)
+                                 && !phase_change
+                                 && requant_read_active
+                                 && requant_req_in_range
+                                 && !requant_req_hit
+                                 && requant_request_slot_free;
     always_comb begin
         mem_request_state = MEM_IDLE;
         mem_request_phase = state;
@@ -239,6 +290,9 @@ module controller_dma_sequencer #(
             mem_request_state = MEM_LN_ISSUE;
             mem_request_phase = next_state;
         end else if (phase_requant_pending) begin
+            mem_request_state = MEM_RQ_ISSUE;
+            mem_request_phase = state;
+        end else if (requant_window_mem_req) begin
             mem_request_state = MEM_RQ_ISSUE;
             mem_request_phase = state;
         end else if (wt_tile_mem_req) begin
@@ -279,8 +333,11 @@ module controller_dma_sequencer #(
     assign requant_slot_valid   = requant_slot_valid_q;
     assign requant_slot0_phase  = requant_slot0_phase_q;
     assign requant_slot1_phase  = requant_slot1_phase_q;
+    assign requant_slot0_row_base = requant_slot0_row_base_q;
+    assign requant_slot1_row_base = requant_slot1_row_base_q;
     assign requant_wr_slot      = mem_target_requant_slot;
     assign mem_wt_tile_col      = mem_target_wt_tile_col;
+    assign mem_requant_row_base = mem_target_requant_row_base;
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -300,6 +357,7 @@ module controller_dma_sequencer #(
             mem_target_wt_tile_col <= '0;
             mem_target_wt_slot     <= 1'b0;
             mem_target_requant_slot <= 1'b0;
+            mem_target_requant_row_base <= '0;
             wt_next_tile_col       <= '0;
         end else begin
             if (phase_change) begin
@@ -316,7 +374,11 @@ module controller_dma_sequencer #(
             end
 
             if (mem_accept_req && (mem_request_state == MEM_RQ_ISSUE)) begin
-                mem_target_requant_slot <= requant_next_slot_q;
+                mem_target_requant_slot     <= requant_request_slot;
+                mem_target_requant_row_base <= requant_request_row_base;
+            end else if (mem_accept_req && (mem_request_state != MEM_RQ_ISSUE)) begin
+                mem_target_requant_slot     <= 1'b0;
+                mem_target_requant_row_base <= '0;
             end
         end
     end
@@ -353,25 +415,29 @@ module controller_dma_sequencer #(
             requant_slot_valid_q  <= '0;
             requant_slot0_phase_q <= P_IDLE;
             requant_slot1_phase_q <= P_IDLE;
-            requant_next_slot_q   <= 1'b0;
+            requant_slot0_row_base_q <= '0;
+            requant_slot1_row_base_q <= '0;
         end else begin
             if (next_state == P_IDLE) begin
                 requant_slot_valid_q  <= '0;
                 requant_slot0_phase_q <= P_IDLE;
                 requant_slot1_phase_q <= P_IDLE;
+                requant_slot0_row_base_q <= '0;
+                requant_slot1_row_base_q <= '0;
             end
 
             if (mem_accept_req && (mem_request_state == MEM_RQ_ISSUE)) begin
-                requant_slot_valid_q[requant_next_slot_q] <= 1'b0;
-                requant_next_slot_q <= ~requant_next_slot_q;
+                requant_slot_valid_q[requant_request_slot] <= 1'b0;
             end
 
             if (requant_load_done) begin
                 requant_slot_valid_q[mem_target_requant_slot] <= 1'b1;
                 if (mem_target_requant_slot) begin
                     requant_slot1_phase_q <= mem_target_phase;
+                    requant_slot1_row_base_q <= mem_target_requant_row_base;
                 end else begin
                     requant_slot0_phase_q <= mem_target_phase;
+                    requant_slot0_row_base_q <= mem_target_requant_row_base;
                 end
             end
         end
@@ -434,7 +500,7 @@ module controller_dma_sequencer #(
                     phase_bias_pending_q <= 1'b0;
                 end
 
-                if (requant_load_done) begin
+                if (requant_load_done && (mem_target_requant_row_base == '0)) begin
                     phase_requant_pending_q <= 1'b0;
                 end
             end

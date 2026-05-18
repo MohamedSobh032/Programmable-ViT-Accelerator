@@ -17,9 +17,12 @@ module controller_phase_context #(
     input  logic [3:0]                ln_load_done_phase,
     input  logic                      requant_load_done,
     input  logic [3:0]                requant_load_done_phase,
+    input  logic [DIM_WIDTH-1:0]      requant_load_done_row_base,
     input  logic [1:0]                requant_slot_valid,
     input  logic [3:0]                requant_slot0_phase,
     input  logic [3:0]                requant_slot1_phase,
+    input  logic [DIM_WIDTH-1:0]      requant_slot0_row_base,
+    input  logic [DIM_WIDTH-1:0]      requant_slot1_row_base,
     input  logic [3:0]                prefetched_ln_phase,
     input  logic [DIM_WIDTH-1:0]      cfg_head_dim_eff,
     input  logic                      pre_attn_ob_fill_last,
@@ -81,14 +84,20 @@ module controller_phase_context #(
                                     && ((prefetched_ln_phase == entering_ln_phase)
                                     || (ln_load_done && (ln_load_done_phase == entering_ln_phase)));
     assign next_phase_requant_ready = !needs_requant_load(next_state)
-                                    || (requant_slot_valid[0] && (requant_slot0_phase == next_state))
-                                    || (requant_slot_valid[1] && (requant_slot1_phase == next_state))
-                                    || (requant_load_done && (requant_load_done_phase == next_state));
+                                    || (requant_slot_valid[0] && (requant_slot0_phase == next_state)
+                                    && (requant_slot0_row_base == '0))
+                                    || (requant_slot_valid[1] && (requant_slot1_phase == next_state)
+                                    && (requant_slot1_row_base == '0))
+                                    || (requant_load_done && (requant_load_done_phase == next_state)
+                                    && (requant_load_done_row_base == '0));
     assign entering_loaded_requant_phase = phase_change && needs_requant_load(next_state) && next_phase_requant_ready;
-    assign current_requant_load_done = requant_load_done && needs_requant_load(state);
+    assign current_requant_load_done = requant_load_done && needs_requant_load(state)
+                                     && (requant_load_done_row_base == '0);
     assign current_phase_requant_ready = !needs_requant_load(state)
-                                      || (requant_slot_valid[0] && (requant_slot0_phase == state))
-                                      || (requant_slot_valid[1] && (requant_slot1_phase == state))
+                                      || (requant_slot_valid[0] && (requant_slot0_phase == state)
+                                      && (requant_slot0_row_base == '0))
+                                      || (requant_slot_valid[1] && (requant_slot1_phase == state)
+                                      && (requant_slot1_row_base == '0))
                                       || current_requant_load_done;
     assign next_phase_wt_ready   = !needs_wt_load(next_state) || entering_loaded_wt_phase;
     assign next_phase_bias_ready = (!needs_bias_load(next_state) || needs_wt_load(next_state)) || entering_loaded_bias_phase;

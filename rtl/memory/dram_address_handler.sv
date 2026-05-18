@@ -57,6 +57,7 @@ module dram_address_handler #(
     // ---- MEM-FSM phase tracking (routed from controller_core) ----
     input logic [3:0]                         mem_target_phase,
     input logic [DIM_WIDTH-1:0]               mem_wt_tile_col,
+    input logic [DIM_WIDTH-1:0]               mem_requant_row_base,
     input logic [DIM_WIDTH-1:0]               active_head_id
 );
 
@@ -76,6 +77,9 @@ module dram_address_handler #(
     logic [31:0]                      rpb_head_byte_offset;
     logic [31:0]                      requant_phase_span_beats;
     logic [31:0]                      requant_phase_byte_offset;
+    logic [31:0]                      requant_phase_rows;
+    logic [31:0]                      requant_window_rows;
+    logic [31:0]                      requant_row_byte_offset;
     assign xfer_len = BUF_ADDR_W'(via_xfer_len_wide);
     assign wt_tile_idx = 32'(mem_wt_tile_col) / 32'(SA_DIM);
     assign rpb_head_byte_offset = 32'(active_head_id)
@@ -107,6 +111,33 @@ module dram_address_handler #(
     localparam logic [3:0] VT_P_DONE       = 4'd13;  // no DMA
     localparam logic [3:0] VT_P_FMIB_LOAD  = 4'd14;
     localparam logic [3:0] VT_P_WRITEBACK  = 4'd15;
+
+    function automatic logic [31:0] requant_rows_for_phase(input logic [3:0] phase);
+        unique case (phase)
+            VT_P_S: begin
+                requant_rows_for_phase = (32'(cfg_M) + 32'(SA_DIM) - 1) / 32'(SA_DIM);
+            end
+            VT_P_V: begin
+                requant_rows_for_phase = (32'(cfg_head_dim) + 32'(SA_DIM) - 1) / 32'(SA_DIM);
+            end
+            VT_P_MLP_GEMM1: begin
+                requant_rows_for_phase = (32'(cfg_C_mlp) + 32'(SA_DIM) - 1) / 32'(SA_DIM);
+            end
+            default: begin
+                requant_rows_for_phase = (32'(cfg_C) + 32'(SA_DIM) - 1) / 32'(SA_DIM);
+            end
+        endcase
+    endfunction
+
+    assign requant_phase_rows = requant_rows_for_phase(mem_target_phase);
+    assign requant_window_rows = (32'(mem_requant_row_base) >= requant_phase_rows)
+                               ? 32'd0
+                               : (((requant_phase_rows - 32'(mem_requant_row_base)) >= 32'(SA_DIM))
+                                 ? 32'(SA_DIM)
+                                 : (requant_phase_rows - 32'(mem_requant_row_base)));
+    assign requant_row_byte_offset = 32'(mem_requant_row_base)
+                                   * 32'(REQUANT_BEATS_PER_ROW)
+                                   * 32'(AXI_DATA_W / 8);
 
     // ------------------------------- DMA address / length selector -------------------------------
     // Drives xfer_addr and via_xfer_len_wide based on xfer_type and mem_target_phase.
@@ -275,25 +306,9 @@ module dram_address_handler #(
             end
 
             3'b101: begin
-                xfer_addr = cfg_dram_requant + AXI_ADDR_W'(requant_phase_byte_offset);
-                case (mem_target_phase)
-                    VT_P_S: begin
-                        via_xfer_len_wide = ((32'(cfg_M) + 32'(SA_DIM) - 1) / 32'(SA_DIM))
-                                          * 32'(REQUANT_BEATS_PER_ROW);
-                    end
-                    VT_P_V: begin
-                        via_xfer_len_wide = ((32'(cfg_head_dim) + 32'(SA_DIM) - 1) / 32'(SA_DIM))
-                                          * 32'(REQUANT_BEATS_PER_ROW);
-                    end
-                    VT_P_MLP_GEMM1: begin
-                        via_xfer_len_wide = ((32'(cfg_C_mlp) + 32'(SA_DIM) - 1) / 32'(SA_DIM))
-                                          * 32'(REQUANT_BEATS_PER_ROW);
-                    end
-                    default: begin
-                        via_xfer_len_wide = ((32'(cfg_C) + 32'(SA_DIM) - 1) / 32'(SA_DIM))
-                                          * 32'(REQUANT_BEATS_PER_ROW);
-                    end
-                endcase
+                xfer_addr         = cfg_dram_requant
+                                  + AXI_ADDR_W'(requant_phase_byte_offset + requant_row_byte_offset);
+                via_xfer_len_wide = requant_window_rows * 32'(REQUANT_BEATS_PER_ROW);
             end
 
             3'b110: begin

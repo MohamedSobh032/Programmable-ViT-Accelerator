@@ -26,7 +26,7 @@ module tb_via_top;
     localparam int LN_CHUNK_CNT_W = $clog2(LN_MAX_CHUNKS + 1);
     localparam int LN_PARAM_ADDR_W = $clog2(LN_MAX_CHUNKS);
     localparam int LN_PARAM_ROW_W  = SA_DIM * (DATA_WIDTH + 16);
-    localparam int REQUANT_SLOT_DEPTH = (REQUANT_CHANNELS + SA_DIM - 1) / SA_DIM;
+    localparam int REQUANT_SLOT_DEPTH = SA_DIM;
     localparam int REQUANT_PARAM_ADDR_W = (REQUANT_SLOT_DEPTH > 1) ? $clog2(REQUANT_SLOT_DEPTH) : 1;
     localparam int REQUANT_ROW_W = SA_DIM * (32 + 8 + DATA_WIDTH + 1);
 
@@ -199,6 +199,7 @@ module tb_via_top;
     logic xfer_busy;
     logic [3:0] ctrl_mem_target_phase;
     logic [DIM_WIDTH-1:0] ctrl_mem_wt_tile_col;
+    logic [DIM_WIDTH-1:0] ctrl_mem_requant_row_base;
     logic ctrl_mem_requant_wr_slot;
     logic [DIM_WIDTH-1:0] ctrl_active_head_id;
 
@@ -307,6 +308,7 @@ module tb_via_top;
         .xfer_busy(xfer_busy),
         .ctrl_mem_target_phase(ctrl_mem_target_phase),
         .ctrl_mem_wt_tile_col(ctrl_mem_wt_tile_col),
+        .ctrl_mem_requant_row_base(ctrl_mem_requant_row_base),
         .ctrl_mem_requant_wr_slot(ctrl_mem_requant_wr_slot),
         .ctrl_active_head_id(ctrl_active_head_id)
     );
@@ -864,21 +866,31 @@ module tb_via_top;
         endcase
     endfunction
 
-    task automatic load_requant_params(input logic slot, input int phase);
+    task automatic load_requant_params(input logic slot, input int phase, input int row_base);
         int channels;
         int rows;
+        int window_rows;
         int idx;
 
         channels = requant_phase_channels(phase);
         rows = (channels + SA_DIM - 1) / SA_DIM;
-        $display("[%0t] Mock DMA REQUANT phase=%0d slot=%0d rows=%0d channels=%0d", $time, phase, slot, rows, channels);
-        for (int row = 0; row < rows; row++) begin
+        if (row_base >= rows) begin
+            $fatal(1, "[%0t] Mock DMA REQUANT out-of-range row_base=%0d phase=%0d rows=%0d",
+                   $time, row_base, phase, rows);
+        end
+        window_rows = rows - row_base;
+        if (window_rows > SA_DIM)
+            window_rows = SA_DIM;
+
+        $display("[%0t] Mock DMA REQUANT phase=%0d slot=%0d row_base=%0d window_rows=%0d channels=%0d",
+                 $time, phase, slot, row_base, window_rows, channels);
+        for (int row = 0; row < window_rows; row++) begin
             logic [REQUANT_ROW_W-1:0] packed_row;
 
             packed_row = '0;
             for (int lane = 0; lane < SA_DIM; lane++) begin
                 int channel;
-                channel = row * SA_DIM + lane;
+                channel = (row_base + row) * SA_DIM + lane;
                 idx = phase * REQUANT_CHANNELS + ((channel < channels) ? channel : ((channels > 0) ? (channels - 1) : 0));
                 packed_row[lane*32 +: 32] = mem_requant_multiplier[idx];
                 packed_row[SA_DIM*32 + lane*8 +: 8] = mem_requant_shift[idx];
@@ -1080,7 +1092,7 @@ module tb_via_top;
     endtask
 
     task automatic service_requant_xfer();
-        load_requant_params(ctrl_mem_requant_wr_slot, int'(ctrl_mem_target_phase));
+        load_requant_params(ctrl_mem_requant_wr_slot, int'(ctrl_mem_target_phase), int'(ctrl_mem_requant_row_base));
     endtask
 
     task automatic service_write_xfer();

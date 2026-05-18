@@ -17,7 +17,7 @@ module requant_param_buf #(
     parameter int DATA_WIDTH      = 8,
     parameter int REQUANT_CHANNELS = 384,
     parameter int SLOT_COUNT      = 2,
-    parameter int SLOT_DEPTH      = (REQUANT_CHANNELS + SA_DIM - 1) / SA_DIM,
+    parameter int SLOT_DEPTH      = SA_DIM,
     parameter int ADDR_W          = (SLOT_DEPTH > 1) ? $clog2(SLOT_DEPTH) : 1,
     parameter int ROW_W           = SA_DIM * (32 + 8 + DATA_WIDTH + 1)
 ) (

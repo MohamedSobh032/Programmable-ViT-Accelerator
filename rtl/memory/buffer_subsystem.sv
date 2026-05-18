@@ -91,11 +91,12 @@ module buffer_subsystem #(
 
     // Requant parameter buffer row assembly
     parameter int REQUANT_CHANNELS   = 384,
+    parameter int REQUANT_SLOT_DEPTH = SA_DIM,
     parameter int REQUANT_ROW_W      = SA_DIM * (32 + 8 + DATA_WIDTH + 1),
     parameter int REQUANT_PAD_W      = ((REQUANT_ROW_W + AXI_DATA_W - 1) / AXI_DATA_W) * AXI_DATA_W,
     parameter int REQUANT_BEATS_PER_ROW = (REQUANT_ROW_W + AXI_DATA_W - 1) / AXI_DATA_W,
-    parameter int REQUANT_PARAM_ADDR_W = (((REQUANT_CHANNELS + SA_DIM - 1) / SA_DIM) > 1)
-                                      ? $clog2((REQUANT_CHANNELS + SA_DIM - 1) / SA_DIM) : 1,
+    parameter int REQUANT_PARAM_ADDR_W = (REQUANT_SLOT_DEPTH > 1)
+                                      ? $clog2(REQUANT_SLOT_DEPTH) : 1,
     parameter int REQUANT_BEAT_CNT_W = $clog2(REQUANT_BEATS_PER_ROW + 1),
 
     // Runtime M-dimension width (element-space)

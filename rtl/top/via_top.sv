@@ -44,7 +44,7 @@ module via_top #(
     parameter int LN_GAMMA_W      = 8,
     parameter int LN_BETA_W       = 16,
     parameter int LN_PARAM_ROW_W  = SA_DIM * (LN_GAMMA_W + LN_BETA_W),
-    parameter int REQUANT_SLOT_DEPTH = (REQUANT_CHANNELS + SA_DIM - 1) / SA_DIM,
+    parameter int REQUANT_SLOT_DEPTH = SA_DIM,
     parameter int REQUANT_ADDR_W     = (REQUANT_SLOT_DEPTH > 1) ? $clog2(REQUANT_SLOT_DEPTH) : 1,
     parameter int REQUANT_ROW_W      = SA_DIM * (32 + 8 + DATA_WIDTH + 1),
     parameter int GELU_LUT_LOAD_W    = 64,
@@ -163,6 +163,7 @@ module via_top #(
     input  logic                              xfer_busy,
     output logic [3:0]                        ctrl_mem_target_phase,
     output logic [DIM_WIDTH-1:0]              ctrl_mem_wt_tile_col,
+    output logic [DIM_WIDTH-1:0]              ctrl_mem_requant_row_base,
     output logic                              ctrl_mem_requant_wr_slot,
     output logic [DIM_WIDTH-1:0]              ctrl_active_head_id
 );
@@ -239,9 +240,14 @@ module via_top #(
     logic [1:0]                       ctrl_requant_slot_valid;
     logic [3:0]                       ctrl_requant_slot0_phase;
     logic [3:0]                       ctrl_requant_slot1_phase;
+    logic [DIM_WIDTH-1:0]             ctrl_requant_slot0_row_base;
+    logic [DIM_WIDTH-1:0]             ctrl_requant_slot1_row_base;
     logic                             ctrl_requant_wr_slot;
     logic                             wt_read_slot;
     logic                             wt_read_active;
+    logic [DIM_WIDTH-1:0]             requant_req_row_base;
+    logic                             requant_read_slot;
+    logic                             requant_read_active;
 
     assign ctrl_sm_buf_write = (ctrl_nl_mode == 3'd4);
     assign ctrl_sm_buf_read_a = (phase_id == controller_core_pkg::P_V);
@@ -277,6 +283,9 @@ module via_top #(
         .sm_buf_full             (sm_buf_full),
         .wt_read_slot            (wt_read_slot),
         .wt_read_active          (wt_read_active),
+        .requant_req_row_base    (requant_req_row_base),
+        .requant_read_slot       (requant_read_slot),
+        .requant_read_active     (requant_read_active),
         .phase_id                (phase_id),
         .active_head_id          (active_head_id),
         .active_head_col         (active_head_col),
@@ -302,8 +311,11 @@ module via_top #(
         .ctrl_requant_slot_valid (ctrl_requant_slot_valid),
         .ctrl_requant_slot0_phase(ctrl_requant_slot0_phase),
         .ctrl_requant_slot1_phase(ctrl_requant_slot1_phase),
+        .ctrl_requant_slot0_row_base(ctrl_requant_slot0_row_base),
+        .ctrl_requant_slot1_row_base(ctrl_requant_slot1_row_base),
         .ctrl_requant_wr_slot    (ctrl_requant_wr_slot),
         .ctrl_mem_wt_tile_col    (ctrl_mem_wt_tile_col),
+        .ctrl_mem_requant_row_base(ctrl_mem_requant_row_base),
         .xfer_start              (xfer_start),
         .xfer_type               (xfer_type),
         .xfer_done               (xfer_done),
@@ -514,6 +526,11 @@ module via_top #(
         .ctrl_requant_slot_valid (ctrl_requant_slot_valid),
         .ctrl_requant_slot0_phase(ctrl_requant_slot0_phase),
         .ctrl_requant_slot1_phase(ctrl_requant_slot1_phase),
+        .ctrl_requant_slot0_row_base(ctrl_requant_slot0_row_base),
+        .ctrl_requant_slot1_row_base(ctrl_requant_slot1_row_base),
+        .requant_req_row_base    (requant_req_row_base),
+        .requant_read_slot       (requant_read_slot),
+        .requant_read_active     (requant_read_active),
         .ctrl_residual_enable    (cfg_residual_enable),
         .ctrl_residual_a_multiplier(cfg_residual_a_multiplier),
         .ctrl_residual_a_shift   (cfg_residual_a_shift),

@@ -33,6 +33,9 @@ module controller_core #(
     input  logic                          sm_buf_full,
     input  logic                          wt_read_slot,
     input  logic                          wt_read_active,
+    input  logic [DIM_WIDTH-1:0]          requant_req_row_base,
+    input  logic                          requant_read_slot,
+    input  logic                          requant_read_active,
 
     // ---- Phase id exposed to AGU ----
     output logic [3:0]                    phase_id,
@@ -66,8 +69,11 @@ module controller_core #(
     output logic [1:0]                    ctrl_requant_slot_valid,
     output logic [3:0]                    ctrl_requant_slot0_phase,
     output logic [3:0]                    ctrl_requant_slot1_phase,
+    output logic [DIM_WIDTH-1:0]          ctrl_requant_slot0_row_base,
+    output logic [DIM_WIDTH-1:0]          ctrl_requant_slot1_row_base,
     output logic                          ctrl_requant_wr_slot,
     output logic [DIM_WIDTH-1:0]          ctrl_mem_wt_tile_col,
+    output logic [DIM_WIDTH-1:0]          ctrl_mem_requant_row_base,
 
     // ---- Memory controller interface ----
     // Outputs: commands issued to mem_controller for GELU / FMIB / WT / BIAS / LN / final writeback DMA.
@@ -154,9 +160,12 @@ module controller_core #(
         .ln_load_done_phase       (mem_target_phase_out),
         .requant_load_done        (requant_load_done),
         .requant_load_done_phase  (mem_target_phase_out),
+        .requant_load_done_row_base(ctrl_mem_requant_row_base),
         .requant_slot_valid       (ctrl_requant_slot_valid),
         .requant_slot0_phase      (ctrl_requant_slot0_phase),
         .requant_slot1_phase      (ctrl_requant_slot1_phase),
+        .requant_slot0_row_base   (ctrl_requant_slot0_row_base),
+        .requant_slot1_row_base   (ctrl_requant_slot1_row_base),
         .prefetched_ln_phase      (prefetched_ln_phase),
         .cfg_head_dim_eff         (cfg_head_dim_eff),
         .pre_attn_ob_fill_last    (pre_attn_ob_fill_last),
@@ -243,11 +252,16 @@ module controller_core #(
         .phase_change         (phase_change),
         .state                (state),
         .next_state           (next_state),
+        .cfg_M                (cfg_M),
         .cfg_C                (cfg_C),
         .cfg_C_mlp            (cfg_C_mlp),
+        .cfg_head_dim         (cfg_head_dim_eff),
         .cfg_new_block        (cfg_new_block),
         .wt_read_slot         (wt_read_slot),
         .wt_read_active       (wt_read_active),
+        .requant_req_row_base (requant_req_row_base),
+        .requant_read_slot    (requant_read_slot),
+        .requant_read_active  (requant_read_active),
         .xfer_done            (xfer_done),
         .xfer_busy            (xfer_busy),
         .xfer_start           (xfer_start),
@@ -266,8 +280,11 @@ module controller_core #(
         .requant_slot_valid   (ctrl_requant_slot_valid),
         .requant_slot0_phase  (ctrl_requant_slot0_phase),
         .requant_slot1_phase  (ctrl_requant_slot1_phase),
+        .requant_slot0_row_base(ctrl_requant_slot0_row_base),
+        .requant_slot1_row_base(ctrl_requant_slot1_row_base),
         .requant_wr_slot      (ctrl_requant_wr_slot),
         .mem_wt_tile_col      (ctrl_mem_wt_tile_col),
+        .mem_requant_row_base (ctrl_mem_requant_row_base),
         .mem_state_dbg        (mem_state),
         .mem_target_phase_out (mem_target_phase_out)
     );

@@ -48,7 +48,7 @@ module processing_core #(
     parameter int LN_GAMMA_W      = 8,
     parameter int LN_BETA_W       = 16,
     parameter int LN_PARAM_ROW_W  = SA_DIM * (LN_GAMMA_W + LN_BETA_W),
-    parameter int REQUANT_SLOT_DEPTH = (REQUANT_CHANNELS + SA_DIM - 1) / SA_DIM,
+    parameter int REQUANT_SLOT_DEPTH = SA_DIM,
     parameter int REQUANT_ADDR_W     = (REQUANT_SLOT_DEPTH > 1) ? $clog2(REQUANT_SLOT_DEPTH) : 1,
     parameter int REQUANT_ROW_W      = SA_DIM * (32 + 8 + DATA_WIDTH + 1),
     parameter int GELU_LUT_LOAD_W    = 64
@@ -156,6 +156,9 @@ module processing_core #(
     input  logic [DIM_WIDTH-1:0]             ctrl_wt_slot1_col,
     output logic                             wt_read_slot,
     output logic                             wt_read_active,
+    output logic [DIM_WIDTH-1:0]             requant_req_row_base,
+    output logic                             requant_read_slot,
+    output logic                             requant_read_active,
     output logic                             sm_buf_first_tile_ready,
     output logic                             sm_buf_full,
 
@@ -172,6 +175,8 @@ module processing_core #(
     input  logic [1:0]                       ctrl_requant_slot_valid,
     input  logic [3:0]                       ctrl_requant_slot0_phase,
     input  logic [3:0]                       ctrl_requant_slot1_phase,
+    input  logic [DIM_WIDTH-1:0]             ctrl_requant_slot0_row_base,
+    input  logic [DIM_WIDTH-1:0]             ctrl_requant_slot1_row_base,
 
     // Residual branch requantization: 0=residual after PROJ, 1=residual after MLP2
     input  logic                             ctrl_residual_enable [0:1],
@@ -313,7 +318,10 @@ module processing_core #(
     logic [7:0]                    requant_shift_row [SA_DIM];
     logic signed [DATA_WIDTH-1:0]  requant_zero_point_row [SA_DIM];
     logic                          requant_use_dyadic_row [SA_DIM];
+    logic                          requant_rd_slot0_hit;
+    logic                          requant_rd_slot1_hit;
     logic                          requant_rd_slot;
+    logic [DIM_WIDTH-1:0]          requant_rd_row_idx;
     logic [REQUANT_ADDR_W-1:0]     requant_rd_addr;
     logic [3:0]                    requant_phase_id_q;
     logic signed [DATA_WIDTH-1:0]  residual_a_data_q [SA_DIM];
@@ -443,6 +451,7 @@ module processing_core #(
     assign sa_feed_valid      = wt_feed_valid && !sm_score_wr_en;
     assign wt_read_slot       = wt_rd_slot1_hit && !wt_rd_slot0_hit;
     assign wt_read_active     = sa_busy && wt_phase_active;
+    assign requant_read_active = sa_busy;
 
     ln_param_buf #(
         .DATA_W     (DATA_WIDTH),
@@ -464,13 +473,37 @@ module processing_core #(
 
     always_comb begin
         automatic int row_idx;
+        automatic int req_row_idx;
+        automatic int local_row_idx;
+        automatic int slot_row_base;
 
-        requant_rd_slot = ctrl_requant_slot_valid[1] && (ctrl_requant_slot1_phase == ctrl_phase_id)
-                        && !(ctrl_requant_slot_valid[0] && (ctrl_requant_slot0_phase == ctrl_phase_id));
         row_idx = int'(sa_res_col_addr) / SA_DIM;
-        if (row_idx >= REQUANT_SLOT_DEPTH)
-            row_idx = REQUANT_SLOT_DEPTH - 1;
-        requant_rd_addr = REQUANT_ADDR_W'(row_idx);
+        req_row_idx = int'(sa_b_req_col_addr) / SA_DIM;
+
+        requant_rd_row_idx = DIM_WIDTH'(row_idx);
+        requant_req_row_base = DIM_WIDTH'((req_row_idx / SA_DIM) * SA_DIM);
+
+        requant_rd_slot0_hit = ctrl_requant_slot_valid[0]
+                            && (ctrl_requant_slot0_phase == ctrl_phase_id)
+                            && (requant_rd_row_idx >= ctrl_requant_slot0_row_base)
+                            && (requant_rd_row_idx < (ctrl_requant_slot0_row_base + DIM_WIDTH'(REQUANT_SLOT_DEPTH)));
+        requant_rd_slot1_hit = ctrl_requant_slot_valid[1]
+                            && (ctrl_requant_slot1_phase == ctrl_phase_id)
+                            && (requant_rd_row_idx >= ctrl_requant_slot1_row_base)
+                            && (requant_rd_row_idx < (ctrl_requant_slot1_row_base + DIM_WIDTH'(REQUANT_SLOT_DEPTH)));
+        requant_rd_slot = requant_rd_slot1_hit && !requant_rd_slot0_hit;
+        requant_read_slot = requant_rd_slot;
+
+        slot_row_base = 0;
+        if (requant_rd_slot1_hit && !requant_rd_slot0_hit)
+            slot_row_base = int'(ctrl_requant_slot1_row_base);
+        else if (requant_rd_slot0_hit)
+            slot_row_base = int'(ctrl_requant_slot0_row_base);
+
+        local_row_idx = row_idx - slot_row_base;
+        if ((local_row_idx < 0) || (local_row_idx >= REQUANT_SLOT_DEPTH))
+            local_row_idx = 0;
+        requant_rd_addr = REQUANT_ADDR_W'(local_row_idx);
     end
 
     requant_param_buf #(

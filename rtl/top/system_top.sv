@@ -226,7 +226,7 @@ module system_top #(
     logic [31:0]                cfg_dram_bias_v;
     logic [31:0]                cfg_dram_bias_proj;
     logic [31:0]                cfg_dram_bias_m1;
-    localparam int REQUANT_SLOT_DEPTH = (REQUANT_CHANNELS + SA_DIM - 1) / SA_DIM;
+    localparam int REQUANT_SLOT_DEPTH = SA_DIM;
     localparam int REQUANT_PARAM_ADDR_W = (REQUANT_SLOT_DEPTH > 1) ? $clog2(REQUANT_SLOT_DEPTH) : 1;
     localparam int REQUANT_ROW_W = SA_DIM * (32 + 8 + DATA_WIDTH + 1);
     logic [31:0]                cfg_dram_bias_m2;
@@ -295,6 +295,7 @@ module system_top #(
     logic [BUF_ADDR_W-1:0]      via_xfer_len;
     logic [3:0]                 via_xfer_mem_phase;
     logic [DIM_WIDTH-1:0]       via_xfer_wt_tile_col;
+    logic [DIM_WIDTH-1:0]       via_xfer_requant_row_base;
     logic                       via_xfer_requant_wr_slot;
     logic [DIM_WIDTH-1:0]       via_active_head_id;
 
@@ -719,6 +720,7 @@ module system_top #(
         .xfer_busy              (xfer_busy),
         .ctrl_mem_target_phase  (via_xfer_mem_phase),
         .ctrl_mem_wt_tile_col   (via_xfer_wt_tile_col),
+        .ctrl_mem_requant_row_base(via_xfer_requant_row_base),
         .ctrl_mem_requant_wr_slot(via_xfer_requant_wr_slot),
         .ctrl_active_head_id    (via_active_head_id)
     );
@@ -770,6 +772,7 @@ module system_top #(
 
         .mem_target_phase  (via_xfer_mem_phase),
         .mem_wt_tile_col   (via_xfer_wt_tile_col),
+        .mem_requant_row_base(via_xfer_requant_row_base),
         .active_head_id    (via_active_head_id)
     );
 endmodule
