@@ -43,7 +43,6 @@ module non_linear_block #(
 
     // ---- GELU runtime config ----
     // Retained for register-map compatibility; LUT-based GELU ignores q_scale.
-    input  logic signed [15:0]               ctrl_gelu_q_scale,
     input  logic                             gelu_lut_wr_en,
     input  logic [DATA_WIDTH-1:0]            gelu_lut_wr_beat_idx,
     input  logic [GELU_LUT_LOAD_W-1:0]       gelu_lut_wr_data,

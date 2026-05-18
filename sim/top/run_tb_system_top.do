@@ -155,7 +155,6 @@ add wave -radix unsigned sim:/tb_system_top/dut/cfg_head_dim
 add wave -divider "CRF: Compute config"
 add wave sim:/tb_system_top/dut/cfg_use_relu
 add wave -radix unsigned sim:/tb_system_top/dut/cfg_requant_shift
-add wave -radix decimal  sim:/tb_system_top/dut/cfg_gelu_q_scale
 
 add wave -divider "CRF: LayerNorm"
 add wave -radix unsigned sim:/tb_system_top/dut/cfg_ln_num_chunks

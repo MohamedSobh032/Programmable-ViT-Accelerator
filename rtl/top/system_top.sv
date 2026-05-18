@@ -194,7 +194,6 @@ module system_top #(
     logic [7:0]                 cfg_residual_b_shift [0:1];
     logic signed [DATA_WIDTH-1:0] cfg_residual_b_zero_point [0:1];
     logic signed [DATA_WIDTH-1:0] cfg_residual_out_zero_point [0:1];
-    logic signed [DIM_WIDTH-1:0] cfg_gelu_q_scale;
     logic [31:0]                cfg_dram_addr_act;
     logic [31:0]                cfg_dram_addr_weight;
     logic [31:0]                cfg_dram_addr_bias;
@@ -402,7 +401,6 @@ module system_top #(
         .cfg_residual_b_shift   (cfg_residual_b_shift),
         .cfg_residual_b_zero_point(cfg_residual_b_zero_point),
         .cfg_residual_out_zero_point(cfg_residual_out_zero_point),
-        .cfg_gelu_q_scale       (cfg_gelu_q_scale),
         .cfg_dram_addr_act      (cfg_dram_addr_act),
         .cfg_dram_addr_weight   (cfg_dram_addr_weight),
         .cfg_dram_addr_bias     (cfg_dram_addr_bias),
@@ -665,7 +663,6 @@ module system_top #(
         .cfg_residual_b_shift   (cfg_residual_b_shift),
         .cfg_residual_b_zero_point(cfg_residual_b_zero_point),
         .cfg_residual_out_zero_point(cfg_residual_out_zero_point),
-        .cfg_gelu_q_scale       (cfg_gelu_q_scale),
         .cfg_ln_num_chunks      (cfg_ln_num_chunks),
         .cfg_ln1_z_x            (cfg_ln1_z_x),
         .cfg_ln1_z_y            (cfg_ln1_z_y),

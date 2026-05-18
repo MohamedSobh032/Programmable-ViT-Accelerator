@@ -192,9 +192,6 @@ module processing_core #(
     input  logic signed [7:0]                ctrl_ln2_z_y,
     input  logic        [4:0]                ctrl_ln2_n_gamma,
 
-    // GELU runtime config
-    input  logic signed [15:0]               ctrl_gelu_q_scale,
-
     // AttnMask runtime config
     input  logic                             ctrl_am_start_mat,
     input  logic                             ctrl_am_use_shift_win,
@@ -850,7 +847,6 @@ module processing_core #(
         .ln_param_rd_addr        (ln_param_rd_addr),
         .ln_param_gamma          (ln_param_gamma),
         .ln_param_beta           (ln_param_beta),
-        .ctrl_gelu_q_scale       (ctrl_gelu_q_scale),
         .gelu_lut_wr_en          (gelu_lut_wr_en),
         .gelu_lut_wr_beat_idx    (gelu_lut_wr_beat_idx),
         .gelu_lut_wr_data        (gelu_lut_wr_data),

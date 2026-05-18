@@ -77,7 +77,6 @@ module tb_axilite_crf;
     logic [7:0]                 cfg_requant_shift_by_phase [0:15];
     logic signed [7:0]          cfg_requant_zero_point [0:15];
     logic                       cfg_requant_use_dyadic [0:15];
-    logic signed [DIM_WIDTH-1:0] cfg_gelu_q_scale;
     logic [31:0]                cfg_dram_addr_act;
     logic [31:0]                cfg_dram_addr_weight;
     logic [31:0]                cfg_dram_addr_bias;
@@ -170,7 +169,6 @@ module tb_axilite_crf;
         .cfg_requant_shift_by_phase (cfg_requant_shift_by_phase),
         .cfg_requant_zero_point (cfg_requant_zero_point),
         .cfg_requant_use_dyadic (cfg_requant_use_dyadic),
-        .cfg_gelu_q_scale       (cfg_gelu_q_scale),
         .cfg_dram_addr_act      (cfg_dram_addr_act),
         .cfg_dram_addr_weight   (cfg_dram_addr_weight),
         .cfg_dram_addr_bias     (cfg_dram_addr_bias),
@@ -323,10 +321,6 @@ module tb_axilite_crf;
         check("requant phase15 shift", cfg_requant_shift_by_phase[15], 8'd7);
         check("requant phase0 dyadic", cfg_requant_use_dyadic[0], 1'b0);
 
-        // Word 9: cfg_gelu_q_scale = 1234
-        axi_write(8'h24, 32'd1234);
-        check("cfg_gelu_q_scale", cfg_gelu_q_scale, 16'd1234);
-
         // Words 10..12: selected-phase dyadic requant config for phase 6
         axi_write(8'h28, 32'd6);
         axi_write(8'h2C, 32'h4000_0000);
@@ -397,7 +391,6 @@ module tb_axilite_crf;
             axi_read(8'h18, rd); check("readback cfg_head_dim",     rd, 32'd32);
             axi_read(8'h1C, rd); check("readback cfg_use_relu",     rd, 32'd1);
             axi_read(8'h20, rd); check("readback cfg_requant_shift",rd, 32'd7);
-            axi_read(8'h24, rd); check("readback cfg_gelu_q_scale", rd, 32'd1234);
             axi_read(8'h28, rd); check("readback requant phase",   rd, 32'd6);
             axi_read(8'h2C, rd); check("readback requant mult",    rd, 32'h4000_0000);
             axi_read(8'h30, rd); check("readback requant cfg",     rd, 32'h8000_FE0D);

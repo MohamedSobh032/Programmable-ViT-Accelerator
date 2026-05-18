@@ -86,7 +86,6 @@ add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_C_mlp
 add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_num_heads
 add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_head_dim
 add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_use_relu
-add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_gelu_q_scale
 add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_ln_num_chunks
 add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_ln1_z_x
 add wave -group VIA_TOP sim:/tb_via_top/dut/cfg_ln1_z_y

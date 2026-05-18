@@ -91,7 +91,7 @@ module tb_via_top;
     localparam logic [2:0] XFER_WRITE = 3'b100;
     localparam logic [2:0] XFER_REQUANT = 3'b101;
 
-    localparam string VEC_DIR_DEFAULT = "software_verifications/top/via_top_vectors";
+    localparam string VEC_DIR_DEFAULT = "software_verifications/top/full_swin_vectors/s0_b0/w000";
 
     string vec_dir;
     string shared_vec_dir;
@@ -153,7 +153,6 @@ module tb_via_top;
     logic [7:0]           cfg_residual_b_shift [0:1];
     logic signed [DATA_WIDTH-1:0] cfg_residual_b_zero_point [0:1];
     logic signed [DATA_WIDTH-1:0] cfg_residual_out_zero_point [0:1];
-    logic signed [15:0]   cfg_gelu_q_scale;
     logic [LN_CHUNK_CNT_W-1:0] cfg_ln_num_chunks;
     logic signed [7:0]    cfg_ln1_z_x;
     logic signed [7:0]    cfg_ln1_z_y;
@@ -268,7 +267,6 @@ module tb_via_top;
         .cfg_residual_b_shift(cfg_residual_b_shift),
         .cfg_residual_b_zero_point(cfg_residual_b_zero_point),
         .cfg_residual_out_zero_point(cfg_residual_out_zero_point),
-        .cfg_gelu_q_scale(cfg_gelu_q_scale),
         .cfg_ln_num_chunks(cfg_ln_num_chunks),
         .cfg_ln1_z_x(cfg_ln1_z_x),
         .cfg_ln1_z_y(cfg_ln1_z_y),
@@ -488,7 +486,6 @@ module tb_via_top;
         cfg_num_heads = '0;
         cfg_head_dim = '0;
         cfg_use_relu = 1'b0;
-        cfg_gelu_q_scale = '0;
         cfg_ln_num_chunks = '0;
         cfg_ln1_z_x = '0;
         cfg_ln1_z_y = '0;
@@ -817,7 +814,6 @@ module tb_via_top;
             cfg_residual_b_zero_point[slot] = $signed(mem_residual_b_zero_point[slot]);
             cfg_residual_out_zero_point[slot] = $signed(mem_residual_out_zero_point[slot]);
         end
-        cfg_gelu_q_scale = $signed(cfg_words[9][15:0]);
         cfg_ln_num_chunks = LN_CHUNK_CNT_W'(cfg_words[17]);
         cfg_ln1_z_x     = cfg_words[18][7:0];
         cfg_ln1_z_y     = cfg_words[18][15:8];

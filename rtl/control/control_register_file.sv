@@ -21,7 +21,6 @@
 //     6   0x18    cfg_head_dim           16-bit  Dimension per head
 //     7   0x1C    cfg_use_relu            1-bit  1=ReLU, 0=GELU
 //     8   0x20    cfg_dram_requant       32-bit  DRAM base for packed requant rows
-//     9   0x24    cfg_gelu_q_scale       16-bit  I-GELU q_scale constant
 //    13   0x34    cfg_dram_addr_act      32-bit  DRAM base for activations
 //    14   0x38    cfg_dram_addr_weight   32-bit  DRAM base for weights
 //    15   0x3C    cfg_dram_addr_bias     32-bit  DRAM base for bias
@@ -88,7 +87,6 @@ module control_register_file #(
     output logic [7:0]                  cfg_residual_b_shift [0:1],
     output logic signed [7:0]           cfg_residual_b_zero_point [0:1],
     output logic signed [7:0]           cfg_residual_out_zero_point [0:1],
-    output logic signed [DIM_WIDTH-1:0] cfg_gelu_q_scale,
 
     // DRAM addresses (32-bit byte addresses)
     output logic [31:0]                 cfg_dram_addr_act,
@@ -147,7 +145,6 @@ module control_register_file #(
     localparam logic [5:0] W_HEAD_DIM           = 6'd6;         // Dimension per head
     localparam logic [5:0] W_USE_RELU           = 6'd7;         // 1=ReLU, 0=GELU
     localparam logic [5:0] W_DRAM_REQUANT       = 6'd8;         // DRAM base for packed requant rows
-    localparam logic [5:0] W_GELU_Q_SCALE       = 6'd9;         // I-GELU q_scale constant
     localparam logic [5:0] W_DRAM_ACT           = 6'd13;        // DRAM base for activations
     localparam logic [5:0] W_DRAM_WEIGHT        = 6'd14;        // DRAM base for weights
     localparam logic [5:0] W_DRAM_BIAS          = 6'd15;        // DRAM base for bias
@@ -197,7 +194,6 @@ module control_register_file #(
             cfg_head_dim           <= '0;
             cfg_use_relu           <= 1'b0;
             cfg_residual_sel       <= 1'b0;
-            cfg_gelu_q_scale       <= '0;
             cfg_softmax_input_scale_m     <= 32'sd1073741824;
             cfg_softmax_input_scale_shift <= 8'sd30;
             cfg_new_block          <= 1'b0;
@@ -251,7 +247,6 @@ module control_register_file #(
                 W_HEAD_DIM:           cfg_head_dim           <= cfg_wr_data[DIM_WIDTH-1:0];
                 W_USE_RELU:           cfg_use_relu           <= cfg_wr_data[0];
                 W_DRAM_REQUANT:       cfg_dram_requant       <= cfg_wr_data;
-                W_GELU_Q_SCALE:       cfg_gelu_q_scale       <= cfg_wr_data[DIM_WIDTH-1:0];
                 W_DRAM_ACT:           cfg_dram_addr_act      <= cfg_wr_data;
                 W_DRAM_WEIGHT:        cfg_dram_addr_weight   <= cfg_wr_data;
                 W_DRAM_BIAS:          cfg_dram_addr_bias     <= cfg_wr_data;
@@ -321,7 +316,6 @@ module control_register_file #(
             W_HEAD_DIM:           cfg_rd_data = {16'd0, cfg_head_dim};
             W_USE_RELU:           cfg_rd_data = {31'd0, cfg_use_relu};
             W_DRAM_REQUANT:       cfg_rd_data = cfg_dram_requant;
-            W_GELU_Q_SCALE:       cfg_rd_data = {16'd0, cfg_gelu_q_scale};
             W_DRAM_ACT:           cfg_rd_data = cfg_dram_addr_act;
             W_DRAM_WEIGHT:        cfg_rd_data = cfg_dram_addr_weight;
             W_DRAM_BIAS:          cfg_rd_data = cfg_dram_addr_bias;

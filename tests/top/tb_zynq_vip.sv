@@ -761,7 +761,6 @@ module tb_zynq_vip;
         $display("[TB][CRF] cfg_head_dim       = %0d", DUT.zcu104_via_bd_i.system_top_0.inst.u_system_top.u_crf.cfg_head_dim);
         $display("[TB][CRF] cfg_use_relu       = %0d", DUT.zcu104_via_bd_i.system_top_0.inst.u_system_top.u_crf.cfg_use_relu);
         $display("[TB][CRF] cfg_requant_shift  = %0d", DUT.zcu104_via_bd_i.system_top_0.inst.u_system_top.u_crf.cfg_requant_shift);
-        $display("[TB][CRF] cfg_gelu_q_scale   = %0d", DUT.zcu104_via_bd_i.system_top_0.inst.u_system_top.u_crf.cfg_gelu_q_scale);
         $display("[TB][CRF] cfg_ln_num_chunks  = %0d", DUT.zcu104_via_bd_i.system_top_0.inst.u_system_top.u_crf.cfg_ln_num_chunks);
         $display("[TB][CRF] cfg_ln_z_x         = %0d", DUT.zcu104_via_bd_i.system_top_0.inst.u_system_top.u_crf.cfg_ln_z_x);
         $display("[TB][CRF] cfg_ln_z_y         = %0d", DUT.zcu104_via_bd_i.system_top_0.inst.u_system_top.u_crf.cfg_ln_z_y);
