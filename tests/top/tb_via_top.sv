@@ -123,6 +123,31 @@ module tb_via_top;
     int dbg_final_fd;
     int dbg_score_chunk_count;
     int dbg_ctrl_s_count;
+    int dbg_q_src_count;
+    int dbg_q_out_count;
+    int dbg_score_src_count;
+    int dbg_score_raw_count;
+    int dbg_score_requant_count;
+    int dbg_score_post_count;
+    int dbg_z_src_count;
+    int dbg_z_real_count;
+    int dbg_z_raw_count;
+    int dbg_z_post_count;
+    int dbg_z_wr_count = 0;
+    int dbg_pv_in_count = 0;
+    int dbg_pv_pipe_count = 0;
+    bit dbg_z_vec_done = 1'b0;
+    int dbg_mlp1_post_count;
+    int dbg_mlp1_raw_count;
+    int dbg_mlp1_feed_count;
+    int dbg_mlp1_core_feed_count;
+    int dbg_norm1_wr_count;
+    int dbg_norm2_wr_count;
+    int dbg_norm2_in_count;
+    int dbg_mlp2_post_count;
+    int dbg_proj_post_count;
+    int dbg_proj_core_feed_count;
+    int dbg_proj_abrd_count = 0;
 
     logic clk;
     logic rst_n;
@@ -662,7 +687,402 @@ module tb_via_top;
                          cycle_count);
             end
 
+            if (dut.u_processing_core.ctrl_nl_valid_aligned &&
+                dut.u_processing_core.ctrl_phase_id == 4'd1 &&
+                dbg_q_src_count < 1) begin
+                $display("[DBG] Q_SRC nl_src0=%0d hold0=%0d post0=%0d valid_q=%0b aligned=%0b use_twa=%0b direct=%0b row=%0d col=%0d cycle=%0d",
+                         dut.u_processing_core.nl_src_data[0],
+                         dut.u_processing_core.nl_direct_data_q[0],
+                         dut.u_processing_core.post_requant_data[0],
+                         dut.u_processing_core.ctrl_nl_valid_q,
+                         dut.u_processing_core.ctrl_nl_valid_aligned,
+                         dut.u_processing_core.nl_use_twa_q,
+                         dut.u_processing_core.nl_direct_q,
+                         dut.u_processing_core.nl_row_q,
+                         dut.u_processing_core.nl_col_q,
+                         cycle_count);
+                dbg_q_src_count <= dbg_q_src_count + 1;
+            end
+
+            if (dut.u_processing_core.ctrl_nl_valid_aligned &&
+                dut.u_processing_core.ctrl_phase_id == 4'd4 &&
+                dut.u_processing_core.ob_result_col_q == '0 &&
+                (dut.u_processing_core.ob_result_row_q == '0 ||
+                 dut.u_processing_core.ob_result_row_q == 1 ||
+                 dut.u_processing_core.ob_result_row_q == 16 ||
+                 dut.u_processing_core.ob_result_row_q == 17) &&
+                dbg_score_src_count < 4) begin
+                $display("[DBG] SCORE_SRC#%0d row=%0d col=%0d post0=%0d twa0=%0d bias_post0=%0d bias_now0=%0d phase_post=%0d use_twa=%0b direct=%0b sm_rd_a=%0b sm_wr=%0b valid_q=%0b cycle=%0d",
+                         dbg_score_src_count,
+                         dut.u_processing_core.ob_result_row_q,
+                         dut.u_processing_core.ob_result_col_q,
+                         dut.u_processing_core.post_requant_data[0],
+                         dut.u_processing_core.post_pipe_twa_data_q[0],
+                         dut.u_processing_core.post_pipe_bias_data_q[0],
+                         dut.u_processing_core.bias_rd_data[0],
+                         dut.u_processing_core.post_pipe_phase_q,
+                         dut.u_processing_core.nl_use_twa_q,
+                         dut.u_processing_core.nl_direct_q,
+                         dut.ctrl_sm_buf_read_a,
+                         dut.ctrl_sm_buf_write,
+                         dut.u_processing_core.ctrl_nl_valid_q,
+                         cycle_count);
+                dbg_score_src_count <= dbg_score_src_count + 1;
+            end
+
+            if (dut.u_processing_core.sa_res_valid_raw &&
+                dut.u_processing_core.ctrl_phase_id == 4'd6 &&
+                (dut.u_processing_core.sa_res_col_addr == '0 || dut.u_processing_core.sa_res_col_addr == 16) &&
+                (dut.u_processing_core.sa_res_row_addr == '0 || dut.u_processing_core.sa_res_row_addr == 1 || dut.u_processing_core.sa_res_row_addr == 2) &&
+                dbg_z_raw_count < 6) begin
+                $display("[DBG] Z_RAW#%0d head=%0d row=%0d col=%0d acc0=%0d cycle=%0d",
+                         dbg_z_raw_count,
+                         dut.active_head_id,
+                         dut.u_processing_core.sa_res_row_addr,
+                         dut.u_processing_core.sa_res_col_addr,
+                         dut.u_processing_core.sa_res_data[0],
+                         cycle_count);
+                dbg_z_raw_count <= dbg_z_raw_count + 1;
+            end
+
+            if (dut.u_processing_core.sa_res_valid_raw &&
+                dut.u_processing_core.ctrl_phase_id == 4'd4 &&
+                dut.u_processing_core.sa_res_col_addr == '0 &&
+                (dut.u_processing_core.sa_res_row_addr == '0 ||
+                 dut.u_processing_core.sa_res_row_addr == 1 ||
+                 dut.u_processing_core.sa_res_row_addr == 16 ||
+                 dut.u_processing_core.sa_res_row_addr == 17) &&
+                dbg_score_raw_count < 4) begin
+                $display("[DBG] SCORE_RAW#%0d row=%0d col=%0d data0=%0d cycle=%0d",
+                         dbg_score_raw_count,
+                         dut.u_processing_core.sa_res_row_addr,
+                         dut.u_processing_core.sa_res_col_addr,
+                         dut.u_processing_core.sa_res_data[0],
+                         cycle_count);
+                dbg_score_raw_count <= dbg_score_raw_count + 1;
+            end
+
+            if (dut.u_processing_core.twa_requant_valid &&
+                (dut.u_processing_core.requant_phase_q == 4'd4 ||
+                 dut.u_processing_core.requant_phase_qq == 4'd4) &&
+                dut.u_processing_core.requant_ob_col_qq == '0 &&
+                (dut.u_processing_core.requant_ob_row_q == '0 ||
+                 dut.u_processing_core.requant_ob_row_q == 1 ||
+                 dut.u_processing_core.requant_ob_row_q == 16 ||
+                 dut.u_processing_core.requant_ob_row_q == 17 ||
+                 dut.u_processing_core.requant_ob_row_qq == '0 ||
+                 dut.u_processing_core.requant_ob_row_qq == 1 ||
+                 dut.u_processing_core.requant_ob_row_qq == 16 ||
+                 dut.u_processing_core.requant_ob_row_qq == 17) &&
+                dbg_score_requant_count < 6) begin
+                $display("[DBG] SCORE_REQUANT#%0d phase_q=%0d phase_qq=%0d row_q=%0d row_qq=%0d col_qq=%0d data0=%0d cycle=%0d",
+                         dbg_score_requant_count,
+                         dut.u_processing_core.requant_phase_q,
+                         dut.u_processing_core.requant_phase_qq,
+                         dut.u_processing_core.requant_ob_row_q,
+                         dut.u_processing_core.requant_ob_row_qq,
+                         dut.u_processing_core.requant_ob_col_qq,
+                         dut.u_processing_core.twa_requant_data[0],
+                         cycle_count);
+                dbg_score_requant_count <= dbg_score_requant_count + 1;
+            end
+
+            if (dut.u_processing_core.sa_res_valid &&
+                dut.u_processing_core.post_pipe_phase_q == 4'd6 &&
+                dut.u_processing_core.ob_result_row_q == '0 &&
+                (dut.u_processing_core.ob_result_col_q == '0 ||
+                 dut.u_processing_core.ob_result_col_q == 16) &&
+                dbg_z_post_count < 6) begin
+                $display("[DBG] Z_POST#%0d head=%0d row=%0d col=%0d ab_col=%0d data0=%0d cycle=%0d",
+                         dbg_z_post_count,
+                         dut.active_head_id,
+                         dut.u_processing_core.ob_result_row_q,
+                         dut.u_processing_core.ob_result_col_q,
+                         dut.agu_wr_ab_col,
+                         dut.u_processing_core.post_requant_data[0],
+                         cycle_count);
+                dbg_z_post_count <= dbg_z_post_count + 1;
+            end
+
+            if (dut.u_processing_core.sa_res_valid &&
+                !dbg_z_vec_done &&
+                dut.active_head_id == '0 &&
+                dut.u_processing_core.post_pipe_phase_q == 4'd6 &&
+                dut.u_processing_core.ob_result_row_q == '0 &&
+                dut.u_processing_core.ob_result_col_q == '0) begin
+                $display("[DBG] Z_VEC row=0 col=0 d=%0d,%0d,%0d,%0d,%0d,%0d,%0d,%0d",
+                         dut.u_processing_core.post_requant_data[0],
+                         dut.u_processing_core.post_requant_data[1],
+                         dut.u_processing_core.post_requant_data[2],
+                         dut.u_processing_core.post_requant_data[3],
+                         dut.u_processing_core.post_requant_data[4],
+                         dut.u_processing_core.post_requant_data[5],
+                         dut.u_processing_core.post_requant_data[6],
+                         dut.u_processing_core.post_requant_data[7]);
+                dbg_z_vec_done <= 1'b1;
+            end
+
+            if (dut.u_processing_core.sa_res_valid &&
+                dut.u_processing_core.post_pipe_phase_q == 4'd9 &&
+                dut.u_processing_core.ob_result_row_q == '0 &&
+                (dut.u_processing_core.ob_result_col_q == '0 ||
+                 dut.u_processing_core.ob_result_col_q == 16 ||
+                 dut.u_processing_core.ob_result_col_q == 32 ||
+                 dut.u_processing_core.ob_result_col_q == 48) &&
+                dbg_mlp1_post_count < 4) begin
+                $display("[DBG] MLP1_POST#%0d row=%0d col=%0d data0=%0d cycle=%0d",
+                         dbg_mlp1_post_count,
+                         dut.u_processing_core.ob_result_row_q,
+                         dut.u_processing_core.ob_result_col_q,
+                         dut.u_processing_core.post_requant_data[0],
+                         cycle_count);
+                dbg_mlp1_post_count <= dbg_mlp1_post_count + 1;
+            end
+
+            if (dut.u_processing_core.sa_pipe_valid_q &&
+                dut.u_processing_core.ctrl_phase_id_q == 4'd9 &&
+                dut.u_processing_core.sa_res_row_addr_q == '0 &&
+                (dut.u_processing_core.sa_res_col_addr_q == '0 ||
+                 dut.u_processing_core.sa_res_col_addr_q == 16 ||
+                 dut.u_processing_core.sa_res_col_addr_q == 32 ||
+                 dut.u_processing_core.sa_res_col_addr_q == 48) &&
+                dbg_mlp1_raw_count < 4) begin
+                $display("[DBG] MLP1_RAW#%0d row=%0d col=%0d sa0=%0d bias0=%0d twa0=%0d cycle=%0d",
+                         dbg_mlp1_raw_count,
+                         dut.u_processing_core.sa_res_row_addr_q,
+                         dut.u_processing_core.sa_res_col_addr_q,
+                         dut.u_processing_core.sa_res_data_q[0],
+                         dut.u_processing_core.bias_rd_data[0],
+                         dut.u_processing_core.twa_res_data[0],
+                         cycle_count);
+                dbg_mlp1_raw_count <= dbg_mlp1_raw_count + 1;
+            end
+
+            if (dut.u_processing_core.ctrl_phase_id == 4'd9 &&
+                dut.u_processing_core.sa_feed_valid &&
+                dut.u_processing_core.sa_a_row_addr == '0 &&
+                dut.u_processing_core.sa_b_row_addr == '0 &&
+                dbg_mlp1_feed_count < 6) begin
+                $display("[DBG] MLP1_FEED#%0d a_row=%0d a_col=%0d a0=%0d b_row=%0d b_col=%0d b0=%0d cycle=%0d",
+                         dbg_mlp1_feed_count,
+                         dut.u_processing_core.sa_a_row_addr,
+                         dut.u_processing_core.sa_a_col_addr,
+                         dut.u_processing_core.ab_rd_b_data[0],
+                         dut.u_processing_core.sa_b_row_addr,
+                         dut.u_processing_core.sa_b_col_addr,
+                         dut.u_processing_core.wt_row_rd_data[0],
+                         cycle_count);
+                dbg_mlp1_feed_count <= dbg_mlp1_feed_count + 1;
+            end
+
+            if (dut.u_processing_core.ctrl_phase_id == 4'd9 &&
+                dut.u_processing_core.u_sa_driver.feed_valid_q &&
+                dut.u_processing_core.u_sa_driver.b_col_addr == '0 &&
+                dbg_mlp1_core_feed_count < 20) begin
+                $display("[DBG] MLP1_CORE#%0d a0=%0d b0=%0d cycle=%0d",
+                         dbg_mlp1_core_feed_count,
+                         dut.u_processing_core.u_sa_driver.a_feed[0],
+                         dut.u_processing_core.u_sa_driver.b_feed[0],
+                         cycle_count);
+                dbg_mlp1_core_feed_count <= dbg_mlp1_core_feed_count + 1;
+            end
+
+            if (dut.u_processing_core.ab_wr_en &&
+                dut.u_processing_core.ctrl_phase_id == 4'd8 &&
+                !dut.ctrl_norm_stage_is_mlp &&
+                dut.agu_wr_ab_row == '0 &&
+                (dut.agu_wr_ab_col == '0 ||
+                 dut.agu_wr_ab_col == 16 ||
+                 dut.agu_wr_ab_col == 32 ||
+                 dut.agu_wr_ab_col == 48) &&
+                dbg_norm1_wr_count < 4) begin
+                $display("[DBG] NORM1_WR#%0d row=%0d col=%0d data0=%0d cycle=%0d",
+                         dbg_norm1_wr_count,
+                         dut.agu_wr_ab_row,
+                         dut.agu_wr_ab_col,
+                         dut.u_processing_core.nl_out_data[0],
+                         cycle_count);
+                dbg_norm1_wr_count <= dbg_norm1_wr_count + 1;
+            end
+
+            if (dut.u_processing_core.ctrl_phase_id == 4'd7 &&
+                dut.u_processing_core.u_sa_driver.feed_valid_q &&
+                dut.u_processing_core.u_sa_driver.b_col_addr == '0 &&
+                dbg_proj_core_feed_count < 40) begin
+                $display("[DBG] PROJ_CORE#%0d a0=%0d b0=%0d cycle=%0d",
+                         dbg_proj_core_feed_count,
+                         dut.u_processing_core.u_sa_driver.a_feed[0],
+                         dut.u_processing_core.u_sa_driver.b_feed[0],
+                         cycle_count);
+                dbg_proj_core_feed_count <= dbg_proj_core_feed_count + 1;
+            end
+
+            if (dut.u_processing_core.ctrl_phase_id == 4'd7 &&
+                dut.u_processing_core.u_sa_driver.feed_valid_q &&
+                dut.u_processing_core.u_sa_driver.b_col_addr == '0 &&
+                dbg_proj_abrd_count < 40) begin
+                $display("[DBG] PROJ_ABRD#%0d sa_row=%0d sa_col=%0d ab_row=%0d ab_col=%0d ab0=%0d a0=%0d cycle=%0d",
+                         dbg_proj_abrd_count,
+                         dut.u_processing_core.sa_a_row_addr,
+                         dut.u_processing_core.sa_a_col_addr,
+                         dut.u_processing_core.ab_rd_a_row_addr,
+                         dut.u_processing_core.ab_rd_a_col_addr,
+                         dut.u_processing_core.ab_rd_a_data[0],
+                         dut.u_processing_core.u_sa_driver.a_feed[0],
+                         cycle_count);
+                dbg_proj_abrd_count <= dbg_proj_abrd_count + 1;
+            end
+
+            if (dut.u_processing_core.ab_wr_en &&
+                dut.u_processing_core.ctrl_phase_id == 4'd8 &&
+                dut.ctrl_norm_stage_is_mlp &&
+                dut.agu_wr_ab_row == '0 &&
+                (dut.agu_wr_ab_col == '0 ||
+                 dut.agu_wr_ab_col == 16 ||
+                 dut.agu_wr_ab_col == 32 ||
+                 dut.agu_wr_ab_col == 48) &&
+                dbg_norm2_wr_count < 4) begin
+                $display("[DBG] NORM2_WR#%0d row=%0d col=%0d data0=%0d cycle=%0d",
+                         dbg_norm2_wr_count,
+                         dut.agu_wr_ab_row,
+                         dut.agu_wr_ab_col,
+                         dut.u_processing_core.nl_out_data[0],
+                         cycle_count);
+                dbg_norm2_wr_count <= dbg_norm2_wr_count + 1;
+            end
+
+            if (dut.u_processing_core.ctrl_nl_valid_aligned &&
+                dut.u_processing_core.ctrl_phase_id == 4'd8 &&
+                dut.ctrl_norm_stage_is_mlp &&
+                dut.u_processing_core.ctrl_nl_row_aligned == '0 &&
+                (dut.u_processing_core.ctrl_nl_col_aligned == '0 ||
+                 dut.u_processing_core.ctrl_nl_col_aligned == 16 ||
+                 dut.u_processing_core.ctrl_nl_col_aligned == 32 ||
+                 dut.u_processing_core.ctrl_nl_col_aligned == 48) &&
+                dbg_norm2_in_count < 4) begin
+                $display("[DBG] NORM2_IN#%0d row=%0d col=%0d data0=%0d cycle=%0d",
+                         dbg_norm2_in_count,
+                         dut.u_processing_core.ctrl_nl_row_aligned,
+                         dut.u_processing_core.ctrl_nl_col_aligned,
+                         dut.u_processing_core.nl_src_data[0],
+                         cycle_count);
+                dbg_norm2_in_count <= dbg_norm2_in_count + 1;
+            end
+
+            if (dut.u_processing_core.sa_res_valid &&
+                dut.u_processing_core.post_pipe_phase_q == 4'd7 &&
+                dut.u_processing_core.ob_result_row_q == '0 &&
+                (dut.u_processing_core.ob_result_col_q == '0 ||
+                 dut.u_processing_core.ob_result_col_q == 16 ||
+                 dut.u_processing_core.ob_result_col_q == 32 ||
+                 dut.u_processing_core.ob_result_col_q == 48) &&
+                dbg_proj_post_count < 4) begin
+                $display("[DBG] PROJ_POST#%0d row=%0d col=%0d linear0=%0d final0=%0d ra_q0=%0d ra_qq0=%0d ra_qqq0=%0d cycle=%0d",
+                         dbg_proj_post_count,
+                         dut.u_processing_core.ob_result_row_q,
+                         dut.u_processing_core.ob_result_col_q,
+                         dut.u_processing_core.post_pipe_twa_data_q[0],
+                         dut.u_processing_core.post_requant_data[0],
+                         dut.u_processing_core.residual_a_data_q[0],
+                         dut.u_processing_core.residual_a_data_qq[0],
+                         dut.u_processing_core.residual_a_data_qqq[0],
+                         cycle_count);
+                dbg_proj_post_count <= dbg_proj_post_count + 1;
+            end
+
+            if (dut.u_processing_core.sa_res_valid &&
+                dut.u_processing_core.post_pipe_phase_q == 4'd11 &&
+                dut.u_processing_core.ob_result_row_q == '0 &&
+                (dut.u_processing_core.ob_result_col_q == '0 ||
+                 dut.u_processing_core.ob_result_col_q == 16 ||
+                 dut.u_processing_core.ob_result_col_q == 32 ||
+                 dut.u_processing_core.ob_result_col_q == 48) &&
+                dbg_mlp2_post_count < 4) begin
+                $display("[DBG] MLP2_POST#%0d row=%0d col=%0d linear0=%0d final0=%0d ra_q0=%0d ra_qq0=%0d ra_qqq0=%0d cycle=%0d",
+                         dbg_mlp2_post_count,
+                         dut.u_processing_core.ob_result_row_q,
+                         dut.u_processing_core.ob_result_col_q,
+                         dut.u_processing_core.post_pipe_twa_data_q[0],
+                         dut.u_processing_core.post_requant_data[0],
+                         dut.u_processing_core.residual_a_data_q[0],
+                         dut.u_processing_core.residual_a_data_qq[0],
+                         dut.u_processing_core.residual_a_data_qqq[0],
+                         cycle_count);
+                dbg_mlp2_post_count <= dbg_mlp2_post_count + 1;
+            end
+
+            if (dut.u_processing_core.sa_res_valid &&
+                dut.u_processing_core.post_pipe_phase_q == 4'd4 &&
+                dut.u_processing_core.ob_result_col_q == '0 &&
+                (dut.u_processing_core.ob_result_row_q == '0 ||
+                 dut.u_processing_core.ob_result_row_q == 1 ||
+                 dut.u_processing_core.ob_result_row_q == 16 ||
+                 dut.u_processing_core.ob_result_row_q == 17) &&
+                dbg_score_post_count < 4) begin
+                $display("[DBG] SCORE_POST#%0d row=%0d col=%0d data0=%0d bias_q0=%0d bias_qq0=%0d bias_qqq0=%0d bias_post0=%0d bias_now0=%0d cycle=%0d",
+                         dbg_score_post_count,
+                         dut.u_processing_core.ob_result_row_q,
+                         dut.u_processing_core.ob_result_col_q,
+                         dut.u_processing_core.post_requant_data[0],
+                         dut.u_processing_core.post_bias_data_q[0],
+                         dut.u_processing_core.post_bias_data_qq[0],
+                         dut.u_processing_core.post_bias_data_qqq[0],
+                         dut.u_processing_core.post_pipe_bias_data_q[0],
+                         dut.u_processing_core.bias_rd_data[0],
+                         cycle_count);
+                dbg_score_post_count <= dbg_score_post_count + 1;
+            end
+
             if (dut.u_processing_core.ab_wr_en) begin
+                if (dut.u_processing_core.ctrl_phase_id == 4'd6 &&
+                    !dut.ctrl_sm_buf_write &&
+                    dbg_z_wr_count < 8) begin
+                    $display("[DBG] Z_WR#%0d wr_row=%0d wr_col=%0d out0=%0d cycle=%0d",
+                             dbg_z_wr_count,
+                             dut.agu_wr_ab_row,
+                             dut.agu_wr_ab_col,
+                             dut.u_processing_core.nl_out_data[0],
+                             cycle_count);
+                    dbg_z_wr_count <= dbg_z_wr_count + 1;
+                end
+                if (dut.u_processing_core.ctrl_phase_id == 4'd6 && dbg_z_src_count < 2) begin
+                    $display("[DBG] Z_OUT#%0d data0=%0d mode=%0d sm_state=%0d sm_stream=%0b cycle=%0d",
+                             dbg_z_src_count,
+                             dut.u_processing_core.nl_out_data[0],
+                             dut.ctrl_nl_mode,
+                             dut.u_processing_core.u_nl_block.softmax_state_q,
+                             dut.u_processing_core.u_nl_block.sm_stream_active,
+                             cycle_count);
+                    dbg_z_src_count <= dbg_z_src_count + 1;
+                end
+                if (dut.u_processing_core.ctrl_phase_id == 4'd6 &&
+                    !dut.ctrl_sm_buf_write &&
+                    dut.u_processing_core.ctrl_nl_valid_q &&
+                    dbg_z_real_count < 4) begin
+                    $display("[DBG] Z_REAL#%0d row=%0d col=%0d src0=%0d post0=%0d obb0=%0d use_twa=%0b ob_post=%0b agu_row=%0d agu_col=%0d obb_row=%0d obb_col=%0d cycle=%0d",
+                             dbg_z_real_count,
+                             dut.u_processing_core.ob_result_row_q,
+                             dut.u_processing_core.ob_result_col_q,
+                             dut.u_processing_core.nl_src_data[0],
+                             dut.u_processing_core.post_requant_data[0],
+                             dut.u_processing_core.ob_rd_b_data[0],
+                             dut.u_processing_core.nl_use_twa_q,
+                             dut.u_processing_core.ob_post_read_b_q,
+                             dut.agu_rd_ob_row_addr,
+                             dut.agu_rd_ob_col_addr,
+                             dut.u_processing_core.ob_rd_b_row_addr_sel,
+                             dut.u_processing_core.ob_rd_b_col_addr_sel,
+                             cycle_count);
+                    dbg_z_real_count <= dbg_z_real_count + 1;
+                end
+                if (dut.u_processing_core.ctrl_phase_id == 4'd1 && dbg_q_out_count < 1) begin
+                    $display("[DBG] Q_OUT nl_out0=%0d valid=%0b ab_wr=%0b cycle=%0d",
+                             dut.u_processing_core.nl_out_data[0],
+                             dut.u_processing_core.nl_out_valid_raw,
+                             dut.u_processing_core.ab_wr_en,
+                             cycle_count);
+                    dbg_q_out_count <= dbg_q_out_count + 1;
+                end
                 for (int lane = 0; lane < SA_DIM; lane++) begin
                     unique case (dut.u_processing_core.ctrl_phase_id)
                         4'd1:  dump_debug_lane(dbg_q_fd, dut.u_processing_core.nl_out_data[lane]);
@@ -680,6 +1100,41 @@ module tb_via_top;
                         default: ;
                     endcase
                 end
+            end
+
+            if (dut.u_processing_core.ctrl_phase_id == 4'd6 &&
+                dut.ctrl_nl_valid &&
+                dbg_pv_in_count < 8) begin
+                $display("[DBG] PV_IN#%0d in_row=%0d in_col=%0d sm_wr=%0b sa_last=%0b sa_busy=%0b cycle=%0d",
+                         dbg_pv_in_count,
+                         dut.ctrl_nl_in_row,
+                         dut.ctrl_nl_in_col,
+                         dut.ctrl_sm_buf_write,
+                         dut.u_processing_core.sa_res_last,
+                         dut.u_processing_core.sa_busy,
+                         cycle_count);
+                dbg_pv_in_count <= dbg_pv_in_count + 1;
+            end
+
+            if (dut.u_processing_core.ctrl_phase_id == 4'd6 &&
+                (dut.ctrl_nl_valid ||
+                 dut.u_processing_core.ctrl_nl_valid_q ||
+                 dut.u_processing_core.u_nl_block.nl_pipe_valid_q ||
+                 dut.u_processing_core.nl_out_valid_raw) &&
+                dbg_pv_pipe_count < 8) begin
+                $display("[DBG] PV_PIPE#%0d cv=%0b cvq=%0b obp=%0b obb0=%0d src0=%0d npv=%0b np0=%0d nov=%0b no0=%0d cycle=%0d",
+                         dbg_pv_pipe_count,
+                         dut.ctrl_nl_valid,
+                         dut.u_processing_core.ctrl_nl_valid_q,
+                         dut.u_processing_core.ob_post_read_b,
+                         dut.u_processing_core.ob_rd_b_data[0],
+                         dut.u_processing_core.nl_src_data[0],
+                         dut.u_processing_core.u_nl_block.nl_pipe_valid_q,
+                         dut.u_processing_core.u_nl_block.nl_pipe_data_q[0],
+                         dut.u_processing_core.nl_out_valid_raw,
+                         dut.u_processing_core.nl_out_data[0],
+                         cycle_count);
+                dbg_pv_pipe_count <= dbg_pv_pipe_count + 1;
             end
 
             if (dut.u_processing_core.ctrl_nl_valid_aligned &&

@@ -60,7 +60,8 @@ module non_linear_block #(
     // ---- Status / output ----
     output logic                             nl_busy,
     output logic                             nl_out_valid,
-    output logic signed [DATA_WIDTH-1:0]     nl_out_data [SA_DIM]
+    output logic signed [DATA_WIDTH-1:0]     nl_out_data [SA_DIM],
+    output logic                             softmax_stream_active_o
 );
 
     localparam logic [2:0] NL_MODE_PASSTHROUGH = 3'd0;
@@ -246,6 +247,7 @@ module non_linear_block #(
     assign softmax_mode_active      = mode_is_softmax;
     assign softmax_stream_active    = (softmax_state_q == SOFTMAX_STREAM);
     assign sm_stream_active         = softmax_stream_active;
+    assign softmax_stream_active_o  = softmax_stream_active;
     assign softmax_last_chunk       = (sm_stream_chunk == SM_OUT_CHUNK_W'(SM_OUT_CHUNKS - 1));
     assign svb_count                = '0;
     assign svb_row_ready            = 1'b0;

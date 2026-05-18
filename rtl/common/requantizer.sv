@@ -18,7 +18,7 @@
 // The OUT_WIDTH parameter is set at instantiation time. Runtime multiplier,
 // right_shift, zero_point, and mode values come from the Control Unit.
 //
-// Latency: 1 cycle (registered output)
+// Latency: 2 cycles (product register + requant/saturate register)
 // =============================================================================
 
 module requantizer #(
@@ -45,58 +45,37 @@ module requantizer #(
     output logic                                    valid_out
 );
 
-    // =========================================================================
-    // Saturation limits
-    // =========================================================================
-    localparam longint signed SAT_POS = (64'sd1 <<< (OUT_WIDTH - 1)) - 64'sd1;
-    localparam longint signed SAT_NEG = -(64'sd1 <<< (OUT_WIDTH - 1));
-
-    // =========================================================================
-    // Combinational scale + shift
-    // =========================================================================
-    longint signed requant_value [NUM_ELEMENTS];
+    logic [7:0]                           right_shift_vec [NUM_ELEMENTS];
+    logic signed [MULT_WIDTH-1:0]         multiplier_vec  [NUM_ELEMENTS];
+    logic signed [OUT_WIDTH-1:0]          zero_point_vec  [NUM_ELEMENTS];
+    logic                                 use_dyadic_vec  [NUM_ELEMENTS];
 
     always_comb begin
         for (int i = 0; i < NUM_ELEMENTS; i++) begin
-            automatic longint signed scaled;
-            automatic longint signed rounded;
-            automatic longint signed half;
-            automatic int shift_amt;
-
-            shift_amt = int'(right_shift);
-            if (use_dyadic) begin
-                scaled = longint'(data_in[i]) * longint'(multiplier);
-                half   = (shift_amt > 0) ? (64'sd1 <<< (shift_amt - 1)) : 64'sd0;
-                rounded = (shift_amt >= 63) ? ((scaled + half) >>> 63)
-                                            : ((scaled + half) >>> shift_amt);
-                requant_value[i] = rounded + longint'(zero_point);
-            end else begin
-                requant_value[i] = longint'(data_in[i]) >>> shift_amt;
-            end
+            right_shift_vec[i] = right_shift;
+            multiplier_vec[i]  = multiplier;
+            zero_point_vec[i]  = zero_point;
+            use_dyadic_vec[i]  = use_dyadic;
         end
     end
 
-    // =========================================================================
-    // Registered output with saturation
-    // =========================================================================
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
-            valid_out <= 1'b0;
-            for (int i = 0; i < NUM_ELEMENTS; i++)
-                data_out[i] <= '0;
-        end else begin
-            valid_out <= valid_in;
-
-            for (int i = 0; i < NUM_ELEMENTS; i++) begin
-                if (requant_value[i] > SAT_POS)
-                    data_out[i] <= OUT_WIDTH'(SAT_POS);
-                else if (requant_value[i] < SAT_NEG)
-                    data_out[i] <= OUT_WIDTH'(SAT_NEG);
-                else
-                    data_out[i] <= requant_value[i][OUT_WIDTH-1:0];
-            end
-        end
-    end
+    requantizer_vector #(
+        .NUM_ELEMENTS (NUM_ELEMENTS),
+        .IN_WIDTH     (IN_WIDTH),
+        .MULT_WIDTH   (MULT_WIDTH),
+        .OUT_WIDTH    (OUT_WIDTH)
+    ) u_requantizer_vector (
+        .clk         (clk),
+        .rst_n       (rst_n),
+        .right_shift (right_shift_vec),
+        .multiplier  (multiplier_vec),
+        .zero_point  (zero_point_vec),
+        .use_dyadic  (use_dyadic_vec),
+        .data_in     (data_in),
+        .valid_in    (valid_in),
+        .data_out    (data_out),
+        .valid_out   (valid_out)
+    );
 
 endmodule
 
@@ -122,27 +101,51 @@ module requantizer_vector #(
     output logic                                    valid_out
 );
 
-    localparam longint signed SAT_POS = (64'sd1 <<< (OUT_WIDTH - 1)) - 64'sd1;
-    localparam longint signed SAT_NEG = -(64'sd1 <<< (OUT_WIDTH - 1));
+    localparam int PRODUCT_W = IN_WIDTH + MULT_WIDTH;
+    localparam int ROUND_W   = PRODUCT_W + 1;
 
-    longint signed requant_value [NUM_ELEMENTS];
+    logic signed [PRODUCT_W-1:0] product_q     [NUM_ELEMENTS];
+    logic signed [IN_WIDTH-1:0]  passthrough_q [NUM_ELEMENTS];
+    logic [7:0]                  right_shift_q [NUM_ELEMENTS];
+    logic signed [OUT_WIDTH-1:0] zero_point_q  [NUM_ELEMENTS];
+    logic                        use_dyadic_q  [NUM_ELEMENTS];
+    logic                        valid_q;
 
-    always_comb begin
-        for (int i = 0; i < NUM_ELEMENTS; i++) begin
-            automatic longint signed scaled;
-            automatic longint signed rounded;
-            automatic longint signed half;
-            automatic int shift_amt;
+    function automatic logic signed [OUT_WIDTH-1:0] saturate_to_out(
+        input logic signed [ROUND_W-1:0] value
+    );
+        logic signed [ROUND_W-1:0] sat_pos;
+        logic signed [ROUND_W-1:0] sat_neg;
+        begin
+            sat_pos = {{(ROUND_W-OUT_WIDTH){1'b0}}, 1'b0, {(OUT_WIDTH-1){1'b1}}};
+            sat_neg = {{(ROUND_W-OUT_WIDTH){1'b1}}, 1'b1, {(OUT_WIDTH-1){1'b0}}};
+            if (value > sat_pos)
+                saturate_to_out = {1'b0, {(OUT_WIDTH-1){1'b1}}};
+            else if (value < sat_neg)
+                saturate_to_out = {1'b1, {(OUT_WIDTH-1){1'b0}}};
+            else
+                saturate_to_out = value[OUT_WIDTH-1:0];
+        end
+    endfunction
 
-            shift_amt = int'(right_shift[i]);
-            if (use_dyadic[i]) begin
-                scaled = longint'(data_in[i]) * longint'(multiplier[i]);
-                half   = (shift_amt > 0) ? (64'sd1 <<< (shift_amt - 1)) : 64'sd0;
-                rounded = (shift_amt >= 63) ? ((scaled + half) >>> 63)
-                                            : ((scaled + half) >>> shift_amt);
-                requant_value[i] = rounded + longint'(zero_point[i]);
-            end else begin
-                requant_value[i] = longint'(data_in[i]) >>> shift_amt;
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            valid_q <= 1'b0;
+            for (int i = 0; i < NUM_ELEMENTS; i++) begin
+                product_q[i]     <= '0;
+                passthrough_q[i] <= '0;
+                right_shift_q[i] <= '0;
+                zero_point_q[i]  <= '0;
+                use_dyadic_q[i]  <= 1'b0;
+            end
+        end else begin
+            valid_q <= valid_in;
+            for (int i = 0; i < NUM_ELEMENTS; i++) begin
+                product_q[i]     <= $signed(data_in[i]) * $signed(multiplier[i]);
+                passthrough_q[i] <= data_in[i];
+                right_shift_q[i] <= right_shift[i];
+                zero_point_q[i]  <= zero_point[i];
+                use_dyadic_q[i]  <= use_dyadic[i];
             end
         end
     end
@@ -153,14 +156,33 @@ module requantizer_vector #(
             for (int i = 0; i < NUM_ELEMENTS; i++)
                 data_out[i] <= '0;
         end else begin
-            valid_out <= valid_in;
+            valid_out <= valid_q;
             for (int i = 0; i < NUM_ELEMENTS; i++) begin
-                if (requant_value[i] > SAT_POS)
-                    data_out[i] <= OUT_WIDTH'(SAT_POS);
-                else if (requant_value[i] < SAT_NEG)
-                    data_out[i] <= OUT_WIDTH'(SAT_NEG);
+                automatic logic signed [ROUND_W-1:0] product_ext;
+                automatic logic signed [ROUND_W-1:0] passthrough_ext;
+                automatic logic signed [ROUND_W-1:0] round_bias;
+                automatic logic signed [ROUND_W-1:0] zero_point_ext;
+                automatic logic signed [ROUND_W-1:0] requant_value;
+                automatic int shift_amt;
+
+                shift_amt = int'(right_shift_q[i]);
+                if (shift_amt >= ROUND_W)
+                    shift_amt = ROUND_W - 1;
+
+                product_ext     = {product_q[i][PRODUCT_W-1], product_q[i]};
+                passthrough_ext = {{(ROUND_W-IN_WIDTH){passthrough_q[i][IN_WIDTH-1]}}, passthrough_q[i]};
+                zero_point_ext  = {{(ROUND_W-OUT_WIDTH){zero_point_q[i][OUT_WIDTH-1]}}, zero_point_q[i]};
+                round_bias      = '0;
+
+                if (shift_amt > 0)
+                    round_bias = ROUND_W'(1) <<< (shift_amt - 1);
+
+                if (use_dyadic_q[i])
+                    requant_value = ((product_ext + round_bias) >>> shift_amt) + zero_point_ext;
                 else
-                    data_out[i] <= requant_value[i][OUT_WIDTH-1:0];
+                    requant_value = passthrough_ext >>> shift_amt;
+
+                data_out[i] <= saturate_to_out(requant_value);
             end
         end
     end
