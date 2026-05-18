@@ -13,10 +13,11 @@ vlog -sv ./rtl/common/comb_find_max.sv
 vlog -sv ./rtl/common/requantizer.sv
 
 # BRAM primitives and wrappers
-vlog -sv ./rtl/membanks/bram_dp.sv
-vlog -sv ./rtl/membanks/bram_dp_top.sv
 vlog -sv ./rtl/membanks/bram_sp.sv
 vlog -sv ./rtl/membanks/bram_sp_top.sv
+vlog -sv ./rtl/membanks/pipo_bram_sp.sv
+vlog -sv ./rtl/membanks/linearized_bram_dp.sv
+vlog -sv ./rtl/membanks/skewed_bram_dp.sv
 vlog -sv ./rtl/membanks/skewed_bank_agu.sv
 vlog -sv ./rtl/membanks/bram_tp.sv
 vlog -sv ./rtl/membanks/bram_tp_top.sv

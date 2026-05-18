@@ -1109,14 +1109,14 @@ module tb_system_via_top;
                 dut.u_via_top.agu_wr_ab_base);
             $display("[DBG] mem[%0d]: b0=%h b1=%h b2=%h b3=%h b4=%h b5=%h b6=%h b7=%h",
                 AB_OUT_BASE,
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[0].mem[AB_OUT_BASE],
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[1].mem[AB_OUT_BASE],
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[2].mem[AB_OUT_BASE],
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[3].mem[AB_OUT_BASE],
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[4].mem[AB_OUT_BASE],
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[5].mem[AB_OUT_BASE],
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[6].mem[AB_OUT_BASE],
-                dut.u_via_top.u_processing_core.u_act_buf.u_bram_dp.g_bank[7].mem[AB_OUT_BASE]);
+                dut.u_via_top.u_processing_core.u_act_buf.g_bank[0].mem[AB_OUT_BASE],
+                dut.u_via_top.u_processing_core.u_act_buf.g_bank[1].mem[AB_OUT_BASE],
+                dut.u_via_top.u_processing_core.u_act_buf.g_bank[2].mem[AB_OUT_BASE],
+                dut.u_via_top.u_processing_core.u_act_buf.g_bank[3].mem[AB_OUT_BASE],
+                dut.u_via_top.u_processing_core.u_act_buf.g_bank[4].mem[AB_OUT_BASE],
+                dut.u_via_top.u_processing_core.u_act_buf.g_bank[5].mem[AB_OUT_BASE],
+                dut.u_via_top.u_processing_core.u_act_buf.g_bank[6].mem[AB_OUT_BASE],
+                dut.u_via_top.u_processing_core.u_act_buf.g_bank[7].mem[AB_OUT_BASE]);
         end
         prev_state <= cs;
     end

@@ -214,6 +214,8 @@ module processing_core #(
     localparam logic [3:0] P_V         = 4'd6;
     localparam logic [3:0] P_PROJ      = 4'd7;
     localparam logic [3:0] P_MLP_GEMM2 = 4'd11;
+    localparam int WT_SLOT_DEPTH = WT_DEPTH / 2;
+    localparam int WT_SLOT_ADDR_W = (WT_SLOT_DEPTH > 1) ? $clog2(WT_SLOT_DEPTH) : 1;
     localparam int SM_SCORE_ROW_WORDS = (SM_VECTOR_DIM + SA_DIM - 1) / SA_DIM;
     localparam int SM_SCORE_COL_SPAN  = SM_SCORE_ROW_WORDS * SA_DIM;
     localparam int SM_SCORE_COL_BASE  = (AB_ROW_STRIDE > SM_SCORE_COL_SPAN) ? (AB_ROW_STRIDE - SM_SCORE_COL_SPAN) : 0;
@@ -262,6 +264,7 @@ module processing_core #(
     logic        [AB_ADDR_W-1:0]   ab_rd_b_col_addr;
     logic                          ab_rd_b_mode_sel;
     logic                          wt_phase_active;
+    logic                          wt_wr_slot_sel;
     logic                          wt_req_slot0_ready;
     logic                          wt_req_slot1_ready;
     logic                          wt_req_ready;
@@ -527,16 +530,16 @@ module processing_core #(
         .rd_use_dyadic  (requant_use_dyadic_row)
     );
 
-    bram_dp_top #(
+    skewed_bram_dp #(
         .DEPTH          (FMIB_DEPTH),
         .WIDTH_ELEMENTS (SA_DIM),
         .DATA_WIDTH     (DATA_WIDTH),
         .ADDR_WIDTH     (FMIB_ADDR_W),
-        .ROW_STRIDE     (FMIB_ROW_STRIDE)
+        .ROW_STRIDE     (FMIB_ROW_STRIDE),
+        .WRITE_COL_MAJOR(1'b1)
     ) u_fmib (
         .clk             (clk),
         .wr_en           (fmib_wr_en),
-        .wr_mode         (MODE_COL),
         .base_wr_addr    (fmib_wr_base_addr),
         .row_wr_addr     (fmib_wr_row_addr),
         .col_wr_addr     (fmib_wr_col_addr),
@@ -558,25 +561,22 @@ module processing_core #(
     assign bias_rd_col_addr_sel = (ctrl_phase_id == P_S) ? BIAS_ADDR_W'(sa_res_col_addr_q)
                                                          : BIAS_ADDR_W'(sa_res_col_addr);
 
-    bram_sp_top #(
-        .DEPTH          (WT_DEPTH),
+    assign wt_wr_slot_sel = (wt_wr_base_addr == WT_ADDR_W'(WT_SLOT_DEPTH));
+
+    pipo_bram_sp #(
+        .SLOT_DEPTH     (WT_SLOT_DEPTH),
         .WIDTH_ELEMENTS (SA_DIM),
-        .ROW_STRIDE     (WT_ROW_STRIDE),
         .DATA_WIDTH     (DATA_WIDTH),
-        .ADDR_WIDTH     (WT_ADDR_W)
+        .ADDR_WIDTH     (WT_SLOT_ADDR_W)
     ) u_wt (
-        .clk          (clk),
-        .wr_en        (wt_wr_en),
-        .wr_mode      (MODE_ROW),
-        .base_wr_addr (wt_wr_base_addr),
-        .row_wr_addr  (wt_wr_row_addr),
-        .col_wr_addr  (wt_wr_col_addr),
-        .wr_data      (wt_wr_data),
-        .rd_mode      (agu_rd_wt_mode),
-        .base_rd_addr (agu_rd_wt_base),
-        .row_rd_addr  (WT_ADDR_W'(sa_b_row_addr)),
-        .col_rd_addr  ('0),
-        .rd_data      (wt_row_rd_data)
+        .clk        (clk),
+        .wr_en      (wt_wr_en),
+        .wr_slot    (wt_wr_slot_sel),
+        .wr_row_addr(WT_SLOT_ADDR_W'(wt_wr_row_addr)),
+        .wr_data    (wt_wr_data),
+        .rd_slot    (wt_read_slot),
+        .rd_row_addr(WT_SLOT_ADDR_W'(sa_b_row_addr)),
+        .rd_data    (wt_row_rd_data)
     );
 
     bram_sp_top #(
@@ -811,8 +811,6 @@ module processing_core #(
     assign ob_rd_b_base_addr_sel = ob_post_read_b ? agu_rd_ob_base_addr : agu_rd_ob_base_addr_b;
     assign ob_rd_b_row_addr_sel  = ob_post_read_b ? agu_rd_ob_row_addr  : OB_ADDR_W'(sa_res_row_addr);
     assign ob_rd_b_col_addr_sel  = ob_post_read_b ? agu_rd_ob_col_addr  : OB_ADDR_W'(sa_res_col_addr);
-    assign ob_rd_b_mode_sel      = ob_post_read_b ? agu_rd_ob_mode      : MODE_ROW;
-
     always_comb begin
         if (nl_use_twa_q) begin
             for (int i = 0; i < SA_DIM; i++)
@@ -829,7 +827,7 @@ module processing_core #(
         end
     end
 
-    bram_dp_top #(
+    linearized_bram_dp #(
         .DEPTH          (OB_DEPTH),
         .WIDTH_ELEMENTS (SA_DIM),
         .DATA_WIDTH     (DATA_WIDTH),
@@ -838,17 +836,14 @@ module processing_core #(
     ) u_sa_ob (
         .clk             (clk),
         .wr_en           (ob_wr_en),
-        .wr_mode         (MODE_ROW),
         .base_wr_addr    (ob_wr_base_addr),
         .row_wr_addr     (ob_wr_row_addr),
         .col_wr_addr     (ob_wr_col_addr),
         .wr_data         (ob_wr_data),
-        .rd_a_mode       (agu_rd_ob_mode),
         .base_rd_a_addr  (agu_rd_ob_base_addr),
         .row_rd_a_addr   (agu_rd_ob_row_addr),
         .col_rd_a_addr   (agu_rd_ob_col_addr),
         .rd_a_data       (ob_rd_a_data),
-        .rd_b_mode       (ob_rd_b_mode_sel),
         .base_rd_b_addr  (ob_rd_b_base_addr_sel),
         .row_rd_b_addr   (ob_rd_b_row_addr_sel),
         .col_rd_b_addr   (ob_rd_b_col_addr_sel),
@@ -957,17 +952,17 @@ module processing_core #(
 
     assign ab_wr_en = sm_score_wr_en || (nl_out_valid_raw && !sm_output_active);
 
-    bram_dp_top #(
+    skewed_bram_dp #(
         .DEPTH          (AB_DEPTH),
         .WIDTH_ELEMENTS (SA_DIM),
         .DATA_WIDTH     (DATA_WIDTH),
         .ADDR_WIDTH     (AB_ADDR_W),
-        .ROW_STRIDE     (AB_ROW_STRIDE)
+        .ROW_STRIDE     (AB_ROW_STRIDE),
+        .WRITE_COL_MAJOR(1'b0)
     ) u_act_buf (
         .clk             (clk),
         // Write port: NL block output → AB.
         .wr_en           (ab_wr_en),
-        .wr_mode         (MODE_ROW),
         .base_wr_addr    (ab_wr_base_addr),
         .row_wr_addr     (ab_wr_row_addr),
         .col_wr_addr     (ab_wr_col_addr),
