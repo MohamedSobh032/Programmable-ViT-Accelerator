@@ -2,8 +2,8 @@
 // tb_full_swin_transformer
 // -----------------------------------------------------------------------------
 // Full-system scheduler bench for the 4-stage quantized Swin-Tiny pipeline.
-// Each stage uses a stage-specific system_top instance so the bench preserves
-// the same compile-time buffer layout that the known-good one-window flow uses.
+// A single system_top instance is compiled for the maximum stage sizing and
+// then re-used across all logical stages via runtime reprogramming.
 // =============================================================================
 `timescale 1ns / 1ps
 
@@ -518,27 +518,27 @@ module tb_full_swin_transformer;
     logic rst_n = 1'b0;
     always #(CLK_PERIOD/2) clk = ~clk;
 
-    logic [NUM_STAGES-1:0][AXI_LITE_ADDR_W-1:0] s_axi_awaddr = '0;
-    logic [NUM_STAGES-1:0]                      s_axi_awvalid = '0;
-    logic [NUM_STAGES-1:0]                      s_axi_awready;
-    logic [NUM_STAGES-1:0][AXI_LITE_DATA_W-1:0] s_axi_wdata = '0;
-    logic [NUM_STAGES-1:0][3:0]                s_axi_wstrb = '0;
-    logic [NUM_STAGES-1:0]                     s_axi_wvalid = '0;
-    logic [NUM_STAGES-1:0]                     s_axi_wready;
-    logic [NUM_STAGES-1:0][1:0]                s_axi_bresp;
-    logic [NUM_STAGES-1:0]                     s_axi_bvalid;
-    logic [NUM_STAGES-1:0]                     s_axi_bready = '1;
-    logic [NUM_STAGES-1:0][AXI_LITE_ADDR_W-1:0] s_axi_araddr = '0;
-    logic [NUM_STAGES-1:0]                     s_axi_arvalid = '0;
-    logic [NUM_STAGES-1:0]                     s_axi_arready;
-    logic [NUM_STAGES-1:0][AXI_LITE_DATA_W-1:0] s_axi_rdata;
-    logic [NUM_STAGES-1:0][1:0]                s_axi_rresp;
-    logic [NUM_STAGES-1:0]                     s_axi_rvalid;
-    logic [NUM_STAGES-1:0]                     s_axi_rready = '1;
+    logic [AXI_LITE_ADDR_W-1:0]                s_axi_awaddr = '0;
+    logic                                      s_axi_awvalid = 1'b0;
+    logic                                      s_axi_awready;
+    logic [AXI_LITE_DATA_W-1:0]                s_axi_wdata = '0;
+    logic [3:0]                                s_axi_wstrb = '0;
+    logic                                      s_axi_wvalid = 1'b0;
+    logic                                      s_axi_wready;
+    logic [1:0]                                s_axi_bresp;
+    logic                                      s_axi_bvalid;
+    logic                                      s_axi_bready = 1'b1;
+    logic [AXI_LITE_ADDR_W-1:0]                s_axi_araddr = '0;
+    logic                                      s_axi_arvalid = 1'b0;
+    logic                                      s_axi_arready;
+    logic [AXI_LITE_DATA_W-1:0]                s_axi_rdata;
+    logic [1:0]                                s_axi_rresp;
+    logic                                      s_axi_rvalid;
+    logic                                      s_axi_rready = 1'b1;
 
-    logic [NUM_STAGES-1:0]                     irq;
-    logic [NUM_STAGES-1:0]                     acc_busy_mon;
-    logic [NUM_STAGES-1:0][31:0]               wb_beat_cnt_stage;
+    logic                                      irq;
+    logic                                      acc_busy_mon;
+    logic [31:0]                               wb_beat_cnt_stage;
 
     logic [31:0] cfg_words [0:63];
     logic [7:0]  mem_fmib_x [0:MAX_M_TILES*MAX_C_DIM*SA_DIM-1];
@@ -580,7 +580,7 @@ module tb_full_swin_transformer;
     longint unsigned overall_start_cycle = 0;
     longint unsigned overall_end_cycle = 0;
     bit overall_started = 1'b0;
-    bit stage_started_once [0:NUM_STAGES-1];
+    bit dut_started_once = 1'b0;
 
     bit block_watchdog_active = 1'b0;
     bit window_watchdog_active = 1'b0;
@@ -597,15 +597,9 @@ module tb_full_swin_transformer;
     int dbg_stage1_nl_seen_mlp2 = 0;
 
     always_ff @(posedge clk) begin
-        int active_busy_count;
-        active_busy_count = 0;
         if (rst_n) begin
-            for (int stage_idx = 0; stage_idx < NUM_STAGES; stage_idx++) begin
-                if (acc_busy_mon[stage_idx])
-                    active_busy_count++;
-            end
             sim_cycle <= sim_cycle + 1;
-            acc_cycle_total <= acc_cycle_total + active_busy_count;
+            acc_cycle_total <= acc_cycle_total + (acc_busy_mon ? 1 : 0);
         end
     end
 
@@ -772,12 +766,7 @@ module tb_full_swin_transformer;
     endtask
 
     task automatic node_clear_all_dram(input int stage_slot);
-        case (stage_slot)
-            0: u_stage0.clear_all_dram();
-            1: u_stage1.clear_all_dram();
-            2: u_stage2.clear_all_dram();
-            default: u_stage3.clear_all_dram();
-        endcase
+        u_dut.clear_all_dram();
     endtask
 
     task automatic node_set_dram_word(
@@ -785,12 +774,7 @@ module tb_full_swin_transformer;
         input int word_idx,
         input logic [AXI_DATA_W-1:0] word
     );
-        case (stage_slot)
-            0: u_stage0.set_dram_word(word_idx, word);
-            1: u_stage1.set_dram_word(word_idx, word);
-            2: u_stage2.set_dram_word(word_idx, word);
-            default: u_stage3.set_dram_word(word_idx, word);
-        endcase
+        u_dut.set_dram_word(word_idx, word);
     endtask
 
     task automatic node_get_dram_word(
@@ -798,21 +782,11 @@ module tb_full_swin_transformer;
         input int word_idx,
         output logic [AXI_DATA_W-1:0] word
     );
-        case (stage_slot)
-            0: u_stage0.get_dram_word(word_idx, word);
-            1: u_stage1.get_dram_word(word_idx, word);
-            2: u_stage2.get_dram_word(word_idx, word);
-            default: u_stage3.get_dram_word(word_idx, word);
-        endcase
+        u_dut.get_dram_word(word_idx, word);
     endtask
 
     task automatic node_clear_output_capture(input int stage_slot);
-        case (stage_slot)
-            0: u_stage0.clear_output_capture(DRAM_OUT >> DRAM_ADDR_SHIFT, MAX_OUTPUT_BEATS);
-            1: u_stage1.clear_output_capture(DRAM_OUT >> DRAM_ADDR_SHIFT, MAX_OUTPUT_BEATS);
-            2: u_stage2.clear_output_capture(DRAM_OUT >> DRAM_ADDR_SHIFT, MAX_OUTPUT_BEATS);
-            default: u_stage3.clear_output_capture(DRAM_OUT >> DRAM_ADDR_SHIFT, MAX_OUTPUT_BEATS);
-        endcase
+        u_dut.clear_output_capture(DRAM_OUT >> DRAM_ADDR_SHIFT, MAX_OUTPUT_BEATS);
     endtask
 
     task automatic load_gelu_lut_to_dram(
@@ -850,34 +824,34 @@ module tb_full_swin_transformer;
         automatic logic [3:0] cs;
 
         if (rst_n && dbg_stage1_probe_active) begin
-            cs = u_stage1.dut.u_via_top.phase_id;
-            if (u_stage1.dut.u_via_top.u_processing_core.nl_out_valid) begin
-                if ((cs == P_NORM1) && !u_stage1.dut.u_via_top.ctrl_norm_stage_is_mlp
+            cs = u_dut.dut.u_via_top.phase_id;
+            if (u_dut.dut.u_via_top.u_processing_core.nl_out_valid) begin
+                if ((cs == P_NORM1) && !u_dut.dut.u_via_top.ctrl_norm_stage_is_mlp
                         && (dbg_stage1_nl_seen_pre_norm1 == 0)) begin
                     $display(
                         "[TB][DBG] s1 pre_norm1 first NL: row=%0d col=%0d data[0]=%0d data[1]=%0d data[15]=%0d src[0]=%0d src[1]=%0d src[15]=%0d",
-                        u_stage1.dut.u_via_top.agu_wr_ab_row,
-                        u_stage1.dut.u_via_top.agu_wr_ab_col,
-                        u_stage1.dut.u_via_top.u_processing_core.nl_out_data[0],
-                        u_stage1.dut.u_via_top.u_processing_core.nl_out_data[1],
-                        u_stage1.dut.u_via_top.u_processing_core.nl_out_data[15],
-                        u_stage1.dut.u_via_top.u_processing_core.nl_src_data[0],
-                        u_stage1.dut.u_via_top.u_processing_core.nl_src_data[1],
-                        u_stage1.dut.u_via_top.u_processing_core.nl_src_data[15]
+                        u_dut.dut.u_via_top.agu_wr_ab_row,
+                        u_dut.dut.u_via_top.agu_wr_ab_col,
+                        u_dut.dut.u_via_top.u_processing_core.nl_out_data[0],
+                        u_dut.dut.u_via_top.u_processing_core.nl_out_data[1],
+                        u_dut.dut.u_via_top.u_processing_core.nl_out_data[15],
+                        u_dut.dut.u_via_top.u_processing_core.nl_src_data[0],
+                        u_dut.dut.u_via_top.u_processing_core.nl_src_data[1],
+                        u_dut.dut.u_via_top.u_processing_core.nl_src_data[15]
                     );
                     $display(
                         "[TB][DBG] s1 pre_norm1 LN cfg: chunks=%0d z_x=%0d z_y=%0d n_gamma=%0d rd_addr=%0d gamma[0]=%0d gamma[1]=%0d gamma[15]=%0d beta[0]=%0d beta[1]=%0d beta[15]=%0d",
-                        u_stage1.dut.cfg_ln_num_chunks,
-                        $signed(u_stage1.dut.cfg_ln1_z_x),
-                        $signed(u_stage1.dut.cfg_ln1_z_y),
-                        u_stage1.dut.cfg_ln1_n_gamma,
-                        u_stage1.dut.u_via_top.u_processing_core.ln_param_rd_addr,
-                        u_stage1.dut.u_via_top.u_processing_core.ln_param_gamma[0],
-                        u_stage1.dut.u_via_top.u_processing_core.ln_param_gamma[1],
-                        u_stage1.dut.u_via_top.u_processing_core.ln_param_gamma[15],
-                        u_stage1.dut.u_via_top.u_processing_core.ln_param_beta[0],
-                        u_stage1.dut.u_via_top.u_processing_core.ln_param_beta[1],
-                        u_stage1.dut.u_via_top.u_processing_core.ln_param_beta[15]
+                        u_dut.dut.cfg_ln_num_chunks,
+                        $signed(u_dut.dut.cfg_ln1_z_x),
+                        $signed(u_dut.dut.cfg_ln1_z_y),
+                        u_dut.dut.cfg_ln1_n_gamma,
+                        u_dut.dut.u_via_top.u_processing_core.ln_param_rd_addr,
+                        u_dut.dut.u_via_top.u_processing_core.ln_param_gamma[0],
+                        u_dut.dut.u_via_top.u_processing_core.ln_param_gamma[1],
+                        u_dut.dut.u_via_top.u_processing_core.ln_param_gamma[15],
+                        u_dut.dut.u_via_top.u_processing_core.ln_param_beta[0],
+                        u_dut.dut.u_via_top.u_processing_core.ln_param_beta[1],
+                        u_dut.dut.u_via_top.u_processing_core.ln_param_beta[15]
                     );
                     dbg_stage1_nl_seen_pre_norm1 <= 1;
                 end
@@ -885,30 +859,30 @@ module tb_full_swin_transformer;
                 if ((cs == P_QKV_Q) && (dbg_stage1_nl_seen_q == 0)) begin
                     $display(
                         "[TB][DBG] s1 q first NL: row=%0d col=%0d data[0]=%0d data[1]=%0d data[15]=%0d src[0]=%0d src[1]=%0d src[15]=%0d",
-                        u_stage1.dut.u_via_top.agu_wr_ab_row,
-                        u_stage1.dut.u_via_top.agu_wr_ab_col,
-                        u_stage1.dut.u_via_top.u_processing_core.nl_out_data[0],
-                        u_stage1.dut.u_via_top.u_processing_core.nl_out_data[1],
-                        u_stage1.dut.u_via_top.u_processing_core.nl_out_data[15],
-                        u_stage1.dut.u_via_top.u_processing_core.nl_src_data[0],
-                        u_stage1.dut.u_via_top.u_processing_core.nl_src_data[1],
-                        u_stage1.dut.u_via_top.u_processing_core.nl_src_data[15]
+                        u_dut.dut.u_via_top.agu_wr_ab_row,
+                        u_dut.dut.u_via_top.agu_wr_ab_col,
+                        u_dut.dut.u_via_top.u_processing_core.nl_out_data[0],
+                        u_dut.dut.u_via_top.u_processing_core.nl_out_data[1],
+                        u_dut.dut.u_via_top.u_processing_core.nl_out_data[15],
+                        u_dut.dut.u_via_top.u_processing_core.nl_src_data[0],
+                        u_dut.dut.u_via_top.u_processing_core.nl_src_data[1],
+                        u_dut.dut.u_via_top.u_processing_core.nl_src_data[15]
                     );
                     dbg_stage1_nl_seen_q <= 1;
                 end
 
-                if ((cs == P_NORM1) && u_stage1.dut.u_via_top.ctrl_norm_stage_is_mlp
+                if ((cs == P_NORM1) && u_dut.dut.u_via_top.ctrl_norm_stage_is_mlp
                         && (dbg_stage1_nl_seen_norm2 == 0)) begin
                     $display(
                         "[TB][DBG] s1 norm2 first NL: row=%0d col=%0d data[0]=%0d data[1]=%0d data[15]=%0d src[0]=%0d src[1]=%0d src[15]=%0d",
-                        u_stage1.dut.u_via_top.agu_wr_ab_row,
-                        u_stage1.dut.u_via_top.agu_wr_ab_col,
-                        u_stage1.dut.u_via_top.u_processing_core.nl_out_data[0],
-                        u_stage1.dut.u_via_top.u_processing_core.nl_out_data[1],
-                        u_stage1.dut.u_via_top.u_processing_core.nl_out_data[15],
-                        u_stage1.dut.u_via_top.u_processing_core.nl_src_data[0],
-                        u_stage1.dut.u_via_top.u_processing_core.nl_src_data[1],
-                        u_stage1.dut.u_via_top.u_processing_core.nl_src_data[15]
+                        u_dut.dut.u_via_top.agu_wr_ab_row,
+                        u_dut.dut.u_via_top.agu_wr_ab_col,
+                        u_dut.dut.u_via_top.u_processing_core.nl_out_data[0],
+                        u_dut.dut.u_via_top.u_processing_core.nl_out_data[1],
+                        u_dut.dut.u_via_top.u_processing_core.nl_out_data[15],
+                        u_dut.dut.u_via_top.u_processing_core.nl_src_data[0],
+                        u_dut.dut.u_via_top.u_processing_core.nl_src_data[1],
+                        u_dut.dut.u_via_top.u_processing_core.nl_src_data[15]
                     );
                     dbg_stage1_nl_seen_norm2 <= 1;
                 end
@@ -916,14 +890,14 @@ module tb_full_swin_transformer;
                 if ((cs == P_MLP_GEMM1) && (dbg_stage1_nl_seen_mlp1 == 0)) begin
                     $display(
                         "[TB][DBG] s1 mlp1 first NL: row=%0d col=%0d data[0]=%0d data[1]=%0d data[15]=%0d src[0]=%0d src[1]=%0d src[15]=%0d",
-                        u_stage1.dut.u_via_top.agu_wr_ab_row,
-                        u_stage1.dut.u_via_top.agu_wr_ab_col,
-                        u_stage1.dut.u_via_top.u_processing_core.nl_out_data[0],
-                        u_stage1.dut.u_via_top.u_processing_core.nl_out_data[1],
-                        u_stage1.dut.u_via_top.u_processing_core.nl_out_data[15],
-                        u_stage1.dut.u_via_top.u_processing_core.nl_src_data[0],
-                        u_stage1.dut.u_via_top.u_processing_core.nl_src_data[1],
-                        u_stage1.dut.u_via_top.u_processing_core.nl_src_data[15]
+                        u_dut.dut.u_via_top.agu_wr_ab_row,
+                        u_dut.dut.u_via_top.agu_wr_ab_col,
+                        u_dut.dut.u_via_top.u_processing_core.nl_out_data[0],
+                        u_dut.dut.u_via_top.u_processing_core.nl_out_data[1],
+                        u_dut.dut.u_via_top.u_processing_core.nl_out_data[15],
+                        u_dut.dut.u_via_top.u_processing_core.nl_src_data[0],
+                        u_dut.dut.u_via_top.u_processing_core.nl_src_data[1],
+                        u_dut.dut.u_via_top.u_processing_core.nl_src_data[15]
                     );
                     dbg_stage1_nl_seen_mlp1 <= 1;
                 end
@@ -931,14 +905,14 @@ module tb_full_swin_transformer;
                 if ((cs == P_MLP_GEMM2) && (dbg_stage1_nl_seen_mlp2 == 0)) begin
                     $display(
                         "[TB][DBG] s1 mlp2 first NL: row=%0d col=%0d data[0]=%0d data[1]=%0d data[15]=%0d src[0]=%0d src[1]=%0d src[15]=%0d",
-                        u_stage1.dut.u_via_top.agu_wr_ab_row,
-                        u_stage1.dut.u_via_top.agu_wr_ab_col,
-                        u_stage1.dut.u_via_top.u_processing_core.nl_out_data[0],
-                        u_stage1.dut.u_via_top.u_processing_core.nl_out_data[1],
-                        u_stage1.dut.u_via_top.u_processing_core.nl_out_data[15],
-                        u_stage1.dut.u_via_top.u_processing_core.nl_src_data[0],
-                        u_stage1.dut.u_via_top.u_processing_core.nl_src_data[1],
-                        u_stage1.dut.u_via_top.u_processing_core.nl_src_data[15]
+                        u_dut.dut.u_via_top.agu_wr_ab_row,
+                        u_dut.dut.u_via_top.agu_wr_ab_col,
+                        u_dut.dut.u_via_top.u_processing_core.nl_out_data[0],
+                        u_dut.dut.u_via_top.u_processing_core.nl_out_data[1],
+                        u_dut.dut.u_via_top.u_processing_core.nl_out_data[15],
+                        u_dut.dut.u_via_top.u_processing_core.nl_src_data[0],
+                        u_dut.dut.u_via_top.u_processing_core.nl_src_data[1],
+                        u_dut.dut.u_via_top.u_processing_core.nl_src_data[15]
                     );
                     dbg_stage1_nl_seen_mlp2 <= 1;
                 end
@@ -953,22 +927,22 @@ module tb_full_swin_transformer;
     );
         @(posedge clk);
         check_scope_watchdogs("axi_write_issue");
-        s_axi_awaddr[stage_slot]  <= addr;
-        s_axi_awvalid[stage_slot] <= 1'b1;
-        s_axi_wdata[stage_slot]   <= data;
-        s_axi_wstrb[stage_slot]   <= 4'hF;
-        s_axi_wvalid[stage_slot]  <= 1'b1;
+        s_axi_awaddr  <= addr;
+        s_axi_awvalid <= 1'b1;
+        s_axi_wdata   <= data;
+        s_axi_wstrb   <= 4'hF;
+        s_axi_wvalid  <= 1'b1;
         fork
             begin
-                @(posedge clk iff s_axi_awready[stage_slot]);
-                s_axi_awvalid[stage_slot] <= 1'b0;
+                @(posedge clk iff s_axi_awready);
+                s_axi_awvalid <= 1'b0;
             end
             begin
-                @(posedge clk iff s_axi_wready[stage_slot]);
-                s_axi_wvalid[stage_slot] <= 1'b0;
+                @(posedge clk iff s_axi_wready);
+                s_axi_wvalid <= 1'b0;
             end
         join
-        @(posedge clk iff s_axi_bvalid[stage_slot]);
+        @(posedge clk iff s_axi_bvalid);
         check_scope_watchdogs("axi_bvalid");
     endtask
 
@@ -995,15 +969,14 @@ module tb_full_swin_transformer;
     endtask
 
     task automatic hard_reset_dut();
-        s_axi_awvalid = '0;
-        s_axi_wvalid  = '0;
-        s_axi_arvalid = '0;
+        s_axi_awvalid = 1'b0;
+        s_axi_wvalid  = 1'b0;
+        s_axi_arvalid = 1'b0;
         rst_n = 1'b0;
         repeat (8) @(posedge clk);
         rst_n = 1'b1;
         repeat (4) @(posedge clk);
-        for (int stage_idx = 0; stage_idx < NUM_STAGES; stage_idx++)
-            stage_started_once[stage_idx] = 1'b0;
+        dut_started_once = 1'b0;
     endtask
 
     task automatic reset_stage_node_for_block(input int stage_slot);
@@ -1428,13 +1401,13 @@ module tb_full_swin_transformer;
 
         wait_cycles_with_watchdog(4, "window_writeback_settle");
 
-        if (int'(wb_beat_cnt_stage[stage_slot]) != beats_expected) begin
+        if (int'(wb_beat_cnt_stage) != beats_expected) begin
             $display(
                 "[TB] WINDOW BEAT ERR s%0d b%0d w%0d got=%0d exp=%0d",
                 stage,
                 block,
                 window_index,
-                int'(wb_beat_cnt_stage[stage_slot]),
+                int'(wb_beat_cnt_stage),
                 beats_expected
             );
             errors++;
@@ -1495,25 +1468,25 @@ module tb_full_swin_transformer;
 
         saw_rise = 1'b0;
         timeout_cnt = 0;
-        prev_irq = irq[stage_slot];
+        prev_irq = irq;
 
         if (!overall_started) begin
             overall_started = 1'b1;
             overall_start_cycle = sim_cycle;
         end
 
-        if (stage_started_once[stage_slot])
+        if (dut_started_once)
             start_cmd = 32'h0000_000D;
         else
             start_cmd = 32'h0000_0009;
         axi_write(stage_slot, AXI_LITE_ADDR_W'(W_CTRL), start_cmd);
-        stage_started_once[stage_slot] = 1'b1;
+        dut_started_once = 1'b1;
 
         while (!saw_rise && timeout_cnt < TIMEOUT_CYCLES) begin
             @(posedge clk);
             check_scope_watchdogs("wait_for_irq_rise");
-            saw_rise = irq[stage_slot] && !prev_irq;
-            prev_irq = irq[stage_slot];
+            saw_rise = irq && !prev_irq;
+            prev_irq = irq;
             timeout_cnt++;
         end
 
@@ -1533,49 +1506,49 @@ module tb_full_swin_transformer;
     endtask
 
     task automatic debug_check_stage0_cfg();
-        if (u_stage0.dut.cfg_m_dim !== cfg_words[2])
-            $display("[TB][DBG] cfg_m_dim mismatch got=%0d exp=%0d", u_stage0.dut.cfg_m_dim, cfg_words[2]);
-        if (u_stage0.dut.cfg_c_dim !== cfg_words[3])
-            $display("[TB][DBG] cfg_c_dim mismatch got=%0d exp=%0d", u_stage0.dut.cfg_c_dim, cfg_words[3]);
-        if (u_stage0.dut.cfg_c_mlp_dim !== cfg_words[4])
-            $display("[TB][DBG] cfg_c_mlp_dim mismatch got=%0d exp=%0d", u_stage0.dut.cfg_c_mlp_dim, cfg_words[4]);
-        if (u_stage0.dut.cfg_num_heads !== cfg_words[5])
-            $display("[TB][DBG] cfg_num_heads mismatch got=%0d exp=%0d", u_stage0.dut.cfg_num_heads, cfg_words[5]);
-        if (u_stage0.dut.cfg_head_dim !== cfg_words[6])
-            $display("[TB][DBG] cfg_head_dim mismatch got=%0d exp=%0d", u_stage0.dut.cfg_head_dim, cfg_words[6]);
-        if (u_stage0.dut.cfg_dram_wt_q !== DRAM_WT_Q)
-            $display("[TB][DBG] cfg_dram_wt_q mismatch got=0x%08h exp=0x%08h", u_stage0.dut.cfg_dram_wt_q, DRAM_WT_Q);
-        if (u_stage0.dut.cfg_dram_bias_rpb !== DRAM_BIAS_RPB)
-            $display("[TB][DBG] cfg_dram_bias_rpb mismatch got=0x%08h exp=0x%08h", u_stage0.dut.cfg_dram_bias_rpb, DRAM_BIAS_RPB);
-        if (u_stage0.dut.cfg_dram_requant !== DRAM_REQUANT)
-            $display("[TB][DBG] cfg_dram_requant mismatch got=0x%08h exp=0x%08h", u_stage0.dut.cfg_dram_requant, DRAM_REQUANT);
+        if (u_dut.dut.cfg_m_dim !== cfg_words[2])
+            $display("[TB][DBG] cfg_m_dim mismatch got=%0d exp=%0d", u_dut.dut.cfg_m_dim, cfg_words[2]);
+        if (u_dut.dut.cfg_c_dim !== cfg_words[3])
+            $display("[TB][DBG] cfg_c_dim mismatch got=%0d exp=%0d", u_dut.dut.cfg_c_dim, cfg_words[3]);
+        if (u_dut.dut.cfg_c_mlp_dim !== cfg_words[4])
+            $display("[TB][DBG] cfg_c_mlp_dim mismatch got=%0d exp=%0d", u_dut.dut.cfg_c_mlp_dim, cfg_words[4]);
+        if (u_dut.dut.cfg_num_heads !== cfg_words[5])
+            $display("[TB][DBG] cfg_num_heads mismatch got=%0d exp=%0d", u_dut.dut.cfg_num_heads, cfg_words[5]);
+        if (u_dut.dut.cfg_head_dim !== cfg_words[6])
+            $display("[TB][DBG] cfg_head_dim mismatch got=%0d exp=%0d", u_dut.dut.cfg_head_dim, cfg_words[6]);
+        if (u_dut.dut.cfg_dram_wt_q !== DRAM_WT_Q)
+            $display("[TB][DBG] cfg_dram_wt_q mismatch got=0x%08h exp=0x%08h", u_dut.dut.cfg_dram_wt_q, DRAM_WT_Q);
+        if (u_dut.dut.cfg_dram_bias_rpb !== DRAM_BIAS_RPB)
+            $display("[TB][DBG] cfg_dram_bias_rpb mismatch got=0x%08h exp=0x%08h", u_dut.dut.cfg_dram_bias_rpb, DRAM_BIAS_RPB);
+        if (u_dut.dut.cfg_dram_requant !== DRAM_REQUANT)
+            $display("[TB][DBG] cfg_dram_requant mismatch got=0x%08h exp=0x%08h", u_dut.dut.cfg_dram_requant, DRAM_REQUANT);
     endtask
 
     task automatic debug_check_stage0_block1_cfg();
-        if (u_stage0.dut.cfg_am_use_shift_win !== cfg_words[38][0])
-            $display("[TB][DBG] block1 cfg_am_use_shift_win mismatch got=%0d exp=%0d", u_stage0.dut.cfg_am_use_shift_win, cfg_words[38][0]);
-        if (u_stage0.dut.cfg_softmax_input_scale_m !== $signed(cfg_words[39]))
-            $display("[TB][DBG] block1 cfg_softmax_input_scale_m mismatch got=%0d exp=%0d", u_stage0.dut.cfg_softmax_input_scale_m, $signed(cfg_words[39]));
-        if (u_stage0.dut.cfg_softmax_input_scale_shift !== $signed(cfg_words[40][7:0]))
-            $display("[TB][DBG] block1 cfg_softmax_input_scale_shift mismatch got=%0d exp=%0d", $signed(u_stage0.dut.cfg_softmax_input_scale_shift), $signed(cfg_words[40][7:0]));
+        if (u_dut.dut.cfg_am_use_shift_win !== cfg_words[38][0])
+            $display("[TB][DBG] block1 cfg_am_use_shift_win mismatch got=%0d exp=%0d", u_dut.dut.cfg_am_use_shift_win, cfg_words[38][0]);
+        if (u_dut.dut.cfg_softmax_input_scale_m !== $signed(cfg_words[39]))
+            $display("[TB][DBG] block1 cfg_softmax_input_scale_m mismatch got=%0d exp=%0d", u_dut.dut.cfg_softmax_input_scale_m, $signed(cfg_words[39]));
+        if (u_dut.dut.cfg_softmax_input_scale_shift !== $signed(cfg_words[40][7:0]))
+            $display("[TB][DBG] block1 cfg_softmax_input_scale_shift mismatch got=%0d exp=%0d", $signed(u_dut.dut.cfg_softmax_input_scale_shift), $signed(cfg_words[40][7:0]));
 
         for (int slot = 0; slot < 2; slot++) begin
-            if (u_stage0.dut.cfg_residual_enable[slot] !== mem_residual_enable[slot][0])
-                $display("[TB][DBG] block1 residual_enable[%0d] mismatch got=%0d exp=%0d", slot, u_stage0.dut.cfg_residual_enable[slot], mem_residual_enable[slot][0]);
-            if (u_stage0.dut.cfg_residual_a_multiplier[slot] !== $signed(mem_residual_a_multiplier[slot]))
-                $display("[TB][DBG] block1 residual_a_multiplier[%0d] mismatch got=%0d exp=%0d", slot, u_stage0.dut.cfg_residual_a_multiplier[slot], $signed(mem_residual_a_multiplier[slot]));
-            if (u_stage0.dut.cfg_residual_a_shift[slot] !== mem_residual_a_shift[slot])
-                $display("[TB][DBG] block1 residual_a_shift[%0d] mismatch got=%0d exp=%0d", slot, u_stage0.dut.cfg_residual_a_shift[slot], mem_residual_a_shift[slot]);
-            if (u_stage0.dut.cfg_residual_a_zero_point[slot] !== $signed(mem_residual_a_zero_point[slot]))
-                $display("[TB][DBG] block1 residual_a_zero_point[%0d] mismatch got=%0d exp=%0d", slot, $signed(u_stage0.dut.cfg_residual_a_zero_point[slot]), $signed(mem_residual_a_zero_point[slot]));
-            if (u_stage0.dut.cfg_residual_b_multiplier[slot] !== $signed(mem_residual_b_multiplier[slot]))
-                $display("[TB][DBG] block1 residual_b_multiplier[%0d] mismatch got=%0d exp=%0d", slot, u_stage0.dut.cfg_residual_b_multiplier[slot], $signed(mem_residual_b_multiplier[slot]));
-            if (u_stage0.dut.cfg_residual_b_shift[slot] !== mem_residual_b_shift[slot])
-                $display("[TB][DBG] block1 residual_b_shift[%0d] mismatch got=%0d exp=%0d", slot, u_stage0.dut.cfg_residual_b_shift[slot], mem_residual_b_shift[slot]);
-            if (u_stage0.dut.cfg_residual_b_zero_point[slot] !== $signed(mem_residual_b_zero_point[slot]))
-                $display("[TB][DBG] block1 residual_b_zero_point[%0d] mismatch got=%0d exp=%0d", slot, $signed(u_stage0.dut.cfg_residual_b_zero_point[slot]), $signed(mem_residual_b_zero_point[slot]));
-            if (u_stage0.dut.cfg_residual_out_zero_point[slot] !== $signed(mem_residual_out_zero_point[slot]))
-                $display("[TB][DBG] block1 residual_out_zero_point[%0d] mismatch got=%0d exp=%0d", slot, $signed(u_stage0.dut.cfg_residual_out_zero_point[slot]), $signed(mem_residual_out_zero_point[slot]));
+            if (u_dut.dut.cfg_residual_enable[slot] !== mem_residual_enable[slot][0])
+                $display("[TB][DBG] block1 residual_enable[%0d] mismatch got=%0d exp=%0d", slot, u_dut.dut.cfg_residual_enable[slot], mem_residual_enable[slot][0]);
+            if (u_dut.dut.cfg_residual_a_multiplier[slot] !== $signed(mem_residual_a_multiplier[slot]))
+                $display("[TB][DBG] block1 residual_a_multiplier[%0d] mismatch got=%0d exp=%0d", slot, u_dut.dut.cfg_residual_a_multiplier[slot], $signed(mem_residual_a_multiplier[slot]));
+            if (u_dut.dut.cfg_residual_a_shift[slot] !== mem_residual_a_shift[slot])
+                $display("[TB][DBG] block1 residual_a_shift[%0d] mismatch got=%0d exp=%0d", slot, u_dut.dut.cfg_residual_a_shift[slot], mem_residual_a_shift[slot]);
+            if (u_dut.dut.cfg_residual_a_zero_point[slot] !== $signed(mem_residual_a_zero_point[slot]))
+                $display("[TB][DBG] block1 residual_a_zero_point[%0d] mismatch got=%0d exp=%0d", slot, $signed(u_dut.dut.cfg_residual_a_zero_point[slot]), $signed(mem_residual_a_zero_point[slot]));
+            if (u_dut.dut.cfg_residual_b_multiplier[slot] !== $signed(mem_residual_b_multiplier[slot]))
+                $display("[TB][DBG] block1 residual_b_multiplier[%0d] mismatch got=%0d exp=%0d", slot, u_dut.dut.cfg_residual_b_multiplier[slot], $signed(mem_residual_b_multiplier[slot]));
+            if (u_dut.dut.cfg_residual_b_shift[slot] !== mem_residual_b_shift[slot])
+                $display("[TB][DBG] block1 residual_b_shift[%0d] mismatch got=%0d exp=%0d", slot, u_dut.dut.cfg_residual_b_shift[slot], mem_residual_b_shift[slot]);
+            if (u_dut.dut.cfg_residual_b_zero_point[slot] !== $signed(mem_residual_b_zero_point[slot]))
+                $display("[TB][DBG] block1 residual_b_zero_point[%0d] mismatch got=%0d exp=%0d", slot, $signed(u_dut.dut.cfg_residual_b_zero_point[slot]), $signed(mem_residual_b_zero_point[slot]));
+            if (u_dut.dut.cfg_residual_out_zero_point[slot] !== $signed(mem_residual_out_zero_point[slot]))
+                $display("[TB][DBG] block1 residual_out_zero_point[%0d] mismatch got=%0d exp=%0d", slot, $signed(u_dut.dut.cfg_residual_out_zero_point[slot]), $signed(mem_residual_out_zero_point[slot]));
         end
     endtask
 
@@ -1665,22 +1638,22 @@ module tb_full_swin_transformer;
     endtask
 
     task automatic debug_check_stage1_cfg();
-        if (u_stage1.dut.cfg_m_dim !== cfg_words[2])
-            $display("[TB][DBG] s1 cfg_m_dim mismatch got=%0d exp=%0d", u_stage1.dut.cfg_m_dim, cfg_words[2]);
-        if (u_stage1.dut.cfg_c_dim !== cfg_words[3])
-            $display("[TB][DBG] s1 cfg_c_dim mismatch got=%0d exp=%0d", u_stage1.dut.cfg_c_dim, cfg_words[3]);
-        if (u_stage1.dut.cfg_c_mlp_dim !== cfg_words[4])
-            $display("[TB][DBG] s1 cfg_c_mlp_dim mismatch got=%0d exp=%0d", u_stage1.dut.cfg_c_mlp_dim, cfg_words[4]);
-        if (u_stage1.dut.cfg_num_heads !== cfg_words[5])
-            $display("[TB][DBG] s1 cfg_num_heads mismatch got=%0d exp=%0d", u_stage1.dut.cfg_num_heads, cfg_words[5]);
-        if (u_stage1.dut.cfg_head_dim !== cfg_words[6])
-            $display("[TB][DBG] s1 cfg_head_dim mismatch got=%0d exp=%0d", u_stage1.dut.cfg_head_dim, cfg_words[6]);
-        if (u_stage1.dut.cfg_dram_wt_q !== DRAM_WT_Q)
-            $display("[TB][DBG] s1 cfg_dram_wt_q mismatch got=0x%08h exp=0x%08h", u_stage1.dut.cfg_dram_wt_q, DRAM_WT_Q);
-        if (u_stage1.dut.cfg_dram_bias_rpb !== DRAM_BIAS_RPB)
-            $display("[TB][DBG] s1 cfg_dram_bias_rpb mismatch got=0x%08h exp=0x%08h", u_stage1.dut.cfg_dram_bias_rpb, DRAM_BIAS_RPB);
-        if (u_stage1.dut.cfg_dram_requant !== DRAM_REQUANT)
-            $display("[TB][DBG] s1 cfg_dram_requant mismatch got=0x%08h exp=0x%08h", u_stage1.dut.cfg_dram_requant, DRAM_REQUANT);
+        if (u_dut.dut.cfg_m_dim !== cfg_words[2])
+            $display("[TB][DBG] s1 cfg_m_dim mismatch got=%0d exp=%0d", u_dut.dut.cfg_m_dim, cfg_words[2]);
+        if (u_dut.dut.cfg_c_dim !== cfg_words[3])
+            $display("[TB][DBG] s1 cfg_c_dim mismatch got=%0d exp=%0d", u_dut.dut.cfg_c_dim, cfg_words[3]);
+        if (u_dut.dut.cfg_c_mlp_dim !== cfg_words[4])
+            $display("[TB][DBG] s1 cfg_c_mlp_dim mismatch got=%0d exp=%0d", u_dut.dut.cfg_c_mlp_dim, cfg_words[4]);
+        if (u_dut.dut.cfg_num_heads !== cfg_words[5])
+            $display("[TB][DBG] s1 cfg_num_heads mismatch got=%0d exp=%0d", u_dut.dut.cfg_num_heads, cfg_words[5]);
+        if (u_dut.dut.cfg_head_dim !== cfg_words[6])
+            $display("[TB][DBG] s1 cfg_head_dim mismatch got=%0d exp=%0d", u_dut.dut.cfg_head_dim, cfg_words[6]);
+        if (u_dut.dut.cfg_dram_wt_q !== DRAM_WT_Q)
+            $display("[TB][DBG] s1 cfg_dram_wt_q mismatch got=0x%08h exp=0x%08h", u_dut.dut.cfg_dram_wt_q, DRAM_WT_Q);
+        if (u_dut.dut.cfg_dram_bias_rpb !== DRAM_BIAS_RPB)
+            $display("[TB][DBG] s1 cfg_dram_bias_rpb mismatch got=0x%08h exp=0x%08h", u_dut.dut.cfg_dram_bias_rpb, DRAM_BIAS_RPB);
+        if (u_dut.dut.cfg_dram_requant !== DRAM_REQUANT)
+            $display("[TB][DBG] s1 cfg_dram_requant mismatch got=0x%08h exp=0x%08h", u_dut.dut.cfg_dram_requant, DRAM_REQUANT);
     endtask
 
     task automatic debug_check_stage1_block0_fmib();
@@ -1768,96 +1741,76 @@ module tb_full_swin_transformer;
         end
     endtask
 
+    // Reuse one physical DUT compiled for the maximum stage footprint.
     system_top_stage_node #(
-        .DATA_WIDTH(DATA_WIDTH), .ACC_WIDTH(ACC_WIDTH), .DIM_WIDTH(DIM_WIDTH), .BIAS_WIDTH(BIAS_WIDTH), .SA_DIM(SA_DIM),
-        .REQUANT_CHANNELS(MAX_REQUANT_CHANNELS), .FMIB_DEPTH(S0_FMIB_DEPTH), .WT_DEPTH(S0_WT_DEPTH), .BIAS_DEPTH(S0_BIAS_DEPTH),
-        .OB_DEPTH(S0_OB_DEPTH), .AB_DEPTH(S0_AB_DEPTH), .FMIB_ROW_STRIDE(S0_C_DIM), .WT_ROW_STRIDE(SA_DIM),
-        .BIAS_ROW_STRIDE(RPB_ROW_STRIDE), .OB_ROW_STRIDE(S0_C_MLP_DIM), .AB_ROW_STRIDE(S0_C_MLP_DIM),
-        .LN_MAX_CHUNKS(LN_MAX_CHUNKS), .LN_PARAM_DEPTH(LN_PARAM_DEPTH), .LN_CHUNK_CNT_W(LN_CHUNK_CNT_W),
-        .LN_PARAM_ADDR_W(LN_PARAM_ADDR_W), .LN_PARAM_ROW_W(LN_PARAM_ROW_W), .SM_VECTOR_DIM(SM_VECTOR_DIM),
-        .SM_ROW_LEN_W(SM_ROW_LEN_W), .AXI_LITE_ADDR_W(AXI_LITE_ADDR_W), .AXI_LITE_DATA_W(AXI_LITE_DATA_W),
-        .AXI_DATA_W(AXI_DATA_W), .AXI_ADDR_W(AXI_ADDR_W), .BUF_ADDR_W(BUF_ADDR_W), .MAX_BURST_LEN(MAX_BURST_LEN),
-        .BIAS_Q_BASE(0), .BIAS_K_BASE(S0_C_CHUNKS), .BIAS_V_BASE(2 * S0_C_CHUNKS), .BIAS_PROJ_BASE(3 * S0_C_CHUNKS),
-        .BIAS_M1_BASE(4 * S0_C_CHUNKS), .BIAS_M2_BASE(4 * S0_C_CHUNKS + S0_C_MLP_CHUNKS), .BIAS_RPB_BASE(S0_BIAS_RPB_BASE),
-        .OB_ATTN_BASE(MAX_M_DIM * S0_C_MLP_CHUNKS), .AB_Q_BASE(0), .AB_K_BASE(S0_AB_SLOT_WORDS), .AB_V_BASE(2 * S0_AB_SLOT_WORDS),
-        .AB_S_BASE(3 * S0_AB_SLOT_WORDS), .AB_Z_BASE(3 * S0_AB_SLOT_WORDS), .AB_N1_BASE(3 * S0_AB_SLOT_WORDS),
-        .AB_H_BASE(0), .AB_OUT_BASE(3 * S0_AB_SLOT_WORDS)
-    ) u_stage0 (
-        .clk(clk), .rst_n(rst_n), .s_axi_awaddr(s_axi_awaddr[0]), .s_axi_awvalid(s_axi_awvalid[0]), .s_axi_awready(s_axi_awready[0]),
-        .s_axi_wdata(s_axi_wdata[0]), .s_axi_wstrb(s_axi_wstrb[0]), .s_axi_wvalid(s_axi_wvalid[0]), .s_axi_wready(s_axi_wready[0]),
-        .s_axi_bresp(s_axi_bresp[0]), .s_axi_bvalid(s_axi_bvalid[0]), .s_axi_bready(s_axi_bready[0]),
-        .s_axi_araddr(s_axi_araddr[0]), .s_axi_arvalid(s_axi_arvalid[0]), .s_axi_arready(s_axi_arready[0]),
-        .s_axi_rdata(s_axi_rdata[0]), .s_axi_rresp(s_axi_rresp[0]), .s_axi_rvalid(s_axi_rvalid[0]), .s_axi_rready(s_axi_rready[0]),
-        .irq(irq[0]), .acc_busy_mon(acc_busy_mon[0]), .wb_beat_cnt_o(wb_beat_cnt_stage[0])
-    );
-
-    system_top_stage_node #(
-        .DATA_WIDTH(DATA_WIDTH), .ACC_WIDTH(ACC_WIDTH), .DIM_WIDTH(DIM_WIDTH), .BIAS_WIDTH(BIAS_WIDTH), .SA_DIM(SA_DIM),
-        .REQUANT_CHANNELS(MAX_REQUANT_CHANNELS), .FMIB_DEPTH(S1_FMIB_DEPTH), .WT_DEPTH(S1_WT_DEPTH), .BIAS_DEPTH(S1_BIAS_DEPTH),
-        .OB_DEPTH(S1_OB_DEPTH), .AB_DEPTH(S1_AB_DEPTH), .FMIB_ROW_STRIDE(S1_C_DIM), .WT_ROW_STRIDE(SA_DIM),
-        .BIAS_ROW_STRIDE(RPB_ROW_STRIDE), .OB_ROW_STRIDE(S1_C_MLP_DIM), .AB_ROW_STRIDE(S1_C_MLP_DIM),
-        .LN_MAX_CHUNKS(LN_MAX_CHUNKS), .LN_PARAM_DEPTH(LN_PARAM_DEPTH), .LN_CHUNK_CNT_W(LN_CHUNK_CNT_W),
-        .LN_PARAM_ADDR_W(LN_PARAM_ADDR_W), .LN_PARAM_ROW_W(LN_PARAM_ROW_W), .SM_VECTOR_DIM(SM_VECTOR_DIM),
-        .SM_ROW_LEN_W(SM_ROW_LEN_W), .AXI_LITE_ADDR_W(AXI_LITE_ADDR_W), .AXI_LITE_DATA_W(AXI_LITE_DATA_W),
-        .AXI_DATA_W(AXI_DATA_W), .AXI_ADDR_W(AXI_ADDR_W), .BUF_ADDR_W(BUF_ADDR_W), .MAX_BURST_LEN(MAX_BURST_LEN),
-        .BIAS_Q_BASE(0), .BIAS_K_BASE(S1_C_CHUNKS), .BIAS_V_BASE(2 * S1_C_CHUNKS), .BIAS_PROJ_BASE(3 * S1_C_CHUNKS),
-        .BIAS_M1_BASE(4 * S1_C_CHUNKS), .BIAS_M2_BASE(4 * S1_C_CHUNKS + S1_C_MLP_CHUNKS), .BIAS_RPB_BASE(S1_BIAS_RPB_BASE),
-        .OB_ATTN_BASE(MAX_M_DIM * S1_C_MLP_CHUNKS), .AB_Q_BASE(0), .AB_K_BASE(S1_AB_SLOT_WORDS), .AB_V_BASE(2 * S1_AB_SLOT_WORDS),
-        .AB_S_BASE(3 * S1_AB_SLOT_WORDS), .AB_Z_BASE(3 * S1_AB_SLOT_WORDS), .AB_N1_BASE(3 * S1_AB_SLOT_WORDS),
-        .AB_H_BASE(0), .AB_OUT_BASE(3 * S1_AB_SLOT_WORDS)
-    ) u_stage1 (
-        .clk(clk), .rst_n(rst_n), .s_axi_awaddr(s_axi_awaddr[1]), .s_axi_awvalid(s_axi_awvalid[1]), .s_axi_awready(s_axi_awready[1]),
-        .s_axi_wdata(s_axi_wdata[1]), .s_axi_wstrb(s_axi_wstrb[1]), .s_axi_wvalid(s_axi_wvalid[1]), .s_axi_wready(s_axi_wready[1]),
-        .s_axi_bresp(s_axi_bresp[1]), .s_axi_bvalid(s_axi_bvalid[1]), .s_axi_bready(s_axi_bready[1]),
-        .s_axi_araddr(s_axi_araddr[1]), .s_axi_arvalid(s_axi_arvalid[1]), .s_axi_arready(s_axi_arready[1]),
-        .s_axi_rdata(s_axi_rdata[1]), .s_axi_rresp(s_axi_rresp[1]), .s_axi_rvalid(s_axi_rvalid[1]), .s_axi_rready(s_axi_rready[1]),
-        .irq(irq[1]), .acc_busy_mon(acc_busy_mon[1]), .wb_beat_cnt_o(wb_beat_cnt_stage[1])
-    );
-
-    system_top_stage_node #(
-        .DATA_WIDTH(DATA_WIDTH), .ACC_WIDTH(ACC_WIDTH), .DIM_WIDTH(DIM_WIDTH), .BIAS_WIDTH(BIAS_WIDTH), .SA_DIM(SA_DIM),
-        .REQUANT_CHANNELS(MAX_REQUANT_CHANNELS), .FMIB_DEPTH(S2_FMIB_DEPTH), .WT_DEPTH(S2_WT_DEPTH), .BIAS_DEPTH(S2_BIAS_DEPTH),
-        .OB_DEPTH(S2_OB_DEPTH), .AB_DEPTH(S2_AB_DEPTH), .FMIB_ROW_STRIDE(S2_C_DIM), .WT_ROW_STRIDE(SA_DIM),
-        .BIAS_ROW_STRIDE(RPB_ROW_STRIDE), .OB_ROW_STRIDE(S2_C_MLP_DIM), .AB_ROW_STRIDE(S2_C_MLP_DIM),
-        .LN_MAX_CHUNKS(LN_MAX_CHUNKS), .LN_PARAM_DEPTH(LN_PARAM_DEPTH), .LN_CHUNK_CNT_W(LN_CHUNK_CNT_W),
-        .LN_PARAM_ADDR_W(LN_PARAM_ADDR_W), .LN_PARAM_ROW_W(LN_PARAM_ROW_W), .SM_VECTOR_DIM(SM_VECTOR_DIM),
-        .SM_ROW_LEN_W(SM_ROW_LEN_W), .AXI_LITE_ADDR_W(AXI_LITE_ADDR_W), .AXI_LITE_DATA_W(AXI_LITE_DATA_W),
-        .AXI_DATA_W(AXI_DATA_W), .AXI_ADDR_W(AXI_ADDR_W), .BUF_ADDR_W(BUF_ADDR_W), .MAX_BURST_LEN(MAX_BURST_LEN),
-        .BIAS_Q_BASE(0), .BIAS_K_BASE(S2_C_CHUNKS), .BIAS_V_BASE(2 * S2_C_CHUNKS), .BIAS_PROJ_BASE(3 * S2_C_CHUNKS),
-        .BIAS_M1_BASE(4 * S2_C_CHUNKS), .BIAS_M2_BASE(4 * S2_C_CHUNKS + S2_C_MLP_CHUNKS), .BIAS_RPB_BASE(S2_BIAS_RPB_BASE),
-        .OB_ATTN_BASE(MAX_M_DIM * S2_C_MLP_CHUNKS), .AB_Q_BASE(0), .AB_K_BASE(S2_AB_SLOT_WORDS), .AB_V_BASE(2 * S2_AB_SLOT_WORDS),
-        .AB_S_BASE(3 * S2_AB_SLOT_WORDS), .AB_Z_BASE(3 * S2_AB_SLOT_WORDS), .AB_N1_BASE(3 * S2_AB_SLOT_WORDS),
-        .AB_H_BASE(0), .AB_OUT_BASE(3 * S2_AB_SLOT_WORDS)
-    ) u_stage2 (
-        .clk(clk), .rst_n(rst_n), .s_axi_awaddr(s_axi_awaddr[2]), .s_axi_awvalid(s_axi_awvalid[2]), .s_axi_awready(s_axi_awready[2]),
-        .s_axi_wdata(s_axi_wdata[2]), .s_axi_wstrb(s_axi_wstrb[2]), .s_axi_wvalid(s_axi_wvalid[2]), .s_axi_wready(s_axi_wready[2]),
-        .s_axi_bresp(s_axi_bresp[2]), .s_axi_bvalid(s_axi_bvalid[2]), .s_axi_bready(s_axi_bready[2]),
-        .s_axi_araddr(s_axi_araddr[2]), .s_axi_arvalid(s_axi_arvalid[2]), .s_axi_arready(s_axi_arready[2]),
-        .s_axi_rdata(s_axi_rdata[2]), .s_axi_rresp(s_axi_rresp[2]), .s_axi_rvalid(s_axi_rvalid[2]), .s_axi_rready(s_axi_rready[2]),
-        .irq(irq[2]), .acc_busy_mon(acc_busy_mon[2]), .wb_beat_cnt_o(wb_beat_cnt_stage[2])
-    );
-
-    system_top_stage_node #(
-        .DATA_WIDTH(DATA_WIDTH), .ACC_WIDTH(ACC_WIDTH), .DIM_WIDTH(DIM_WIDTH), .BIAS_WIDTH(BIAS_WIDTH), .SA_DIM(SA_DIM),
-        .REQUANT_CHANNELS(MAX_REQUANT_CHANNELS), .FMIB_DEPTH(S3_FMIB_DEPTH), .WT_DEPTH(S3_WT_DEPTH), .BIAS_DEPTH(S3_BIAS_DEPTH),
-        .OB_DEPTH(S3_OB_DEPTH), .AB_DEPTH(S3_AB_DEPTH), .FMIB_ROW_STRIDE(S3_C_DIM), .WT_ROW_STRIDE(SA_DIM),
-        .BIAS_ROW_STRIDE(RPB_ROW_STRIDE), .OB_ROW_STRIDE(S3_C_MLP_DIM), .AB_ROW_STRIDE(S3_C_MLP_DIM),
-        .LN_MAX_CHUNKS(LN_MAX_CHUNKS), .LN_PARAM_DEPTH(LN_PARAM_DEPTH), .LN_CHUNK_CNT_W(LN_CHUNK_CNT_W),
-        .LN_PARAM_ADDR_W(LN_PARAM_ADDR_W), .LN_PARAM_ROW_W(LN_PARAM_ROW_W), .SM_VECTOR_DIM(SM_VECTOR_DIM),
-        .SM_ROW_LEN_W(SM_ROW_LEN_W), .AXI_LITE_ADDR_W(AXI_LITE_ADDR_W), .AXI_LITE_DATA_W(AXI_LITE_DATA_W),
-        .AXI_DATA_W(AXI_DATA_W), .AXI_ADDR_W(AXI_ADDR_W), .BUF_ADDR_W(BUF_ADDR_W), .MAX_BURST_LEN(MAX_BURST_LEN),
-        .BIAS_Q_BASE(0), .BIAS_K_BASE(S3_C_CHUNKS), .BIAS_V_BASE(2 * S3_C_CHUNKS), .BIAS_PROJ_BASE(3 * S3_C_CHUNKS),
-        .BIAS_M1_BASE(4 * S3_C_CHUNKS), .BIAS_M2_BASE(4 * S3_C_CHUNKS + S3_C_MLP_CHUNKS), .BIAS_RPB_BASE(S3_BIAS_RPB_BASE),
-        .OB_ATTN_BASE(MAX_M_DIM * S3_C_MLP_CHUNKS), .AB_Q_BASE(0), .AB_K_BASE(S3_AB_SLOT_WORDS), .AB_V_BASE(2 * S3_AB_SLOT_WORDS),
-        .AB_S_BASE(3 * S3_AB_SLOT_WORDS), .AB_Z_BASE(3 * S3_AB_SLOT_WORDS), .AB_N1_BASE(3 * S3_AB_SLOT_WORDS),
-        .AB_H_BASE(0), .AB_OUT_BASE(3 * S3_AB_SLOT_WORDS)
-    ) u_stage3 (
-        .clk(clk), .rst_n(rst_n), .s_axi_awaddr(s_axi_awaddr[3]), .s_axi_awvalid(s_axi_awvalid[3]), .s_axi_awready(s_axi_awready[3]),
-        .s_axi_wdata(s_axi_wdata[3]), .s_axi_wstrb(s_axi_wstrb[3]), .s_axi_wvalid(s_axi_wvalid[3]), .s_axi_wready(s_axi_wready[3]),
-        .s_axi_bresp(s_axi_bresp[3]), .s_axi_bvalid(s_axi_bvalid[3]), .s_axi_bready(s_axi_bready[3]),
-        .s_axi_araddr(s_axi_araddr[3]), .s_axi_arvalid(s_axi_arvalid[3]), .s_axi_arready(s_axi_arready[3]),
-        .s_axi_rdata(s_axi_rdata[3]), .s_axi_rresp(s_axi_rresp[3]), .s_axi_rvalid(s_axi_rvalid[3]), .s_axi_rready(s_axi_rready[3]),
-        .irq(irq[3]), .acc_busy_mon(acc_busy_mon[3]), .wb_beat_cnt_o(wb_beat_cnt_stage[3])
+        .DATA_WIDTH       (DATA_WIDTH),
+        .ACC_WIDTH        (ACC_WIDTH),
+        .DIM_WIDTH        (DIM_WIDTH),
+        .BIAS_WIDTH       (BIAS_WIDTH),
+        .SA_DIM           (SA_DIM),
+        .REQUANT_CHANNELS (MAX_REQUANT_CHANNELS),
+        .FMIB_DEPTH       (S3_FMIB_DEPTH),
+        .WT_DEPTH         (S3_WT_DEPTH),
+        .BIAS_DEPTH       (S3_BIAS_DEPTH),
+        .OB_DEPTH         (S3_OB_DEPTH),
+        .AB_DEPTH         (S3_AB_DEPTH),
+        .FMIB_ROW_STRIDE  (S3_C_DIM),
+        .WT_ROW_STRIDE    (SA_DIM),
+        .BIAS_ROW_STRIDE  (RPB_ROW_STRIDE),
+        .OB_ROW_STRIDE    (S3_C_MLP_DIM),
+        .AB_ROW_STRIDE    (S3_C_MLP_DIM),
+        .LN_MAX_CHUNKS    (LN_MAX_CHUNKS),
+        .LN_PARAM_DEPTH   (LN_PARAM_DEPTH),
+        .LN_CHUNK_CNT_W   (LN_CHUNK_CNT_W),
+        .LN_PARAM_ADDR_W  (LN_PARAM_ADDR_W),
+        .LN_PARAM_ROW_W   (LN_PARAM_ROW_W),
+        .SM_VECTOR_DIM    (SM_VECTOR_DIM),
+        .SM_ROW_LEN_W     (SM_ROW_LEN_W),
+        .AXI_LITE_ADDR_W  (AXI_LITE_ADDR_W),
+        .AXI_LITE_DATA_W  (AXI_LITE_DATA_W),
+        .AXI_DATA_W       (AXI_DATA_W),
+        .AXI_ADDR_W       (AXI_ADDR_W),
+        .BUF_ADDR_W       (BUF_ADDR_W),
+        .MAX_BURST_LEN    (MAX_BURST_LEN),
+        .BIAS_Q_BASE      (0),
+        .BIAS_K_BASE      (S3_C_CHUNKS),
+        .BIAS_V_BASE      (2 * S3_C_CHUNKS),
+        .BIAS_PROJ_BASE   (3 * S3_C_CHUNKS),
+        .BIAS_M1_BASE     (4 * S3_C_CHUNKS),
+        .BIAS_M2_BASE     (4 * S3_C_CHUNKS + S3_C_MLP_CHUNKS),
+        .BIAS_RPB_BASE    (S3_BIAS_RPB_BASE),
+        .OB_ATTN_BASE     (MAX_M_DIM * S3_C_MLP_CHUNKS),
+        .AB_Q_BASE        (0),
+        .AB_K_BASE        (S3_AB_SLOT_WORDS),
+        .AB_V_BASE        (2 * S3_AB_SLOT_WORDS),
+        .AB_S_BASE        (3 * S3_AB_SLOT_WORDS),
+        .AB_Z_BASE        (3 * S3_AB_SLOT_WORDS),
+        .AB_N1_BASE       (3 * S3_AB_SLOT_WORDS),
+        .AB_H_BASE        (0),
+        .AB_OUT_BASE      (3 * S3_AB_SLOT_WORDS)
+    ) u_dut (
+        .clk           (clk),
+        .rst_n         (rst_n),
+        .s_axi_awaddr  (s_axi_awaddr),
+        .s_axi_awvalid (s_axi_awvalid),
+        .s_axi_awready (s_axi_awready),
+        .s_axi_wdata   (s_axi_wdata),
+        .s_axi_wstrb   (s_axi_wstrb),
+        .s_axi_wvalid  (s_axi_wvalid),
+        .s_axi_wready  (s_axi_wready),
+        .s_axi_bresp   (s_axi_bresp),
+        .s_axi_bvalid  (s_axi_bvalid),
+        .s_axi_bready  (s_axi_bready),
+        .s_axi_araddr  (s_axi_araddr),
+        .s_axi_arvalid (s_axi_arvalid),
+        .s_axi_arready (s_axi_arready),
+        .s_axi_rdata   (s_axi_rdata),
+        .s_axi_rresp   (s_axi_rresp),
+        .s_axi_rvalid  (s_axi_rvalid),
+        .s_axi_rready  (s_axi_rready),
+        .irq           (irq),
+        .acc_busy_mon  (acc_busy_mon),
+        .wb_beat_cnt_o (wb_beat_cnt_stage)
     );
 
     initial begin
@@ -1876,10 +1829,8 @@ module tb_full_swin_transformer;
 
         $display("[TB] tb_full_swin_transformer: full-system test start");
 
-        for (int stage_slot = 0; stage_slot < NUM_STAGES; stage_slot++)
-            stage_started_once[stage_slot] = 1'b0;
-        for (int stage_slot = 0; stage_slot < NUM_STAGES; stage_slot++)
-            node_clear_all_dram(stage_slot);
+        dut_started_once = 1'b0;
+        node_clear_all_dram(0);
 
         if (!$value$plusargs("VEC_DIR=%s", vec_dir))
             vec_dir = VEC_DIR_DEFAULT;
