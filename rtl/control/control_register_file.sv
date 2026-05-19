@@ -185,7 +185,7 @@ module control_register_file #(
     // =========================================================================
     // Register write
     // =========================================================================
-    always_ff @(posedge clk or negedge rst_n) begin
+    always_ff @(posedge clk) begin
         if (!rst_n) begin
             cfg_m_dim              <= '0;
             cfg_c_dim              <= '0;

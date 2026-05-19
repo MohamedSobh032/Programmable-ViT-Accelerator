@@ -693,7 +693,7 @@ module processing_core #(
         .N_size       (ctrl_sa_n),
         .K_size       (ctrl_sa_k),
         .feed_valid   (sa_feed_valid),
-        .n_major_order(wt_phase_active),
+        .n_major_order(wt_phase_active), // weight phases use B-stationary M-first tile traversal
         .a_unsigned   (ctrl_phase_id == P_V),
         .a_row_addr   (sa_a_row_addr),
         .a_col_addr   (sa_a_col_addr),

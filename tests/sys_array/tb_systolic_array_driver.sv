@@ -25,18 +25,17 @@ module tb_systolic_array_driver;
     logic [DIM_WIDTH-1:0]                    K_size;
     logic                                    feed_valid;
     logic                                    n_major_order;
+    logic                                    a_unsigned;
 
     // A-matrix read port
     logic [DIM_WIDTH-1:0]                    a_row_addr;
     logic [DIM_WIDTH-1:0]                    a_col_addr;
-    logic                                    a_rd_en;
     logic signed [DATA_WIDTH-1:0]            a_row_data [ROW];
 
     // B-matrix read port
     logic [DIM_WIDTH-1:0]                    b_row_addr;
     logic [DIM_WIDTH-1:0]                    b_col_addr;
     logic [DIM_WIDTH-1:0]                    b_req_col_addr;
-    logic                                    b_rd_en;
     logic signed [DATA_WIDTH-1:0]            b_col_data [COL];
 
     // Result write port
@@ -80,14 +79,13 @@ module tb_systolic_array_driver;
         .K_size      (K_size),
         .feed_valid  (feed_valid),
         .n_major_order(n_major_order),
+        .a_unsigned  (a_unsigned),
         .a_row_addr  (a_row_addr),
         .a_col_addr  (a_col_addr),
-        .a_rd_en     (a_rd_en),
         .a_row_data  (a_row_data),
         .b_row_addr  (b_row_addr),
         .b_col_addr  (b_col_addr),
         .b_req_col_addr(b_req_col_addr),
-        .b_rd_en     (b_rd_en),
         .b_col_data  (b_col_data),
         .res_row_addr(res_row_addr),
         .res_col_addr(res_col_addr),
@@ -118,7 +116,7 @@ module tb_systolic_array_driver;
     always_ff @(posedge clk) begin
         // A-matrix: return ROW elements from row [a_row_addr..a_row_addr+ROW-1], column a_col_addr
         for (int r = 0; r < ROW; r++) begin
-            if (a_rd_en && (a_row_addr + DIM_WIDTH'(r)) < DIM_WIDTH'(M_MAX) &&
+            if ((a_row_addr + DIM_WIDTH'(r)) < DIM_WIDTH'(M_MAX) &&
                 a_col_addr < DIM_WIDTH'(K_MAX))
                 a_row_data[r] <= a_mem[a_row_addr + r][a_col_addr];
             else
@@ -127,7 +125,7 @@ module tb_systolic_array_driver;
 
         // B-matrix: return COL elements from row b_row_addr, columns [b_col_addr..b_col_addr+COL-1]
         for (int c = 0; c < COL; c++) begin
-            if (b_rd_en && b_row_addr < DIM_WIDTH'(K_MAX) &&
+            if (b_row_addr < DIM_WIDTH'(K_MAX) &&
                 (b_col_addr + DIM_WIDTH'(c)) < DIM_WIDTH'(N_MAX))
                 b_col_data[c] <= b_mem[b_row_addr][b_col_addr + c];
             else
@@ -276,7 +274,8 @@ module tb_systolic_array_driver;
         N_size    = '0;
         K_size    = '0;
         feed_valid = 1'b1;
-        n_major_order = 1'b0;
+        n_major_order = 1'b1;
+        a_unsigned = 1'b0;
 
         // -- Zero out memory arrays --
         for (int r = 0; r < M_MAX; r++)

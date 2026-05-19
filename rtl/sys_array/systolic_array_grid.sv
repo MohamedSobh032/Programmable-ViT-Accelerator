@@ -3,14 +3,16 @@ module systolic_array_grid #(
     parameter int COL,
     parameter int DATA_WIDTH,
     parameter int ACC_WIDTH,
-    parameter int DIM_WIDTH = 16
+    parameter int DIM_WIDTH = 16,
+    parameter int ROW_IDX_W = (ROW > 1) ? $clog2(ROW) : 1,
+    parameter int COL_IDX_W = (COL > 1) ? $clog2(COL) : 1
 ) (
     input  logic                         clk,
     input  logic                         rst_n,
     input  logic                         clear_acc,
     input  logic                         a_unsigned,
-    input  logic [DIM_WIDTH-1:0]         K_size,
-    input  logic [COL-1:0]               done_col_active,
+    input  logic [ROW_IDX_W-1:0]         done_row_index,
+    input  logic [COL_IDX_W-1:0]         done_col_index,
     input  logic signed [DATA_WIDTH-1:0] a_in      [ROW],
     input  logic signed [DATA_WIDTH-1:0] b_in      [COL],
     input  logic [ROW-1:0]               a_valid_in,
@@ -18,7 +20,7 @@ module systolic_array_grid #(
     input  logic [COL-1:0]               b_valid_in,
     output logic signed [ACC_WIDTH-1:0]  acc_bank0 [ROW][COL],
     output logic signed [ACC_WIDTH-1:0]  acc_bank1 [ROW][COL],
-    output logic [ROW-1:0]               row_done
+    output logic                         tile_done
 );
 
     logic signed [DATA_WIDTH-1:0] a_bus   [ROW][COL+1];
@@ -43,18 +45,9 @@ module systolic_array_grid #(
             assign b_vld[0][gc] = b_valid_in[gc];
         end
 
+        assign tile_done = pe_done[done_row_index][done_col_index];
+
         for (gr = 0; gr < ROW; gr++) begin : GEN_ROW
-            always_comb begin
-                row_done[gr] = 1'b0;
-
-                // Partial N tiles only drive the leading active columns, so
-                // completion must track the last active PE rather than COL-1.
-                for (int c = 0; c < COL; c++) begin
-                    if (done_col_active[c])
-                        row_done[gr] = pe_done[gr][c];
-                end
-            end
-
             for (gc = 0; gc < COL; gc++) begin : GEN_COL
                 systolic_pe #(
                     .DATA_WIDTH (DATA_WIDTH),

@@ -15,12 +15,12 @@ module shift_chain #(
 
 generate
     if (CHAIN_LEN == 0) begin : passthrough
-        assign data_out  = clear ? '0 : data_in;
-        assign valid_out = clear ? 1'b0 : valid_in;
+        assign data_out  = data_in;
+        assign valid_out = valid_in;
 
     end else begin : shift_chain
-        (* shreg_extract = "yes" *) logic signed [DATA_WIDTH-1:0] shift_data [CHAIN_LEN-1:0];
-        logic                         shift_valid[CHAIN_LEN-1:0];
+        (* shreg_extract = "no" *) logic signed [DATA_WIDTH-1:0] shift_data [CHAIN_LEN-1:0];
+        (* shreg_extract = "no" *) logic                         shift_valid[CHAIN_LEN-1:0];
 
         always_ff @(posedge clk or negedge rst_n) begin
             integer i;

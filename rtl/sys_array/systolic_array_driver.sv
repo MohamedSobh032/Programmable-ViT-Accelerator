@@ -24,7 +24,7 @@ module systolic_array_driver #(
     input  logic [DIM_WIDTH-1:0]         N_size,
     input  logic [DIM_WIDTH-1:0]         K_size,
     input  logic                         feed_valid,
-    input  logic                         n_major_order,
+    input  logic                         n_major_order, // 1: B-stationary weight reuse order
     input  logic                         a_unsigned,
 
     // A-matrix read port
@@ -58,7 +58,9 @@ module systolic_array_driver #(
     logic [DIM_WIDTH-1:0]              write_row;
     logic                              drain_bank;
     logic                              feed_issue_valid;
+    logic                              feed_last_issue;
     logic                              feed_valid_q;
+    logic                              feed_last_q;
     logic [ROW-1:0]                    row_active_issue;
     logic [COL-1:0]                    col_active_issue;
     logic [ROW-1:0]                    row_active_q;
@@ -66,17 +68,17 @@ module systolic_array_driver #(
     logic signed [DATA_WIDTH-1:0]      a_feed [ROW];
     logic signed [DATA_WIDTH-1:0]      b_feed [COL];
     logic                              clear_acc;
-    logic [ROW-1:0]                    row_done;
+    logic                              tile_done;
     logic signed [ACC_WIDTH-1:0]       acc_bank0 [ROW][COL];
     logic signed [ACC_WIDTH-1:0]       acc_bank1 [ROW][COL];
-    logic [COL-1:0]                    done_col_active;
+    localparam int ROW_IDX_W = (ROW > 1) ? $clog2(ROW) : 1;
+    localparam int COL_IDX_W = (COL > 1) ? $clog2(COL) : 1;
+    logic [ROW_IDX_W-1:0]              done_row_index;
+    logic [COL_IDX_W-1:0]              done_col_index;
 
-    always_comb begin
-        for (int r = 0; r < ROW; r++)
-            row_active_issue[r] = (feed_m_offset + DIM_WIDTH'(r) < M_size);
-        for (int c = 0; c < COL; c++)
-            col_active_issue[c] = (feed_n_offset + DIM_WIDTH'(c) < N_size);
-    end
+    // B-stationary mode keeps a B column tile fixed while A row tiles stream
+    // across it. The controller latches this per run so launch, retire, and
+    // prefetch address ownership stay phase-stable.
 
     always_comb begin
         a_row_addr = feed_m_offset;
@@ -116,19 +118,23 @@ module systolic_array_driver #(
         .M_size          (M_size),
         .N_size          (N_size),
         .K_size          (K_size),
-        .row_done        (row_done),
+        .tile_done       (tile_done),
         .feed_ready      (feed_valid),
         .n_major_order   (n_major_order),
         .feed_m_offset   (feed_m_offset),
         .feed_n_offset   (feed_n_offset),
         .feed_req_n_offset(feed_req_n_offset),
         .feed_count      (feed_count),
+        .feed_row_active (row_active_issue),
+        .feed_col_active (col_active_issue),
         .drain_m_offset  (drain_m_offset),
         .drain_n_offset  (drain_n_offset),
         .write_row       (write_row),
         .drain_bank      (drain_bank),
-        .done_col_active (done_col_active),
+        .done_row_index  (done_row_index),
+        .done_col_index  (done_col_index),
         .feed_valid      (feed_issue_valid),
+        .feed_last       (feed_last_issue),
         .clear_acc       (clear_acc),
         .res_valid       (res_valid),
         .res_last        (res_last),
@@ -138,10 +144,12 @@ module systolic_array_driver #(
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             feed_valid_q <= '0;
+            feed_last_q <= '0;
             row_active_q <= '0;
             col_active_q <= '0;
         end else begin
             feed_valid_q <= feed_issue_valid;
+            feed_last_q <= feed_last_issue;
             row_active_q <= row_active_issue;
             col_active_q <= col_active_issue;
         end
@@ -159,15 +167,15 @@ module systolic_array_driver #(
         .clear_acc       (clear_acc),
         .a_unsigned      (a_unsigned),
         .feed_valid      (feed_valid_q),
-        .K_size          (K_size),
-        .row_active      (row_active_q),
+        .feed_last       (feed_last_q),
         .col_active      (col_active_q),
-        .done_col_active (done_col_active),
+        .done_row_index  (done_row_index),
+        .done_col_index  (done_col_index),
         .a_feed          (a_feed),
         .b_feed          (b_feed),
         .acc_bank0       (acc_bank0),
         .acc_bank1       (acc_bank1),
-        .row_done        (row_done)
+        .tile_done       (tile_done)
     );
 
 endmodule

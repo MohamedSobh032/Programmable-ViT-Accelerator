@@ -12,14 +12,16 @@ module tb_systolic_array_core;
     logic                                rst_n;
     logic                                clear_acc;
     logic                                feed_valid;
-    logic [DIM_WIDTH-1:0]                k_size;
-    logic [ROW-1:0]                      row_active;
+    logic                                feed_last;
+    logic                                a_unsigned;
     logic [COL-1:0]                      col_active;
+    logic [1:0]                          done_row_index;
+    logic [1:0]                          done_col_index;
     logic signed [DATA_WIDTH-1:0]        a_feed [ROW];
     logic signed [DATA_WIDTH-1:0]        b_feed [COL];
     logic signed [ACC_WIDTH-1:0]         acc_bank0 [ROW][COL];
     logic signed [ACC_WIDTH-1:0]         acc_bank1 [ROW][COL];
-    logic [ROW-1:0]                      row_done;
+    logic                                tile_done;
 
     systolic_array_core #(
         .ROW       (ROW),
@@ -31,15 +33,17 @@ module tb_systolic_array_core;
         .clk       (clk),
         .rst_n     (rst_n),
         .clear_acc (clear_acc),
+        .a_unsigned(a_unsigned),
         .feed_valid(feed_valid),
-        .K_size    (k_size),
-        .row_active(row_active),
+        .feed_last (feed_last),
         .col_active(col_active),
+        .done_row_index(done_row_index),
+        .done_col_index(done_col_index),
         .a_feed    (a_feed),
         .b_feed    (b_feed),
         .acc_bank0 (acc_bank0),
         .acc_bank1 (acc_bank1),
-        .row_done  (row_done)
+        .tile_done (tile_done)
     );
 
     always #5 clk = ~clk;
@@ -49,9 +53,11 @@ module tb_systolic_array_core;
         rst_n      = 1'b0;
         clear_acc  = 1'b0;
         feed_valid = 1'b0;
-        k_size     = DIM_WIDTH'(3);
-        row_active = 3'b111;
+        feed_last  = 1'b0;
+        a_unsigned = 1'b0;
         col_active = 3'b111;
+        done_row_index = 2'd2;
+        done_col_index = 2'd2;
 
         a_feed[0] = '0; a_feed[1] = '0; a_feed[2] = '0;
         b_feed[0] = '0; b_feed[1] = '0; b_feed[2] = '0;
@@ -86,6 +92,7 @@ module tb_systolic_array_core;
         b_feed[0] <= 16'sd6;
         b_feed[1] <= 16'sd5;
         b_feed[2] <= 16'sd4;
+        feed_last <= 1'b0;
 
         // k=2
         @(posedge clk);
@@ -95,16 +102,18 @@ module tb_systolic_array_core;
         b_feed[0] <= 16'sd3;
         b_feed[1] <= 16'sd2;
         b_feed[2] <= 16'sd1;
+        feed_last <= 1'b1;
 
         // Stop feeding and let the wave drain through the array.
         @(posedge clk);
         feed_valid <= 1'b0;
+        feed_last <= 1'b0;
         a_feed[0] <= '0; a_feed[1] <= '0; a_feed[2] <= '0;
         b_feed[0] <= '0; b_feed[1] <= '0; b_feed[2] <= '0;
 
         repeat (8) @(posedge clk); 
 
-        $display("INFO: Finished core simulation window. row_done=%b bank0[0][0]=%0d", row_done, acc_bank0[0][0]);
+        $display("INFO: Finished core simulation window. tile_done=%b bank0[0][0]=%0d", tile_done, acc_bank0[0][0]);
         $finish;
     end
 

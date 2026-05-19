@@ -30,28 +30,25 @@ module systolic_pe #(
     logic                           active_bank;
     logic                           local_valid;
     logic                           local_last;
-    logic signed [DATA_WIDTH:0]     a_mul;
-    logic signed [DATA_WIDTH:0]     b_mul;
-    logic signed [2*DATA_WIDTH+1:0] product;
-    logic signed [ACC_WIDTH-1:0]    product_ext;
+    logic                           bank0_we;
+    logic                           bank1_we;
+    logic signed [DATA_WIDTH:0]     a_mac;
+    logic signed [DATA_WIDTH:0]     b_mac;
+    (* use_dsp = "yes" *) logic signed [2*DATA_WIDTH+1:0] product;
+    logic signed [ACC_WIDTH-1:0]    mac_addend;
     logic signed [ACC_WIDTH-1:0]    acc_live;
-    logic signed [ACC_WIDTH-1:0]    acc_sum;
+    (* use_dsp = "yes" *) logic signed [ACC_WIDTH-1:0] mac_sum;
 
     assign local_valid = a_valid_in && b_valid_in;
     assign local_last  = a_valid_in && tile_last_in;
+    assign bank0_we    = local_last && local_valid && !active_bank;
+    assign bank1_we    = local_last && local_valid &&  active_bank;
 
-    assign a_mul = a_unsigned ? $signed({1'b0, a_in}) : $signed({a_in[DATA_WIDTH-1], a_in});
-    assign b_mul = $signed({b_in[DATA_WIDTH-1], b_in});
-    assign product = a_mul * b_mul;
-    assign product_ext = {{(ACC_WIDTH-(2*DATA_WIDTH+2)){product[2*DATA_WIDTH+1]}}, product};
-
-    add_signed #(
-        .DATA_WIDTH (ACC_WIDTH)
-    ) u_add (
-        .a   (acc_live),
-        .b   (product_ext),
-        .sum (acc_sum)
-    );
+    assign a_mac     = a_unsigned ? $signed({1'b0, a_in}) : $signed({a_in[DATA_WIDTH-1], a_in});
+    assign b_mac     = $signed({b_in[DATA_WIDTH-1], b_in});
+    assign product   = a_mac * b_mac;
+    assign mac_addend = ACC_WIDTH'(product);
+    assign mac_sum   = acc_live + mac_addend;
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -86,16 +83,16 @@ module systolic_pe #(
 
             if (a_valid_in) begin
                 if (local_last) begin
-                    if (!active_bank)
-                        acc_bank0 <= local_valid ? acc_sum : acc_bank0;
-                    else
-                        acc_bank1 <= local_valid ? acc_sum : acc_bank1;
+                    if (bank0_we)
+                        acc_bank0 <= mac_sum;
+                    if (bank1_we)
+                        acc_bank1 <= mac_sum;
 
                     acc_live    <= '0;
                     active_bank <= ~active_bank;
                     tile_done   <= local_valid;
                 end else if (local_valid) begin
-                    acc_live <= acc_sum;
+                    acc_live <= mac_sum;
                 end
             end
         end
