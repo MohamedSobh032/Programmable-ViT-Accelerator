@@ -1,0 +1,59 @@
+module softmax_chunk_mask_stage #(
+    parameter int DATA_WIDTH = 8,
+    parameter int SA_DIM = 16,
+    parameter int VECTOR_DIM = 49,
+    parameter int ROW_LEN_W = $clog2(VECTOR_DIM + 1),
+    parameter int WINDOW_SIZE_M = 7,
+    parameter int SHIFT_SIZE_S = 3,
+    parameter logic signed [DATA_WIDTH-1:0] MIN_VAL = {1'b1, {(DATA_WIDTH-1){1'b0}}}
+) (
+    input  logic                         use_shift_win_i,
+    input  logic                         is_last_row_win_i,
+    input  logic                         is_last_col_win_i,
+    input  logic [ROW_LEN_W-1:0]         row_i,
+    input  logic [ROW_LEN_W-1:0]         col_i,
+    input  logic signed [DATA_WIDTH-1:0] data_i [SA_DIM],
+    output logic signed [DATA_WIDTH-1:0] data_o [SA_DIM],
+    output logic                         pass_o [SA_DIM],
+    output logic signed [DATA_WIDTH-1:0] chunk_max_o
+);
+
+    logic lane_active [SA_DIM];
+
+    always_comb begin
+        for (int i = 0; i < SA_DIM; i++) begin
+            automatic int lane_idx;
+
+            lane_idx = int'(col_i) + i;
+            lane_active[i] = (lane_idx < VECTOR_DIM);
+        end
+    end
+
+    attnmask_chunk #(
+        .VECTOR_SIZE   (SA_DIM),
+        .DATA_WIDTH    (DATA_WIDTH),
+        .INDEX_WIDTH   (ROW_LEN_W),
+        .WINDOW_SIZE_M (WINDOW_SIZE_M),
+        .SHIFT_SIZE_S  (SHIFT_SIZE_S),
+        .MIN_VAL       (MIN_VAL)
+    ) u_attnmask_chunk (
+        .use_shift_win  (use_shift_win_i),
+        .is_last_row_win(is_last_row_win_i),
+        .is_last_col_win(is_last_col_win_i),
+        .row_idx_i      (row_i),
+        .col_base_i     (col_i),
+        .lane_active_i  (lane_active),
+        .data_in        (data_i),
+        .data_out       (data_o),
+        .pass_mask_o    (pass_o)
+    );
+
+    always_comb begin
+        chunk_max_o = MIN_VAL;
+        for (int i = 0; i < SA_DIM; i++) begin
+            if (pass_o[i] && (data_o[i] > chunk_max_o))
+                chunk_max_o = data_o[i];
+        end
+    end
+
+endmodule
