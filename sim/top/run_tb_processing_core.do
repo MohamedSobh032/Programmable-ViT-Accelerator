@@ -43,7 +43,6 @@ vlog -sv ./rtl/softmax/lut_based/exp_lut.sv
 vlog -sv ./rtl/softmax/lut_based/sigma_lut.sv
 vlog -sv ./rtl/softmax/lut_based/softmax_chunked_engine.sv
 vlog -sv ./rtl/softmax/lut_based/softmax_input_vectors.sv
-vlog -sv ./rtl/softmax/lut_based/softmax_top.sv
 
 # ---- Top-level processing core (under test) ----
 vlog -sv ./rtl/top/non_linear_block.sv

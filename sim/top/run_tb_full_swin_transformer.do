@@ -39,7 +39,6 @@ vlog -sv ./rtl/softmax/lut_based/exp_lut.sv
 vlog -sv ./rtl/softmax/lut_based/sigma_lut.sv
 vlog -sv ./rtl/softmax/lut_based/softmax_chunked_engine.sv
 vlog -sv ./rtl/softmax/lut_based/softmax_input_vectors.sv
-vlog -sv ./rtl/softmax/lut_based/softmax_top.sv
 
 vlog -sv ./rtl/memory/memory_read_unit.sv
 vlog -sv ./rtl/memory/memory_write_unit.sv
