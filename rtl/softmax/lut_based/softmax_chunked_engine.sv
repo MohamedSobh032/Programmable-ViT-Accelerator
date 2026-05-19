@@ -33,50 +33,380 @@ module softmax_chunked_engine #(
     output logic signed [DATA_WIDTH-1:0]     out_data_o [SA_DIM]
 );
 
-    localparam int SM_CTX_COUNT = VECTOR_DIM;
-    localparam int CHUNK_COUNT = (VECTOR_DIM + SA_DIM - 1) / SA_DIM;
-    localparam int CHUNK_CNT_W = $clog2(CHUNK_COUNT + 1);
-    localparam int MAX_CODE = (1 << DATA_WIDTH) - 1;
-    localparam logic [ROW_LEN_W-1:0] SM_LAST_COL =
-        (VECTOR_DIM > SA_DIM) ? ROW_LEN_W'(VECTOR_DIM - SA_DIM) : '0;
+    localparam int DRAINED_ROW_COUNT_W = $clog2(VECTOR_DIM + 1);
     localparam logic signed [DATA_WIDTH-1:0] MIN_VAL = {1'b1, {(DATA_WIDTH-1){1'b0}}};
 
-    localparam logic [1:0] PROC_IDLE  = 2'd0;
-    localparam logic [1:0] PROC_MAX   = 2'd1;
-    localparam logic [1:0] PROC_SUM   = 2'd2;
-    localparam logic [1:0] PROC_DRAIN = 2'd3;
+    logic signed [DATA_WIDTH-1:0] masked_chunk_data [SA_DIM];
+    logic                         masked_chunk_pass [SA_DIM];
+    logic signed [DATA_WIDTH-1:0] masked_chunk_max;
+    logic                         capture_fire;
 
-    logic signed [DATA_WIDTH-1:0] row_data_q [SM_CTX_COUNT-1:0][VECTOR_DIM-1:0];
-    logic                         row_pass_q [SM_CTX_COUNT-1:0][VECTOR_DIM-1:0];
-    logic                         row_ready_q [SM_CTX_COUNT-1:0];
-
-    logic                         capture_lane_active [SA_DIM];
-    logic signed [DATA_WIDTH-1:0] capture_masked_data [SA_DIM];
-    logic                         capture_pass_mask [SA_DIM];
+    logic                         row_ready [VECTOR_DIM-1:0];
+    logic signed [DATA_WIDTH-1:0] context_data [SA_DIM];
+    logic                         context_pass [SA_DIM];
+    logic signed [DATA_WIDTH-1:0] context_row_max;
+    logic [ROW_LEN_W-1:0]         context_read_row;
+    logic [ROW_LEN_W-1:0]         context_read_col;
 
     logic                         launch_valid;
     logic [ROW_LEN_W-1:0]         launch_row;
+    logic                         datapath_busy;
+    logic                         datapath_done;
+    logic [ROW_LEN_W-1:0]         datapath_context_row;
+    logic [ROW_LEN_W-1:0]         datapath_context_col;
+    logic [DRAINED_ROW_COUNT_W-1:0] drained_row_count_q;
+    logic                         any_row_ready;
+
+    assign capture_fire = chunk_valid_i && chunk_ready_o;
+    assign context_read_row = datapath_busy ? datapath_context_row : launch_row;
+    assign context_read_col = datapath_context_col;
+
+    always_comb begin
+        any_row_ready = 1'b0;
+        for (int row = 0; row < VECTOR_DIM; row++) begin
+            any_row_ready = any_row_ready || row_ready[row];
+        end
+    end
+
+    assign busy_window_o = datapath_busy || launch_valid || any_row_ready;
+
+    softmax_chunk_mask_stage #(
+        .DATA_WIDTH    (DATA_WIDTH),
+        .SA_DIM        (SA_DIM),
+        .VECTOR_DIM    (VECTOR_DIM),
+        .ROW_LEN_W     (ROW_LEN_W),
+        .WINDOW_SIZE_M (WINDOW_SIZE_M),
+        .SHIFT_SIZE_S  (SHIFT_SIZE_S),
+        .MIN_VAL       (MIN_VAL)
+    ) u_chunk_mask_stage (
+        .use_shift_win_i  (use_shift_win_i),
+        .is_last_row_win_i(is_last_row_win_i),
+        .is_last_col_win_i(is_last_col_win_i),
+        .row_i            (chunk_row_i),
+        .col_i            (chunk_col_i),
+        .data_i           (chunk_data_i),
+        .data_o           (masked_chunk_data),
+        .pass_o           (masked_chunk_pass),
+        .chunk_max_o      (masked_chunk_max)
+    );
+
+    softmax_row_context_store #(
+        .DATA_WIDTH (DATA_WIDTH),
+        .SA_DIM     (SA_DIM),
+        .VECTOR_DIM (VECTOR_DIM),
+        .ROW_LEN_W  (ROW_LEN_W),
+        .MIN_VAL    (MIN_VAL)
+    ) u_row_context_store (
+        .clk              (clk),
+        .rst_n            (rst_n),
+        .clear_i          (start_mat_i),
+        .capture_valid_i  (capture_fire),
+        .capture_row_i    (chunk_row_i),
+        .capture_col_i    (chunk_col_i),
+        .capture_data_i   (masked_chunk_data),
+        .capture_pass_i   (masked_chunk_pass),
+        .capture_chunk_max_i(masked_chunk_max),
+        .capture_ready_o  (chunk_ready_o),
+        .row_ready_o      (row_ready),
+        .read_row_i       (context_read_row),
+        .read_col_i       (context_read_col),
+        .read_data_o      (context_data),
+        .read_pass_o      (context_pass),
+        .read_row_max_o   (context_row_max),
+        .release_valid_i  (datapath_done),
+        .release_row_i    (out_row_o)
+    );
+
+    softmax_row_scheduler #(
+        .VECTOR_DIM (VECTOR_DIM),
+        .ROW_LEN_W  (ROW_LEN_W)
+    ) u_row_scheduler (
+        .row_ready_i   (row_ready),
+        .engine_busy_i (datapath_busy),
+        .launch_valid_o(launch_valid),
+        .launch_row_o  (launch_row)
+    );
+
+    softmax_chunk_datapath #(
+        .DATA_WIDTH        (DATA_WIDTH),
+        .SA_DIM            (SA_DIM),
+        .VECTOR_DIM        (VECTOR_DIM),
+        .ROW_LEN_W         (ROW_LEN_W),
+        .EXP_ADDR_WIDTH    (EXP_ADDR_WIDTH),
+        .SIGMA_ADDR1_WIDTH (SIGMA_ADDR1_WIDTH),
+        .SIGMA_ADDR2_WIDTH (SIGMA_ADDR2_WIDTH),
+        .SUM_WIDTH         (SUM_WIDTH),
+        .EXP_ROM_FILE      (EXP_ROM_FILE),
+        .SIGMA_ROM_FILE    (SIGMA_ROM_FILE)
+    ) u_chunk_datapath (
+        .clk                (clk),
+        .rst_n              (rst_n),
+        .start_i            (launch_valid),
+        .start_row_i        (launch_row),
+        .start_row_max_i    (context_row_max),
+        .context_data_i     (context_data),
+        .context_pass_i     (context_pass),
+        .input_scale_m_i    (input_scale_m_i),
+        .input_scale_shift_i(input_scale_shift_i),
+        .context_row_o      (datapath_context_row),
+        .context_col_o      (datapath_context_col),
+        .busy_o             (datapath_busy),
+        .done_o             (datapath_done),
+        .out_valid_o        (out_valid_o),
+        .out_row_o          (out_row_o),
+        .out_col_o          (out_col_o),
+        .out_data_o         (out_data_o)
+    );
+
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            drained_row_count_q <= '0;
+            matrix_done_o       <= 1'b0;
+        end else if (start_mat_i) begin
+            drained_row_count_q <= '0;
+            matrix_done_o       <= 1'b0;
+        end else begin
+            matrix_done_o <= 1'b0;
+            if (datapath_done) begin
+                if (drained_row_count_q == DRAINED_ROW_COUNT_W'(VECTOR_DIM - 1)) begin
+                    drained_row_count_q <= '0;
+                    matrix_done_o       <= 1'b1;
+                end else begin
+                    drained_row_count_q <= drained_row_count_q + 1'b1;
+                end
+            end
+        end
+    end
+
+endmodule
+
+module softmax_chunk_mask_stage #(
+    parameter int DATA_WIDTH = 8,
+    parameter int SA_DIM = 16,
+    parameter int VECTOR_DIM = 49,
+    parameter int ROW_LEN_W = $clog2(VECTOR_DIM + 1),
+    parameter int WINDOW_SIZE_M = 7,
+    parameter int SHIFT_SIZE_S = 3,
+    parameter logic signed [DATA_WIDTH-1:0] MIN_VAL = {1'b1, {(DATA_WIDTH-1){1'b0}}}
+) (
+    input  logic                         use_shift_win_i,
+    input  logic                         is_last_row_win_i,
+    input  logic                         is_last_col_win_i,
+    input  logic [ROW_LEN_W-1:0]         row_i,
+    input  logic [ROW_LEN_W-1:0]         col_i,
+    input  logic signed [DATA_WIDTH-1:0] data_i [SA_DIM],
+    output logic signed [DATA_WIDTH-1:0] data_o [SA_DIM],
+    output logic                         pass_o [SA_DIM],
+    output logic signed [DATA_WIDTH-1:0] chunk_max_o
+);
+
+    logic lane_active [SA_DIM];
+
+    always_comb begin
+        for (int i = 0; i < SA_DIM; i++) begin
+            automatic int lane_idx;
+
+            lane_idx = int'(col_i) + i;
+            lane_active[i] = (lane_idx < VECTOR_DIM);
+        end
+    end
+
+    attnmask_chunk #(
+        .VECTOR_SIZE   (SA_DIM),
+        .DATA_WIDTH    (DATA_WIDTH),
+        .INDEX_WIDTH   (ROW_LEN_W),
+        .WINDOW_SIZE_M (WINDOW_SIZE_M),
+        .SHIFT_SIZE_S  (SHIFT_SIZE_S),
+        .MIN_VAL       (MIN_VAL)
+    ) u_attnmask_chunk (
+        .use_shift_win  (use_shift_win_i),
+        .is_last_row_win(is_last_row_win_i),
+        .is_last_col_win(is_last_col_win_i),
+        .row_idx_i      (row_i),
+        .col_base_i     (col_i),
+        .lane_active_i  (lane_active),
+        .data_in        (data_i),
+        .data_out       (data_o),
+        .pass_mask_o    (pass_o)
+    );
+
+    always_comb begin
+        chunk_max_o = MIN_VAL;
+        for (int i = 0; i < SA_DIM; i++) begin
+            if (pass_o[i] && (data_o[i] > chunk_max_o))
+                chunk_max_o = data_o[i];
+        end
+    end
+
+endmodule
+
+module softmax_row_context_store #(
+    parameter int DATA_WIDTH = 8,
+    parameter int SA_DIM = 16,
+    parameter int VECTOR_DIM = 49,
+    parameter int ROW_LEN_W = $clog2(VECTOR_DIM + 1),
+    parameter logic signed [DATA_WIDTH-1:0] MIN_VAL = {1'b1, {(DATA_WIDTH-1){1'b0}}}
+) (
+    input  logic                         clk,
+    input  logic                         rst_n,
+    input  logic                         clear_i,
+    input  logic                         capture_valid_i,
+    input  logic [ROW_LEN_W-1:0]         capture_row_i,
+    input  logic [ROW_LEN_W-1:0]         capture_col_i,
+    input  logic signed [DATA_WIDTH-1:0] capture_data_i [SA_DIM],
+    input  logic                         capture_pass_i [SA_DIM],
+    input  logic signed [DATA_WIDTH-1:0] capture_chunk_max_i,
+    output logic                         capture_ready_o,
+    output logic                         row_ready_o [VECTOR_DIM-1:0],
+    input  logic [ROW_LEN_W-1:0]         read_row_i,
+    input  logic [ROW_LEN_W-1:0]         read_col_i,
+    output logic signed [DATA_WIDTH-1:0] read_data_o [SA_DIM],
+    output logic                         read_pass_o [SA_DIM],
+    output logic signed [DATA_WIDTH-1:0] read_row_max_o,
+    input  logic                         release_valid_i,
+    input  logic [ROW_LEN_W-1:0]         release_row_i
+);
+
+    localparam logic [ROW_LEN_W-1:0] LAST_COL =
+        (VECTOR_DIM > SA_DIM) ? ROW_LEN_W'(VECTOR_DIM - SA_DIM) : '0;
+
+    logic signed [DATA_WIDTH-1:0] row_data_q [VECTOR_DIM-1:0][VECTOR_DIM-1:0];
+    logic                         row_pass_q [VECTOR_DIM-1:0][VECTOR_DIM-1:0];
+    logic signed [DATA_WIDTH-1:0] row_max_q  [VECTOR_DIM-1:0];
+
+    assign capture_ready_o = !row_ready_o[capture_row_i];
+    assign read_row_max_o  = row_max_q[read_row_i];
+
+    always_comb begin
+        for (int i = 0; i < SA_DIM; i++) begin
+            automatic int lane_idx;
+
+            lane_idx = int'(read_col_i) + i;
+            if (lane_idx < VECTOR_DIM) begin
+                read_data_o[i] = row_data_q[read_row_i][lane_idx];
+                read_pass_o[i] = row_pass_q[read_row_i][lane_idx];
+            end else begin
+                read_data_o[i] = '0;
+                read_pass_o[i] = 1'b0;
+            end
+        end
+    end
+
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            for (int row = 0; row < VECTOR_DIM; row++) begin
+                row_ready_o[row] <= 1'b0;
+                row_max_q[row]   <= MIN_VAL;
+            end
+        end else if (clear_i) begin
+            for (int row = 0; row < VECTOR_DIM; row++) begin
+                row_ready_o[row] <= 1'b0;
+                row_max_q[row]   <= MIN_VAL;
+            end
+        end else begin
+            if (release_valid_i) begin
+                row_ready_o[release_row_i] <= 1'b0;
+                row_max_q[release_row_i]   <= MIN_VAL;
+            end
+
+            if (capture_valid_i && capture_ready_o) begin
+                automatic logic signed [DATA_WIDTH-1:0] next_row_max;
+
+                next_row_max = row_max_q[capture_row_i];
+                if (capture_chunk_max_i > next_row_max)
+                    next_row_max = capture_chunk_max_i;
+
+                for (int i = 0; i < SA_DIM; i++) begin
+                    automatic int lane_idx;
+
+                    lane_idx = int'(capture_col_i) + i;
+                    if (lane_idx < VECTOR_DIM) begin
+                        row_data_q[capture_row_i][lane_idx] <= capture_data_i[i];
+                        row_pass_q[capture_row_i][lane_idx] <= capture_pass_i[i];
+                    end
+                end
+
+                row_max_q[capture_row_i] <= next_row_max;
+                if (capture_col_i >= LAST_COL)
+                    row_ready_o[capture_row_i] <= 1'b1;
+            end
+        end
+    end
+
+endmodule
+
+module softmax_row_scheduler #(
+    parameter int VECTOR_DIM = 49,
+    parameter int ROW_LEN_W = $clog2(VECTOR_DIM + 1)
+) (
+    input  logic                 row_ready_i [VECTOR_DIM-1:0],
+    input  logic                 engine_busy_i,
+    output logic                 launch_valid_o,
+    output logic [ROW_LEN_W-1:0] launch_row_o
+);
+
+    always_comb begin
+        launch_valid_o = 1'b0;
+        launch_row_o   = '0;
+        if (!engine_busy_i) begin
+            for (int row = 0; row < VECTOR_DIM; row++) begin
+                if (!launch_valid_o && row_ready_i[row]) begin
+                    launch_valid_o = 1'b1;
+                    launch_row_o   = ROW_LEN_W'(row);
+                end
+            end
+        end
+    end
+
+endmodule
+
+module softmax_chunk_datapath #(
+    parameter int DATA_WIDTH = 8,
+    parameter int SA_DIM = 16,
+    parameter int VECTOR_DIM = 49,
+    parameter int ROW_LEN_W = $clog2(VECTOR_DIM + 1),
+    parameter int EXP_ADDR_WIDTH = 6,
+    parameter int SIGMA_ADDR1_WIDTH = 6,
+    parameter int SIGMA_ADDR2_WIDTH = 8,
+    parameter int SUM_WIDTH = DATA_WIDTH + $clog2(VECTOR_DIM) + 1,
+    parameter string EXP_ROM_FILE = "./rtl/softmax/lut_based/exp_lut.mem",
+    parameter string SIGMA_ROM_FILE = "./rtl/softmax/lut_based/sigma_lut.mem"
+) (
+    input  logic                         clk,
+    input  logic                         rst_n,
+    input  logic                         start_i,
+    input  logic [ROW_LEN_W-1:0]         start_row_i,
+    input  logic signed [DATA_WIDTH-1:0] start_row_max_i,
+    input  logic signed [DATA_WIDTH-1:0] context_data_i [SA_DIM],
+    input  logic                         context_pass_i [SA_DIM],
+    input  logic signed [31:0]           input_scale_m_i,
+    input  logic signed [7:0]            input_scale_shift_i,
+    output logic [ROW_LEN_W-1:0]         context_row_o,
+    output logic [ROW_LEN_W-1:0]         context_col_o,
+    output logic                         busy_o,
+    output logic                         done_o,
+    output logic                         out_valid_o,
+    output logic [ROW_LEN_W-1:0]         out_row_o,
+    output logic [ROW_LEN_W-1:0]         out_col_o,
+    output logic signed [DATA_WIDTH-1:0] out_data_o [SA_DIM]
+);
+
+    localparam logic [1:0] PROC_IDLE  = 2'd0;
+    localparam logic [1:0] PROC_SUM   = 2'd1;
+    localparam logic [1:0] PROC_DRAIN = 2'd2;
+    localparam logic [ROW_LEN_W-1:0] LAST_COL =
+        (VECTOR_DIM > SA_DIM) ? ROW_LEN_W'(VECTOR_DIM - SA_DIM) : '0;
+    localparam int MAX_CODE = (1 << DATA_WIDTH) - 1;
 
     logic [1:0]                   proc_state_q;
     logic [ROW_LEN_W-1:0]         proc_row_q;
     logic [ROW_LEN_W-1:0]         proc_col_q;
-    logic [SUM_WIDTH-1:0]         proc_sum_q;
     logic signed [DATA_WIDTH-1:0] proc_row_max_q;
-    logic [CHUNK_CNT_W-1:0]       proc_max_feed_q;
-    logic [$clog2(VECTOR_DIM + 1)-1:0] drained_row_count_q;
+    logic [SUM_WIDTH-1:0]         proc_sum_q;
 
-    logic signed [DATA_WIDTH-1:0] max_feed_data [SA_DIM];
-    logic                         max_feed_mask [SA_DIM];
-    logic signed [DATA_WIDTH-1:0] max_chunk_comb;
-
-    logic signed [DATA_WIDTH-1:0] sum_raw_chunk [SA_DIM];
-    logic                         sum_pass_chunk [SA_DIM];
     logic [DATA_WIDTH-1:0]        sum_scaled_chunk [SA_DIM];
     logic [DATA_WIDTH-1:0]        sum_exp_chunk [SA_DIM];
     logic [SUM_WIDTH-1:0]         sum_chunk_sum;
-
-    logic signed [DATA_WIDTH-1:0] drain_raw_chunk [SA_DIM];
-    logic                         drain_pass_chunk [SA_DIM];
     logic [DATA_WIDTH-1:0]        drain_scaled_chunk [SA_DIM];
     logic [DATA_WIDTH-1:0]        drain_sigma_chunk [SA_DIM];
 
@@ -105,39 +435,13 @@ module softmax_chunked_engine #(
         end
     endfunction
 
-    assign chunk_ready_o = 1'b1;
-    assign busy_window_o = (proc_state_q != PROC_IDLE);
-    assign out_valid_o = (proc_state_q == PROC_DRAIN);
-    assign out_row_o = proc_row_q;
-    assign out_col_o = proc_col_q;
-
-    always_comb begin
-        for (int i = 0; i < SA_DIM; i++) begin
-            automatic int lane_idx;
-
-            lane_idx = int'(chunk_col_i) + i;
-            capture_lane_active[i] = (lane_idx < VECTOR_DIM);
-        end
-    end
-
-    attnmask_chunk #(
-        .VECTOR_SIZE   (SA_DIM),
-        .DATA_WIDTH    (DATA_WIDTH),
-        .INDEX_WIDTH   (ROW_LEN_W),
-        .WINDOW_SIZE_M (WINDOW_SIZE_M),
-        .SHIFT_SIZE_S  (SHIFT_SIZE_S),
-        .MIN_VAL       (MIN_VAL)
-    ) u_attnmask_chunk (
-        .use_shift_win  (use_shift_win_i),
-        .is_last_row_win(is_last_row_win_i),
-        .is_last_col_win(is_last_col_win_i),
-        .row_idx_i      (chunk_row_i),
-        .col_base_i     (chunk_col_i),
-        .lane_active_i  (capture_lane_active),
-        .data_in        (chunk_data_i),
-        .data_out       (capture_masked_data),
-        .pass_mask_o    (capture_pass_mask)
-    );
+    assign busy_o        = (proc_state_q != PROC_IDLE);
+    assign out_valid_o   = (proc_state_q == PROC_DRAIN);
+    assign done_o        = (proc_state_q == PROC_DRAIN) && (proc_col_q >= LAST_COL);
+    assign context_row_o = proc_row_q;
+    assign context_col_o = proc_col_q;
+    assign out_row_o     = proc_row_q;
+    assign out_col_o     = proc_col_q;
 
     exp_lut #(
         .DATA_WIDTH  (DATA_WIDTH),
@@ -163,54 +467,12 @@ module softmax_chunked_engine #(
     );
 
     always_comb begin
-        launch_valid = 1'b0;
-        launch_row = '0;
-        for (int row = 0; row < SM_CTX_COUNT; row++) begin
-            if (!launch_valid && row_ready_q[row]) begin
-                launch_valid = 1'b1;
-                launch_row = ROW_LEN_W'(row);
-            end
-        end
-    end
-
-    always_comb begin
-        max_chunk_comb = MIN_VAL;
-        for (int i = 0; i < SA_DIM; i++) begin
-            automatic int lane_idx;
-            automatic int base_col;
-
-            base_col = int'(proc_max_feed_q) * SA_DIM;
-            lane_idx = base_col + i;
-            if (lane_idx < VECTOR_DIM) begin
-                max_feed_data[i] = row_data_q[proc_row_q][lane_idx];
-                max_feed_mask[i] = !row_pass_q[proc_row_q][lane_idx];
-            end else begin
-                max_feed_data[i] = MIN_VAL;
-                max_feed_mask[i] = 1'b1;
-            end
-
-            if (!max_feed_mask[i] && (max_feed_data[i] > max_chunk_comb))
-                max_chunk_comb = max_feed_data[i];
-        end
-    end
-
-    always_comb begin
         sum_chunk_sum = '0;
         for (int i = 0; i < SA_DIM; i++) begin
-            automatic int lane_idx;
             automatic int abs_diff;
 
-            lane_idx = int'(proc_col_q) + i;
-            if (lane_idx < VECTOR_DIM) begin
-                sum_raw_chunk[i] = row_data_q[proc_row_q][lane_idx];
-                sum_pass_chunk[i] = row_pass_q[proc_row_q][lane_idx];
-            end else begin
-                sum_raw_chunk[i] = '0;
-                sum_pass_chunk[i] = 1'b0;
-            end
-
-            if (sum_pass_chunk[i]) begin
-                abs_diff = int'(proc_row_max_q) - int'(sum_raw_chunk[i]);
+            if (context_pass_i[i]) begin
+                abs_diff = int'(proc_row_max_q) - int'(context_data_i[i]);
                 sum_scaled_chunk[i] = scale_to_lut_domain(abs_diff);
                 sum_chunk_sum = sum_chunk_sum + SUM_WIDTH'(sum_exp_chunk[i]);
             end else begin
@@ -221,20 +483,10 @@ module softmax_chunked_engine #(
 
     always_comb begin
         for (int i = 0; i < SA_DIM; i++) begin
-            automatic int lane_idx;
             automatic int abs_diff;
 
-            lane_idx = int'(proc_col_q) + i;
-            if (lane_idx < VECTOR_DIM) begin
-                drain_raw_chunk[i] = row_data_q[proc_row_q][lane_idx];
-                drain_pass_chunk[i] = row_pass_q[proc_row_q][lane_idx];
-            end else begin
-                drain_raw_chunk[i] = '0;
-                drain_pass_chunk[i] = 1'b0;
-            end
-
-            if (drain_pass_chunk[i]) begin
-                abs_diff = int'(proc_row_max_q) - int'(drain_raw_chunk[i]);
+            if (context_pass_i[i]) begin
+                abs_diff = int'(proc_row_max_q) - int'(context_data_i[i]);
                 drain_scaled_chunk[i] = scale_to_lut_domain(abs_diff);
                 out_data_o[i] = (proc_state_q == PROC_DRAIN) ? $signed(drain_sigma_chunk[i]) : '0;
             end else begin
@@ -246,105 +498,37 @@ module softmax_chunked_engine #(
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            proc_state_q <= PROC_IDLE;
-            proc_row_q <= '0;
-            proc_col_q <= '0;
-            proc_sum_q <= '0;
-            proc_row_max_q <= MIN_VAL;
-            proc_max_feed_q <= '0;
-            drained_row_count_q <= '0;
-            matrix_done_o <= 1'b0;
-            for (int row = 0; row < SM_CTX_COUNT; row++) begin
-                row_ready_q[row] <= 1'b0;
-                for (int idx = 0; idx < VECTOR_DIM; idx++) begin
-                    row_data_q[row][idx] <= '0;
-                    row_pass_q[row][idx] <= 1'b0;
-                end
-            end
-        end else if (start_mat_i) begin
-            proc_state_q <= PROC_IDLE;
-            proc_row_q <= '0;
-            proc_col_q <= '0;
-            proc_sum_q <= '0;
-            proc_row_max_q <= MIN_VAL;
-            proc_max_feed_q <= '0;
-            drained_row_count_q <= '0;
-            matrix_done_o <= 1'b0;
-            for (int row = 0; row < SM_CTX_COUNT; row++) begin
-                row_ready_q[row] <= 1'b0;
-                for (int idx = 0; idx < VECTOR_DIM; idx++) begin
-                    row_data_q[row][idx] <= '0;
-                    row_pass_q[row][idx] <= 1'b0;
-                end
-            end
+            proc_state_q   <= PROC_IDLE;
+            proc_row_q     <= '0;
+            proc_col_q     <= '0;
+            proc_row_max_q <= '0;
+            proc_sum_q     <= '0;
         end else begin
-            matrix_done_o <= 1'b0;
-
-            if (chunk_valid_i) begin
-                for (int i = 0; i < SA_DIM; i++) begin
-                    automatic int lane_idx;
-
-                    lane_idx = int'(chunk_col_i) + i;
-                    if (lane_idx < VECTOR_DIM) begin
-                        row_data_q[chunk_row_i][lane_idx] <= capture_masked_data[i];
-                        row_pass_q[chunk_row_i][lane_idx] <= capture_pass_mask[i];
-                    end
-                end
-
-                if (chunk_col_i >= SM_LAST_COL)
-                    row_ready_q[chunk_row_i] <= 1'b1;
-            end
-
-            case (proc_state_q)
+            unique case (proc_state_q)
                 PROC_IDLE: begin
-                    if (launch_valid) begin
-                        proc_state_q <= PROC_MAX;
-                        proc_row_q <= launch_row;
-                        proc_col_q <= '0;
-                        proc_sum_q <= '0;
-                        proc_row_max_q <= MIN_VAL;
-                        proc_max_feed_q <= '0;
-                    end
-                end
-
-                PROC_MAX: begin
-                    automatic logic signed [DATA_WIDTH-1:0] next_max;
-
-                    next_max = (max_chunk_comb > proc_row_max_q) ? max_chunk_comb : proc_row_max_q;
-                    proc_row_max_q <= next_max;
-
-                    if (proc_max_feed_q == CHUNK_CNT_W'(CHUNK_COUNT - 1)) begin
-                        proc_state_q <= PROC_SUM;
-                        proc_col_q <= '0;
-                        proc_sum_q <= '0;
-                        proc_max_feed_q <= '0;
-                    end else begin
-                        proc_max_feed_q <= proc_max_feed_q + 1'b1;
+                    proc_col_q <= '0;
+                    proc_sum_q <= '0;
+                    if (start_i) begin
+                        proc_state_q   <= PROC_SUM;
+                        proc_row_q     <= start_row_i;
+                        proc_row_max_q <= start_row_max_i;
                     end
                 end
 
                 PROC_SUM: begin
-                    if (proc_col_q >= SM_LAST_COL) begin
+                    proc_sum_q <= proc_sum_q + sum_chunk_sum;
+                    if (proc_col_q >= LAST_COL) begin
                         proc_state_q <= PROC_DRAIN;
-                        proc_col_q <= '0;
-                        proc_sum_q <= proc_sum_q + sum_chunk_sum;
+                        proc_col_q   <= '0;
                     end else begin
                         proc_col_q <= proc_col_q + ROW_LEN_W'(SA_DIM);
-                        proc_sum_q <= proc_sum_q + sum_chunk_sum;
                     end
                 end
 
                 PROC_DRAIN: begin
-                    if (proc_col_q >= SM_LAST_COL) begin
+                    if (proc_col_q >= LAST_COL) begin
                         proc_state_q <= PROC_IDLE;
-                        row_ready_q[proc_row_q] <= 1'b0;
-                        proc_col_q <= '0;
-                        if (drained_row_count_q == $clog2(VECTOR_DIM + 1)'(VECTOR_DIM - 1)) begin
-                            drained_row_count_q <= '0;
-                            matrix_done_o <= 1'b1;
-                        end else begin
-                            drained_row_count_q <= drained_row_count_q + 1'b1;
-                        end
+                        proc_col_q   <= '0;
                     end else begin
                         proc_col_q <= proc_col_q + ROW_LEN_W'(SA_DIM);
                     end
