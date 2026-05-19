@@ -17,12 +17,11 @@ module tb_system_via_top;
     localparam int ACC_WIDTH       = 32;
     localparam int DIM_WIDTH       = 16;
     localparam int SA_DIM          = 16;
-
     localparam int M_DIM           = 49;
-    localparam int MAX_C_DIM           = 192;
-    localparam int MAX_C_MLP_DIM       = 768;
-    localparam int MAX_NUM_HEADS       = 6;
-    localparam int MAX_HEAD_DIM        = 32;
+    localparam int MAX_C_DIM       = 192;
+    localparam int MAX_C_MLP_DIM   = 768;
+    localparam int MAX_NUM_HEADS   = 6;
+    localparam int MAX_HEAD_DIM    = 32;
     localparam int MAX_C_CHUNKS     = MAX_C_DIM / SA_DIM;
     localparam int MAX_C_MLP_CHUNKS = MAX_C_MLP_DIM / SA_DIM;
     localparam int M_TILES      = (M_DIM + SA_DIM - 1) / SA_DIM; // 4
@@ -387,48 +386,13 @@ module tb_system_via_top;
         .DATA_WIDTH      (DATA_WIDTH),
         .ACC_WIDTH       (ACC_WIDTH),
         .DIM_WIDTH       (DIM_WIDTH),
-        .REQUANT_CHANNELS(REQUANT_CHANNELS),
         .SA_DIM          (SA_DIM),
-        .FMIB_DEPTH      (FMIB_DEPTH),
-        .WT_DEPTH        (WT_DEPTH),
-        .BIAS_DEPTH      (BIAS_DEPTH),
-        .OB_DEPTH        (OB_DEPTH),
-        .AB_DEPTH        (AB_DEPTH),
-        .LN_MAX_CHUNKS   (LN_MAX_CHUNKS),
-        .LN_PARAM_DEPTH  (LN_PARAM_DEPTH),
-        .LN_CHUNK_CNT_W  (LN_CHUNK_CNT_W),
-        .LN_PARAM_ADDR_W (LN_PARAM_ADDR_W),
-        .LN_PARAM_ROW_W  (LN_PARAM_ROW_W),
-        .SM_VECTOR_DIM   (SM_VECTOR_DIM),
-        .SM_ROW_LEN_W    (SM_ROW_LEN_W),
         .AXI_LITE_ADDR_W (AXI_LITE_ADDR_W),
         .AXI_LITE_DATA_W (AXI_LITE_DATA_W),
         .AXI_DATA_W      (AXI_DATA_W),
         .AXI_ADDR_W      (AXI_ADDR_W),
         .BUF_ADDR_W      (BUF_ADDR_W),
-        .MAX_BURST_LEN   (MAX_BURST_LEN),
-        // Memory map
-        .FMIB_ROW_STRIDE (FMIB_ROW_STRIDE),
-        .WT_ROW_STRIDE   (WT_ROW_STRIDE),
-        .BIAS_ROW_STRIDE (BIAS_ROW_STRIDE),
-        .OB_ROW_STRIDE   (OB_ROW_STRIDE),
-        .AB_ROW_STRIDE   (AB_ROW_STRIDE),
-        .BIAS_Q_BASE     (BIAS_Q_BASE),
-        .BIAS_K_BASE     (BIAS_K_BASE),
-        .BIAS_V_BASE     (BIAS_V_BASE),
-        .BIAS_PROJ_BASE  (BIAS_PROJ_BASE),
-        .BIAS_M1_BASE    (BIAS_M1_BASE),
-        .BIAS_M2_BASE    (BIAS_M2_BASE),
-        .BIAS_RPB_BASE   (BIAS_RPB_BASE),
-        .OB_ATTN_BASE    (M_DIM * MAX_C_MLP_CHUNKS),
-        .AB_Q_BASE       (AB_Q_BASE),
-        .AB_K_BASE       (AB_K_BASE),
-        .AB_V_BASE       (AB_V_BASE),
-        .AB_S_BASE       (AB_S_BASE),
-        .AB_Z_BASE       (AB_Z_BASE),
-        .AB_N1_BASE      (AB_N1_BASE),
-        .AB_H_BASE       (AB_H_BASE),
-        .AB_OUT_BASE     (AB_OUT_BASE)
+        .MAX_BURST_LEN   (MAX_BURST_LEN)
     ) dut (
         .clk             (clk),
         .rst_n           (rst_n),

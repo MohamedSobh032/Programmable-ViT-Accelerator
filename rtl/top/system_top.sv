@@ -33,23 +33,38 @@ module system_top #(
     parameter int ACC_WIDTH       = 32,
     parameter int DIM_WIDTH       = 16,
     parameter int BIAS_WIDTH      = 32,
-    parameter int REQUANT_CHANNELS = 3072,
     parameter int SA_DIM          = 16,
 
+    // ── Maximum runtime shape envelope (bench formulas mirrored here) ─────
+    parameter int M_MAX           = 49,
+    parameter int C_MAX           = 768,
+    parameter int C_MLP_MAX       = 3072,
+    parameter int HEAD_DIM_MAX    = 32,
+    parameter int SM_VECTOR_DIM   = M_MAX,
+
+    parameter int C_CHUNKS_MAX    = (C_MAX + SA_DIM - 1) / SA_DIM,
+    parameter int C_MLP_CHUNKS_MAX = (C_MLP_MAX + SA_DIM - 1) / SA_DIM,
+    parameter int M_TILES_MAX     = (M_MAX + SA_DIM - 1) / SA_DIM,
+    parameter int MAX_NUM_HEADS   = (C_MAX + HEAD_DIM_MAX - 1) / HEAD_DIM_MAX,
+    parameter int RPB_ROW_STRIDE  = ((SM_VECTOR_DIM + SA_DIM - 1) / SA_DIM) * SA_DIM,
+    parameter int RPB_ROW_WORDS   = RPB_ROW_STRIDE / SA_DIM,
+    parameter int RPB_HEAD_WORDS  = SM_VECTOR_DIM * RPB_ROW_WORDS,
+    parameter int REQUANT_CHANNELS = C_MLP_MAX,
+
     // ── via_top BRAM depths (must match processing_core) ────────────────────
-    parameter int FMIB_DEPTH      = 3072,
-    parameter int WT_DEPTH        = 6144,
-    parameter int BIAS_DEPTH      = 1024,
-    parameter int OB_DEPTH        = 18816,
-    parameter int AB_DEPTH        = 37632,
+    parameter int FMIB_DEPTH      = M_TILES_MAX * SA_DIM * C_CHUNKS_MAX,
+    parameter int WT_DEPTH        = 2 * C_MLP_MAX,
+    parameter int BIAS_DEPTH      = 1 << $clog2((1 << $clog2(4 * C_CHUNKS_MAX + C_MLP_CHUNKS_MAX)) + MAX_NUM_HEADS * RPB_HEAD_WORDS),
+    parameter int OB_DEPTH        = 2 * M_MAX * C_MLP_CHUNKS_MAX,
+    parameter int AB_DEPTH        = 4 * M_MAX * C_MLP_CHUNKS_MAX,
 
     // ── Memory map (forwarded to via_top) ────────────────────────────────
     // (declared here so address-width formulas below can use ROW_STRIDE)
-    parameter int FMIB_ROW_STRIDE = SA_DIM,
+    parameter int FMIB_ROW_STRIDE = C_MAX,
     parameter int WT_ROW_STRIDE   = SA_DIM,
-    parameter int BIAS_ROW_STRIDE = 64,
-    parameter int OB_ROW_STRIDE   = SA_DIM,
-    parameter int AB_ROW_STRIDE   = SA_DIM,
+    parameter int BIAS_ROW_STRIDE = RPB_ROW_STRIDE,
+    parameter int OB_ROW_STRIDE   = C_MLP_MAX,
+    parameter int AB_ROW_STRIDE   = C_MLP_MAX,
 
     // BIAS_ADDR_W must mirror via_top's formula: max($clog2(BIAS_DEPTH), $clog2(BIAS_ROW_STRIDE)).
     // When BIAS_ROW_STRIDE > BIAS_DEPTH (e.g. C_MLP=384 > 64-deep bias bram for testing),
@@ -62,12 +77,11 @@ module system_top #(
     parameter int AB_ADDR_W       = $clog2(AB_DEPTH),
 
     // ── LN / SoftMax shape ──────────────────────────────────────────────────
-    parameter int LN_MAX_CHUNKS   = 96,
+    parameter int LN_MAX_CHUNKS   = C_MAX * 2 / SA_DIM,
     parameter int LN_PARAM_DEPTH  = 1024,
     parameter int LN_CHUNK_CNT_W  = $clog2(LN_MAX_CHUNKS + 1),
-    parameter int LN_PARAM_ADDR_W = $clog2(LN_MAX_CHUNKS),
+    parameter int LN_PARAM_ADDR_W = (LN_MAX_CHUNKS > 1) ? $clog2(LN_MAX_CHUNKS) : 1,
     parameter int LN_PARAM_ROW_W  = SA_DIM * (DATA_WIDTH + 16),
-    parameter int SM_VECTOR_DIM   = 49,
     parameter int SM_ROW_LEN_W    = $clog2(SM_VECTOR_DIM + 1),
 
     // ── AXI ─────────────────────────────────────────────────────────────────
@@ -86,22 +100,22 @@ module system_top #(
     // ── Memory map (forwarded to via_top) ────────────────────────────────
     parameter int FMIB_X_BASE     = 0,
     parameter int BIAS_Q_BASE     = 0,
-    parameter int BIAS_K_BASE     = 6,
-    parameter int BIAS_V_BASE     = 12,
-    parameter int BIAS_PROJ_BASE  = 18,
-    parameter int BIAS_M1_BASE    = 24,
-    parameter int BIAS_M2_BASE    = 48,
-    parameter int BIAS_RPB_BASE   = 64,
-    parameter int OB_ATTN_BASE    = 1176,
+    parameter int BIAS_K_BASE     = C_CHUNKS_MAX,
+    parameter int BIAS_V_BASE     = 2 * C_CHUNKS_MAX,
+    parameter int BIAS_PROJ_BASE  = 3 * C_CHUNKS_MAX,
+    parameter int BIAS_M1_BASE    = 4 * C_CHUNKS_MAX,
+    parameter int BIAS_M2_BASE    = 4 * C_CHUNKS_MAX + C_MLP_CHUNKS_MAX,
+    parameter int BIAS_RPB_BASE   = 1 << $clog2(4 * C_CHUNKS_MAX + C_MLP_CHUNKS_MAX),
+    parameter int OB_ATTN_BASE    = M_MAX * C_MLP_CHUNKS_MAX,
     parameter int OB_BASE         = 0,
     parameter int AB_Q_BASE       = 0,
-    parameter int AB_K_BASE       = AB_DEPTH / 4,
-    parameter int AB_V_BASE       = 2 * (AB_DEPTH / 4),
-    parameter int AB_S_BASE       = 3 * (AB_DEPTH / 4),
-    parameter int AB_Z_BASE       = 3 * (AB_DEPTH / 4),
-    parameter int AB_N1_BASE      = 3 * (AB_DEPTH / 4),
+    parameter int AB_K_BASE       = M_MAX * C_MLP_CHUNKS_MAX,
+    parameter int AB_V_BASE       = 2 * (M_MAX * C_MLP_CHUNKS_MAX),
+    parameter int AB_S_BASE       = 3 * (M_MAX * C_MLP_CHUNKS_MAX),
+    parameter int AB_Z_BASE       = 3 * (M_MAX * C_MLP_CHUNKS_MAX),
+    parameter int AB_N1_BASE      = 3 * (M_MAX * C_MLP_CHUNKS_MAX),
     parameter int AB_H_BASE       = AB_Q_BASE,
-    parameter int AB_OUT_BASE     = 3 * (AB_DEPTH / 4)
+    parameter int AB_OUT_BASE     = 3 * (M_MAX * C_MLP_CHUNKS_MAX)
 ) (
     input  logic                          clk,
     input  logic                          rst_n,
@@ -374,10 +388,10 @@ module system_top #(
     // ── control_register_file ───────────────────────────────────────────────
     // =========================================================================
     control_register_file #(
-        .DIM_WIDTH  (DIM_WIDTH),
-        .REQUANT_CHANNELS(REQUANT_CHANNELS),
-        .CFG_ADDR_W (CFG_ADDR_W),
-        .CFG_DATA_W (CFG_DATA_W)
+        .DIM_WIDTH        (DIM_WIDTH),
+        .REQUANT_CHANNELS (REQUANT_CHANNELS),
+        .CFG_ADDR_W       (CFG_ADDR_W),
+        .CFG_DATA_W       (CFG_DATA_W)
     ) u_crf (
         .clk                    (clk),
         .rst_n                  (sys_rst_n),

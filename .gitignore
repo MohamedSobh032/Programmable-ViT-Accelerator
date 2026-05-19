@@ -22,6 +22,7 @@ wlft*
 # Ignore generated Vivado project files
 .Xil
 via_zcu104_system
+via_zedboard_system
 vivado*.log
 vivado*.jou
 *.xpr
