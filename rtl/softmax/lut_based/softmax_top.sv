@@ -10,10 +10,14 @@ module softmax_top #(
 	parameter string EXP_ROM_FILE = "./rtl/softmax/lut_based/exp_lut.mem",
 	parameter string SIGMA_ROM_FILE = "./rtl/softmax/lut_based/sigma_lut.mem"
 ) (
+	input  logic                         clk,
+	input  logic                         rst_n,
+	input  logic                         valid_in,
 	input  logic signed [DATA_WIDTH-1:0] in_data  [VECTOR_DIM-1:0],
 	input  logic                         mask     [VECTOR_DIM-1:0],
 	input  logic signed [31:0]           input_scale_m,
 	input  logic signed [7:0]            input_scale_shift,
+	output logic                         valid_out,
 	output logic [DATA_WIDTH-1:0]        out_data [VECTOR_DIM-1:0]
 );
 	localparam int MAX_CODE = (1 << DATA_WIDTH) - 1;
@@ -25,6 +29,8 @@ module softmax_top #(
 	logic signed [DATA_WIDTH:0]   exp_vec_sum_in   [VECTOR_DIM-1:0];
 	logic signed [SUM_WIDTH-1:0]  exp_sum;
 	logic [DATA_WIDTH-1:0]        sigma_vec        [VECTOR_DIM-1:0];
+	logic                         norm_valid;
+	logic                         exp_sum_valid;
 
 	function automatic logic [DATA_WIDTH-1:0] scale_to_lut_domain(
 		input logic [DATA_WIDTH-1:0] x_abs_raw
@@ -56,8 +62,12 @@ module softmax_top #(
 		.VECTOR_DIM(VECTOR_DIM),
 		.DATA_WIDTH(DATA_WIDTH)
 	) i_softmax_input_vectors (
+		.clk(clk),
+		.rst_n(rst_n),
+		.valid_in(valid_in),
 		.in_data(in_data),
 		.mask(mask),
+		.valid_out(norm_valid),
 		.out_data(softmax_in_vec)
 	);
 
@@ -90,8 +100,12 @@ module softmax_top #(
 		.DATA_WIDTH(DATA_WIDTH + 1),
 		.OUT_WIDTH(SUM_WIDTH)
 	) i_comb_adder_tree (
+		.clk(clk),
+		.rst_n(rst_n),
+		.valid_in(norm_valid),
 		.in_data(exp_vec_sum_in),
 		.mask(mask),
+		.valid_out(exp_sum_valid),
 		.out_sum(exp_sum)
 	);
 
@@ -107,6 +121,8 @@ module softmax_top #(
 		.sum_in(exp_sum[SUM_WIDTH-1:0]),
 		.out_vector(sigma_vec)
 	);
+
+	assign valid_out = exp_sum_valid;
 
 endmodule
 

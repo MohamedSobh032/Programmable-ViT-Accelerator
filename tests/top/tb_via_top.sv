@@ -440,13 +440,13 @@ module tb_via_top;
                  dut.ctrl_nl_in_col,
                  dut.ctrl_nl_out_row,
                  dut.ctrl_nl_out_col);
-        $display("[%0t] WATCHDOG DEBUG: svb_count=%0d svb_row_ready=%0b sm_stream_active=%0b sm_stream_chunk=%0d am_row_valid_out=%0b",
+        $display("[%0t] WATCHDOG DEBUG: sm_score_valid=%0b sm_score_row=%0d sm_score_col=%0d sm_buf_ready=%0b sm_buf_full=%0b",
                  $time,
-                 dut.u_processing_core.u_nl_block.svb_count,
-                 dut.u_processing_core.u_nl_block.svb_row_ready,
-                 dut.u_processing_core.u_nl_block.sm_stream_active,
-                 dut.u_processing_core.u_nl_block.sm_stream_chunk,
-                 dut.u_processing_core.u_nl_block.am_row_valid_out);
+             dut.u_processing_core.softmax_score_out_valid,
+             dut.u_processing_core.softmax_score_out_row,
+             dut.u_processing_core.softmax_score_out_col,
+             dut.sm_buf_first_tile_ready,
+             dut.sm_buf_full);
     endtask
 
     function automatic logic signed [7:0] wt_byte(input int sel, input int index);
@@ -1024,12 +1024,12 @@ module tb_via_top;
                     dbg_z_wr_count <= dbg_z_wr_count + 1;
                 end
                 if (dut.u_processing_core.ctrl_phase_id == 4'd6 && dbg_z_src_count < 2) begin
-                    $display("[DBG] Z_OUT#%0d data0=%0d mode=%0d sm_state=%0d sm_stream=%0b cycle=%0d",
+                    $display("[DBG] Z_OUT#%0d data0=%0d mode=%0d sm_score_valid=%0b sm_score_row=%0d cycle=%0d",
                              dbg_z_src_count,
                              dut.u_processing_core.nl_out_data[0],
                              dut.ctrl_nl_mode,
-                             dut.u_processing_core.u_nl_block.softmax_state_q,
-                             dut.u_processing_core.u_nl_block.sm_stream_active,
+                             dut.u_processing_core.softmax_score_out_valid,
+                             dut.u_processing_core.softmax_score_out_row,
                              cycle_count);
                     dbg_z_src_count <= dbg_z_src_count + 1;
                 end
@@ -1159,36 +1159,12 @@ module tb_via_top;
                          dut.u_processing_core.nl_src_data[15]);
                 dbg_score_chunk_count <= dbg_score_chunk_count + 1;
             end
-
-            if (dut.u_processing_core.u_nl_block.am_row_valid_in) begin
-                for (int elem = 0; elem < SM_VECTOR_DIM; elem++)
-                    dump_debug_lane(dbg_softmax_dispatch_fd, dut.u_processing_core.u_nl_block.svb_dispatch_data[elem]);
-            end
-
-            if (dut.u_processing_core.u_nl_block.am_row_valid_out) begin
-                for (int elem = 0; elem < SM_VECTOR_DIM; elem++) begin
-                    dump_debug_lane(dbg_softmax_am_fd, dut.u_processing_core.u_nl_block.am_data_out[elem]);
-                    dump_debug_lane(dbg_softmax_centered_fd, dut.u_processing_core.u_nl_block.u_softmax.softmax_in_vec[elem]);
-                    if (dbg_softmax_scaled_fd)
-                        $fdisplay(dbg_softmax_scaled_fd, "%02h", dut.u_processing_core.u_nl_block.u_softmax.softmax_in_vec_u[elem]);
-                    if (dbg_softmax_mask_fd)
-                        $fdisplay(dbg_softmax_mask_fd, "%01h", dut.u_processing_core.u_nl_block.sm_mask_in[elem]);
-                end
-                if (dbg_softmax_sum_fd)
-                    $fdisplay(dbg_softmax_sum_fd, "%04h", dut.u_processing_core.u_nl_block.u_softmax.exp_sum);
-                dump_debug_lane(dbg_softmax_max_fd, dut.u_processing_core.u_nl_block.u_softmax.i_softmax_input_vectors.out_max);
-            end
-
-            if (dut.u_processing_core.u_nl_block.softmax_state_q == 3'd3) begin
-                for (int elem = 0; elem < SM_VECTOR_DIM; elem++)
-                    if (dbg_softmax_capture_fd)
-                        $fdisplay(dbg_softmax_capture_fd, "%02h", dut.u_processing_core.u_nl_block.sm_out_unsigned[elem]);
+            if (dut.u_processing_core.softmax_score_out_valid) begin
                 if (dbg_softmax_capture_fd)
-                    $fdisplay(dbg_softmax_capture_fd, "am0=%02h max=%02h centered0=%02h scaled0=%02h",
-                              dut.u_processing_core.u_nl_block.sm_eval_data[0],
-                              dut.u_processing_core.u_nl_block.u_softmax.i_softmax_input_vectors.out_max,
-                              dut.u_processing_core.u_nl_block.u_softmax.softmax_in_vec[0],
-                              dut.u_processing_core.u_nl_block.u_softmax.softmax_in_vec_u[0]);
+                    $fdisplay(dbg_softmax_capture_fd, "row=%0d col=%0d data0=%02h",
+                              dut.u_processing_core.softmax_score_out_row,
+                              dut.u_processing_core.softmax_score_out_col,
+                              dut.u_processing_core.nl_out_data[0]);
             end
 
             if (dut.u_processing_core.ob_wr_en && dut.u_processing_core.requant_phase_id_q == 4'd7) begin

@@ -41,6 +41,7 @@ vlog -sv ./rtl/layer_norm/layer_norm.sv
 vlog -sv ./rtl/attnmask/attnmask.sv
 vlog -sv ./rtl/softmax/lut_based/exp_lut.sv
 vlog -sv ./rtl/softmax/lut_based/sigma_lut.sv
+vlog -sv ./rtl/softmax/lut_based/softmax_chunked_engine.sv
 vlog -sv ./rtl/softmax/lut_based/softmax_input_vectors.sv
 vlog -sv ./rtl/softmax/lut_based/softmax_top.sv
 

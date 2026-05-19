@@ -34,7 +34,10 @@ module non_linear_block #(
     output logic                             nl_busy,
     output logic                             nl_out_valid,
     output logic signed [DATA_WIDTH-1:0]     nl_out_data [SA_DIM],
-    output logic                             softmax_stream_active_o
+    output logic                             softmax_stream_active_o,
+    output logic                             softmax_out_valid_o,
+    output logic [SM_ROW_LEN_W-1:0]          softmax_out_row_o,
+    output logic [SM_ROW_LEN_W-1:0]          softmax_out_col_o
 );
 
     localparam logic [2:0] NL_MODE_PASSTHROUGH = 3'd0;
@@ -42,18 +45,11 @@ module non_linear_block #(
     localparam logic [2:0] NL_MODE_RELU        = 3'd2;
     localparam logic [2:0] NL_MODE_GELU        = 3'd3;
     localparam logic [2:0] NL_MODE_SOFTMAX     = 3'd4;
-    localparam int SM_OUT_CHUNKS = (SM_VECTOR_DIM + SA_DIM - 1) / SA_DIM;
-    localparam int SM_OUT_CHUNK_W = (SM_OUT_CHUNKS > 1) ? $clog2(SM_OUT_CHUNKS) : 1;
+    localparam int SM_CTX_COUNT  = SM_VECTOR_DIM;
+    localparam int SM_WINDOW_SIZE = 7;
+    localparam int SM_SHIFT_SIZE  = 3;
     localparam logic [SM_ROW_LEN_W-1:0] SM_LAST_COL =
         (SM_VECTOR_DIM > SA_DIM) ? SM_ROW_LEN_W'(SM_VECTOR_DIM - SA_DIM) : '0;
-
-    typedef enum logic [2:0] {
-        SOFTMAX_IDLE    = 3'd0,
-        SOFTMAX_WAIT_ROW= 3'd1,
-        SOFTMAX_LATCH   = 3'd2,
-        SOFTMAX_CAPTURE = 3'd3,
-        SOFTMAX_STREAM  = 3'd4
-    } softmax_state_t;
 
     logic signed [DATA_WIDTH-1:0]    nl_pipe_data_q [SA_DIM];
     logic                            nl_pipe_valid_q;
@@ -85,30 +81,35 @@ module non_linear_block #(
     logic                            ln_valid_out;
     logic signed [DATA_WIDTH-1:0]    ln_out [SA_DIM];
 
-    logic signed [DATA_WIDTH-1:0]    sm_row_buf [SM_VECTOR_DIM-1:0];
-    logic signed [DATA_WIDTH-1:0]    svb_dispatch_data [SM_VECTOR_DIM-1:0];
-    logic [SM_ROW_LEN_W-1:0]         svb_count;
-    logic                            svb_row_ready;
+    logic signed [DATA_WIDTH-1:0]    sm_ctx_data_q [SM_CTX_COUNT-1:0][SM_VECTOR_DIM-1:0];
+    logic                            sm_ctx_mask_q [SM_CTX_COUNT-1:0][SM_VECTOR_DIM-1:0];
+    logic                            sm_ctx_ready_q [SM_CTX_COUNT-1:0];
+    logic [SM_ROW_LEN_W-1:0]         sm_capture_row_q;
+    logic [SM_ROW_LEN_W-1:0]         sm_eval_row_q;
+    logic [SM_ROW_LEN_W-1:0]         sm_stream_buf_q;
+    logic [SM_ROW_LEN_W-1:0]         sm_stream_col_q;
+    logic                            sm_eval_pending_q;
+    logic                            sm_stream_active_q;
+    logic                            sm_eval_launch;
+    logic                            sm_eval_valid_out;
+
     logic                            softmax_consume;
     logic                            softmax_can_accept_chunk;
-    logic                            softmax_launch_row;
-    logic                            am_row_valid_in;
-    logic signed [DATA_WIDTH-1:0]    am_data_out [SM_VECTOR_DIM-1:0];
-    logic [SM_VECTOR_DIM-1:0]        am_gating_mask;
-    logic                            am_row_valid_out;
-    logic [DATA_WIDTH-1:0]           sm_stream_buf [SM_VECTOR_DIM-1:0];
-    logic signed [DATA_WIDTH-1:0]    sm_eval_data [SM_VECTOR_DIM-1:0];
-    logic                            sm_eval_mask [SM_VECTOR_DIM-1:0];
-    logic [DATA_WIDTH-1:0]           sm_out_unsigned [SM_VECTOR_DIM-1:0];
-    logic                            sm_mask_in [SM_VECTOR_DIM-1:0];
-    logic [SM_OUT_CHUNK_W-1:0]       sm_stream_chunk;
-    logic                            sm_stream_active;
-    logic                            softmax_last_chunk;
-    softmax_state_t                  softmax_state_q;
-    logic [SM_ROW_LEN_W-1:0]         softmax_row_q;
-    logic [SM_ROW_LEN_W-1:0]         softmax_col_q;
-    logic                            softmax_row_active_q;
-    logic                            softmax_row_ready_q;
+    logic                            softmax_capture_last_chunk;
+    logic                            softmax_stream_last_chunk;
+    logic                            sm_launch_valid;
+    logic [SM_ROW_LEN_W-1:0]         sm_launch_buf;
+
+    logic                            sm_capture_prev_ready;
+    logic                            sm_lane_active [SA_DIM];
+    logic signed [DATA_WIDTH-1:0]    sm_masked_chunk_data [SA_DIM];
+    logic                            sm_masked_chunk_pass [SA_DIM];
+    logic                            sm_capture_lane_valid [SA_DIM];
+    logic                            sm_capture_lane_mask [SA_DIM];
+    logic signed [DATA_WIDTH-1:0]    sm_capture_lane_data [SA_DIM];
+    logic signed [DATA_WIDTH-1:0]    sm_eval_data [SM_VECTOR_DIM];
+    logic                            sm_eval_mask [SM_VECTOR_DIM];
+    logic [DATA_WIDTH-1:0]           sm_out_unsigned [SM_VECTOR_DIM];
 
     assign pipe_is_passthrough = (nl_pipe_mode_q == NL_MODE_PASSTHROUGH);
     assign pipe_is_ln          = (nl_pipe_mode_q == NL_MODE_LAYER_NORM);
@@ -119,13 +120,23 @@ module non_linear_block #(
     assign unary_consume       = nl_pipe_valid_q && (pipe_is_passthrough || pipe_is_relu);
     assign gelu_consume        = nl_pipe_valid_q && pipe_is_gelu;
     assign ln_consume          = nl_pipe_valid_q && pipe_is_ln && ln_ready;
-    assign softmax_can_accept_chunk = !softmax_row_ready_q
-                                   && (!softmax_row_active_q || (nl_pipe_row_q == softmax_row_q));
-    assign softmax_consume     = nl_pipe_valid_q && pipe_is_softmax && softmax_can_accept_chunk;
-    assign nl_pipe_consume     = unary_consume || gelu_consume || ln_consume || softmax_consume;
-    assign nl_pipe_ready       = !nl_pipe_valid_q || nl_pipe_consume;
-    assign nl_pipe_accept      = ctrl_nl_valid && nl_pipe_ready;
-    assign nl_busy             = !nl_pipe_ready;
+
+    assign sm_capture_row_q          = nl_pipe_row_q;
+    assign sm_capture_prev_ready     = sm_ctx_ready_q[sm_capture_row_q];
+    assign softmax_can_accept_chunk  = !sm_capture_prev_ready;
+    assign softmax_consume           = nl_pipe_valid_q && pipe_is_softmax && softmax_can_accept_chunk;
+    assign nl_pipe_consume           = unary_consume || gelu_consume || ln_consume || softmax_consume;
+    assign nl_pipe_ready             = !nl_pipe_valid_q || nl_pipe_consume;
+    assign nl_pipe_accept            = ctrl_nl_valid && nl_pipe_ready;
+    assign nl_busy                   = !nl_pipe_ready;
+
+    assign softmax_capture_last_chunk = (nl_pipe_col_q >= SM_LAST_COL);
+    assign softmax_stream_last_chunk  = (sm_stream_col_q >= SM_LAST_COL);
+    assign sm_eval_launch             = !sm_eval_pending_q && sm_launch_valid;
+    assign softmax_stream_active_o    = sm_eval_pending_q;
+    assign softmax_out_valid_o        = sm_stream_active_q;
+    assign softmax_out_row_o          = sm_stream_buf_q;
+    assign softmax_out_col_o          = sm_stream_col_q;
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -211,143 +222,136 @@ module non_linear_block #(
         .param_beta      (ln_param_beta)
     );
 
-    assign svb_count          = softmax_col_q;
-    assign svb_row_ready      = softmax_row_ready_q;
-    assign softmax_launch_row = (softmax_state_q == SOFTMAX_IDLE) && softmax_row_ready_q;
-    assign am_row_valid_in   = softmax_launch_row;
-    assign softmax_last_chunk = (sm_stream_chunk == SM_OUT_CHUNK_W'(SM_OUT_CHUNKS - 1));
-    assign sm_stream_active  = (softmax_state_q == SOFTMAX_STREAM);
-    assign softmax_stream_active_o = sm_stream_active;
-
     always_comb begin
-        for (int i = 0; i < SM_VECTOR_DIM; i++)
-            svb_dispatch_data[i] = sm_row_buf[i];
-    end
-
-    attnmask #(
-        .VECTOR_SIZE   (SM_VECTOR_DIM),
-        .DATA_WIDTH    (DATA_WIDTH),
-        .WINDOW_SIZE_M (7),
-        .SHIFT_SIZE_S  (3)
-    ) u_attnmask (
-        .clk              (clk),
-        .rst_n            (rst_n),
-        .start_mat        (ctrl_am_start_mat),
-        .use_shift_win    (ctrl_am_use_shift_win),
-        .is_last_row_win  (ctrl_am_is_last_row_win),
-        .is_last_col_win  (ctrl_am_is_last_col_win),
-        .row_valid_in     (am_row_valid_in),
-        .data_in          (svb_dispatch_data),
-        .data_out         (am_data_out),
-        .gating_mask      (am_gating_mask),
-        .row_valid_out    (am_row_valid_out)
-    );
-
-    always_comb begin
-        for (int i = 0; i < SM_VECTOR_DIM; i++)
-            sm_mask_in[i] = ~am_gating_mask[i];
+        for (int i = 0; i < SM_VECTOR_DIM; i++) begin
+            sm_eval_data[i] = sm_ctx_data_q[sm_eval_row_q][i];
+            sm_eval_mask[i] = sm_ctx_mask_q[sm_eval_row_q][i];
+        end
     end
 
     softmax_top #(
         .VECTOR_DIM (SM_VECTOR_DIM),
         .DATA_WIDTH (DATA_WIDTH)
     ) u_softmax (
+        .clk               (clk),
+        .rst_n             (rst_n),
+        .valid_in          (sm_eval_launch),
         .in_data           (sm_eval_data),
         .mask              (sm_eval_mask),
         .input_scale_m     (ctrl_softmax_input_scale_m),
         .input_scale_shift (ctrl_softmax_input_scale_shift),
+        .valid_out         (sm_eval_valid_out),
         .out_data          (sm_out_unsigned)
     );
 
+    always_comb begin
+        for (int i = 0; i < SA_DIM; i++) begin
+            automatic int lane_idx;
+
+            lane_idx = int'(nl_pipe_col_q) + i;
+            sm_lane_active[i] = (lane_idx < SM_VECTOR_DIM);
+        end
+    end
+
+    attnmask_chunk #(
+        .VECTOR_SIZE   (SA_DIM),
+        .DATA_WIDTH    (DATA_WIDTH),
+        .INDEX_WIDTH   (SM_ROW_LEN_W),
+        .WINDOW_SIZE_M (SM_WINDOW_SIZE),
+        .SHIFT_SIZE_S  (SM_SHIFT_SIZE)
+    ) u_attnmask_chunk (
+        .use_shift_win  (ctrl_am_use_shift_win),
+        .is_last_row_win(ctrl_am_is_last_row_win),
+        .is_last_col_win(ctrl_am_is_last_col_win),
+        .row_idx_i      (nl_pipe_row_q),
+        .col_base_i     (nl_pipe_col_q),
+        .lane_active_i  (sm_lane_active),
+        .data_in        (nl_pipe_data_q),
+        .data_out       (sm_masked_chunk_data),
+        .pass_mask_o    (sm_masked_chunk_pass)
+    );
+
+    always_comb begin
+        for (int i = 0; i < SA_DIM; i++) begin
+            sm_capture_lane_valid[i] = sm_masked_chunk_pass[i];
+            sm_capture_lane_mask[i] = !sm_masked_chunk_pass[i];
+            sm_capture_lane_data[i] = sm_masked_chunk_data[i];
+        end
+    end
+
+    always_comb begin
+        sm_launch_valid = 1'b0;
+        sm_launch_buf = '0;
+        for (int row = 0; row < SM_CTX_COUNT; row++) begin
+            if (!sm_launch_valid && sm_ctx_ready_q[row]) begin
+                sm_launch_valid = 1'b1;
+                sm_launch_buf = SM_ROW_LEN_W'(row);
+            end
+        end
+    end
+
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            softmax_state_q      <= SOFTMAX_IDLE;
-            softmax_row_q        <= '0;
-            softmax_col_q        <= '0;
-            softmax_row_active_q <= 1'b0;
-            softmax_row_ready_q  <= 1'b0;
-            sm_stream_chunk      <= '0;
-            for (int i = 0; i < SM_VECTOR_DIM; i++) begin
-                sm_row_buf[i]    <= '0;
-                sm_stream_buf[i] <= '0;
-                sm_eval_data[i]  <= '0;
-                sm_eval_mask[i]  <= 1'b1;
+            sm_eval_row_q      <= '0;
+            sm_stream_buf_q    <= '0;
+            sm_stream_col_q    <= '0;
+            sm_eval_pending_q  <= 1'b0;
+            sm_stream_active_q <= 1'b0;
+            for (int ctx = 0; ctx < SM_CTX_COUNT; ctx++) begin
+                sm_ctx_ready_q[ctx] <= 1'b0;
+                for (int idx = 0; idx < SM_VECTOR_DIM; idx++) begin
+                    sm_ctx_data_q[ctx][idx] <= '0;
+                    sm_ctx_mask_q[ctx][idx] <= 1'b1;
+                end
             end
         end else if (ctrl_am_start_mat) begin
-            softmax_state_q      <= SOFTMAX_IDLE;
-            softmax_row_q        <= '0;
-            softmax_col_q        <= '0;
-            softmax_row_active_q <= 1'b0;
-            softmax_row_ready_q  <= 1'b0;
-            sm_stream_chunk      <= '0;
-            for (int i = 0; i < SM_VECTOR_DIM; i++) begin
-                sm_row_buf[i]    <= '0;
-                sm_stream_buf[i] <= '0;
-                sm_eval_data[i]  <= '0;
-                sm_eval_mask[i]  <= 1'b1;
+            sm_eval_row_q      <= '0;
+            sm_stream_buf_q    <= '0;
+            sm_stream_col_q    <= '0;
+            sm_eval_pending_q  <= 1'b0;
+            sm_stream_active_q <= 1'b0;
+            for (int ctx = 0; ctx < SM_CTX_COUNT; ctx++) begin
+                sm_ctx_ready_q[ctx] <= 1'b0;
+                for (int idx = 0; idx < SM_VECTOR_DIM; idx++) begin
+                    sm_ctx_data_q[ctx][idx] <= '0;
+                    sm_ctx_mask_q[ctx][idx] <= 1'b1;
+                end
             end
         end else begin
             if (softmax_consume) begin
-                if (!softmax_row_active_q || (nl_pipe_row_q != softmax_row_q)) begin
-                    softmax_row_q        <= nl_pipe_row_q;
-                    softmax_row_active_q <= 1'b1;
-                end
-
                 for (int i = 0; i < SA_DIM; i++) begin
-                    if ((int'(nl_pipe_col_q) + i) < SM_VECTOR_DIM)
-                        sm_row_buf[int'(nl_pipe_col_q) + i] <= nl_pipe_data_q[i];
+                    automatic int lane_idx;
+
+                    lane_idx = int'(nl_pipe_col_q) + i;
+                    if (lane_idx < SM_VECTOR_DIM) begin
+                        sm_ctx_data_q[sm_capture_row_q][lane_idx] <= sm_capture_lane_data[i];
+                        sm_ctx_mask_q[sm_capture_row_q][lane_idx] <= !sm_capture_lane_valid[i];
+                    end
                 end
 
-                if (nl_pipe_col_q >= SM_LAST_COL) begin
-                    softmax_col_q       <= '0;
-                    softmax_row_ready_q <= 1'b1;
-                end else begin
-                    softmax_col_q <= nl_pipe_col_q + SM_ROW_LEN_W'(SA_DIM);
-                end
+                if (softmax_capture_last_chunk)
+                    sm_ctx_ready_q[sm_capture_row_q] <= 1'b1;
             end
 
-            unique case (softmax_state_q)
-                SOFTMAX_IDLE: begin
-                    sm_stream_chunk <= '0;
-                    if (softmax_launch_row) begin
-                        softmax_state_q      <= SOFTMAX_WAIT_ROW;
-                        softmax_row_active_q <= 1'b0;
-                        softmax_row_ready_q  <= 1'b0;
-                        softmax_col_q        <= '0;
-                    end
+            if (!sm_eval_pending_q) begin
+                if (sm_launch_valid) begin
+                    sm_eval_pending_q <= 1'b1;
+                    sm_eval_row_q <= sm_launch_buf;
                 end
-                SOFTMAX_WAIT_ROW: begin
-                    sm_stream_chunk <= '0;
-                    if (am_row_valid_out)
-                        softmax_state_q <= SOFTMAX_LATCH;
+            end else if (!sm_stream_active_q) begin
+                if (sm_eval_valid_out) begin
+                    sm_stream_active_q <= 1'b1;
+                    sm_stream_buf_q <= sm_eval_row_q;
+                    sm_stream_col_q <= '0;
                 end
-                SOFTMAX_LATCH: begin
-                    sm_stream_chunk <= '0;
-                    for (int i = 0; i < SM_VECTOR_DIM; i++) begin
-                        sm_eval_data[i] <= am_data_out[i];
-                        sm_eval_mask[i] <= sm_mask_in[i];
-                    end
-                    softmax_state_q <= SOFTMAX_CAPTURE;
-                end
-                SOFTMAX_CAPTURE: begin
-                    sm_stream_chunk <= '0;
-                    for (int i = 0; i < SM_VECTOR_DIM; i++)
-                        sm_stream_buf[i] <= sm_out_unsigned[i];
-                    softmax_state_q <= SOFTMAX_STREAM;
-                end
-                SOFTMAX_STREAM: begin
-                    if (softmax_last_chunk) begin
-                        softmax_state_q <= SOFTMAX_IDLE;
-                        sm_stream_chunk <= '0;
-                    end else begin
-                        sm_stream_chunk <= sm_stream_chunk + SM_OUT_CHUNK_W'(1);
-                    end
-                end
-                default: begin
-                    softmax_state_q <= SOFTMAX_IDLE;
-                    sm_stream_chunk <= '0;
-                end
-            endcase
+            end else if (softmax_stream_last_chunk) begin
+                sm_eval_pending_q <= 1'b0;
+                sm_stream_active_q <= 1'b0;
+                sm_stream_col_q <= '0;
+                sm_ctx_ready_q[sm_stream_buf_q] <= 1'b0;
+            end else begin
+                sm_stream_col_q <= sm_stream_col_q + SM_ROW_LEN_W'(SA_DIM);
+            end
         end
     end
 
@@ -372,12 +376,14 @@ module non_linear_block #(
             nl_out_valid = 1'b1;
             for (int i = 0; i < SA_DIM; i++)
                 nl_out_data[i] = gelu_out[i];
-        end else if (sm_stream_active) begin
+        end else if (sm_stream_active_q) begin
             nl_out_valid = 1'b1;
             for (int i = 0; i < SA_DIM; i++) begin
-                automatic int sm_idx = int'(sm_stream_chunk) * SA_DIM + i;
-                if (sm_idx < SM_VECTOR_DIM)
-                    nl_out_data[i] = DATA_WIDTH'(sm_stream_buf[sm_idx]);
+                automatic int stream_idx;
+
+                stream_idx = int'(sm_stream_col_q) + i;
+                if ((stream_idx < SM_VECTOR_DIM) && !sm_ctx_mask_q[sm_stream_buf_q][stream_idx])
+                    nl_out_data[i] = DATA_WIDTH'(sm_out_unsigned[stream_idx]);
                 else
                     nl_out_data[i] = '0;
             end
