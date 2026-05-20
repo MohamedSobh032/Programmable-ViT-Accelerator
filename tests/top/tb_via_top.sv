@@ -42,14 +42,14 @@ module tb_via_top;
     localparam int FMIB_ROW_STRIDE = MAX_C_DIM;
     localparam int WT_ROW_STRIDE   = SA_DIM;
     localparam int BIAS_ROW_STRIDE = RPB_ROW_STRIDE;
-    localparam int OB_ROW_STRIDE   = MAX_C_MLP_DIM;
+    localparam int OB_ROW_STRIDE   = MAX_C_DIM;
     localparam int AB_ROW_STRIDE   = MAX_C_DIM;
     localparam int AB_H_ROW_STRIDE = MAX_C_MLP_DIM;
 
     localparam int FMIB_DEPTH = M_TILES * SA_DIM * MAX_C_CHUNKS;
     localparam int WT_DEPTH   = 2 * MAX_C_MLP_DIM;
     localparam int BIAS_DEPTH = (MAX_C_MLP_CHUNKS > RPB_HEAD_WORDS) ? MAX_C_MLP_CHUNKS : RPB_HEAD_WORDS;
-    localparam int OB_DEPTH   = M_DIM * MAX_C_MLP_CHUNKS;
+    localparam int OB_DEPTH   = M_DIM * MAX_C_CHUNKS;
     localparam int OB_ATTN_BASE = 0;
     localparam int AB_C_SLOT_WORDS = M_DIM * MAX_C_CHUNKS;
     localparam int AB_H_SLOT_WORDS = M_DIM * MAX_C_MLP_CHUNKS;

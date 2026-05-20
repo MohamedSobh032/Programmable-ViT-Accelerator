@@ -45,7 +45,7 @@ module tb_system_via_top;
     localparam int FMIB_ROW_STRIDE = MAX_C_DIM;
     localparam int WT_ROW_STRIDE   = SA_DIM;             // PIPO tile-local row stride
     localparam int BIAS_ROW_STRIDE = RPB_ROW_STRIDE;      // 64
-    localparam int OB_ROW_STRIDE   = MAX_C_MLP_DIM;
+    localparam int OB_ROW_STRIDE   = MAX_C_DIM;
     localparam int AB_ROW_STRIDE   = MAX_C_DIM;
     localparam int AB_H_ROW_STRIDE = MAX_C_MLP_DIM;
 
@@ -55,7 +55,7 @@ module tb_system_via_top;
     localparam int BIAS_RPB_BASE = 128;
     localparam int BIAS_TOTAL_CHUNKS = BIAS_RPB_BASE + MAX_NUM_HEADS * RPB_HEAD_WORDS;
     localparam int BIAS_DEPTH = (MAX_C_MLP_CHUNKS > RPB_HEAD_WORDS) ? MAX_C_MLP_CHUNKS : RPB_HEAD_WORDS;
-    localparam int OB_DEPTH   = M_DIM * MAX_C_MLP_CHUNKS;
+    localparam int OB_DEPTH   = M_DIM * MAX_C_CHUNKS;
     localparam int AB_C_SLOT_WORDS = M_DIM * MAX_C_CHUNKS;
     localparam int AB_H_SLOT_WORDS = M_DIM * MAX_C_MLP_CHUNKS;
     localparam int AB_SLOT_WORDS = AB_C_SLOT_WORDS;

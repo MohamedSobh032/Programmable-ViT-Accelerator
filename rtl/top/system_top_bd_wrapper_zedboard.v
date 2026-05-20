@@ -102,8 +102,8 @@ module system_top_bd_wrapper_zedboard (
         .BIAS_WIDTH      (32),
         .SA_DIM          (8),
         .M_MAX           (49),
-        .C_MAX           (96),
-        .C_MLP_MAX       (384),
+        .C_MAX           (768),
+        .C_MLP_MAX       (3072),
         .HEAD_DIM_MAX    (3),
         
         // AXI

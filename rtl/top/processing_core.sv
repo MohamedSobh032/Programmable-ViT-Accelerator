@@ -375,11 +375,7 @@ module processing_core #(
     logic [3:0]                    requant_phase_id_q;
     logic signed [DATA_WIDTH-1:0]  residual_a_data_q [SA_DIM];
     logic signed [DATA_WIDTH-1:0]  residual_a_data_qq [SA_DIM];
-    logic signed [DATA_WIDTH-1:0]  residual_a_data_qqq [SA_DIM];
     logic signed [BIAS_WIDTH-1:0]  post_bias_data_q [SA_DIM];
-    logic signed [BIAS_WIDTH-1:0]  post_bias_data_qq [SA_DIM];
-    logic signed [BIAS_WIDTH-1:0]  post_bias_data_qqq [SA_DIM];
-    logic signed [BIAS_WIDTH-1:0]  post_requant_bias_q [SA_DIM];
     logic                          residual_post_enable;
     logic signed [31:0]            residual_a_multiplier_sel;
     logic [7:0]                    residual_a_shift_sel;
@@ -403,6 +399,23 @@ module processing_core #(
     logic signed [BIAS_WIDTH-1:0]  post_pipe_bias_data_q [SA_DIM];
     logic signed [RESID_PRODUCT_W-1:0] post_pipe_residual_a_product_q [SA_DIM];
     logic signed [RESID_PRODUCT_W-1:0] post_pipe_residual_b_product_q [SA_DIM];
+
+`ifndef SYNTHESIS
+    logic signed [DATA_WIDTH-1:0]  residual_a_data_qqq [SA_DIM];
+    logic signed [BIAS_WIDTH-1:0]  post_bias_data_qq [SA_DIM];
+    logic signed [BIAS_WIDTH-1:0]  post_bias_data_qqq [SA_DIM];
+    logic signed [BIAS_WIDTH-1:0]  post_requant_bias_q [SA_DIM];
+
+    always_comb begin
+        for (int i = 0; i < SA_DIM; i++) begin
+            residual_a_data_qqq[i] = residual_a_data_qq[i];
+            post_bias_data_qq[i]   = post_bias_data_q[i];
+            post_bias_data_qqq[i]  = post_pipe_bias_data_q[i];
+            post_requant_bias_q[i] = post_pipe_bias_data_q[i];
+        end
+    end
+`endif
+
     logic [BIAS_ADDR_W-1:0]        bias_rd_row_addr_sel;
     logic [BIAS_ADDR_W-1:0]        bias_rd_col_addr_sel;
     logic signed [7:0]             ln_z_x_sel;
@@ -411,11 +424,6 @@ module processing_core #(
     logic                          nl_busy_from_nlb;
     assign ab_out_data = ab_rd_b_data;
     assign requant_phase_id_q = requant_phase_qq;
-
-    always_comb begin
-        for (int i = 0; i < SA_DIM; i++)
-            post_requant_bias_q[i] = post_bias_data_qqq[i];
-    end
 
     logic p_s_direct_active;
     always_ff @(posedge clk or negedge rst_n) begin
@@ -772,10 +780,7 @@ module processing_core #(
                 sa_res_data_q[i] <= '0;
                 residual_a_data_q[i] <= '0;
                 residual_a_data_qq[i] <= '0;
-                residual_a_data_qqq[i] <= '0;
                 post_bias_data_q[i] <= '0;
-                post_bias_data_qq[i] <= '0;
-                post_bias_data_qqq[i] <= '0;
             end
         end else begin
             sa_pipe_valid_q    <= sa_res_valid_raw;
@@ -800,10 +805,7 @@ module processing_core #(
                 residual_a_data_q[i] <= ((ctrl_phase_id == P_PROJ) || (ctrl_phase_id == P_MLP_GEMM2))
                                       ? fmib_resid_rd_data[i] : ob_rd_b_data[i];
                 residual_a_data_qq[i] <= residual_a_data_q[i];
-                residual_a_data_qqq[i] <= residual_a_data_qq[i];
                 post_bias_data_q[i] <= bias_rd_data[i];
-                post_bias_data_qq[i] <= post_bias_data_q[i];
-                post_bias_data_qqq[i] <= post_bias_data_qq[i];
             end
         end
     end
@@ -1027,7 +1029,8 @@ module processing_core #(
     end
 
     always_comb begin
-        ob_wr_en        = (sa_res_valid && (post_result_phase_q != P_PROJ)) || ctrl_ob_load_valid_q;
+        ob_wr_en        = (sa_res_valid && (post_result_phase_q != P_PROJ) && (post_result_phase_q != P_MLP_GEMM1))
+                   || ctrl_ob_load_valid_q;
         ob_wr_base_addr = ctrl_ob_load_valid_q ? ob_prefill_base_q : ob_result_base_q;
         ob_wr_row_addr  = ctrl_ob_load_valid_q ? ob_prefill_row_addr_q : ob_result_row_q;
         ob_wr_col_addr  = ctrl_ob_load_valid_q ? ob_prefill_col_addr_q : ob_result_col_q;

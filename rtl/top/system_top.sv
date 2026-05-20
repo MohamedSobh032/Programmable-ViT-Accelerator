@@ -55,7 +55,7 @@ module system_top #(
     parameter int FMIB_DEPTH      = M_TILES_MAX * SA_DIM * C_CHUNKS_MAX,
     parameter int WT_DEPTH        = 2 * C_MLP_MAX,
     parameter int BIAS_DEPTH      = (C_MLP_CHUNKS_MAX > RPB_HEAD_WORDS) ? C_MLP_CHUNKS_MAX : RPB_HEAD_WORDS,
-    parameter int OB_DEPTH        = M_MAX * C_MLP_CHUNKS_MAX,
+    parameter int OB_DEPTH        = M_MAX * C_CHUNKS_MAX,
     parameter int AB_C_SLOT_WORDS = M_MAX * C_CHUNKS_MAX,
     parameter int AB_H_SLOT_WORDS = M_MAX * C_MLP_CHUNKS_MAX,
     parameter int AB_DEPTH        = AB_H_SLOT_WORDS + AB_C_SLOT_WORDS,
@@ -65,7 +65,7 @@ module system_top #(
     parameter int FMIB_ROW_STRIDE = C_MAX,
     parameter int WT_ROW_STRIDE   = SA_DIM,
     parameter int BIAS_ROW_STRIDE = RPB_ROW_STRIDE,
-    parameter int OB_ROW_STRIDE   = C_MLP_MAX,
+    parameter int OB_ROW_STRIDE   = C_MAX,
     parameter int AB_ROW_STRIDE   = C_MAX,
     parameter int AB_H_ROW_STRIDE = C_MLP_MAX,
 
