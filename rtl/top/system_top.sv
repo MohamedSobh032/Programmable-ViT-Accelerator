@@ -54,8 +54,8 @@ module system_top #(
     // ── via_top BRAM depths (must match processing_core) ────────────────────
     parameter int FMIB_DEPTH      = M_TILES_MAX * SA_DIM * C_CHUNKS_MAX,
     parameter int WT_DEPTH        = 2 * C_MLP_MAX,
-    parameter int BIAS_DEPTH      = 1 << $clog2((1 << $clog2(4 * C_CHUNKS_MAX + C_MLP_CHUNKS_MAX)) + MAX_NUM_HEADS * RPB_HEAD_WORDS),
-    parameter int OB_DEPTH        = 2 * M_MAX * C_MLP_CHUNKS_MAX,
+    parameter int BIAS_DEPTH      = (C_MLP_CHUNKS_MAX > RPB_HEAD_WORDS) ? C_MLP_CHUNKS_MAX : RPB_HEAD_WORDS,
+    parameter int OB_DEPTH        = M_MAX * C_MLP_CHUNKS_MAX,
     parameter int AB_DEPTH        = 4 * M_MAX * C_MLP_CHUNKS_MAX,
 
     // ── Memory map (forwarded to via_top) ────────────────────────────────
@@ -66,13 +66,14 @@ module system_top #(
     parameter int OB_ROW_STRIDE   = C_MLP_MAX,
     parameter int AB_ROW_STRIDE   = C_MLP_MAX,
 
-    // BIAS_ADDR_W must mirror via_top's formula: max($clog2(BIAS_DEPTH), $clog2(BIAS_ROW_STRIDE)).
-    // When BIAS_ROW_STRIDE > BIAS_DEPTH (e.g. C_MLP=384 > 64-deep bias bram for testing),
-    // the AGU's coordinate width forces BIAS_ADDR_W up to $clog2(BIAS_ROW_STRIDE).
-    parameter int BIAS_COORD_W    = (BIAS_ROW_STRIDE > 1) ? $clog2(BIAS_ROW_STRIDE) : 1,
+    // Bias ports carry element-space coordinates; the active cache converts
+    // them to a smaller physical word address internally.
+    parameter int BIAS_COORD_W    = (C_MLP_MAX > BIAS_ROW_STRIDE)
+                                  ? ((C_MLP_MAX > 1) ? $clog2(C_MLP_MAX) : 1)
+                                  : ((BIAS_ROW_STRIDE > 1) ? $clog2(BIAS_ROW_STRIDE) : 1),
     parameter int FMIB_ADDR_W     = $clog2(FMIB_DEPTH),
     parameter int WT_ADDR_W       = $clog2(WT_DEPTH),
-    parameter int BIAS_ADDR_W     = ($clog2(BIAS_DEPTH) > BIAS_COORD_W) ? $clog2(BIAS_DEPTH) : BIAS_COORD_W,
+    parameter int BIAS_ADDR_W     = BIAS_COORD_W,
     parameter int OB_ADDR_W       = $clog2(OB_DEPTH),
     parameter int AB_ADDR_W       = $clog2(AB_DEPTH),
 
@@ -106,7 +107,7 @@ module system_top #(
     parameter int BIAS_M1_BASE    = 4 * C_CHUNKS_MAX,
     parameter int BIAS_M2_BASE    = 4 * C_CHUNKS_MAX + C_MLP_CHUNKS_MAX,
     parameter int BIAS_RPB_BASE   = 1 << $clog2(4 * C_CHUNKS_MAX + C_MLP_CHUNKS_MAX),
-    parameter int OB_ATTN_BASE    = M_MAX * C_MLP_CHUNKS_MAX,
+    parameter int OB_ATTN_BASE    = 0,
     parameter int OB_BASE         = 0,
     parameter int AB_Q_BASE       = 0,
     parameter int AB_K_BASE       = M_MAX * C_MLP_CHUNKS_MAX,

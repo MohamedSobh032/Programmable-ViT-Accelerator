@@ -242,6 +242,13 @@ module processing_core #(
     // Internal Signals
     logic signed [DATA_WIDTH-1:0]  fmib_row_rd_data   [SA_DIM];
     logic signed [DATA_WIDTH-1:0]  fmib_resid_rd_data [SA_DIM];
+    logic                          fmib_wr_en_mux;
+    logic                          fmib_wr_mode_mux;
+    logic        [FMIB_ADDR_W-1:0] fmib_wr_base_addr_mux;
+    logic        [FMIB_ADDR_W-1:0] fmib_wr_row_addr_mux;
+    logic        [FMIB_ADDR_W-1:0] fmib_wr_col_addr_mux;
+    logic signed [DATA_WIDTH-1:0]  fmib_wr_data_mux [SA_DIM];
+    logic                          proj_fmib_wr_en;
     logic signed [DATA_WIDTH-1:0]  wt_row_rd_data     [SA_DIM];
     logic signed [DATA_WIDTH-1:0]  sa_a_mux_data      [SA_DIM];
     logic signed [DATA_WIDTH-1:0]  sa_b_mux_data      [SA_DIM];
@@ -380,6 +387,7 @@ module processing_core #(
     logic                          post_pipe_last_q;
     logic                          post_pipe_residual_enable_q;
     logic [3:0]                    post_pipe_phase_q;
+    logic [3:0]                    post_result_phase_q;
     logic [7:0]                    post_pipe_residual_a_shift_q;
     logic [7:0]                    post_pipe_residual_b_shift_q;
     logic signed [DATA_WIDTH-1:0]  post_pipe_residual_out_zero_point_q;
@@ -461,10 +469,10 @@ module processing_core #(
     assign nl_feed_col = (ctrl_phase_id == P_S) ? SM_ROW_LEN_W'(ob_result_col_q) : nl_issue_q.col;
     assign nl_busy = nl_busy_from_nlb || nl_ln_issue_q || nl_ln_issue_qq;
 
-    assign fmib_rd_a_row_addr = (ctrl_ob_load_valid || (nl_ln_mode && !ctrl_norm_stage_is_mlp && ctrl_nl_valid))
+    assign fmib_rd_a_row_addr = (ctrl_ob_load_valid || (nl_ln_mode && ctrl_nl_valid))
                               ? FMIB_ADDR_W'(agu_rd_ob_row_addr)
                               : FMIB_ADDR_W'(sa_a_row_addr);
-    assign fmib_rd_a_col_addr = (ctrl_ob_load_valid || (nl_ln_mode && !ctrl_norm_stage_is_mlp && ctrl_nl_valid))
+    assign fmib_rd_a_col_addr = (ctrl_ob_load_valid || (nl_ln_mode && ctrl_nl_valid))
                               ? FMIB_ADDR_W'(agu_rd_ob_col_addr)
                               : FMIB_ADDR_W'(sa_a_col_addr);
     assign fmib_rd_b_row_addr = ctrl_ob_load_valid ? FMIB_ADDR_W'(agu_rd_ob_row_addr)
@@ -596,6 +604,27 @@ module processing_core #(
         .rd_use_dyadic  (requant_use_dyadic_row)
     );
 
+    assign proj_fmib_wr_en = sa_res_valid && (post_result_phase_q == P_PROJ);
+
+    always_comb begin
+        fmib_wr_en_mux        = fmib_wr_en || proj_fmib_wr_en;
+        fmib_wr_mode_mux      = MODE_COL;
+        fmib_wr_base_addr_mux = fmib_wr_base_addr;
+        fmib_wr_row_addr_mux  = fmib_wr_row_addr;
+        fmib_wr_col_addr_mux  = fmib_wr_col_addr;
+        for (int i = 0; i < SA_DIM; i++)
+            fmib_wr_data_mux[i] = fmib_wr_data[i];
+
+        if (proj_fmib_wr_en) begin
+            fmib_wr_mode_mux      = MODE_ROW;
+            fmib_wr_base_addr_mux = FMIB_ADDR_W'(0);
+            fmib_wr_row_addr_mux  = FMIB_ADDR_W'(ob_result_row_q);
+            fmib_wr_col_addr_mux  = FMIB_ADDR_W'(ob_result_col_q);
+            for (int i = 0; i < SA_DIM; i++)
+                fmib_wr_data_mux[i] = post_requant_data[i];
+        end
+    end
+
     skewed_bram_dp #(
         .DEPTH          (FMIB_DEPTH),
         .WIDTH_ELEMENTS (SA_DIM),
@@ -605,11 +634,12 @@ module processing_core #(
         .WRITE_COL_MAJOR(1'b1)
     ) u_fmib (
         .clk             (clk),
-        .wr_en           (fmib_wr_en),
-        .base_wr_addr    (fmib_wr_base_addr),
-        .row_wr_addr     (fmib_wr_row_addr),
-        .col_wr_addr     (fmib_wr_col_addr),
-        .wr_data         (fmib_wr_data),
+        .wr_en           (fmib_wr_en_mux),
+        .wr_mode         (fmib_wr_mode_mux),
+        .base_wr_addr    (fmib_wr_base_addr_mux),
+        .row_wr_addr     (fmib_wr_row_addr_mux),
+        .col_wr_addr     (fmib_wr_col_addr_mux),
+        .wr_data         (fmib_wr_data_mux),
         .rd_a_mode       (agu_rd_fmib_mode),
         .base_rd_a_addr  (agu_rd_fmib_base),
         .row_rd_a_addr   (fmib_rd_a_row_addr),
@@ -645,11 +675,11 @@ module processing_core #(
         .rd_data    (wt_row_rd_data)
     );
 
-    bram_sp_top #(
-        .DEPTH          (BIAS_DEPTH),
+    bias_active_cache #(
+        .CACHE_DEPTH    (BIAS_DEPTH),
         .WIDTH_ELEMENTS (SA_DIM),
         .DATA_WIDTH     (BIAS_WIDTH),
-        .ADDR_WIDTH     (BIAS_ADDR_W),
+        .COORD_ADDR_W   (BIAS_ADDR_W),
         .ROW_STRIDE     (BIAS_ROW_STRIDE)
     ) u_bias_buf (
         .clk          (clk),
@@ -758,7 +788,8 @@ module processing_core #(
             requant_ob_col_qq  <= requant_ob_col_q;
             for (int i = 0; i < SA_DIM; i++) begin
                 sa_res_data_q[i] <= sa_res_data[i];
-                residual_a_data_q[i] <= (ctrl_phase_id == P_PROJ) ? fmib_resid_rd_data[i] : ob_rd_b_data[i];
+                residual_a_data_q[i] <= ((ctrl_phase_id == P_PROJ) || (ctrl_phase_id == P_MLP_GEMM2))
+                                      ? fmib_resid_rd_data[i] : ob_rd_b_data[i];
                 residual_a_data_qq[i] <= residual_a_data_q[i];
                 residual_a_data_qqq[i] <= residual_a_data_qq[i];
                 post_bias_data_q[i] <= bias_rd_data[i];
@@ -933,6 +964,7 @@ module processing_core #(
         if (!rst_n) begin
             sa_res_valid     <= 1'b0;
             sa_res_last      <= 1'b0;
+            post_result_phase_q <= '0;
             ob_result_base_q <= '0;
             ob_result_row_q  <= '0;
             ob_result_col_q  <= '0;
@@ -941,6 +973,7 @@ module processing_core #(
         end else begin
             sa_res_valid     <= post_pipe_valid_q;
             sa_res_last      <= post_pipe_last_q;
+            post_result_phase_q <= post_pipe_phase_q;
             ob_result_base_q <= post_pipe_ob_base_q;
             ob_result_row_q  <= post_pipe_ob_row_q;
             ob_result_col_q  <= post_pipe_ob_col_q;
@@ -985,7 +1018,7 @@ module processing_core #(
     end
 
     always_comb begin
-        ob_wr_en        = sa_res_valid || ctrl_ob_load_valid_q;
+        ob_wr_en        = (sa_res_valid && (post_result_phase_q != P_PROJ)) || ctrl_ob_load_valid_q;
         ob_wr_base_addr = ctrl_ob_load_valid_q ? ob_prefill_base_q : ob_result_base_q;
         ob_wr_row_addr  = ctrl_ob_load_valid_q ? ob_prefill_row_addr_q : ob_result_row_q;
         ob_wr_col_addr  = ctrl_ob_load_valid_q ? ob_prefill_col_addr_q : ob_result_col_q;
@@ -1004,7 +1037,7 @@ module processing_core #(
         end else if (nl_post_selected_q) begin
             for (int i = 0; i < SA_DIM; i++)
                 nl_src_data[i] = nl_post_data_q[i];
-        end else if (nl_ln_mode && !ctrl_norm_stage_is_mlp) begin
+        end else if (nl_ln_mode) begin
             for (int i = 0; i < SA_DIM; i++)
                 nl_src_data[i] = fmib_row_rd_data[i];
         end else begin
@@ -1139,6 +1172,7 @@ module processing_core #(
         .clk             (clk),
         // Write port: NL block output → AB.
         .wr_en           (ab_wr_en),
+        .wr_mode         (MODE_ROW),
         .base_wr_addr    (ab_wr_base_addr),
         .row_wr_addr     (ab_wr_row_addr),
         .col_wr_addr     (ab_wr_col_addr),

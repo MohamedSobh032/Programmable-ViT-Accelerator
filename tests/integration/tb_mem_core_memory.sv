@@ -620,22 +620,22 @@ module tb_mem_core_memory;
 
     function automatic byte peek_bias(input int bank, input int addr);
         case (bank)
-            0:  return byte'(u_pc.u_bias_buf.u_bram_sp.g_bank[0].mem[addr]);
-            1:  return byte'(u_pc.u_bias_buf.u_bram_sp.g_bank[1].mem[addr]);
-            2:  return byte'(u_pc.u_bias_buf.u_bram_sp.g_bank[2].mem[addr]);
-            3:  return byte'(u_pc.u_bias_buf.u_bram_sp.g_bank[3].mem[addr]);
-            4:  return byte'(u_pc.u_bias_buf.u_bram_sp.g_bank[4].mem[addr]);
-            5:  return byte'(u_pc.u_bias_buf.u_bram_sp.g_bank[5].mem[addr]);
-            6:  return byte'(u_pc.u_bias_buf.u_bram_sp.g_bank[6].mem[addr]);
-            7:  return byte'(u_pc.u_bias_buf.u_bram_sp.g_bank[7].mem[addr]);
-            8:  return byte'(u_pc.u_bias_buf.u_bram_sp.g_bank[8].mem[addr]);
-            9:  return byte'(u_pc.u_bias_buf.u_bram_sp.g_bank[9].mem[addr]);
-            10: return byte'(u_pc.u_bias_buf.u_bram_sp.g_bank[10].mem[addr]);
-            11: return byte'(u_pc.u_bias_buf.u_bram_sp.g_bank[11].mem[addr]);
-            12: return byte'(u_pc.u_bias_buf.u_bram_sp.g_bank[12].mem[addr]);
-            13: return byte'(u_pc.u_bias_buf.u_bram_sp.g_bank[13].mem[addr]);
-            14: return byte'(u_pc.u_bias_buf.u_bram_sp.g_bank[14].mem[addr]);
-            15: return byte'(u_pc.u_bias_buf.u_bram_sp.g_bank[15].mem[addr]);
+            0:  return byte'(u_pc.u_bias_buf.g_lane[0].mem[addr]);
+            1:  return byte'(u_pc.u_bias_buf.g_lane[1].mem[addr]);
+            2:  return byte'(u_pc.u_bias_buf.g_lane[2].mem[addr]);
+            3:  return byte'(u_pc.u_bias_buf.g_lane[3].mem[addr]);
+            4:  return byte'(u_pc.u_bias_buf.g_lane[4].mem[addr]);
+            5:  return byte'(u_pc.u_bias_buf.g_lane[5].mem[addr]);
+            6:  return byte'(u_pc.u_bias_buf.g_lane[6].mem[addr]);
+            7:  return byte'(u_pc.u_bias_buf.g_lane[7].mem[addr]);
+            8:  return byte'(u_pc.u_bias_buf.g_lane[8].mem[addr]);
+            9:  return byte'(u_pc.u_bias_buf.g_lane[9].mem[addr]);
+            10: return byte'(u_pc.u_bias_buf.g_lane[10].mem[addr]);
+            11: return byte'(u_pc.u_bias_buf.g_lane[11].mem[addr]);
+            12: return byte'(u_pc.u_bias_buf.g_lane[12].mem[addr]);
+            13: return byte'(u_pc.u_bias_buf.g_lane[13].mem[addr]);
+            14: return byte'(u_pc.u_bias_buf.g_lane[14].mem[addr]);
+            15: return byte'(u_pc.u_bias_buf.g_lane[15].mem[addr]);
             default: return '0;
         endcase
     endfunction

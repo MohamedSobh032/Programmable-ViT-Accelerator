@@ -23,8 +23,8 @@ module via_top #(
 
     parameter int FMIB_DEPTH      = 384,
     parameter int WT_DEPTH        = 768,
-    parameter int BIAS_DEPTH      = 1024,
-    parameter int OB_DEPTH        = 2352,
+    parameter int BIAS_DEPTH      = 196,
+    parameter int OB_DEPTH        = 1176,
     parameter int AB_DEPTH        = 441,
 
     parameter int FMIB_ROW_STRIDE = SA_DIM,
@@ -35,8 +35,10 @@ module via_top #(
 
     parameter int FMIB_ADDR_W     = $clog2(FMIB_DEPTH),
     parameter int WT_ADDR_W       = $clog2(WT_DEPTH),
-    parameter int BIAS_COORD_W    = (BIAS_ROW_STRIDE > 1) ? $clog2(BIAS_ROW_STRIDE) : 1,
-    parameter int BIAS_ADDR_W     = ($clog2(BIAS_DEPTH) > BIAS_COORD_W) ? $clog2(BIAS_DEPTH) : BIAS_COORD_W,
+    parameter int BIAS_COORD_W    = (REQUANT_CHANNELS > BIAS_ROW_STRIDE)
+                                  ? ((REQUANT_CHANNELS > 1) ? $clog2(REQUANT_CHANNELS) : 1)
+                                  : ((BIAS_ROW_STRIDE > 1) ? $clog2(BIAS_ROW_STRIDE) : 1),
+    parameter int BIAS_ADDR_W     = BIAS_COORD_W,
     parameter int OB_ADDR_W       = $clog2(OB_DEPTH),
     parameter int AB_ADDR_W       = $clog2(AB_DEPTH),
 
@@ -68,7 +70,7 @@ module via_top #(
 
     // Output Buffer slots
     parameter int OB_BASE         = 0,
-    parameter int OB_ATTN_BASE    = 1176,
+    parameter int OB_ATTN_BASE    = 0,
 
     // Activation Buffer slots
     parameter int AB_Q_BASE       = 0,

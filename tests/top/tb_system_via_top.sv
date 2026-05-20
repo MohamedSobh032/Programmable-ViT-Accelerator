@@ -53,8 +53,8 @@ module tb_system_via_top;
     // BIAS buffer holds Q/K/V/PROJ/MLP biases plus per-head RPB matrices.
     localparam int BIAS_RPB_BASE = 128;
     localparam int BIAS_TOTAL_CHUNKS = BIAS_RPB_BASE + MAX_NUM_HEADS * RPB_HEAD_WORDS;
-    localparam int BIAS_DEPTH = 1 << $clog2(BIAS_TOTAL_CHUNKS);
-    localparam int OB_DEPTH   = 2 * M_DIM * MAX_C_MLP_CHUNKS;
+    localparam int BIAS_DEPTH = (MAX_C_MLP_CHUNKS > RPB_HEAD_WORDS) ? MAX_C_MLP_CHUNKS : RPB_HEAD_WORDS;
+    localparam int OB_DEPTH   = M_DIM * MAX_C_MLP_CHUNKS;
     localparam int AB_SLOT_WORDS = M_DIM * MAX_C_MLP_CHUNKS;
     localparam int AB_DEPTH   = 4 * AB_SLOT_WORDS;
 
@@ -387,6 +387,12 @@ module tb_system_via_top;
         .ACC_WIDTH       (ACC_WIDTH),
         .DIM_WIDTH       (DIM_WIDTH),
         .SA_DIM          (SA_DIM),
+        .M_MAX           (M_DIM),
+        .C_MAX           (MAX_C_DIM),
+        .C_MLP_MAX       (MAX_C_MLP_DIM),
+        .HEAD_DIM_MAX    (MAX_HEAD_DIM),
+        .SM_VECTOR_DIM   (SM_VECTOR_DIM),
+        .REQUANT_CHANNELS(REQUANT_CHANNELS),
         .AXI_LITE_ADDR_W (AXI_LITE_ADDR_W),
         .AXI_LITE_DATA_W (AXI_LITE_DATA_W),
         .AXI_DATA_W      (AXI_DATA_W),

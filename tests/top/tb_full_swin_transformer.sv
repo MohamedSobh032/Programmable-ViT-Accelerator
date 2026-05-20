@@ -50,7 +50,7 @@ module system_top_stage_node #(
     parameter int BIAS_M1_BASE     = 24,
     parameter int BIAS_M2_BASE     = 48,
     parameter int BIAS_RPB_BASE    = 64,
-    parameter int OB_ATTN_BASE     = 1176,
+    parameter int OB_ATTN_BASE     = 0,
     parameter int AB_Q_BASE        = 0,
     parameter int AB_K_BASE        = 1176,
     parameter int AB_V_BASE        = 2352,
@@ -453,15 +453,15 @@ module tb_full_swin_transformer;
     localparam int S2_BIAS_RPB_BASE = 1 << $clog2(4 * S2_C_CHUNKS + S2_C_MLP_CHUNKS);
     localparam int S3_BIAS_RPB_BASE = 1 << $clog2(4 * S3_C_CHUNKS + S3_C_MLP_CHUNKS);
 
-    localparam int S0_BIAS_DEPTH = 1 << $clog2(S0_BIAS_RPB_BASE + S0_NUM_HEADS * RPB_HEAD_WORDS);
-    localparam int S1_BIAS_DEPTH = 1 << $clog2(S1_BIAS_RPB_BASE + S1_NUM_HEADS * RPB_HEAD_WORDS);
-    localparam int S2_BIAS_DEPTH = 1 << $clog2(S2_BIAS_RPB_BASE + S2_NUM_HEADS * RPB_HEAD_WORDS);
-    localparam int S3_BIAS_DEPTH = 1 << $clog2(S3_BIAS_RPB_BASE + S3_NUM_HEADS * RPB_HEAD_WORDS);
+    localparam int S0_BIAS_DEPTH = (S0_C_MLP_CHUNKS > RPB_HEAD_WORDS) ? S0_C_MLP_CHUNKS : RPB_HEAD_WORDS;
+    localparam int S1_BIAS_DEPTH = (S1_C_MLP_CHUNKS > RPB_HEAD_WORDS) ? S1_C_MLP_CHUNKS : RPB_HEAD_WORDS;
+    localparam int S2_BIAS_DEPTH = (S2_C_MLP_CHUNKS > RPB_HEAD_WORDS) ? S2_C_MLP_CHUNKS : RPB_HEAD_WORDS;
+    localparam int S3_BIAS_DEPTH = (S3_C_MLP_CHUNKS > RPB_HEAD_WORDS) ? S3_C_MLP_CHUNKS : RPB_HEAD_WORDS;
 
-    localparam int S0_OB_DEPTH    = 2 * MAX_M_DIM * S0_C_MLP_CHUNKS;
-    localparam int S1_OB_DEPTH    = 2 * MAX_M_DIM * S1_C_MLP_CHUNKS;
-    localparam int S2_OB_DEPTH    = 2 * MAX_M_DIM * S2_C_MLP_CHUNKS;
-    localparam int S3_OB_DEPTH    = 2 * MAX_M_DIM * S3_C_MLP_CHUNKS;
+    localparam int S0_OB_DEPTH    = MAX_M_DIM * S0_C_MLP_CHUNKS;
+    localparam int S1_OB_DEPTH    = MAX_M_DIM * S1_C_MLP_CHUNKS;
+    localparam int S2_OB_DEPTH    = MAX_M_DIM * S2_C_MLP_CHUNKS;
+    localparam int S3_OB_DEPTH    = MAX_M_DIM * S3_C_MLP_CHUNKS;
 
     localparam int S0_AB_SLOT_WORDS = MAX_M_DIM * S0_C_MLP_CHUNKS;
     localparam int S1_AB_SLOT_WORDS = MAX_M_DIM * S1_C_MLP_CHUNKS;
@@ -1745,7 +1745,7 @@ module tb_full_swin_transformer;
         .BIAS_M1_BASE     (4 * S3_C_CHUNKS),
         .BIAS_M2_BASE     (4 * S3_C_CHUNKS + S3_C_MLP_CHUNKS),
         .BIAS_RPB_BASE    (S3_BIAS_RPB_BASE),
-        .OB_ATTN_BASE     (MAX_M_DIM * S3_C_MLP_CHUNKS),
+        .OB_ATTN_BASE     (0),
         .AB_Q_BASE        (0),
         .AB_K_BASE        (S3_AB_SLOT_WORDS),
         .AB_V_BASE        (2 * S3_AB_SLOT_WORDS),

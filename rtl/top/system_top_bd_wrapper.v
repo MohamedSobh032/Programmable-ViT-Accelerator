@@ -102,13 +102,13 @@ module system_top_bd_wrapper (
         // BRAM depths
         .FMIB_DEPTH      (384),     // M_TILES*SA_DIM*C_CHUNKS = 4*16*6
         .WT_DEPTH        (9216),    // C_MLP_DIM*C_MLP_CHUNKS  = 384*24
-        .BIAS_DEPTH      (64),
-        .OB_DEPTH        (2352),    // 2*M_DIM*C_MLP_CHUNKS    = 2*49*24
+        .BIAS_DEPTH      (196),
+        .OB_DEPTH        (1176),    // M_DIM*C_MLP_CHUNKS      = 49*24
         .AB_DEPTH        (9408),    // 8*AB_SLOT_WORDS         = 8*1176
         // Row strides
         .FMIB_ROW_STRIDE (96),      // C_DIM
         .WT_ROW_STRIDE   (384),     // C_MLP_DIM
-        .BIAS_ROW_STRIDE (384),     // C_MLP_DIM
+        .BIAS_ROW_STRIDE (64),      // padded RPB row stride
         .OB_ROW_STRIDE   (384),     // C_MLP_DIM
         .AB_ROW_STRIDE   (384),     // C_MLP_DIM
         // LN / SoftMax shape

@@ -13,6 +13,7 @@ module skewed_bram_dp #(
     // its column-write transpose and AB can stay row-major without a live
     // wr_mode mux on the datapath.
     input  logic                            wr_en,
+    input  logic                            wr_mode,
     input  logic [ADDR_WIDTH-1:0]           base_wr_addr,
     input  logic [ADDR_WIDTH-1:0]           row_wr_addr,
     input  logic [ADDR_WIDTH-1:0]           col_wr_addr,
@@ -99,7 +100,7 @@ module skewed_bram_dp #(
             rd_b_lane_idx = BANK_ID - rd_b_offset;
 
             wr_addr_bank = lane_word_addr(
-                WRITE_COL_MAJOR ? MODE_COL : MODE_ROW,
+                wr_mode,
                 base_wr_addr,
                 row_wr_addr,
                 col_wr_addr,

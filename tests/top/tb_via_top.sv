@@ -47,18 +47,16 @@ module tb_via_top;
 
     localparam int FMIB_DEPTH = M_TILES * SA_DIM * MAX_C_CHUNKS;
     localparam int WT_DEPTH   = 2 * MAX_C_MLP_DIM;
-    localparam int BIAS_DEPTH = 1 << $clog2(BIAS_TOTAL_CHUNKS);
-    localparam int OB_ROW_WORDS = OB_ROW_STRIDE / SA_DIM;
-    localparam int OB_ATTN_WORDS = M_DIM * OB_ROW_WORDS;
-    localparam int OB_DEPTH   = M_DIM * MAX_C_MLP_CHUNKS + OB_ATTN_WORDS;
-    localparam int OB_ATTN_BASE = M_DIM * MAX_C_MLP_CHUNKS;
+    localparam int BIAS_DEPTH = (MAX_C_MLP_CHUNKS > RPB_HEAD_WORDS) ? MAX_C_MLP_CHUNKS : RPB_HEAD_WORDS;
+    localparam int OB_DEPTH   = M_DIM * MAX_C_MLP_CHUNKS;
+    localparam int OB_ATTN_BASE = 0;
     localparam int AB_SLOT_WORDS = M_DIM * MAX_C_MLP_CHUNKS;
     localparam int AB_DEPTH   = 4 * AB_SLOT_WORDS;
 
     localparam int FMIB_ADDR_W = $clog2(FMIB_DEPTH);
     localparam int WT_ADDR_W   = $clog2(WT_DEPTH);
-    localparam int BIAS_COORD_W = (BIAS_ROW_STRIDE > 1) ? $clog2(BIAS_ROW_STRIDE) : 1;
-    localparam int BIAS_ADDR_W = ($clog2(BIAS_DEPTH) > BIAS_COORD_W) ? $clog2(BIAS_DEPTH) : BIAS_COORD_W;
+    localparam int BIAS_COORD_W = (MAX_C_MLP_DIM > BIAS_ROW_STRIDE) ? $clog2(MAX_C_MLP_DIM) : $clog2(BIAS_ROW_STRIDE);
+    localparam int BIAS_ADDR_W = BIAS_COORD_W;
     localparam int OB_ADDR_W   = $clog2(OB_DEPTH);
     localparam int AB_ADDR_W   = $clog2(AB_DEPTH);
 
@@ -1143,12 +1141,12 @@ module tb_via_top;
                          dut.u_processing_core.sa_res_col_addr_q,
                          dut.u_processing_core.bias_rd_row_addr_sel,
                          dut.agu_rd_bias_base,
-                         dut.u_processing_core.u_bias_buf.u_bram_sp.rd_addr[0],
-                         dut.u_processing_core.u_bias_buf.u_bram_sp.rd_bank[0],
-                         dut.u_processing_core.u_bias_buf.u_bram_sp.rd_bank_q[0],
-                         dut.u_processing_core.u_bias_buf.u_bram_sp.g_bank[2].bank_rd_addr_sel,
-                         dut.u_processing_core.u_bias_buf.u_bram_sp.g_bank[2].rd_q,
-                         dut.u_processing_core.u_bias_buf.u_bram_sp.g_bank[2].mem[72],
+                         dut.u_processing_core.u_bias_buf.rd_phys_addr,
+                         0,
+                         0,
+                         dut.u_processing_core.u_bias_buf.rd_phys_addr,
+                         dut.u_processing_core.u_bias_buf.g_lane[2].rd_q,
+                         dut.u_processing_core.u_bias_buf.g_lane[2].mem[72],
                          dut.u_processing_core.bias_rd_data[0],
                          dut.u_processing_core.bias_rd_data[15],
                          dut.u_processing_core.post_requant_bias_q[0],
@@ -1407,10 +1405,10 @@ module tb_via_top;
         end
         if (head_id == 0) begin
             $display("[DBG] RPB_STORE head0 lane0 rows0..3 = %0d %0d %0d %0d",
-                     dut.u_processing_core.u_bias_buf.u_bram_sp.g_bank[0].mem[BIAS_RPB_BASE],
-                     dut.u_processing_core.u_bias_buf.u_bram_sp.g_bank[1].mem[BIAS_RPB_BASE + 4],
-                     dut.u_processing_core.u_bias_buf.u_bram_sp.g_bank[2].mem[BIAS_RPB_BASE + 8],
-                     dut.u_processing_core.u_bias_buf.u_bram_sp.g_bank[3].mem[BIAS_RPB_BASE + 12]);
+                     dut.u_processing_core.u_bias_buf.g_lane[0].mem[0],
+                     dut.u_processing_core.u_bias_buf.g_lane[0].mem[4],
+                     dut.u_processing_core.u_bias_buf.g_lane[0].mem[8],
+                     dut.u_processing_core.u_bias_buf.g_lane[0].mem[12]);
         end
         @(negedge clk);
         bias_wr_en = 1'b0;
