@@ -1146,7 +1146,6 @@ module processing_core #(
         .phase_id_i             (ctrl_phase_id),
         .base_feed_valid_i      (wt_feed_valid),
         .ctrl_sm_buf_read_a_i   (ctrl_sm_buf_read_a),
-        .score_base_capture_i   (agu_wr_ab_base),
         .score_rd_base_default_i(ab_rd_a_base_default),
         .score_rd_col_default_i (ab_rd_a_col_default),
         .sa_a_col_addr_i        (AB_ADDR_W'(sa_a_col_addr)),

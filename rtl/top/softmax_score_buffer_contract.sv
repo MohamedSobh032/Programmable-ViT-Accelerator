@@ -12,7 +12,6 @@ module softmax_score_buffer_contract #(
     input  logic [3:0]                   phase_id_i,
     input  logic                         base_feed_valid_i,
     input  logic                         ctrl_sm_buf_read_a_i,
-    input  logic [AB_ADDR_W-1:0]         score_base_capture_i,
     input  logic [AB_ADDR_W-1:0]         score_rd_base_default_i,
     input  logic [AB_ADDR_W-1:0]         score_rd_col_default_i,
     input  logic [AB_ADDR_W-1:0]         sa_a_col_addr_i,
@@ -44,9 +43,11 @@ module softmax_score_buffer_contract #(
         (SM_VECTOR_DIM > SA_DIM) ? SM_ROW_LEN_W'(SM_VECTOR_DIM - SA_DIM) : '0;
 
     logic [AB_ADDR_W-1:0] score_base_q;
+    logic [AB_ADDR_W-1:0] score_base_active;
     logic                 score_write_beat;
 
     assign score_write_beat = score_out_valid_i;
+    assign score_base_active = (phase_id_i == P_S) ? normal_wr_base_i : score_base_q;
     assign sa_feed_valid_o  = base_feed_valid_i && !((phase_id_i == P_S) && score_active_i);
     assign nl_out_valid_o   = nl_out_valid_i && !score_write_beat;
     assign ab_wr_en_o       = score_write_beat || (nl_out_valid_i && !score_write_beat);
@@ -63,7 +64,7 @@ module softmax_score_buffer_contract #(
 
     always_comb begin
         if (score_write_beat) begin
-            ab_wr_base_o = score_base_q;
+            ab_wr_base_o = score_base_active;
             ab_wr_row_o  = AB_ADDR_W'(score_out_row_i);
             ab_wr_col_o  = AB_ADDR_W'(SM_SCORE_COL_BASE) + AB_ADDR_W'(score_out_col_i);
         end else begin
@@ -80,10 +81,12 @@ module softmax_score_buffer_contract #(
             sm_buf_full_o             <= 1'b0;
         end else begin
             if (start_mat_i) begin
-                score_base_q              <= score_base_capture_i;
                 sm_buf_first_tile_ready_o <= 1'b0;
                 sm_buf_full_o             <= 1'b0;
             end
+
+            if (phase_id_i == P_S)
+                score_base_q <= normal_wr_base_i;
 
             if (score_write_beat
              && (score_out_col_i >= SM_LAST_COL)
