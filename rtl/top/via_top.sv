@@ -25,13 +25,16 @@ module via_top #(
     parameter int WT_DEPTH        = 768,
     parameter int BIAS_DEPTH      = 196,
     parameter int OB_DEPTH        = 1176,
-    parameter int AB_DEPTH        = 441,
+    parameter int AB_C_SLOT_WORDS = 294,
+    parameter int AB_H_SLOT_WORDS = 1176,
+    parameter int AB_DEPTH        = AB_H_SLOT_WORDS + AB_C_SLOT_WORDS,
 
     parameter int FMIB_ROW_STRIDE = SA_DIM,
     parameter int WT_ROW_STRIDE   = SA_DIM,
     parameter int BIAS_ROW_STRIDE = 64,
     parameter int OB_ROW_STRIDE   = 384,
-    parameter int AB_ROW_STRIDE   = SA_DIM,
+    parameter int AB_ROW_STRIDE   = 96,
+    parameter int AB_H_ROW_STRIDE = 384,
 
     parameter int FMIB_ADDR_W     = $clog2(FMIB_DEPTH),
     parameter int WT_ADDR_W       = $clog2(WT_DEPTH),
@@ -74,13 +77,13 @@ module via_top #(
 
     // Activation Buffer slots
     parameter int AB_Q_BASE       = 0,
-    parameter int AB_K_BASE       = AB_DEPTH / 4,
-    parameter int AB_V_BASE       = 2 * (AB_DEPTH / 4),
-    parameter int AB_S_BASE       = 3 * (AB_DEPTH / 4),
-    parameter int AB_Z_BASE       = 3 * (AB_DEPTH / 4),
-    parameter int AB_N1_BASE      = 3 * (AB_DEPTH / 4),
+    parameter int AB_K_BASE       = AB_C_SLOT_WORDS,
+    parameter int AB_V_BASE       = 2 * AB_C_SLOT_WORDS,
+    parameter int AB_S_BASE       = 3 * AB_C_SLOT_WORDS,
+    parameter int AB_Z_BASE       = AB_H_SLOT_WORDS,
+    parameter int AB_N1_BASE      = AB_H_SLOT_WORDS,
     parameter int AB_H_BASE       = AB_Q_BASE,
-    parameter int AB_OUT_BASE     = 3 * (AB_DEPTH / 4)
+    parameter int AB_OUT_BASE     = AB_H_SLOT_WORDS
 ) (
     input  logic                              clk,
     input  logic                              rst_n,
@@ -427,6 +430,7 @@ module via_top #(
         .AB_DEPTH       (AB_DEPTH),
         .AB_ADDR_W      (AB_ADDR_W),
         .AB_ROW_STRIDE  (AB_ROW_STRIDE),
+        .AB_H_ROW_STRIDE(AB_H_ROW_STRIDE),
         .GELU_LUT_LOAD_W(GELU_LUT_LOAD_W)
     ) u_processing_core (
         .clk                     (clk),

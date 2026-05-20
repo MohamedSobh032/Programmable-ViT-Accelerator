@@ -104,13 +104,14 @@ module system_top_bd_wrapper (
         .WT_DEPTH        (9216),    // C_MLP_DIM*C_MLP_CHUNKS  = 384*24
         .BIAS_DEPTH      (196),
         .OB_DEPTH        (1176),    // M_DIM*C_MLP_CHUNKS      = 49*24
-        .AB_DEPTH        (9408),    // 8*AB_SLOT_WORDS         = 8*1176
+        .AB_DEPTH        (1470),    // M*C_MLP_CHUNKS + M*C_CHUNKS = 1176+294
         // Row strides
         .FMIB_ROW_STRIDE (96),      // C_DIM
         .WT_ROW_STRIDE   (384),     // C_MLP_DIM
         .BIAS_ROW_STRIDE (64),      // padded RPB row stride
         .OB_ROW_STRIDE   (384),     // C_MLP_DIM
-        .AB_ROW_STRIDE   (384),     // C_MLP_DIM
+        .AB_ROW_STRIDE   (96),      // C_DIM compact slots
+        .AB_H_ROW_STRIDE (384),     // C_MLP_DIM hidden slot
         // LN / SoftMax shape
         .LN_MAX_CHUNKS   (96),
         .LN_PARAM_DEPTH  (1024),
@@ -132,13 +133,13 @@ module system_top_bd_wrapper (
         .BIAS_M1_BASE    (18),      // 3*C_CHUNKS
         .BIAS_M2_BASE    (42),      // 3*C_CHUNKS + C_MLP_CHUNKS
         .AB_Q_BASE       (0),
-        .AB_K_BASE       (1176),    // 1*AB_SLOT_WORDS = 1*M_DIM*C_MLP_CHUNKS
-        .AB_V_BASE       (2352),    // 2*AB_SLOT_WORDS
-        .AB_S_BASE       (3528),    // 3*AB_SLOT_WORDS
-        .AB_Z_BASE       (4704),    // 4*AB_SLOT_WORDS
-        .AB_N1_BASE      (5880),    // 5*AB_SLOT_WORDS
-        .AB_H_BASE       (7056),    // 6*AB_SLOT_WORDS
-        .AB_OUT_BASE     (8232)     // 7*AB_SLOT_WORDS
+        .AB_K_BASE       (294),     // M*C_CHUNKS
+        .AB_V_BASE       (588),
+        .AB_S_BASE       (882),
+        .AB_Z_BASE       (1176),
+        .AB_N1_BASE      (1176),
+        .AB_H_BASE       (0),
+        .AB_OUT_BASE     (1176)
     ) u_system_top (
         .clk               (clk),
         .rst_n             (rst_n),

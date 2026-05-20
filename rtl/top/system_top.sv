@@ -56,7 +56,9 @@ module system_top #(
     parameter int WT_DEPTH        = 2 * C_MLP_MAX,
     parameter int BIAS_DEPTH      = (C_MLP_CHUNKS_MAX > RPB_HEAD_WORDS) ? C_MLP_CHUNKS_MAX : RPB_HEAD_WORDS,
     parameter int OB_DEPTH        = M_MAX * C_MLP_CHUNKS_MAX,
-    parameter int AB_DEPTH        = 4 * M_MAX * C_MLP_CHUNKS_MAX,
+    parameter int AB_C_SLOT_WORDS = M_MAX * C_CHUNKS_MAX,
+    parameter int AB_H_SLOT_WORDS = M_MAX * C_MLP_CHUNKS_MAX,
+    parameter int AB_DEPTH        = AB_H_SLOT_WORDS + AB_C_SLOT_WORDS,
 
     // ── Memory map (forwarded to via_top) ────────────────────────────────
     // (declared here so address-width formulas below can use ROW_STRIDE)
@@ -64,7 +66,8 @@ module system_top #(
     parameter int WT_ROW_STRIDE   = SA_DIM,
     parameter int BIAS_ROW_STRIDE = RPB_ROW_STRIDE,
     parameter int OB_ROW_STRIDE   = C_MLP_MAX,
-    parameter int AB_ROW_STRIDE   = C_MLP_MAX,
+    parameter int AB_ROW_STRIDE   = C_MAX,
+    parameter int AB_H_ROW_STRIDE = C_MLP_MAX,
 
     // Bias ports carry element-space coordinates; the active cache converts
     // them to a smaller physical word address internally.
@@ -110,13 +113,13 @@ module system_top #(
     parameter int OB_ATTN_BASE    = 0,
     parameter int OB_BASE         = 0,
     parameter int AB_Q_BASE       = 0,
-    parameter int AB_K_BASE       = M_MAX * C_MLP_CHUNKS_MAX,
-    parameter int AB_V_BASE       = 2 * (M_MAX * C_MLP_CHUNKS_MAX),
-    parameter int AB_S_BASE       = 3 * (M_MAX * C_MLP_CHUNKS_MAX),
-    parameter int AB_Z_BASE       = 3 * (M_MAX * C_MLP_CHUNKS_MAX),
-    parameter int AB_N1_BASE      = 3 * (M_MAX * C_MLP_CHUNKS_MAX),
+    parameter int AB_K_BASE       = AB_C_SLOT_WORDS,
+    parameter int AB_V_BASE       = 2 * AB_C_SLOT_WORDS,
+    parameter int AB_S_BASE       = 3 * AB_C_SLOT_WORDS,
+    parameter int AB_Z_BASE       = AB_H_SLOT_WORDS,
+    parameter int AB_N1_BASE      = AB_H_SLOT_WORDS,
     parameter int AB_H_BASE       = AB_Q_BASE,
-    parameter int AB_OUT_BASE     = 3 * (M_MAX * C_MLP_CHUNKS_MAX)
+    parameter int AB_OUT_BASE     = AB_H_SLOT_WORDS
 ) (
     input  logic                          clk,
     input  logic                          rst_n,
@@ -629,11 +632,14 @@ module system_top #(
         .BIAS_DEPTH      (BIAS_DEPTH),
         .OB_DEPTH        (OB_DEPTH),
         .AB_DEPTH        (AB_DEPTH),
+        .AB_C_SLOT_WORDS (AB_C_SLOT_WORDS),
+        .AB_H_SLOT_WORDS (AB_H_SLOT_WORDS),
         .FMIB_ROW_STRIDE (FMIB_ROW_STRIDE),
         .WT_ROW_STRIDE   (WT_ROW_STRIDE),
         .BIAS_ROW_STRIDE (BIAS_ROW_STRIDE),
         .OB_ROW_STRIDE   (OB_ROW_STRIDE),
         .AB_ROW_STRIDE   (AB_ROW_STRIDE),
+        .AB_H_ROW_STRIDE (AB_H_ROW_STRIDE),
         .FMIB_X_BASE     (FMIB_X_BASE),
         .BIAS_Q_BASE     (BIAS_Q_BASE),
         .BIAS_K_BASE     (BIAS_K_BASE),

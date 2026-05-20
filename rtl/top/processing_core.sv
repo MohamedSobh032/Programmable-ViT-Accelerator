@@ -43,6 +43,7 @@ module processing_core #(
     parameter int AB_DEPTH,
     parameter int AB_ADDR_W     = $clog2(AB_DEPTH),
     parameter int AB_ROW_STRIDE = SA_DIM,
+    parameter int AB_H_ROW_STRIDE = AB_ROW_STRIDE,
 
     parameter int LN_PARAM_ADDR_W = $clog2(LN_MAX_CHUNKS),
     parameter int LN_GAMMA_W      = 8,
@@ -228,6 +229,7 @@ module processing_core #(
     localparam logic [3:0] P_S         = 4'd4;
     localparam logic [3:0] P_V         = 4'd6;
     localparam logic [3:0] P_PROJ      = 4'd7;
+    localparam logic [3:0] P_MLP_GEMM1 = 4'd9;
     localparam logic [3:0] P_MLP_GEMM2 = 4'd11;
     localparam int WT_SLOT_DEPTH = WT_DEPTH / 2;
     localparam int WT_SLOT_ADDR_W = (WT_SLOT_DEPTH > 1) ? $clog2(WT_SLOT_DEPTH) : 1;
@@ -354,6 +356,9 @@ module processing_core #(
     logic        [OB_ADDR_W-1:0]   ob_rd_b_col_addr_sel;
     logic                          ob_rd_b_mode_sel;
     logic        [AB_ADDR_W-1:0]   ab_wr_base_addr;
+    logic                          ab_wr_use_h_layout;
+    logic                          ab_rd_a_use_h_layout;
+    logic                          ab_rd_b_use_h_layout;
     logic                          nl_ln_mode;
     logic signed [DATA_WIDTH-1:0]  twa_requant_data  [SA_DIM];
     logic signed [DATA_WIDTH-1:0]  post_requant_data [SA_DIM];
@@ -518,6 +523,10 @@ module processing_core #(
             ab_sa_a_data[i] = (ctrl_si_mode == 2'b01) ? ab_rd_b_data[i] : ab_rd_a_data[i];
         end
     end
+
+    assign ab_wr_use_h_layout   = (ctrl_phase_id == P_MLP_GEMM1);
+    assign ab_rd_a_use_h_layout = (ctrl_phase_id == P_MLP_GEMM2);
+    assign ab_rd_b_use_h_layout = (ctrl_phase_id == P_MLP_GEMM2) && (ctrl_si_mode == 2'b01);
 
     assign wt_phase_active    = (ctrl_si_mode == 2'b01) && !ctrl_sm_buf_read_a;
     assign wt_req_slot0_ready = ctrl_wt_slot_valid[0] && (ctrl_wt_slot0_col == sa_b_req_col_addr);
@@ -1161,30 +1170,33 @@ module processing_core #(
         .sm_buf_full_o          (sm_buf_full)
     );
 
-    skewed_bram_dp #(
+    activation_buffer_compact #(
         .DEPTH          (AB_DEPTH),
         .WIDTH_ELEMENTS (SA_DIM),
         .DATA_WIDTH     (DATA_WIDTH),
         .ADDR_WIDTH     (AB_ADDR_W),
-        .ROW_STRIDE     (AB_ROW_STRIDE),
-        .WRITE_COL_MAJOR(1'b0)
+        .C_ROW_STRIDE   (AB_ROW_STRIDE),
+        .H_ROW_STRIDE   (AB_H_ROW_STRIDE)
     ) u_act_buf (
         .clk             (clk),
         // Write port: NL block output → AB.
         .wr_en           (ab_wr_en),
         .wr_mode         (MODE_ROW),
+        .wr_use_h_layout (ab_wr_use_h_layout),
         .base_wr_addr    (ab_wr_base_addr),
         .row_wr_addr     (ab_wr_row_addr),
         .col_wr_addr     (ab_wr_col_addr),
         .wr_data         (nl_out_data),
         // Read Port A: SA input A.
         .rd_a_mode       (agu_rd_ab_mode_a),
+        .rd_a_use_h_layout(ab_rd_a_use_h_layout),
         .base_rd_a_addr  (ab_rd_a_base_addr),
         .row_rd_a_addr   (ab_rd_a_row_addr),
         .col_rd_a_addr   (ab_rd_a_col_addr),
         .rd_a_data       (ab_rd_a_data),
         // Read Port B: SA input B when needed, otherwise host readback.
         .rd_b_mode       (ab_rd_b_mode_sel),
+        .rd_b_use_h_layout(ab_rd_b_use_h_layout),
         .base_rd_b_addr  (ab_rd_b_base_addr),
         .row_rd_b_addr   (ab_rd_b_row_addr),
         .col_rd_b_addr   (ab_rd_b_col_addr),

@@ -46,7 +46,8 @@ module tb_system_via_top;
     localparam int WT_ROW_STRIDE   = SA_DIM;             // PIPO tile-local row stride
     localparam int BIAS_ROW_STRIDE = RPB_ROW_STRIDE;      // 64
     localparam int OB_ROW_STRIDE   = MAX_C_MLP_DIM;
-    localparam int AB_ROW_STRIDE   = MAX_C_MLP_DIM;
+    localparam int AB_ROW_STRIDE   = MAX_C_DIM;
+    localparam int AB_H_ROW_STRIDE = MAX_C_MLP_DIM;
 
     localparam int FMIB_DEPTH = M_TILES * SA_DIM * MAX_C_CHUNKS;
     localparam int WT_DEPTH   = 2 * MAX_C_MLP_DIM;
@@ -55,8 +56,10 @@ module tb_system_via_top;
     localparam int BIAS_TOTAL_CHUNKS = BIAS_RPB_BASE + MAX_NUM_HEADS * RPB_HEAD_WORDS;
     localparam int BIAS_DEPTH = (MAX_C_MLP_CHUNKS > RPB_HEAD_WORDS) ? MAX_C_MLP_CHUNKS : RPB_HEAD_WORDS;
     localparam int OB_DEPTH   = M_DIM * MAX_C_MLP_CHUNKS;
-    localparam int AB_SLOT_WORDS = M_DIM * MAX_C_MLP_CHUNKS;
-    localparam int AB_DEPTH   = 4 * AB_SLOT_WORDS;
+    localparam int AB_C_SLOT_WORDS = M_DIM * MAX_C_CHUNKS;
+    localparam int AB_H_SLOT_WORDS = M_DIM * MAX_C_MLP_CHUNKS;
+    localparam int AB_SLOT_WORDS = AB_C_SLOT_WORDS;
+    localparam int AB_DEPTH   = AB_H_SLOT_WORDS + AB_C_SLOT_WORDS;
 
     // Buffer base addresses
     localparam int BIAS_Q_BASE  = 0;
@@ -67,14 +70,14 @@ module tb_system_via_top;
     localparam int BIAS_M2_BASE = 4 * MAX_C_CHUNKS + MAX_C_MLP_CHUNKS;
 
     localparam int AB_Q_BASE   = 0;
-    localparam int AB_K_BASE   = 1 * AB_SLOT_WORDS;
-    localparam int AB_V_BASE   = 2 * AB_SLOT_WORDS;
-    localparam int AB_REUSE_BASE = 3 * AB_SLOT_WORDS;
-    localparam int AB_S_BASE   = AB_REUSE_BASE;
+    localparam int AB_K_BASE   = 1 * AB_C_SLOT_WORDS;
+    localparam int AB_V_BASE   = 2 * AB_C_SLOT_WORDS;
+    localparam int AB_REUSE_BASE = AB_H_SLOT_WORDS;
+    localparam int AB_S_BASE   = 3 * AB_C_SLOT_WORDS;
     localparam int AB_Z_BASE   = AB_REUSE_BASE;
     localparam int AB_N1_BASE  = AB_REUSE_BASE;
     localparam int AB_H_BASE   = AB_Q_BASE;
-    localparam int AB_OUT_BASE = AB_REUSE_BASE;                    // 3528
+    localparam int AB_OUT_BASE = AB_REUSE_BASE;
 
     localparam int LN_MAX_CHUNKS   = 1536 / SA_DIM;
     localparam int LN_PARAM_DEPTH  = 1024;

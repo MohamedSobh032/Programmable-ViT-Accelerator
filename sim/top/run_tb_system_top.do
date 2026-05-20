@@ -19,6 +19,7 @@ vlog -sv ./rtl/membanks/pipo_bram_sp.sv
 vlog -sv ./rtl/membanks/linearized_bram_dp.sv
 vlog -sv ./rtl/membanks/skewed_bram_dp.sv
 vlog -sv ./rtl/membanks/bias_active_cache.sv
+vlog -sv ./rtl/membanks/activation_buffer_compact.sv
 
 # ── Systolic array ────────────────────────────────────────────────────────────
 vlog -sv ./rtl/sys_array/shift_chain.sv

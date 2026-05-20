@@ -19,6 +19,7 @@ vlog -sv ./rtl/membanks/pipo_bram_sp.sv
 vlog -sv ./rtl/membanks/linearized_bram_dp.sv
 vlog -sv ./rtl/membanks/skewed_bram_dp.sv
 vlog -sv ./rtl/membanks/bias_active_cache.sv
+vlog -sv ./rtl/membanks/activation_buffer_compact.sv
 vlog -sv ./rtl/membanks/skewed_bank_agu.sv
 vlog -sv ./rtl/membanks/bram_tp.sv
 vlog -sv ./rtl/membanks/bram_tp_top.sv

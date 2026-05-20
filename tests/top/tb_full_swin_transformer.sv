@@ -19,13 +19,14 @@ module system_top_stage_node #(
     parameter int WT_DEPTH         = 768,
     parameter int BIAS_DEPTH       = 1024,
     parameter int OB_DEPTH         = 2352,
-    parameter int AB_DEPTH         = 4704,
+    parameter int AB_DEPTH         = 1470,
 
     parameter int FMIB_ROW_STRIDE  = 96,
     parameter int WT_ROW_STRIDE    = SA_DIM,
     parameter int BIAS_ROW_STRIDE  = 64,
     parameter int OB_ROW_STRIDE    = 384,
-    parameter int AB_ROW_STRIDE    = 384,
+    parameter int AB_ROW_STRIDE    = 96,
+    parameter int AB_H_ROW_STRIDE  = 384,
 
     parameter int LN_MAX_CHUNKS    = 96,
     parameter int LN_PARAM_DEPTH   = 1024,
@@ -52,13 +53,13 @@ module system_top_stage_node #(
     parameter int BIAS_RPB_BASE    = 64,
     parameter int OB_ATTN_BASE     = 0,
     parameter int AB_Q_BASE        = 0,
-    parameter int AB_K_BASE        = 1176,
-    parameter int AB_V_BASE        = 2352,
-    parameter int AB_S_BASE        = 3528,
-    parameter int AB_Z_BASE        = 3528,
-    parameter int AB_N1_BASE       = 3528,
+    parameter int AB_K_BASE        = 294,
+    parameter int AB_V_BASE        = 588,
+    parameter int AB_S_BASE        = 882,
+    parameter int AB_Z_BASE        = 1176,
+    parameter int AB_N1_BASE       = 1176,
     parameter int AB_H_BASE        = 0,
-    parameter int AB_OUT_BASE      = 3528
+    parameter int AB_OUT_BASE      = 1176
 ) (
     input  logic                           clk,
     input  logic                           rst_n,
@@ -220,6 +221,41 @@ module system_top_stage_node #(
         .DIM_WIDTH       (DIM_WIDTH),
         .BIAS_WIDTH      (BIAS_WIDTH),
         .SA_DIM          (SA_DIM),
+        .REQUANT_CHANNELS(REQUANT_CHANNELS),
+        .FMIB_DEPTH      (FMIB_DEPTH),
+        .WT_DEPTH        (WT_DEPTH),
+        .BIAS_DEPTH      (BIAS_DEPTH),
+        .OB_DEPTH        (OB_DEPTH),
+        .AB_DEPTH        (AB_DEPTH),
+        .FMIB_ROW_STRIDE (FMIB_ROW_STRIDE),
+        .WT_ROW_STRIDE   (WT_ROW_STRIDE),
+        .BIAS_ROW_STRIDE (BIAS_ROW_STRIDE),
+        .OB_ROW_STRIDE   (OB_ROW_STRIDE),
+        .AB_ROW_STRIDE   (AB_ROW_STRIDE),
+        .AB_H_ROW_STRIDE (AB_H_ROW_STRIDE),
+        .LN_MAX_CHUNKS   (LN_MAX_CHUNKS),
+        .LN_PARAM_DEPTH  (LN_PARAM_DEPTH),
+        .LN_CHUNK_CNT_W  (LN_CHUNK_CNT_W),
+        .LN_PARAM_ADDR_W (LN_PARAM_ADDR_W),
+        .LN_PARAM_ROW_W  (LN_PARAM_ROW_W),
+        .SM_VECTOR_DIM   (SM_VECTOR_DIM),
+        .SM_ROW_LEN_W    (SM_ROW_LEN_W),
+        .BIAS_Q_BASE     (BIAS_Q_BASE),
+        .BIAS_K_BASE     (BIAS_K_BASE),
+        .BIAS_V_BASE     (BIAS_V_BASE),
+        .BIAS_PROJ_BASE  (BIAS_PROJ_BASE),
+        .BIAS_M1_BASE    (BIAS_M1_BASE),
+        .BIAS_M2_BASE    (BIAS_M2_BASE),
+        .BIAS_RPB_BASE   (BIAS_RPB_BASE),
+        .OB_ATTN_BASE    (OB_ATTN_BASE),
+        .AB_Q_BASE       (AB_Q_BASE),
+        .AB_K_BASE       (AB_K_BASE),
+        .AB_V_BASE       (AB_V_BASE),
+        .AB_S_BASE       (AB_S_BASE),
+        .AB_Z_BASE       (AB_Z_BASE),
+        .AB_N1_BASE      (AB_N1_BASE),
+        .AB_H_BASE       (AB_H_BASE),
+        .AB_OUT_BASE     (AB_OUT_BASE),
         .AXI_LITE_ADDR_W (AXI_LITE_ADDR_W),
         .AXI_LITE_DATA_W (AXI_LITE_DATA_W),
         .AXI_DATA_W      (AXI_DATA_W),
@@ -463,15 +499,23 @@ module tb_full_swin_transformer;
     localparam int S2_OB_DEPTH    = MAX_M_DIM * S2_C_MLP_CHUNKS;
     localparam int S3_OB_DEPTH    = MAX_M_DIM * S3_C_MLP_CHUNKS;
 
-    localparam int S0_AB_SLOT_WORDS = MAX_M_DIM * S0_C_MLP_CHUNKS;
-    localparam int S1_AB_SLOT_WORDS = MAX_M_DIM * S1_C_MLP_CHUNKS;
-    localparam int S2_AB_SLOT_WORDS = MAX_M_DIM * S2_C_MLP_CHUNKS;
-    localparam int S3_AB_SLOT_WORDS = MAX_M_DIM * S3_C_MLP_CHUNKS;
+    localparam int S0_AB_C_SLOT_WORDS = MAX_M_DIM * S0_C_CHUNKS;
+    localparam int S1_AB_C_SLOT_WORDS = MAX_M_DIM * S1_C_CHUNKS;
+    localparam int S2_AB_C_SLOT_WORDS = MAX_M_DIM * S2_C_CHUNKS;
+    localparam int S3_AB_C_SLOT_WORDS = MAX_M_DIM * S3_C_CHUNKS;
+    localparam int S0_AB_H_SLOT_WORDS = MAX_M_DIM * S0_C_MLP_CHUNKS;
+    localparam int S1_AB_H_SLOT_WORDS = MAX_M_DIM * S1_C_MLP_CHUNKS;
+    localparam int S2_AB_H_SLOT_WORDS = MAX_M_DIM * S2_C_MLP_CHUNKS;
+    localparam int S3_AB_H_SLOT_WORDS = MAX_M_DIM * S3_C_MLP_CHUNKS;
+    localparam int S0_AB_SLOT_WORDS = S0_AB_C_SLOT_WORDS;
+    localparam int S1_AB_SLOT_WORDS = S1_AB_C_SLOT_WORDS;
+    localparam int S2_AB_SLOT_WORDS = S2_AB_C_SLOT_WORDS;
+    localparam int S3_AB_SLOT_WORDS = S3_AB_C_SLOT_WORDS;
 
-    localparam int S0_AB_DEPTH    = 4 * S0_AB_SLOT_WORDS;
-    localparam int S1_AB_DEPTH    = 4 * S1_AB_SLOT_WORDS;
-    localparam int S2_AB_DEPTH    = 4 * S2_AB_SLOT_WORDS;
-    localparam int S3_AB_DEPTH    = 4 * S3_AB_SLOT_WORDS;
+    localparam int S0_AB_DEPTH    = S0_AB_H_SLOT_WORDS + S0_AB_C_SLOT_WORDS;
+    localparam int S1_AB_DEPTH    = S1_AB_H_SLOT_WORDS + S1_AB_C_SLOT_WORDS;
+    localparam int S2_AB_DEPTH    = S2_AB_H_SLOT_WORDS + S2_AB_C_SLOT_WORDS;
+    localparam int S3_AB_DEPTH    = S3_AB_H_SLOT_WORDS + S3_AB_C_SLOT_WORDS;
 
     localparam string VEC_DIR_DEFAULT = "software_verifications/top/full_swin_vectors";
 
@@ -1724,7 +1768,8 @@ module tb_full_swin_transformer;
         .WT_ROW_STRIDE    (SA_DIM),
         .BIAS_ROW_STRIDE  (RPB_ROW_STRIDE),
         .OB_ROW_STRIDE    (S3_C_MLP_DIM),
-        .AB_ROW_STRIDE    (S3_C_MLP_DIM),
+        .AB_ROW_STRIDE    (S3_C_DIM),
+        .AB_H_ROW_STRIDE  (S3_C_MLP_DIM),
         .LN_MAX_CHUNKS    (LN_MAX_CHUNKS),
         .LN_PARAM_DEPTH   (LN_PARAM_DEPTH),
         .LN_CHUNK_CNT_W   (LN_CHUNK_CNT_W),
@@ -1747,13 +1792,13 @@ module tb_full_swin_transformer;
         .BIAS_RPB_BASE    (S3_BIAS_RPB_BASE),
         .OB_ATTN_BASE     (0),
         .AB_Q_BASE        (0),
-        .AB_K_BASE        (S3_AB_SLOT_WORDS),
-        .AB_V_BASE        (2 * S3_AB_SLOT_WORDS),
-        .AB_S_BASE        (3 * S3_AB_SLOT_WORDS),
-        .AB_Z_BASE        (3 * S3_AB_SLOT_WORDS),
-        .AB_N1_BASE       (3 * S3_AB_SLOT_WORDS),
+        .AB_K_BASE        (S3_AB_C_SLOT_WORDS),
+        .AB_V_BASE        (2 * S3_AB_C_SLOT_WORDS),
+        .AB_S_BASE        (3 * S3_AB_C_SLOT_WORDS),
+        .AB_Z_BASE        (S3_AB_H_SLOT_WORDS),
+        .AB_N1_BASE       (S3_AB_H_SLOT_WORDS),
         .AB_H_BASE        (0),
-        .AB_OUT_BASE      (3 * S3_AB_SLOT_WORDS)
+        .AB_OUT_BASE      (S3_AB_H_SLOT_WORDS)
     ) u_dut (
         .clk           (clk),
         .rst_n         (rst_n),

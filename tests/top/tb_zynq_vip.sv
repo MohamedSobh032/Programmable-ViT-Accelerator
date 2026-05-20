@@ -31,16 +31,19 @@ module tb_zynq_vip;
     // Memory layout — must match tb_via_top exactly
     localparam int FMIB_ROW_STRIDE = C_DIM;              // 96
     localparam int WT_ROW_STRIDE   = C_MLP_DIM;          // 384
-    localparam int BIAS_ROW_STRIDE = C_MLP_DIM;          // 384
+    localparam int BIAS_ROW_STRIDE = 64;
     localparam int OB_ROW_STRIDE   = C_MLP_DIM;          // 384
-    localparam int AB_ROW_STRIDE   = C_MLP_DIM;          // 384
+    localparam int AB_ROW_STRIDE   = C_DIM;
+    localparam int AB_H_ROW_STRIDE = C_MLP_DIM;
 
     localparam int FMIB_DEPTH = M_TILES * SA_DIM * C_CHUNKS;      // 384
     localparam int WT_DEPTH   = C_MLP_DIM * C_MLP_CHUNKS;          // 9216
-    localparam int BIAS_DEPTH = 64;
-    localparam int OB_DEPTH   = 2 * M_DIM * C_MLP_CHUNKS;          // 2352 — must hold both OB_BASE (0..1175) and OB_ATTN_BASE (1176..2351)
-    localparam int AB_SLOT_WORDS = M_DIM * C_MLP_CHUNKS;           // 1176
-    localparam int AB_DEPTH   = 4 * AB_SLOT_WORDS;                 // 4704
+    localparam int BIAS_DEPTH = 196;
+    localparam int OB_DEPTH   = M_DIM * C_MLP_CHUNKS;              // 1176
+    localparam int AB_C_SLOT_WORDS = M_DIM * C_CHUNKS;             // 294
+    localparam int AB_H_SLOT_WORDS = M_DIM * C_MLP_CHUNKS;         // 1176
+    localparam int AB_SLOT_WORDS = AB_C_SLOT_WORDS;
+    localparam int AB_DEPTH   = AB_H_SLOT_WORDS + AB_C_SLOT_WORDS; // 1470
 
     // Buffer base addresses
     localparam int BIAS_Q_BASE  = 0;
@@ -50,14 +53,14 @@ module tb_zynq_vip;
     localparam int BIAS_M2_BASE = 3 * C_CHUNKS + C_MLP_CHUNKS;     // 42
 
     localparam int AB_Q_BASE   = 0;
-    localparam int AB_K_BASE   = 1 * AB_SLOT_WORDS;
-    localparam int AB_V_BASE   = 2 * AB_SLOT_WORDS;
-    localparam int AB_REUSE_BASE = 3 * AB_SLOT_WORDS;
-    localparam int AB_S_BASE   = AB_REUSE_BASE;
+    localparam int AB_K_BASE   = 1 * AB_C_SLOT_WORDS;
+    localparam int AB_V_BASE   = 2 * AB_C_SLOT_WORDS;
+    localparam int AB_REUSE_BASE = AB_H_SLOT_WORDS;
+    localparam int AB_S_BASE   = 3 * AB_C_SLOT_WORDS;
     localparam int AB_Z_BASE   = AB_REUSE_BASE;
     localparam int AB_N1_BASE  = AB_REUSE_BASE;
     localparam int AB_H_BASE   = AB_Q_BASE;
-    localparam int AB_OUT_BASE = AB_REUSE_BASE;                    // 3528
+    localparam int AB_OUT_BASE = AB_REUSE_BASE;
 
     localparam int LN_MAX_CHUNKS   = 96;
     localparam int LN_PARAM_DEPTH  = 1024;
