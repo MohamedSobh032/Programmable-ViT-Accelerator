@@ -13,53 +13,18 @@ module system_top_stage_node #(
     parameter int DIM_WIDTH        = 16,
     parameter int BIAS_WIDTH       = 32,
     parameter int SA_DIM           = 16,
-    parameter int REQUANT_CHANNELS = 3072,
 
-    parameter int FMIB_DEPTH       = 384,
-    parameter int WT_DEPTH         = 768,
-    parameter int BIAS_DEPTH       = 1024,
-    parameter int OB_DEPTH         = 2352,
-    parameter int AB_DEPTH         = 1470,
-
-    parameter int FMIB_ROW_STRIDE  = 96,
-    parameter int WT_ROW_STRIDE    = SA_DIM,
-    parameter int BIAS_ROW_STRIDE  = 64,
-    parameter int OB_ROW_STRIDE    = 384,
-    parameter int AB_ROW_STRIDE    = 96,
-    parameter int AB_H_ROW_STRIDE  = 384,
-
-    parameter int LN_MAX_CHUNKS    = 96,
-    parameter int LN_PARAM_DEPTH   = 1024,
-    parameter int LN_CHUNK_CNT_W   = $clog2(LN_MAX_CHUNKS + 1),
-    parameter int LN_PARAM_ADDR_W  = $clog2(LN_MAX_CHUNKS),
-    parameter int LN_PARAM_ROW_W   = SA_DIM * (DATA_WIDTH + 16),
-
-    parameter int SM_VECTOR_DIM    = 49,
-    parameter int SM_ROW_LEN_W     = $clog2(SM_VECTOR_DIM + 1),
+    parameter int M_MAX            = 49,
+    parameter int C_MAX            = 768,
+    parameter int C_MLP_MAX        = 3072,
+    parameter int HEAD_DIM_MAX     = 32,
 
     parameter int AXI_LITE_ADDR_W  = 8,
     parameter int AXI_LITE_DATA_W  = 32,
     parameter int AXI_DATA_W       = 64,
     parameter int AXI_ADDR_W       = 32,
     parameter int BUF_ADDR_W       = 16,
-    parameter int MAX_BURST_LEN    = 15,
-
-    parameter int BIAS_Q_BASE      = 0,
-    parameter int BIAS_K_BASE      = 6,
-    parameter int BIAS_V_BASE      = 12,
-    parameter int BIAS_PROJ_BASE   = 18,
-    parameter int BIAS_M1_BASE     = 24,
-    parameter int BIAS_M2_BASE     = 48,
-    parameter int BIAS_RPB_BASE    = 64,
-    parameter int OB_ATTN_BASE     = 0,
-    parameter int AB_Q_BASE        = 0,
-    parameter int AB_K_BASE        = 294,
-    parameter int AB_V_BASE        = 588,
-    parameter int AB_S_BASE        = 882,
-    parameter int AB_Z_BASE        = 1176,
-    parameter int AB_N1_BASE       = 1176,
-    parameter int AB_H_BASE        = 0,
-    parameter int AB_OUT_BASE      = 1176
+    parameter int MAX_BURST_LEN    = 15
 ) (
     input  logic                           clk,
     input  logic                           rst_n,
@@ -221,41 +186,10 @@ module system_top_stage_node #(
         .DIM_WIDTH       (DIM_WIDTH),
         .BIAS_WIDTH      (BIAS_WIDTH),
         .SA_DIM          (SA_DIM),
-        .REQUANT_CHANNELS(REQUANT_CHANNELS),
-        .FMIB_DEPTH      (FMIB_DEPTH),
-        .WT_DEPTH        (WT_DEPTH),
-        .BIAS_DEPTH      (BIAS_DEPTH),
-        .OB_DEPTH        (OB_DEPTH),
-        .AB_DEPTH        (AB_DEPTH),
-        .FMIB_ROW_STRIDE (FMIB_ROW_STRIDE),
-        .WT_ROW_STRIDE   (WT_ROW_STRIDE),
-        .BIAS_ROW_STRIDE (BIAS_ROW_STRIDE),
-        .OB_ROW_STRIDE   (OB_ROW_STRIDE),
-        .AB_ROW_STRIDE   (AB_ROW_STRIDE),
-        .AB_H_ROW_STRIDE (AB_H_ROW_STRIDE),
-        .LN_MAX_CHUNKS   (LN_MAX_CHUNKS),
-        .LN_PARAM_DEPTH  (LN_PARAM_DEPTH),
-        .LN_CHUNK_CNT_W  (LN_CHUNK_CNT_W),
-        .LN_PARAM_ADDR_W (LN_PARAM_ADDR_W),
-        .LN_PARAM_ROW_W  (LN_PARAM_ROW_W),
-        .SM_VECTOR_DIM   (SM_VECTOR_DIM),
-        .SM_ROW_LEN_W    (SM_ROW_LEN_W),
-        .BIAS_Q_BASE     (BIAS_Q_BASE),
-        .BIAS_K_BASE     (BIAS_K_BASE),
-        .BIAS_V_BASE     (BIAS_V_BASE),
-        .BIAS_PROJ_BASE  (BIAS_PROJ_BASE),
-        .BIAS_M1_BASE    (BIAS_M1_BASE),
-        .BIAS_M2_BASE    (BIAS_M2_BASE),
-        .BIAS_RPB_BASE   (BIAS_RPB_BASE),
-        .OB_ATTN_BASE    (OB_ATTN_BASE),
-        .AB_Q_BASE       (AB_Q_BASE),
-        .AB_K_BASE       (AB_K_BASE),
-        .AB_V_BASE       (AB_V_BASE),
-        .AB_S_BASE       (AB_S_BASE),
-        .AB_Z_BASE       (AB_Z_BASE),
-        .AB_N1_BASE      (AB_N1_BASE),
-        .AB_H_BASE       (AB_H_BASE),
-        .AB_OUT_BASE     (AB_OUT_BASE),
+        .M_MAX           (M_MAX),
+        .C_MAX           (C_MAX),
+        .C_MLP_MAX       (C_MLP_MAX),
+        .HEAD_DIM_MAX    (HEAD_DIM_MAX),
         .AXI_LITE_ADDR_W (AXI_LITE_ADDR_W),
         .AXI_LITE_DATA_W (AXI_LITE_DATA_W),
         .AXI_DATA_W      (AXI_DATA_W),
@@ -341,11 +275,7 @@ module tb_full_swin_transformer;
     localparam int MAX_RPB_ELEMS   = MAX_NUM_HEADS * SM_VECTOR_DIM * RPB_ROW_STRIDE;
 
     localparam int LN_MAX_CHUNKS   = 96;
-    localparam int LN_PARAM_DEPTH  = 1024;
-    localparam int LN_CHUNK_CNT_W  = $clog2(LN_MAX_CHUNKS + 1);
-    localparam int LN_PARAM_ADDR_W = $clog2(LN_MAX_CHUNKS);
     localparam int LN_PARAM_ROW_W  = SA_DIM * (DATA_WIDTH + 16);
-    localparam int SM_ROW_LEN_W    = $clog2(SM_VECTOR_DIM + 1);
 
     localparam int AXI_LITE_ADDR_W = 8;
     localparam int AXI_LITE_DATA_W = 32;
@@ -464,58 +394,6 @@ module tb_full_swin_transformer;
     localparam int S3_C_DIM       = 768;
     localparam int S3_C_MLP_DIM   = 3072;
     localparam int S3_NUM_HEADS   = 24;
-
-    localparam int S0_C_CHUNKS     = S0_C_DIM / SA_DIM;
-    localparam int S1_C_CHUNKS     = S1_C_DIM / SA_DIM;
-    localparam int S2_C_CHUNKS     = S2_C_DIM / SA_DIM;
-    localparam int S3_C_CHUNKS     = S3_C_DIM / SA_DIM;
-    localparam int S0_C_MLP_CHUNKS = S0_C_MLP_DIM / SA_DIM;
-    localparam int S1_C_MLP_CHUNKS = S1_C_MLP_DIM / SA_DIM;
-    localparam int S2_C_MLP_CHUNKS = S2_C_MLP_DIM / SA_DIM;
-    localparam int S3_C_MLP_CHUNKS = S3_C_MLP_DIM / SA_DIM;
-
-    localparam int S0_FMIB_DEPTH   = MAX_M_TILES * SA_DIM * S0_C_CHUNKS;
-    localparam int S1_FMIB_DEPTH   = MAX_M_TILES * SA_DIM * S1_C_CHUNKS;
-    localparam int S2_FMIB_DEPTH   = MAX_M_TILES * SA_DIM * S2_C_CHUNKS;
-    localparam int S3_FMIB_DEPTH   = MAX_M_TILES * SA_DIM * S3_C_CHUNKS;
-
-    localparam int S0_WT_DEPTH     = 2 * S0_C_MLP_DIM;
-    localparam int S1_WT_DEPTH     = 2 * S1_C_MLP_DIM;
-    localparam int S2_WT_DEPTH     = 2 * S2_C_MLP_DIM;
-    localparam int S3_WT_DEPTH     = 2 * S3_C_MLP_DIM;
-
-    localparam int S0_BIAS_RPB_BASE = 1 << $clog2(4 * S0_C_CHUNKS + S0_C_MLP_CHUNKS);
-    localparam int S1_BIAS_RPB_BASE = 1 << $clog2(4 * S1_C_CHUNKS + S1_C_MLP_CHUNKS);
-    localparam int S2_BIAS_RPB_BASE = 1 << $clog2(4 * S2_C_CHUNKS + S2_C_MLP_CHUNKS);
-    localparam int S3_BIAS_RPB_BASE = 1 << $clog2(4 * S3_C_CHUNKS + S3_C_MLP_CHUNKS);
-
-    localparam int S0_BIAS_DEPTH = (S0_C_MLP_CHUNKS > RPB_HEAD_WORDS) ? S0_C_MLP_CHUNKS : RPB_HEAD_WORDS;
-    localparam int S1_BIAS_DEPTH = (S1_C_MLP_CHUNKS > RPB_HEAD_WORDS) ? S1_C_MLP_CHUNKS : RPB_HEAD_WORDS;
-    localparam int S2_BIAS_DEPTH = (S2_C_MLP_CHUNKS > RPB_HEAD_WORDS) ? S2_C_MLP_CHUNKS : RPB_HEAD_WORDS;
-    localparam int S3_BIAS_DEPTH = (S3_C_MLP_CHUNKS > RPB_HEAD_WORDS) ? S3_C_MLP_CHUNKS : RPB_HEAD_WORDS;
-
-    localparam int S0_OB_DEPTH    = MAX_M_DIM * S0_C_MLP_CHUNKS;
-    localparam int S1_OB_DEPTH    = MAX_M_DIM * S1_C_MLP_CHUNKS;
-    localparam int S2_OB_DEPTH    = MAX_M_DIM * S2_C_MLP_CHUNKS;
-    localparam int S3_OB_DEPTH    = MAX_M_DIM * S3_C_MLP_CHUNKS;
-
-    localparam int S0_AB_C_SLOT_WORDS = MAX_M_DIM * S0_C_CHUNKS;
-    localparam int S1_AB_C_SLOT_WORDS = MAX_M_DIM * S1_C_CHUNKS;
-    localparam int S2_AB_C_SLOT_WORDS = MAX_M_DIM * S2_C_CHUNKS;
-    localparam int S3_AB_C_SLOT_WORDS = MAX_M_DIM * S3_C_CHUNKS;
-    localparam int S0_AB_H_SLOT_WORDS = MAX_M_DIM * S0_C_MLP_CHUNKS;
-    localparam int S1_AB_H_SLOT_WORDS = MAX_M_DIM * S1_C_MLP_CHUNKS;
-    localparam int S2_AB_H_SLOT_WORDS = MAX_M_DIM * S2_C_MLP_CHUNKS;
-    localparam int S3_AB_H_SLOT_WORDS = MAX_M_DIM * S3_C_MLP_CHUNKS;
-    localparam int S0_AB_SLOT_WORDS = S0_AB_C_SLOT_WORDS;
-    localparam int S1_AB_SLOT_WORDS = S1_AB_C_SLOT_WORDS;
-    localparam int S2_AB_SLOT_WORDS = S2_AB_C_SLOT_WORDS;
-    localparam int S3_AB_SLOT_WORDS = S3_AB_C_SLOT_WORDS;
-
-    localparam int S0_AB_DEPTH    = S0_AB_H_SLOT_WORDS + S0_AB_C_SLOT_WORDS;
-    localparam int S1_AB_DEPTH    = S1_AB_H_SLOT_WORDS + S1_AB_C_SLOT_WORDS;
-    localparam int S2_AB_DEPTH    = S2_AB_H_SLOT_WORDS + S2_AB_C_SLOT_WORDS;
-    localparam int S3_AB_DEPTH    = S3_AB_H_SLOT_WORDS + S3_AB_C_SLOT_WORDS;
 
     localparam string VEC_DIR_DEFAULT = "software_verifications/top/full_swin_vectors";
 
@@ -1758,47 +1636,16 @@ module tb_full_swin_transformer;
         .DIM_WIDTH        (DIM_WIDTH),
         .BIAS_WIDTH       (BIAS_WIDTH),
         .SA_DIM           (SA_DIM),
-        .REQUANT_CHANNELS (MAX_REQUANT_CHANNELS),
-        .FMIB_DEPTH       (S3_FMIB_DEPTH),
-        .WT_DEPTH         (S3_WT_DEPTH),
-        .BIAS_DEPTH       (S3_BIAS_DEPTH),
-        .OB_DEPTH         (S3_OB_DEPTH),
-        .AB_DEPTH         (S3_AB_DEPTH),
-        .FMIB_ROW_STRIDE  (S3_C_DIM),
-        .WT_ROW_STRIDE    (SA_DIM),
-        .BIAS_ROW_STRIDE  (RPB_ROW_STRIDE),
-        .OB_ROW_STRIDE    (S3_C_MLP_DIM),
-        .AB_ROW_STRIDE    (S3_C_DIM),
-        .AB_H_ROW_STRIDE  (S3_C_MLP_DIM),
-        .LN_MAX_CHUNKS    (LN_MAX_CHUNKS),
-        .LN_PARAM_DEPTH   (LN_PARAM_DEPTH),
-        .LN_CHUNK_CNT_W   (LN_CHUNK_CNT_W),
-        .LN_PARAM_ADDR_W  (LN_PARAM_ADDR_W),
-        .LN_PARAM_ROW_W   (LN_PARAM_ROW_W),
-        .SM_VECTOR_DIM    (SM_VECTOR_DIM),
-        .SM_ROW_LEN_W     (SM_ROW_LEN_W),
+        .M_MAX            (MAX_M_DIM),
+        .C_MAX            (S3_C_DIM),
+        .C_MLP_MAX        (S3_C_MLP_DIM),
+        .HEAD_DIM_MAX     (HEAD_DIM),
         .AXI_LITE_ADDR_W  (AXI_LITE_ADDR_W),
         .AXI_LITE_DATA_W  (AXI_LITE_DATA_W),
         .AXI_DATA_W       (AXI_DATA_W),
         .AXI_ADDR_W       (AXI_ADDR_W),
         .BUF_ADDR_W       (BUF_ADDR_W),
-        .MAX_BURST_LEN    (MAX_BURST_LEN),
-        .BIAS_Q_BASE      (0),
-        .BIAS_K_BASE      (S3_C_CHUNKS),
-        .BIAS_V_BASE      (2 * S3_C_CHUNKS),
-        .BIAS_PROJ_BASE   (3 * S3_C_CHUNKS),
-        .BIAS_M1_BASE     (4 * S3_C_CHUNKS),
-        .BIAS_M2_BASE     (4 * S3_C_CHUNKS + S3_C_MLP_CHUNKS),
-        .BIAS_RPB_BASE    (S3_BIAS_RPB_BASE),
-        .OB_ATTN_BASE     (0),
-        .AB_Q_BASE        (0),
-        .AB_K_BASE        (S3_AB_C_SLOT_WORDS),
-        .AB_V_BASE        (2 * S3_AB_C_SLOT_WORDS),
-        .AB_S_BASE        (3 * S3_AB_C_SLOT_WORDS),
-        .AB_Z_BASE        (S3_AB_H_SLOT_WORDS),
-        .AB_N1_BASE       (S3_AB_H_SLOT_WORDS),
-        .AB_H_BASE        (0),
-        .AB_OUT_BASE      (S3_AB_H_SLOT_WORDS)
+        .MAX_BURST_LEN    (MAX_BURST_LEN)
     ) u_dut (
         .clk           (clk),
         .rst_n         (rst_n),
