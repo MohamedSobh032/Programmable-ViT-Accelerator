@@ -39,13 +39,11 @@ module system_top #(
     parameter int M_MAX           = 49,
     parameter int C_MAX           = 768,
     parameter int C_MLP_MAX       = 3072,
-    parameter int HEAD_DIM_MAX    = 32,
     parameter int SM_VECTOR_DIM   = M_MAX,
 
     parameter int C_CHUNKS_MAX    = (C_MAX + SA_DIM - 1) / SA_DIM,
     parameter int C_MLP_CHUNKS_MAX = (C_MLP_MAX + SA_DIM - 1) / SA_DIM,
     parameter int M_TILES_MAX     = (M_MAX + SA_DIM - 1) / SA_DIM,
-    parameter int MAX_NUM_HEADS   = (C_MAX + HEAD_DIM_MAX - 1) / HEAD_DIM_MAX,
     parameter int RPB_ROW_STRIDE  = ((SM_VECTOR_DIM + SA_DIM - 1) / SA_DIM) * SA_DIM,
     parameter int RPB_ROW_WORDS   = RPB_ROW_STRIDE / SA_DIM,
     parameter int RPB_HEAD_WORDS  = SM_VECTOR_DIM * RPB_ROW_WORDS,

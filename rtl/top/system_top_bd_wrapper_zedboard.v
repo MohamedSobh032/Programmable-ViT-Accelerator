@@ -104,7 +104,6 @@ module system_top_bd_wrapper_zedboard (
         .M_MAX           (49),
         .C_MAX           (768),
         .C_MLP_MAX       (3072),
-        .HEAD_DIM_MAX    (3),
         
         // AXI
         .AXI_LITE_ADDR_W (8),
