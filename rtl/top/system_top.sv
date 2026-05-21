@@ -79,7 +79,7 @@ module system_top #(
     parameter int AB_ADDR_W       = $clog2(AB_DEPTH),
 
     // ── LN / SoftMax shape ──────────────────────────────────────────────────
-    parameter int LN_MAX_CHUNKS   = C_MAX * 2 / SA_DIM,
+    parameter int LN_MAX_CHUNKS   = C_MAX / SA_DIM,
     parameter int LN_PARAM_DEPTH  = 1024,
     parameter int LN_CHUNK_CNT_W  = $clog2(LN_MAX_CHUNKS + 1),
     parameter int LN_PARAM_ADDR_W = (LN_MAX_CHUNKS > 1) ? $clog2(LN_MAX_CHUNKS) : 1,
