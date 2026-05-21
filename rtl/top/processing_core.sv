@@ -402,22 +402,6 @@ module processing_core #(
     logic signed [RESID_PRODUCT_W-1:0] post_pipe_residual_a_product_q [SA_DIM];
     logic signed [RESID_PRODUCT_W-1:0] post_pipe_residual_b_product_q [SA_DIM];
 
-`ifndef SYNTHESIS
-    logic signed [DATA_WIDTH-1:0]  residual_a_data_qqq [SA_DIM];
-    logic signed [BIAS_WIDTH-1:0]  post_bias_data_qq [SA_DIM];
-    logic signed [BIAS_WIDTH-1:0]  post_bias_data_qqq [SA_DIM];
-    logic signed [BIAS_WIDTH-1:0]  post_requant_bias_q [SA_DIM];
-
-    always_comb begin
-        for (int i = 0; i < SA_DIM; i++) begin
-            residual_a_data_qqq[i] = residual_a_data_qq[i];
-            post_bias_data_qq[i]   = post_bias_data_q[i];
-            post_bias_data_qqq[i]  = post_pipe_bias_data_q[i];
-            post_requant_bias_q[i] = post_pipe_bias_data_q[i];
-        end
-    end
-`endif
-
     logic [BIAS_ADDR_W-1:0]        bias_rd_row_addr_sel;
     logic [BIAS_ADDR_W-1:0]        bias_rd_col_addr_sel;
     logic signed [7:0]             ln_z_x_sel;

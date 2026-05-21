@@ -958,7 +958,7 @@ module tb_via_top;
                  dut.u_processing_core.ob_result_col_q == 32 ||
                  dut.u_processing_core.ob_result_col_q == 48) &&
                 dbg_proj_post_count < 4) begin
-                $display("[DBG] PROJ_POST#%0d row=%0d col=%0d linear0=%0d final0=%0d ra_q0=%0d ra_qq0=%0d ra_qqq0=%0d cycle=%0d",
+                $display("[DBG] PROJ_POST#%0d row=%0d col=%0d linear0=%0d final0=%0d ra_q0=%0d ra_qq0=%0d cycle=%0d",
                          dbg_proj_post_count,
                          dut.u_processing_core.ob_result_row_q,
                          dut.u_processing_core.ob_result_col_q,
@@ -966,7 +966,6 @@ module tb_via_top;
                          dut.u_processing_core.post_requant_data[0],
                          dut.u_processing_core.residual_a_data_q[0],
                          dut.u_processing_core.residual_a_data_qq[0],
-                         dut.u_processing_core.residual_a_data_qqq[0],
                          cycle_count);
                 dbg_proj_post_count <= dbg_proj_post_count + 1;
             end
@@ -979,7 +978,7 @@ module tb_via_top;
                  dut.u_processing_core.ob_result_col_q == 32 ||
                  dut.u_processing_core.ob_result_col_q == 48) &&
                 dbg_mlp2_post_count < 4) begin
-                $display("[DBG] MLP2_POST#%0d row=%0d col=%0d linear0=%0d final0=%0d ra_q0=%0d ra_qq0=%0d ra_qqq0=%0d cycle=%0d",
+                $display("[DBG] MLP2_POST#%0d row=%0d col=%0d linear0=%0d final0=%0d ra_q0=%0d ra_qq0=%0d cycle=%0d",
                          dbg_mlp2_post_count,
                          dut.u_processing_core.ob_result_row_q,
                          dut.u_processing_core.ob_result_col_q,
@@ -987,7 +986,6 @@ module tb_via_top;
                          dut.u_processing_core.post_requant_data[0],
                          dut.u_processing_core.residual_a_data_q[0],
                          dut.u_processing_core.residual_a_data_qq[0],
-                         dut.u_processing_core.residual_a_data_qqq[0],
                          cycle_count);
                 dbg_mlp2_post_count <= dbg_mlp2_post_count + 1;
             end
@@ -1000,14 +998,12 @@ module tb_via_top;
                  dut.u_processing_core.ob_result_row_q == 16 ||
                  dut.u_processing_core.ob_result_row_q == 17) &&
                 dbg_score_post_count < 4) begin
-                $display("[DBG] SCORE_POST#%0d row=%0d col=%0d data0=%0d bias_q0=%0d bias_qq0=%0d bias_qqq0=%0d bias_post0=%0d bias_now0=%0d cycle=%0d",
+                $display("[DBG] SCORE_POST#%0d row=%0d col=%0d data0=%0d bias_q0=%0d bias_post0=%0d bias_now0=%0d cycle=%0d",
                          dbg_score_post_count,
                          dut.u_processing_core.ob_result_row_q,
                          dut.u_processing_core.ob_result_col_q,
                          dut.u_processing_core.post_requant_data[0],
                          dut.u_processing_core.post_bias_data_q[0],
-                         dut.u_processing_core.post_bias_data_qq[0],
-                         dut.u_processing_core.post_bias_data_qqq[0],
                          dut.u_processing_core.post_pipe_bias_data_q[0],
                          dut.u_processing_core.bias_rd_data[0],
                          cycle_count);
@@ -1130,7 +1126,6 @@ module tb_via_top;
             if (dut.u_processing_core.ctrl_phase_id == 4'd4) begin
                 for (int lane = 0; lane < SA_DIM; lane++) begin
                     dump_debug_lane(dbg_scores_base_fd, dut.u_processing_core.twa_requant_data[lane]);
-                    dump_debug_lane(dbg_scores_corr_fd, dut.u_processing_core.post_requant_bias_q[lane][7:0]);
                     dump_debug_lane(dbg_scores_fd, dut.u_processing_core.nl_src_data[lane]);
                 end
             end
@@ -1138,7 +1133,7 @@ module tb_via_top;
             if (dut.u_processing_core.twa_requant_valid &&
                 dut.u_processing_core.requant_phase_id_q == 4'd4 &&
                 dbg_score_chunk_count < 4) begin
-                $display("[DBG] SCORE_CHUNK#%0d raw_row=%0d raw_col=%0d q_row=%0d q_col=%0d bias_sel_row=%0d bias_base=%0d rd_addr0=%0d rd_bank0=%0d rd_bankq0=%0d bank2_addr=%0d bank2_rdq=%0d bank2_mem72=%0d bias_now[0]=%0d bias_now[15]=%0d bias_q[0]=%0d bias_q[15]=%0d base[0]=%0d base[15]=%0d score[0]=%0d score[15]=%0d",
+                $display("[DBG] SCORE_CHUNK#%0d raw_row=%0d raw_col=%0d q_row=%0d q_col=%0d bias_sel_row=%0d bias_base=%0d rd_addr0=%0d rd_bank0=%0d rd_bankq0=%0d bank2_addr=%0d bank2_rdq=%0d bank2_mem72=%0d bias_now[0]=%0d bias_now[15]=%0d base[0]=%0d base[15]=%0d score[0]=%0d score[15]=%0d",
                          dbg_score_chunk_count,
                          dut.u_processing_core.sa_res_row_addr,
                          dut.u_processing_core.sa_res_col_addr,
@@ -1154,8 +1149,6 @@ module tb_via_top;
                          dut.u_processing_core.u_bias_buf.g_lane[2].mem[72],
                          dut.u_processing_core.bias_rd_data[0],
                          dut.u_processing_core.bias_rd_data[15],
-                         dut.u_processing_core.post_requant_bias_q[0],
-                         dut.u_processing_core.post_requant_bias_q[15],
                          dut.u_processing_core.twa_requant_data[0],
                          dut.u_processing_core.twa_requant_data[15],
                          dut.u_processing_core.nl_src_data[0],
