@@ -18,7 +18,7 @@ module comb_find_max #(
     logic                         valid_q [0:LEVELS];
     localparam logic signed [DATA_WIDTH-1:0] MIN_VAL = {1'b1, {(DATA_WIDTH-1){1'b0}}};
 
-    always_ff @(posedge clk or negedge rst_n) begin
+    always_ff @(posedge clk) begin
         if (!rst_n) begin
             for (int level = 0; level <= LEVELS; level++) begin
                 valid_q[level] <= 1'b0;

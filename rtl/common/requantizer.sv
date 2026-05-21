@@ -128,7 +128,7 @@ module requantizer_vector #(
         end
     endfunction
 
-    always_ff @(posedge clk or negedge rst_n) begin
+    always_ff @(posedge clk) begin
         if (!rst_n) begin
             valid_q <= 1'b0;
             for (int i = 0; i < NUM_ELEMENTS; i++) begin
@@ -150,7 +150,7 @@ module requantizer_vector #(
         end
     end
 
-    always_ff @(posedge clk or negedge rst_n) begin
+    always_ff @(posedge clk) begin
         if (!rst_n) begin
             valid_out <= 1'b0;
             for (int i = 0; i < NUM_ELEMENTS; i++)
@@ -160,7 +160,8 @@ module requantizer_vector #(
             for (int i = 0; i < NUM_ELEMENTS; i++) begin
                 automatic logic signed [ROUND_W-1:0] product_ext;
                 automatic logic signed [ROUND_W-1:0] passthrough_ext;
-                automatic logic signed [ROUND_W-1:0] round_bias;
+                automatic logic signed [ROUND_W-1:0] shifted_product;
+                automatic logic signed [ROUND_W-1:0] round_inc;
                 automatic logic signed [ROUND_W-1:0] zero_point_ext;
                 automatic logic signed [ROUND_W-1:0] requant_value;
                 automatic int shift_amt;
@@ -172,13 +173,14 @@ module requantizer_vector #(
                 product_ext     = {product_q[i][PRODUCT_W-1], product_q[i]};
                 passthrough_ext = {{(ROUND_W-IN_WIDTH){passthrough_q[i][IN_WIDTH-1]}}, passthrough_q[i]};
                 zero_point_ext  = {{(ROUND_W-OUT_WIDTH){zero_point_q[i][OUT_WIDTH-1]}}, zero_point_q[i]};
-                round_bias      = '0;
+                shifted_product = product_ext >>> shift_amt;
+                round_inc       = '0;
 
                 if (shift_amt > 0)
-                    round_bias = ROUND_W'(1) <<< (shift_amt - 1);
+                    round_inc = {{(ROUND_W-1){1'b0}}, product_ext[shift_amt - 1]};
 
                 if (use_dyadic_q[i])
-                    requant_value = ((product_ext + round_bias) >>> shift_amt) + zero_point_ext;
+                    requant_value = shifted_product + round_inc + zero_point_ext;
                 else
                     requant_value = passthrough_ext >>> shift_amt;
 

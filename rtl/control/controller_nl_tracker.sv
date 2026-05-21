@@ -6,6 +6,7 @@ module controller_nl_tracker #(
 ) (
     input  logic                          clk,
     input  logic                          rst_n,
+    input  logic                          soft_reset,
     input  logic [3:0]                    phase_id,
     input  logic                          phase_change,
     input  logic [DIM_WIDTH-1:0]          cfg_M,
@@ -154,8 +155,8 @@ module controller_nl_tracker #(
     assign nl_out_row            = nl_out_ctr_q.row;
     assign nl_out_col            = nl_out_ctr_q.col;
 
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset) begin
             prefill_ctr_q <= '0;
         end else if (phase_change || prefill_last_beat) begin
             prefill_ctr_q <= '0;
@@ -170,8 +171,8 @@ module controller_nl_tracker #(
         end
     end
 
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset) begin
             nl_in_ctr_q <= '0;
         end else if (phase_change) begin
             nl_in_ctr_q <= '0;
@@ -186,8 +187,8 @@ module controller_nl_tracker #(
         end
     end
 
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset) begin
             nl_out_ctr_q <= '0;
         end else if (phase_change) begin
             nl_out_ctr_q <= '0;

@@ -393,7 +393,6 @@ module tb_system_via_top;
         .M_MAX           (M_DIM),
         .C_MAX           (MAX_C_DIM),
         .C_MLP_MAX       (MAX_C_MLP_DIM),
-        .HEAD_DIM_MAX    (MAX_HEAD_DIM),
         .SM_VECTOR_DIM   (SM_VECTOR_DIM),
         .REQUANT_CHANNELS(REQUANT_CHANNELS),
         .AXI_LITE_ADDR_W (AXI_LITE_ADDR_W),

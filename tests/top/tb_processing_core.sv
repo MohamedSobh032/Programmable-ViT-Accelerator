@@ -173,6 +173,7 @@ module tb_processing_core;
         .AB_ROW_STRIDE   (AB_ROW_STRIDE)
     ) dut (
         .clk                    (clk),
+        .soft_reset             (1'b0),
         .rst_n                  (rst_n),
         .fmib_wr_en             (fmib_wr_en),
         .fmib_wr_base_addr      (fmib_wr_base_addr),

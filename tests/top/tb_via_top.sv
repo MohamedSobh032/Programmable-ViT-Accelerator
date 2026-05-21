@@ -278,6 +278,7 @@ module tb_via_top;
     ) dut (
         .clk(clk),
         .rst_n(rst_n),
+        .soft_reset(1'b0),
         .start(start),
         .busy(busy),
         .done(done),

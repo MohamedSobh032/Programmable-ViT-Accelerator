@@ -134,7 +134,7 @@ module softmax_chunk_datapath #(
         end
     end
 
-    always_ff @(posedge clk or negedge rst_n) begin
+    always_ff @(posedge clk) begin
         if (!rst_n) begin
             proc_state_q   <= PROC_IDLE;
             proc_row_q     <= '0;

@@ -7,6 +7,7 @@ module controller_core #(
 ) (
     input  logic                          clk,
     input  logic                          rst_n,
+    input  logic                          soft_reset,
 
     // ---- Run handshake ----
     input  logic                          start,
@@ -125,6 +126,7 @@ module controller_core #(
     controller_phase_fsm u_phase_fsm (
         .clk               (clk),
         .rst_n             (rst_n),
+        .soft_reset        (soft_reset),
         .start             (start),
         .sa_busy           (sa_busy),
         .nl_busy           (nl_busy),
@@ -148,6 +150,7 @@ module controller_core #(
     ) u_phase_context (
         .clk                      (clk),
         .rst_n                    (rst_n),
+        .soft_reset               (soft_reset),
         .state                    (state),
         .next_state               (next_state),
         .phase_change             (phase_change),
@@ -188,6 +191,7 @@ module controller_core #(
     ) u_nl_tracker (
         .clk                     (clk),
         .rst_n                   (rst_n),
+        .soft_reset              (soft_reset),
         .phase_id                (state),
         .phase_change            (phase_change),
         .cfg_M                   (cfg_M),
@@ -249,6 +253,7 @@ module controller_core #(
     ) u_dma_sequencer (
         .clk                  (clk),
         .rst_n                (rst_n),
+        .soft_reset           (soft_reset),
         .phase_change         (phase_change),
         .state                (state),
         .next_state           (next_state),

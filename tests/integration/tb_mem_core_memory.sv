@@ -346,6 +346,7 @@ module tb_mem_core_memory;
         .BUF_ADDR_W(BUF_ADDR_W)
     ) u_mc (
         .clk(clk), .rst_n(rst_n),
+        .soft_reset(1'b0),
         .xfer_start   (xfer_start),
         .xfer_type    (xfer_type),
         .xfer_addr    (xfer_addr),
@@ -410,6 +411,7 @@ module tb_mem_core_memory;
         .LN_MAX_CHUNKS(LN_MAX_CHUNKS)
     ) u_bs (
         .clk(clk), .rst_n(rst_n),
+        .soft_reset(1'b0),
 
         .cfg_m_dim     (16'(SA_DIM)),  // single-tile width for this TB
 
@@ -471,6 +473,7 @@ module tb_mem_core_memory;
         .AB_DEPTH      (AB_DEPTH)
     ) u_pc (
         .clk(clk), .rst_n(rst_n),
+        .soft_reset(1'b0),
 
         // ---- FMIB write (from buffer_subsystem) ----
         .fmib_wr_en       (bs_fmib_wr_en),

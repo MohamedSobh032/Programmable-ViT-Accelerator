@@ -5,6 +5,7 @@ module controller_dma_sequencer #(
     input  logic        clk,
     input  logic        rst_n,
     input  logic        phase_change,
+    input  logic        soft_reset,
     input  logic [3:0]  state,
     input  logic [3:0]  next_state,
     input  logic [DIM_WIDTH-1:0] cfg_M,
@@ -381,16 +382,16 @@ module controller_dma_sequencer #(
     assign mem_wt_tile_col      = active_req_q.wt_tile_col;
     assign mem_requant_row_base = active_req_q.requant_row_base;
 
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset) begin
             active_req_q <= '0;
         end else if (request_accept) begin
             active_req_q <= request_sel;
         end
     end
 
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset) begin
             wt_next_tile_col <= '0;
         end else begin
             if (phase_change) begin
@@ -403,8 +404,8 @@ module controller_dma_sequencer #(
         end
     end
 
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset) begin
             wt_slot_valid_q <= '0;
             wt_slot0_col_q  <= '0;
             wt_slot1_col_q  <= '0;
@@ -430,8 +431,8 @@ module controller_dma_sequencer #(
         end
     end
 
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset) begin
             requant_slot_valid_q     <= '0;
             requant_slot0_phase_q    <= P_IDLE;
             requant_slot1_phase_q    <= P_IDLE;
@@ -463,8 +464,8 @@ module controller_dma_sequencer #(
         end
     end
 
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset) begin
             prefetched_ln_phase_q <= P_IDLE;
         end else begin
             if ((phase_change && needs_ln_load(next_state)) || (next_state == P_IDLE)) begin
@@ -477,8 +478,8 @@ module controller_dma_sequencer #(
         end
     end
 
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset) begin
             phase_fmib_pending_q <= 1'b0;
             phase_gelu_pending_q <= 1'b0;
         end else begin
@@ -502,8 +503,8 @@ module controller_dma_sequencer #(
         end
     end
 
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset) begin
             phase_bias_pending_q    <= 1'b0;
             phase_requant_pending_q <= 1'b0;
         end else begin
@@ -527,9 +528,9 @@ module controller_dma_sequencer #(
         end
     end
 
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
-            writeback_started_q <= 1'b0;
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset) begin
+                writeback_started_q <= 1'b0;
             writeback_done_q    <= 1'b0;
         end else begin
             if (next_state == P_IDLE) begin
@@ -573,8 +574,8 @@ module controller_dma_sequencer #(
         end
     end
 
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset) begin
             mem_state <= MEM_IDLE;
         end else begin
             mem_state <= mem_next_state;

@@ -87,6 +87,7 @@ module via_top #(
 ) (
     input  logic                              clk,
     input  logic                              rst_n,
+    input  logic                              soft_reset,
 
     // ==== Run handshake ====
     input  logic                              start,
@@ -268,6 +269,7 @@ module via_top #(
     ) u_controller (
         .clk                     (clk),
         .rst_n                   (rst_n),
+        .soft_reset              (soft_reset),
         .start                   (start),
         .busy                    (busy),
         .done                    (done),
@@ -435,6 +437,7 @@ module via_top #(
     ) u_processing_core (
         .clk                     (clk),
         .rst_n                   (rst_n),
+        .soft_reset              (soft_reset),
 
         // FMIB / WT / Bias preload
         .fmib_wr_en              (fmib_wr_en),

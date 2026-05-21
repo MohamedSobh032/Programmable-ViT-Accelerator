@@ -257,6 +257,7 @@ module tb_memory;
     ) u_mru (
         .clk            (clk),
         .rst_n          (rst_n),
+        .soft_reset     (1'b0),
         .start          (mru_start),
         .src_addr       (mru_src_addr),
         .num_beats      (mru_num_beats),
@@ -287,6 +288,7 @@ module tb_memory;
     ) u_mwu (
         .clk            (clk),
         .rst_n          (rst_n),
+        .soft_reset     (1'b0),
         .start          (mwu_start),
         .dst_addr       (mwu_dst_addr),
         .num_beats      (mwu_num_beats),

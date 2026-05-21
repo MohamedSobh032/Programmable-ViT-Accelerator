@@ -105,7 +105,7 @@ module axilite_regs #(
     logic do_write;
     assign do_write = aw_captured && w_captured && !b_pending;
 
-    always_ff @(posedge s_axi_aclk or negedge s_axi_aresetn) begin
+    always_ff @(posedge s_axi_aclk) begin
         if (!s_axi_aresetn) begin
             aw_captured <= 1'b0;
             w_captured  <= 1'b0;
@@ -146,7 +146,7 @@ module axilite_regs #(
     logic err_clear;
     logic irq_en;
 
-    always_ff @(posedge s_axi_aclk or negedge s_axi_aresetn) begin
+    always_ff @(posedge s_axi_aclk) begin
         if (!s_axi_aresetn) begin
             start_raw  <= 1'b0;
             soft_reset <= 1'b0;
@@ -180,7 +180,7 @@ module axilite_regs #(
     logic        done_latch;
     logic [3:0]  err_latch;      // {MWU BRESP[1:0], MRU RRESP[1:0]}
 
-    always_ff @(posedge s_axi_aclk or negedge s_axi_aresetn) begin
+    always_ff @(posedge s_axi_aclk) begin
         if (!s_axi_aresetn) begin
             done_latch <= 1'b0;
             err_latch  <= 4'b0;
@@ -215,7 +215,7 @@ module axilite_regs #(
     // Drive register-file read address from captured AR address
     assign cfg_rd_addr = ar_addr_r[7:2];
 
-    always_ff @(posedge s_axi_aclk or negedge s_axi_aresetn) begin
+    always_ff @(posedge s_axi_aclk) begin
         if (!s_axi_aresetn) begin
             ar_captured  <= 1'b0;
             ar_addr_r    <= '0;

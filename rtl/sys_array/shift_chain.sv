@@ -22,7 +22,7 @@ generate
         (* shreg_extract = "no" *) logic signed [DATA_WIDTH-1:0] shift_data [CHAIN_LEN-1:0];
         (* shreg_extract = "no" *) logic                         shift_valid[CHAIN_LEN-1:0];
 
-        always_ff @(posedge clk or negedge rst_n) begin
+        always_ff @(posedge clk) begin
             integer i;
             if (!rst_n) begin
                 for (i = 0; i < CHAIN_LEN; i++) begin

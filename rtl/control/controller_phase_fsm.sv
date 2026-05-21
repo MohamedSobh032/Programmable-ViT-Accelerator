@@ -3,6 +3,7 @@
 module controller_phase_fsm (
     input  logic        clk,
     input  logic        rst_n,
+    input  logic        soft_reset,
     input  logic        start,
     input  logic        sa_busy,
     input  logic        nl_busy,
@@ -52,8 +53,8 @@ module controller_phase_fsm (
         endcase
     end
 
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset) begin
             state <= P_IDLE;
         end else begin
             state <= next_state;

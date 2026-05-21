@@ -17,6 +17,7 @@ module systolic_array_driver #(
 ) (
     input  logic                         clk,
     input  logic                         rst_n,
+    input  logic                         soft_reset,
 
     // Control
     input  logic                         start_mul,
@@ -114,7 +115,8 @@ module systolic_array_driver #(
     ) u_controller (
         .clk             (clk),
         .rst_n           (rst_n),
-        .start_mul       (start_mul),
+        .soft_reset      (soft_reset),
+        .start_mul       (start_mul && !soft_reset),
         .M_size          (M_size),
         .N_size          (N_size),
         .K_size          (K_size),
@@ -141,8 +143,8 @@ module systolic_array_driver #(
         .busy            (busy)
     );
 
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset) begin
             feed_valid_q <= '0;
             feed_last_q <= '0;
             row_active_q <= '0;

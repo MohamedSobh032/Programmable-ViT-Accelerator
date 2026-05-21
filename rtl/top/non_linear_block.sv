@@ -9,6 +9,7 @@ module non_linear_block #(
 ) (
     input  logic                             clk,
     input  logic                             rst_n,
+    input  logic                             soft_reset,
     input  logic signed [DATA_WIDTH-1:0]     nl_src_data [SA_DIM],
     input  logic                             ctrl_nl_valid,
     input  logic [2:0]                       ctrl_nl_mode,
@@ -100,16 +101,16 @@ module non_linear_block #(
     assign softmax_consume           = nl_pipe_valid_q && pipe_is_softmax && softmax_chunk_ready;
     assign nl_pipe_consume           = unary_consume || gelu_consume || ln_consume || softmax_consume;
     assign nl_pipe_ready             = !nl_pipe_valid_q || nl_pipe_consume;
-    assign nl_pipe_accept            = ctrl_nl_valid && nl_pipe_ready;
-    assign nl_busy                   = !nl_pipe_ready;
+    assign nl_pipe_accept            = ctrl_nl_valid && !soft_reset && nl_pipe_ready;
+    assign nl_busy                   = !soft_reset && !nl_pipe_ready;
 
-    assign softmax_stream_active_o    = softmax_out_valid;
-    assign softmax_out_valid_o        = softmax_out_valid;
+    assign softmax_stream_active_o    = softmax_out_valid && !soft_reset;
+    assign softmax_out_valid_o        = softmax_out_valid && !soft_reset;
     assign softmax_out_row_o          = softmax_out_row;
     assign softmax_out_col_o          = softmax_out_col;
 
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset) begin
             nl_pipe_valid_q  <= 1'b0;
             nl_pipe_mode_q   <= NL_MODE_PASSTHROUGH;
             nl_pipe_direct_q <= 1'b0;
@@ -130,8 +131,8 @@ module non_linear_block #(
         end
     end
 
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset) begin
             unary_valid_q <= 1'b0;
             unary_relu_q  <= 1'b0;
             for (int i = 0; i < SA_DIM; i++)
@@ -226,7 +227,9 @@ module non_linear_block #(
         for (int i = 0; i < SA_DIM; i++)
             nl_out_data[i] = '0;
 
-        if (unary_valid_q) begin
+        if (soft_reset) begin
+            nl_out_valid = 1'b0;
+        end else if (unary_valid_q) begin
             nl_out_valid = 1'b1;
             for (int i = 0; i < SA_DIM; i++) begin
                 if (unary_relu_q)

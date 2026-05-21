@@ -150,6 +150,7 @@ module tb_axilite_crf;
     ) u_crf (
         .clk            (clk),
         .rst_n          (rst_n),
+        .soft_reset     (1'b0),
 
         .cfg_wr_en      (cfg_wr_en),
         .cfg_wr_addr    (cfg_wr_addr),

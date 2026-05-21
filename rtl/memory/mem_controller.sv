@@ -51,6 +51,7 @@ module mem_controller #(
 ) (
     input  logic                        clk,
     input  logic                        rst_n,
+    input  logic                        soft_reset,
 
     // ── From Control Unit ───────────────────────────────────────────────────
     input  logic                        xfer_start,
@@ -154,8 +155,8 @@ module mem_controller #(
     logic [2:0] xfer_type_r;
     logic       is_write_xfer;
 
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset) begin
             xfer_type_r <= '0;
         end else if (xfer_start) begin
             xfer_type_r <= xfer_type;
@@ -246,6 +247,7 @@ module mem_controller #(
     ) u_mru (
         .clk            (clk),
         .rst_n          (rst_n),
+        .soft_reset     (soft_reset),
         .start          (mru_start),
         .src_addr       (mru_src_addr),
         .num_beats      (mru_num_beats),
@@ -283,6 +285,7 @@ module mem_controller #(
     ) u_mwu (
         .clk            (clk),
         .rst_n          (rst_n),
+        .soft_reset     (soft_reset),
         .start          (mwu_start),
         .dst_addr       (mwu_dst_addr),
         .num_beats      (mwu_num_beats),

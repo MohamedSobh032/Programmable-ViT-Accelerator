@@ -8,6 +8,7 @@ module softmax_score_buffer_contract #(
 ) (
     input  logic                         clk,
     input  logic                         rst_n,
+    input  logic                         soft_reset,
     input  logic                         start_mat_i,
     input  logic [3:0]                   phase_id_i,
     input  logic                         base_feed_valid_i,
@@ -46,11 +47,11 @@ module softmax_score_buffer_contract #(
     logic [AB_ADDR_W-1:0] score_base_active;
     logic                 score_write_beat;
 
-    assign score_write_beat = score_out_valid_i;
+    assign score_write_beat = score_out_valid_i && !soft_reset;
     assign score_base_active = (phase_id_i == P_S) ? normal_wr_base_i : score_base_q;
-    assign sa_feed_valid_o  = base_feed_valid_i && !((phase_id_i == P_S) && score_active_i);
-    assign nl_out_valid_o   = nl_out_valid_i && !score_write_beat;
-    assign ab_wr_en_o       = score_write_beat || (nl_out_valid_i && !score_write_beat);
+    assign sa_feed_valid_o  = !soft_reset && base_feed_valid_i && !((phase_id_i == P_S) && score_active_i);
+    assign nl_out_valid_o   = !soft_reset && nl_out_valid_i && !score_write_beat;
+    assign ab_wr_en_o       = !soft_reset && (score_write_beat || (nl_out_valid_i && !score_write_beat));
 
     always_comb begin
         ab_rd_a_base_o = score_rd_base_default_i;
@@ -74,8 +75,8 @@ module softmax_score_buffer_contract #(
         end
     end
 
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset) begin
             score_base_q              <= '0;
             sm_buf_first_tile_ready_o <= 1'b0;
             sm_buf_full_o             <= 1'b0;

@@ -50,7 +50,7 @@ module softmax_row_context_store #(
         end
     end
 
-    always_ff @(posedge clk or negedge rst_n) begin
+    always_ff @(posedge clk) begin
         if (!rst_n) begin
             for (int row = 0; row < VECTOR_DIM; row++) begin
                 row_ready_o[row] <= 1'b0;

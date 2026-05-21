@@ -56,6 +56,7 @@ module processing_core #(
 ) (
     input  logic                             clk,
     input  logic                             rst_n,
+    input  logic                             soft_reset,
 
     // ---- Feature Map Input Buffer write interface -----
     input  logic                             fmib_wr_en,
@@ -226,6 +227,7 @@ module processing_core #(
 
     localparam logic MODE_ROW = 1'b0;
     localparam logic MODE_COL = 1'b1;
+    localparam logic [3:0] P_IDLE      = 4'd0;
     localparam logic [3:0] P_S         = 4'd4;
     localparam logic [3:0] P_V         = 4'd6;
     localparam logic [3:0] P_PROJ      = 4'd7;
@@ -426,8 +428,8 @@ module processing_core #(
     assign requant_phase_id_q = requant_phase_qq;
 
     logic p_s_direct_active;
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset) begin
             nl_issue_q.valid     <= 1'b0;
             nl_issue_q.direct    <= 1'b0;
             nl_issue_q.row       <= '0;
@@ -476,7 +478,7 @@ module processing_core #(
     end
     assign p_s_direct_active = (ctrl_phase_id == P_S) && sa_res_valid;
     assign nl_issue_reads_ob_b = ctrl_sm_buf_read_a && !ctrl_sm_buf_write && ctrl_nl_valid;
-    assign nl_feed_valid = (ctrl_phase_id == P_S) ? ctrl_nl_valid : nl_issue_q.valid;
+    assign nl_feed_valid = !soft_reset && ((ctrl_phase_id == P_S) ? ctrl_nl_valid : nl_issue_q.valid);
     assign nl_feed_direct = (ctrl_phase_id == P_S) ? 1'b1 : nl_issue_q.direct;
     assign nl_feed_row = (ctrl_phase_id == P_S) ? SM_ROW_LEN_W'(ob_result_row_q) : nl_issue_q.row;
     assign nl_feed_col = (ctrl_phase_id == P_S) ? SM_ROW_LEN_W'(ob_result_col_q) : nl_issue_q.col;
@@ -735,7 +737,8 @@ module processing_core #(
     ) u_sa_driver (
         .clk          (clk),
         .rst_n        (rst_n),
-        .start_mul    (ctrl_sa_start),
+        .soft_reset   (soft_reset),
+        .start_mul    (ctrl_sa_start && !soft_reset),
         .M_size       (ctrl_sa_m),
         .N_size       (ctrl_sa_n),
         .K_size       (ctrl_sa_k),
@@ -757,8 +760,8 @@ module processing_core #(
         .busy         (sa_busy)
     );
 
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset) begin
             sa_pipe_valid_q    <= 1'b0;
             sa_pipe_last_q     <= 1'b0;
             ctrl_phase_id_q    <= '0;
@@ -783,7 +786,7 @@ module processing_core #(
                 post_bias_data_q[i] <= '0;
             end
         end else begin
-            sa_pipe_valid_q    <= sa_res_valid_raw;
+            sa_pipe_valid_q    <= sa_res_valid_raw && (ctrl_phase_id != P_IDLE);
             sa_pipe_last_q     <= sa_res_last_raw;
             ctrl_phase_id_q    <= ctrl_phase_id;
             sa_res_row_addr_q  <= sa_res_row_addr;
@@ -897,7 +900,8 @@ module processing_core #(
         input logic signed [DATA_WIDTH-1:0] output_zero_point
     );
         logic signed [RESID_RESULT_W-1:0] product_ext;
-        logic signed [RESID_RESULT_W-1:0] round_bias;
+        logic signed [RESID_RESULT_W-1:0] shifted;
+        logic signed [RESID_RESULT_W-1:0] round_inc;
         logic signed [RESID_RESULT_W-1:0] output_zero_point_ext;
         int shift_amt;
         begin
@@ -907,19 +911,20 @@ module processing_core #(
             if (shift_amt >= RESID_RESULT_W)
                 shift_amt = RESID_RESULT_W - 1;
 
-            round_bias = '0;
+            shifted   = product_ext >>> shift_amt;
+            round_inc = '0;
             if (shift_amt > 0)
-                round_bias = RESID_RESULT_W'(1) <<< (shift_amt - 1);
+                round_inc = {{(RESID_RESULT_W-1){1'b0}}, product_ext[shift_amt - 1]};
 
-            residual_round_shift = ((product_ext + round_bias) >>> shift_amt) + output_zero_point_ext;
+            residual_round_shift = shifted + round_inc + output_zero_point_ext;
         end
     endfunction
 
     // Post-SA arithmetic pipeline:
     //   1) capture residual products and aligned sideband after main requant
     //   2) round/shift residuals, combine, clamp, and commit OB/NL-visible data
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset) begin
             post_pipe_valid_q                 <= 1'b0;
             post_pipe_last_q                  <= 1'b0;
             post_pipe_residual_enable_q       <= 1'b0;
@@ -937,7 +942,7 @@ module processing_core #(
                 post_pipe_residual_b_product_q[i] <= '0;
             end
         end else begin
-            post_pipe_valid_q                 <= twa_requant_valid;
+            post_pipe_valid_q                 <= twa_requant_valid && (requant_phase_qq != P_IDLE);
             post_pipe_last_q                  <= requant_last_qq;
             post_pipe_residual_enable_q       <= residual_post_enable;
             post_pipe_phase_q                 <= requant_phase_qq;
@@ -971,8 +976,8 @@ module processing_core #(
         end
     end
 
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset) begin
             sa_res_valid     <= 1'b0;
             sa_res_last      <= 1'b0;
             post_result_phase_q <= '0;
@@ -1104,6 +1109,7 @@ module processing_core #(
     ) u_nl_block (
         .clk                     (clk),
         .rst_n                   (rst_n),
+        .soft_reset              (soft_reset),
         .nl_src_data             (nl_src_data),
         .ctrl_nl_mode            (ctrl_nl_mode),
         .ctrl_nl_valid           (nl_feed_valid),
@@ -1145,6 +1151,7 @@ module processing_core #(
     ) u_softmax_score_contract (
         .clk                    (clk),
         .rst_n                  (rst_n),
+        .soft_reset             (soft_reset),
         .start_mat_i            (ctrl_am_start_mat),
         .phase_id_i             (ctrl_phase_id),
         .base_feed_valid_i      (wt_feed_valid),

@@ -59,6 +59,7 @@ module control_register_file #(
 ) (
     input  logic                        clk,
     input  logic                        rst_n,
+    input  logic                        soft_reset,
 
     // ── Write port (from axilite_regs) ──────────────────────────────────────
     input  logic                        cfg_wr_en,
@@ -186,7 +187,7 @@ module control_register_file #(
     // Register write
     // =========================================================================
     always_ff @(posedge clk) begin
-        if (!rst_n) begin
+        if (!rst_n || soft_reset) begin
             cfg_m_dim              <= '0;
             cfg_c_dim              <= '0;
             cfg_c_mlp_dim          <= '0;

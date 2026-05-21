@@ -7,6 +7,7 @@ module systolic_array_controller #(
 ) (
     input  logic                    clk,
     input  logic                    rst_n,
+    input  logic                    soft_reset,
     input  logic                    start_mul,
     input  logic [DIM_WIDTH-1:0]    M_size,
     input  logic [DIM_WIDTH-1:0]    N_size,
@@ -312,8 +313,8 @@ module systolic_array_controller #(
         endcase
     end
 
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset) begin
             state               <= S_IDLE;
             feed_active         <= 1'b0;
             b_stationary_run    <= 1'b0;

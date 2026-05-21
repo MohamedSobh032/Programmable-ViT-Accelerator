@@ -5,6 +5,7 @@ module controller_phase_context #(
 ) (
     input  logic                      clk,
     input  logic                      rst_n,
+    input  logic                      soft_reset,
     input  logic [3:0]                state,
     input  logic [3:0]                next_state,
     input  logic                      phase_change,
@@ -112,8 +113,8 @@ module controller_phase_context #(
                                     || (current_requant_load_done && current_phase_wt_ready && current_phase_bias_ready);
     assign ctrl_am_start_mat        = phase_change && (next_state == P_S);
 
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset) begin
             sa_phase_done <= 1'b0;
         end else if (phase_change) begin
             sa_phase_done <= 1'b0;
@@ -122,8 +123,8 @@ module controller_phase_context #(
         end
     end
 
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset) begin
             active_head_id  <= '0;
             active_head_col <= '0;
         end else if (reset_head_tracking) begin
@@ -135,8 +136,8 @@ module controller_phase_context #(
         end
     end
 
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset) begin
             norm_stage_is_mlp <= 1'b0;
         end else if (entering_norm1_from_fmib || leaving_to_idle) begin
             norm_stage_is_mlp <= 1'b0;
@@ -145,8 +146,8 @@ module controller_phase_context #(
         end
     end
 
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset) begin
             pre_attn_ob_fill_active <= 1'b0;
         end else if (entering_norm1_from_fmib) begin
             pre_attn_ob_fill_active <= 1'b1;
@@ -155,8 +156,8 @@ module controller_phase_context #(
         end
     end
 
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset) begin
             pre_attn_ob_fill_settle_ctr <= '0;
         end else if (pre_attn_ob_fill_last) begin
             pre_attn_ob_fill_settle_ctr <= 2'd2;
@@ -165,8 +166,8 @@ module controller_phase_context #(
         end
     end
 
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset) begin
             ln_load_pending <= 1'b0;
         end else if (phase_change && needs_ln_load(next_state)) begin
             ln_load_pending <= !entering_loaded_ln_phase;

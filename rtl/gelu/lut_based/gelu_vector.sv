@@ -39,7 +39,7 @@ module gelu_vector #(
         .out_vector           (lut_out)
     );
 
-    always_ff @(posedge clk or negedge rst_n) begin
+    always_ff @(posedge clk) begin
         if (!rst_n) begin
             valid_out <= 1'b0;
             for (int i = 0; i < VECTOR_SIZE; i++) begin

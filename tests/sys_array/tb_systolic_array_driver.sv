@@ -73,6 +73,7 @@ module tb_systolic_array_driver;
     ) dut (
         .clk         (clk),
         .rst_n       (rst_n),
+        .soft_reset  (1'b0),
         .start_mul   (start_mul),
         .M_size      (M_size),
         .N_size      (N_size),

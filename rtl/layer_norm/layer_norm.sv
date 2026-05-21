@@ -50,11 +50,12 @@ module layer_norm #(
     // ====================================================================
     // FSM
     // ====================================================================
-    typedef enum logic [1:0] {
-        IDLE       = 2'b00,
-        LOAD_ACC   = 2'b01,
-        MATH_PIPE  = 2'b10,
-        STREAM_OUT = 2'b11
+    typedef enum logic [2:0] {
+        IDLE           = 3'b000,
+        LOAD_ACC       = 3'b001,
+        LOAD_ACC_FLUSH = 3'b010,
+        MATH_PIPE      = 3'b011,
+        STREAM_OUT     = 3'b100
     } state_t;
 
     state_t current_state, next_state;
@@ -74,6 +75,9 @@ module layer_norm #(
     logic [CHUNK_SIZE*DATA_W-1:0] row_fifo [MAX_CHUNKS];
     logic [CHUNK_CNT_W-1:0]       wr_ptr;
     logic [CHUNK_CNT_W-1:0]       rd_ptr;
+    logic                         row_fifo_wr_en;
+    logic [CHUNK_CNT_W-1:0]       row_fifo_wr_addr;
+    logic [CHUNK_SIZE*DATA_W-1:0] row_fifo_wr_data;
 
     logic signed [DATA_W-1:0] fifo_elem_raw [CHUNK_SIZE];
     logic signed [9:0]        qc           [CHUNK_SIZE];   // raw - z_x  (∈ [-255,254])
@@ -85,6 +89,19 @@ module layer_norm #(
         end
     end
 
+    always_comb begin
+        row_fifo_wr_en   = chunk_valid && ((current_state == IDLE) || (current_state == LOAD_ACC));
+        row_fifo_wr_addr = (current_state == IDLE) ? '0 : wr_ptr;
+        row_fifo_wr_data = '0;
+        for (int i = 0; i < CHUNK_SIZE; i++)
+            row_fifo_wr_data[i*DATA_W +: DATA_W] = chunk_in[i];
+    end
+
+    always_ff @(posedge clk) begin
+        if (row_fifo_wr_en)
+            row_fifo[row_fifo_wr_addr] <= row_fifo_wr_data;
+    end
+
     // ====================================================================
     // Accumulators (signed, sized for worst case C=1536, q∈[-255,254])
     //   |Σq|       ≤ 1536 * 255   ≈ 2^19   → 32-bit safe
@@ -94,7 +111,7 @@ module layer_norm #(
     logic signed [31:0]  acc_sum;
     logic signed [31:0]  acc_sum_sq;
 
-    logic                math_cnt;   // 2-cycle pipeline (0,1)
+    logic [1:0]          math_cnt;   // 3-cycle pipeline (0,1,2)
 
     // Pipeline registers
     logic        [39:0]  reg_var;     // unsigned 40-bit
@@ -107,30 +124,60 @@ module layer_norm #(
     // ====================================================================
     logic signed [13:0] in_chunk_sum;
     logic signed [21:0] in_chunk_sum_sq;
+
+    // Stage 1 pipeline registers
+    logic signed [9:0]  qi_q          [CHUNK_SIZE];
+    logic        [19:0] qi_sq_q       [CHUNK_SIZE];
+    logic               chunk_valid_q;
+
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            chunk_valid_q <= 1'b0;
+        end else begin
+            chunk_valid_q <= chunk_valid;
+        end
+    end
+
+    always_ff @(posedge clk) begin
+        if (chunk_valid) begin
+            for (int i = 0; i < CHUNK_SIZE; i++) begin
+                automatic logic signed [9:0] qi =
+                    $signed({{2{chunk_in[i][DATA_W-1]}}, chunk_in[i]})
+                  - $signed({{2{cfg_z_x[7]}},          cfg_z_x});
+                qi_q[i]    <= qi;
+                qi_sq_q[i] <= qi * qi;
+            end
+        end
+    end
+
+    // Stage 2 adder trees
     always_comb begin
         in_chunk_sum    = '0;
         in_chunk_sum_sq = '0;
         for (int i = 0; i < CHUNK_SIZE; i++) begin
-            automatic logic signed [9:0] qi =
-                $signed({{2{chunk_in[i][DATA_W-1]}}, chunk_in[i]})
-              - $signed({{2{cfg_z_x[7]}},          cfg_z_x});
-                        in_chunk_sum    = in_chunk_sum    + {{(14-10){qi[9]}}, qi};
-            in_chunk_sum_sq = in_chunk_sum_sq + 22'(qi * qi);
+            in_chunk_sum    = in_chunk_sum    + 14'(qi_q[i]);
+            in_chunk_sum_sq = in_chunk_sum_sq + 22'(qi_sq_q[i]);
         end
     end
 
     // ====================================================================
     // Variance datapath (combinational on acc_sum / acc_sum_sq / c_reg)
     // ====================================================================
-    logic signed [44:0] sum_sq_x_C;   // c_reg(13) * acc_sum_sq(32)
-    logic signed [63:0] sum_squared;   // acc_sum * acc_sum
+    logic signed [44:0] reg_sum_sq_x_C;
+    logic signed [63:0] reg_sum_squared;
+
+    always_ff @(posedge clk) begin
+        if (current_state == MATH_PIPE && math_cnt == 2'd0) begin
+            reg_sum_sq_x_C  <= $signed(c_reg) * acc_sum_sq;
+            reg_sum_squared <= acc_sum * acc_sum;
+        end
+    end
+
     logic signed [63:0] var_signed;
     logic        [39:0] var_clamped;
 
     always_comb begin
-        sum_sq_x_C  = $signed(c_reg) * acc_sum_sq;
-        sum_squared = acc_sum * acc_sum;
-        var_signed  = $signed({{19{sum_sq_x_C[44]}}, sum_sq_x_C}) - sum_squared;
+        var_signed  = $signed({{19{reg_sum_sq_x_C[44]}}, reg_sum_sq_x_C}) - reg_sum_squared;
         if (var_signed < 0)
             var_clamped = 40'd0;
         else if (var_signed > $signed({1'b0, {40{1'b1}}}))
@@ -171,23 +218,30 @@ module layer_norm #(
     localparam int PROD_W   = 56;
     localparam int PRODG_W  = 64;
 
+    logic signed [DEV_W-1:0]  pipe1_dev   [CHUNK_SIZE];
+    logic signed [DATA_W-1:0] pipe1_gamma [CHUNK_SIZE];
+    logic signed [15:0]       pipe1_beta  [CHUNK_SIZE];
+    logic                     pipe1_valid;
+
+    logic signed [PROD_W-1:0] pipe2_prod  [CHUNK_SIZE];
+    logic signed [DATA_W-1:0] pipe2_gamma [CHUNK_SIZE];
+    logic signed [15:0]       pipe2_beta  [CHUNK_SIZE];
+    logic                     pipe2_valid;
+
+    logic signed [PRODG_W-1:0] pipe3_prod_g [CHUNK_SIZE];
+    logic signed [15:0]        pipe3_beta   [CHUNK_SIZE];
+    logic                      pipe3_valid;
+
     logic signed [DATA_W-1:0] norm_out [CHUNK_SIZE];
 
     always_comb begin
         automatic logic [5:0] total_s = 6'd16 + 6'(n_gamma_reg);
         for (int i = 0; i < CHUNK_SIZE; i++) begin
-            automatic logic signed [DEV_W-1:0]  dev    =
-                $signed(reg_C_lat) * $signed(qc[i]) - reg_acc_sum;
-            automatic logic signed [PROD_W-1:0] prod   =
-                $signed({1'b0, reg_isqrt}) * dev;
-            automatic logic signed [PRODG_W-1:0] prod_g =
-                $signed(param_gamma[i]) * prod;
-            automatic logic signed [PRODG_W-1:0] half =
-                (PRODG_W'(1)) <<< (total_s - 1);
             automatic logic signed [PRODG_W-1:0] shifted =
-                (prod_g + half) >>> total_s;
+                pipe3_prod_g[i] >>> total_s;
             automatic logic signed [31:0] y_int =
-                shifted[31:0] + 32'(signed'(param_beta[i])) + 32'(signed'(z_y_reg));
+                shifted[31:0] + 32'(pipe3_prod_g[i][total_s - 1])
+              + 32'(signed'(pipe3_beta[i])) + 32'(signed'(z_y_reg));
             if (y_int >  32'sd127)  norm_out[i] =  8'sd127;
             else if (y_int < -32'sd128) norm_out[i] = -8'sd128;
             else norm_out[i] = y_int[DATA_W-1:0];
@@ -201,10 +255,11 @@ module layer_norm #(
         next_state = current_state;
         case (current_state)
             IDLE:       if (chunk_valid)
-                            next_state = (num_chunks == CHUNK_CNT_W'(1)) ? MATH_PIPE : LOAD_ACC;
+                            next_state = (num_chunks == CHUNK_CNT_W'(1)) ? LOAD_ACC_FLUSH : LOAD_ACC;
             LOAD_ACC:   if (chunk_valid && (wr_ptr == max_chunks_reg - 1))
-                            next_state = MATH_PIPE;
-            MATH_PIPE:  if (math_cnt == 1'b1)
+                            next_state = LOAD_ACC_FLUSH;
+            LOAD_ACC_FLUSH: next_state = MATH_PIPE;
+            MATH_PIPE:  if (math_cnt == 2'd2)
                             next_state = STREAM_OUT;
             STREAM_OUT: if (rd_ptr == max_chunks_reg - 1)
                             next_state = IDLE;
@@ -212,7 +267,7 @@ module layer_norm #(
         endcase
     end
 
-    always_ff @(posedge clk or negedge rst_n) begin
+    always_ff @(posedge clk) begin
         if (!rst_n) current_state <= IDLE;
         else        current_state <= next_state;
     end
@@ -222,13 +277,13 @@ module layer_norm #(
     // ====================================================================
     // Sequential datapath
     // ====================================================================
-    always_ff @(posedge clk or negedge rst_n) begin
+    always_ff @(posedge clk) begin
         if (!rst_n) begin
             acc_sum         <= '0;
             acc_sum_sq      <= '0;
             wr_ptr          <= '0;
             rd_ptr          <= '0;
-            math_cnt        <= 1'b0;
+            math_cnt        <= '0;
             max_chunks_reg  <= CHUNK_CNT_W'(6);
             z_x_reg         <= 8'sd0;
             z_y_reg         <= 8'sd0;
@@ -238,10 +293,18 @@ module layer_norm #(
             reg_isqrt       <= '0;
             reg_acc_sum     <= '0;
             reg_C_lat       <= 13'sd96;
-            valid_out       <= 1'b0;
-            for (int i = 0; i < CHUNK_SIZE; i++) data_out[i] <= '0;
+            valid_out   <= 1'b0;
+            pipe1_valid <= 1'b0;
+            pipe2_valid <= 1'b0;
+            pipe3_valid <= 1'b0;
         end else begin
-            valid_out <= 1'b0;
+            // Pipeline shift registers (unconditional operation)
+            pipe1_valid <= (current_state == STREAM_OUT);
+            pipe2_valid <= pipe1_valid;
+            pipe3_valid <= pipe2_valid;
+            valid_out   <= pipe3_valid;
+
+
 
             case (current_state)
                 IDLE: begin
@@ -252,55 +315,56 @@ module layer_norm #(
                         n_gamma_reg    <= cfg_n_gamma;
                         c_reg          <= 13'(num_chunks) <<< SHIFT_LEN;  // C = num_chunks * CHUNK_SIZE
 
-                        for (int i = 0; i < CHUNK_SIZE; i++)
-                            row_fifo[0][i*DATA_W +: DATA_W] <= chunk_in[i];
-
-                        acc_sum    <= {{(32-14){in_chunk_sum[13]}}, in_chunk_sum};
-                        acc_sum_sq <= 32'(in_chunk_sum_sq);
+                        acc_sum    <= '0;
+                        acc_sum_sq <= '0;
                         wr_ptr     <= CHUNK_CNT_W'(1);
 
-                        math_cnt <= 1'b0;
+                        math_cnt <= '0;
                         rd_ptr   <= '0;
                     end
                 end
 
                 LOAD_ACC: begin
                     if (chunk_valid) begin
-                        for (int i = 0; i < CHUNK_SIZE; i++)
-                            row_fifo[wr_ptr][i*DATA_W +: DATA_W] <= chunk_in[i];
-
-                        acc_sum    <= acc_sum    + {{(32-14){in_chunk_sum[13]}}, in_chunk_sum};
-                        acc_sum_sq <= acc_sum_sq + 32'(in_chunk_sum_sq);
-
                         if (wr_ptr == max_chunks_reg - 1) begin
                             wr_ptr   <= '0;
-                            math_cnt <= 1'b0;
-                            rd_ptr   <= '0;
                         end else begin
-                            wr_ptr <= wr_ptr + 1'b1;
+                            wr_ptr <= wr_ptr + CHUNK_CNT_W'(1);
                         end
+                    end
+                    
+                    if (chunk_valid_q) begin
+                        acc_sum    <= acc_sum    + 32'(in_chunk_sum);
+                        acc_sum_sq <= acc_sum_sq + 32'(in_chunk_sum_sq);
                     end
                 end
 
+                LOAD_ACC_FLUSH: begin
+                    if (chunk_valid_q) begin
+                        acc_sum    <= acc_sum    + 32'(in_chunk_sum);
+                        acc_sum_sq <= acc_sum_sq + 32'(in_chunk_sum_sq);
+                    end
+                    math_cnt <= '0;
+                    rd_ptr   <= '0;
+                end
+
                 MATH_PIPE: begin
-                    math_cnt <= math_cnt + 1'b1;
-                    if (math_cnt == 1'b0) begin
-                        // cycle 0: latch variance + acc_sum + C
-                        reg_var      <= var_clamped;
+                    math_cnt <= math_cnt + 2'd1;
+                    if (math_cnt == 2'd0) begin
+                        // cycle 0: multipliers register intermediate products (in the other always_ff)
                         reg_acc_sum  <= acc_sum;
                         reg_C_lat    <= c_reg;
-                    end else begin
-                        // cycle 1: latch isqrt (combinational on reg_var)
+                    end else if (math_cnt == 2'd1) begin
+                        // cycle 1: latch variance
+                        reg_var      <= var_clamped;
+                    end else if (math_cnt == 2'd2) begin
+                        // cycle 2: latch isqrt (combinational on reg_var)
                         reg_isqrt <= isqrt_data;
                         rd_ptr    <= '0;
                     end
                 end
 
                 STREAM_OUT: begin
-                    for (int i = 0; i < CHUNK_SIZE; i++)
-                        data_out[i] <= norm_out[i];
-                    valid_out <= 1'b1;
-
                     if (rd_ptr == max_chunks_reg - 1)
                         rd_ptr <= '0;
                     else
@@ -308,6 +372,37 @@ module layer_norm #(
                 end
                 default: ;
             endcase
+        end
+    end
+
+    always_ff @(posedge clk) begin
+        if (current_state == STREAM_OUT) begin
+            for (int i = 0; i < CHUNK_SIZE; i++) begin
+                pipe1_dev[i]   <= $signed(reg_C_lat) * $signed(qc[i]) - reg_acc_sum;
+                pipe1_gamma[i] <= param_gamma[i];
+                pipe1_beta[i]  <= param_beta[i];
+            end
+        end
+
+        if (pipe1_valid) begin
+            for (int i = 0; i < CHUNK_SIZE; i++) begin
+                pipe2_prod[i]  <= $signed({1'b0, reg_isqrt}) * pipe1_dev[i];
+                pipe2_gamma[i] <= pipe1_gamma[i];
+                pipe2_beta[i]  <= pipe1_beta[i];
+            end
+        end
+
+        if (pipe2_valid) begin
+            for (int i = 0; i < CHUNK_SIZE; i++) begin
+                pipe3_prod_g[i] <= $signed(pipe2_gamma[i]) * pipe2_prod[i];
+                pipe3_beta[i]   <= pipe2_beta[i];
+            end
+        end
+
+        if (pipe3_valid) begin
+            for (int i = 0; i < CHUNK_SIZE; i++) begin
+                data_out[i] <= norm_out[i];
+            end
         end
     end
 

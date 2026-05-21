@@ -194,6 +194,7 @@ module system_top #(
     logic                       acc_done;
     logic [3:0]                 dma_err;
     logic                       sys_rst_n;
+    logic                       soft_reset_user;
 
     // CRF outputs
     logic [DIM_WIDTH-1:0]       cfg_m_dim;
@@ -316,9 +317,16 @@ module system_top #(
     logic [DIM_WIDTH-1:0]       via_active_head_id;
 
     // =========================================================================
-    // ── Reset combine: external + soft reset ────────────────────────────────
+    // ── Reset structure ─────────────────────────────────────────────────────
     // =========================================================================
-    assign sys_rst_n = rst_n & ~soft_reset;
+    assign sys_rst_n = rst_n;
+
+    always_ff @(posedge clk) begin
+        if (!rst_n)
+            soft_reset_user <= 1'b0;
+        else
+            soft_reset_user <= soft_reset;
+    end
 
     // CRF stores num_chunks as 7-bit; via_top expects LN_CHUNK_CNT_W bits.
     assign cfg_ln_num_chunks = LN_CHUNK_CNT_W'(cfg_ln_num_chunks_raw);
@@ -397,6 +405,7 @@ module system_top #(
     ) u_crf (
         .clk                    (clk),
         .rst_n                  (sys_rst_n),
+        .soft_reset             (soft_reset_user),
 
         .cfg_wr_en              (cfg_wr_en),
         .cfg_wr_addr            (cfg_wr_addr),
@@ -465,6 +474,7 @@ module system_top #(
     ) u_mem_controller (
         .clk    (clk),
         .rst_n  (sys_rst_n),
+        .soft_reset(soft_reset_user),
 
         .xfer_start (xfer_start),
         .xfer_type  (xfer_type),
@@ -545,6 +555,7 @@ module system_top #(
     ) u_buffer_subsystem (
         .clk        (clk),
         .rst_n      (sys_rst_n),
+        .soft_reset (soft_reset_user),
 
         .cfg_m_dim  (cfg_m_dim),
         .cfg_c_dim  (cfg_c_dim),
@@ -672,6 +683,7 @@ module system_top #(
     ) u_via_top (
         .clk    (clk),
         .rst_n  (sys_rst_n),
+        .soft_reset(soft_reset_user),
 
         .start  (start_pulse),
         .busy   (acc_busy),

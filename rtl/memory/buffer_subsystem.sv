@@ -105,6 +105,7 @@ module buffer_subsystem #(
 ) (
     input  logic                              clk,
     input  logic                              rst_n,
+    input  logic                              soft_reset,
 
     // Runtime config
     input  logic [DIM_W-1:0]                  cfg_m_dim,
@@ -131,7 +132,7 @@ module buffer_subsystem #(
 
     // MWU read-back interface (128-bit beat address from MWU)
     // MWU beat counter (0,1,2,... for the current write transfer). Used
-    // here to derive (row_off, beat_in_row) into the AB BRAM. Not a
+    // here to walk (row, chunk, beat-in-row) into the AB BRAM. Not a
     // buffer address — the AGU owns base addressing.
     input  logic [BUF_ADDR_W-1:0]             mwu_beat_idx,
     output logic [AXI_DATA_W-1:0]             buf_out_b_rd_data,
@@ -244,8 +245,8 @@ module buffer_subsystem #(
     assign gelu_lut_wr_beat_idx = DATA_WIDTH'(row_count);
     assign gelu_lut_wr_data = dma_beat_data;
 
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset) begin
             unpack_type_r  <= 3'b000;
             beat_in_row    <= '0;
             row_count      <= '0;
@@ -409,8 +410,8 @@ module buffer_subsystem #(
     //   BIAS: N_out = cfg_c_mlp_dim for P_MLP_GEMM1, else cfg_c_dim.
     //         Since the AGU always reads bias at row=0, BIAS never wraps
     //         the row counter — col simply increments to N_out and stops.
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset) begin
             unpack_phase_q  <= '0;
             wt_tile_col_q   <= '0;
             unpack_requant_slot_q <= 1'b0;
@@ -421,8 +422,8 @@ module buffer_subsystem #(
         end
     end
 
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset) begin
             fmib_row_q <= '0; fmib_col_q <= '0;
             wt_row_q   <= '0; wt_col_q   <= '0;
             bias_row_q <= '0; bias_col_q <= '0;
@@ -574,8 +575,8 @@ module buffer_subsystem #(
         end
     end
 
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset) begin
             ln_param_wr_en    <= 1'b0;
             ln_param_wr_addr  <= '0;
             ln_param_wr_data  <= '0;
@@ -629,8 +630,7 @@ module buffer_subsystem #(
                         ln_beat_in_chunk <= ln_beat_in_chunk + 1'b1;
                     end
                 end
-            end else if (dma_beat_valid && unpack_busy &&
-                         unpack_type_r == 3'b101) begin
+            end else if (dma_beat_valid && unpack_busy && unpack_type_r == 3'b101) begin
                 requant_row_buf <= requant_row_next;
                 if (requant_beat_in_row == REQUANT_BEAT_CNT_W'(REQUANT_BEATS_PER_ROW - 1)) begin
                     requant_param_wr_en   <= 1'b1;
@@ -658,17 +658,6 @@ module buffer_subsystem #(
     // the MWU's perspective the path now looks synchronous.
     //
     // ─────────────────────────────────────────────────────────────────
-    //  FIX: when AB BRAM becomes SYNCHRONOUS, revert this packer to a
-    //  fully combinational drive so we don't double-count latency.
-    //  Steps:
-    //    1. Delete the `row_off_q` / `bir_q` registers and the
-    //       `always_ff` that updates them.
-    //    2. Change the Port-C drives from
-    //           assign ab_rd_row_c = row_off_q;
-    //       to
-    //           assign ab_rd_row_c = row_off;
-    //       (ab_rd_col_c stays '0).
-    //    3. In the beat-slice always_comb, replace `bir_q` with `bir`.
     //  Resulting alignment with sync BRAM:
     //    T   : MWU drives mwu_beat_idx=base; packer drives row=0
     //          combinationally; sync BRAM samples it.
@@ -681,8 +670,8 @@ module buffer_subsystem #(
     logic [BUF_ADDR_W-1:0]          pack_base_beat;
     logic                            pack_base_loaded;
 
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset) begin
             pack_busy        <= 1'b0;
             pack_base_beat   <= '0;
             pack_base_loaded <= 1'b0;
@@ -698,58 +687,134 @@ module buffer_subsystem #(
         end
     end
 
-    logic [BUF_ADDR_W-1:0]              beat_offset;
-    logic [AB_ADDR_W-1:0]               row_off;
-    logic [AB_ADDR_W-1:0]               chunk_off;
-    logic [$clog2(BEATS_PER_ROW > 1 ? BEATS_PER_ROW : 2)-1:0]   bir;
+    localparam int PACK_BEAT_W = $clog2(BEATS_PER_ROW > 1 ? BEATS_PER_ROW : 2);
+    localparam bit SA_DIM_IS_POW2 = ((SA_DIM & (SA_DIM - 1)) == 0);
+    localparam int SA_DIM_SHIFT = SA_DIM_IS_POW2 ? $clog2(SA_DIM) : 0;
 
-    // Number of SA_DIM-wide chunks in one logical output row
-    // (e.g. C_DIM=96, SA_DIM=16 → 6). Always ≥1.
-    logic [DIM_W-1:0]                   chunks_per_row;
-    // Number of AXI beats in one logical output row =
-    //     chunks_per_row * BEATS_PER_ROW.
-    logic [DIM_W+$clog2(BEATS_PER_ROW > 1 ? BEATS_PER_ROW : 2):0]  beats_per_logical_row;
-    // Beat offset within the current logical row.
-    logic [DIM_W+$clog2(BEATS_PER_ROW > 1 ? BEATS_PER_ROW : 2):0]  intra_row_beats;
+    logic [BUF_ADDR_W-1:0]              beat_offset_live;
+    logic [BUF_ADDR_W-1:0]              beat_offset_q;
+    logic [DIM_W-1:0]                   chunks_per_row_q;
+    logic [AB_ADDR_W-1:0]               pack_row_q;
+    logic [AB_ADDR_W-1:0]               pack_chunk_q;
+    logic [PACK_BEAT_W-1:0]             pack_beat_q;
+    logic [AB_ADDR_W-1:0]               pack_row_live;
+    logic [AB_ADDR_W-1:0]               pack_chunk_live;
+    logic [PACK_BEAT_W-1:0]             pack_beat_live;
+    logic [AB_ADDR_W-1:0]               pack_row_inc;
+    logic [AB_ADDR_W-1:0]               pack_chunk_inc;
+    logic [PACK_BEAT_W-1:0]             pack_beat_inc;
+    logic [AB_ADDR_W-1:0]               pack_row_dec;
+    logic [AB_ADDR_W-1:0]               pack_chunk_dec;
+    logic [PACK_BEAT_W-1:0]             pack_beat_dec;
+    logic [AB_ADDR_W-1:0]               pack_col_live;
 
     logic [AXI_DATA_W-1:0]              comb_beat_slice;
 
+    function automatic logic [DIM_W-1:0] pack_chunks_for_cdim(
+        input logic [DIM_W-1:0] c_dim
+    );
+        automatic logic [DIM_W:0] padded_c;
+        automatic logic [DIM_W-1:0] chunk_count;
+        begin
+            padded_c = (DIM_W+1)'(c_dim) + (DIM_W+1)'(SA_DIM - 1);
+            if (SA_DIM_IS_POW2)
+                chunk_count = DIM_W'(padded_c >> SA_DIM_SHIFT);
+            else
+                chunk_count = DIM_W'(padded_c / (DIM_W+1)'(SA_DIM));
+
+            pack_chunks_for_cdim = (chunk_count == '0) ? DIM_W'(1) : chunk_count;
+        end
+    endfunction
+
     always_comb begin
-        chunks_per_row = (cfg_c_dim + DIM_W'(SA_DIM) - DIM_W'(1)) / DIM_W'(SA_DIM);
-        if (chunks_per_row == '0)
-            chunks_per_row = DIM_W'(1);
+        pack_row_inc   = pack_row_q;
+        pack_chunk_inc = pack_chunk_q;
+        pack_beat_inc  = pack_beat_q;
 
-        beats_per_logical_row = (DIM_W+$clog2(BEATS_PER_ROW > 1 ? BEATS_PER_ROW : 2)+1)'(chunks_per_row)
-                              * (DIM_W+$clog2(BEATS_PER_ROW > 1 ? BEATS_PER_ROW : 2)+1)'(BEATS_PER_ROW);
+        if (pack_beat_q == PACK_BEAT_W'(BEATS_PER_ROW - 1)) begin
+            pack_beat_inc = '0;
+            if ((DIM_W'(pack_chunk_q) + DIM_W'(1)) >= chunks_per_row_q) begin
+                pack_chunk_inc = '0;
+                pack_row_inc   = pack_row_q + 1'b1;
+            end else begin
+                pack_chunk_inc = pack_chunk_q + 1'b1;
+            end
+        end else begin
+            pack_beat_inc = pack_beat_q + 1'b1;
+        end
 
-        // Use latched base when loaded, otherwise track the live address.
-        beat_offset = pack_base_loaded
-                        ? (mwu_beat_idx - pack_base_beat)
-                        : '0;
+        pack_row_dec   = pack_row_q;
+        pack_chunk_dec = pack_chunk_q;
+        pack_beat_dec  = pack_beat_q;
 
-        // Each logical SA_DIM-wide row of AB_OUT is delivered as
-        // chunks_per_row chunks of BEATS_PER_ROW beats each:
-        //   row_off    = beat_offset / beats_per_logical_row
-        //   intra_row  = beat_offset % beats_per_logical_row
-        //   chunk_off  = intra_row / BEATS_PER_ROW
-        //   bir        = intra_row % BEATS_PER_ROW
-        // For BEATS_PER_ROW=1 (ZCU104) this collapses to the previous
-        // (row, chunk) walk and bir == 0 always.
-        row_off         = AB_ADDR_W'(beat_offset / BUF_ADDR_W'(beats_per_logical_row));
-        intra_row_beats = (DIM_W+$clog2(BEATS_PER_ROW > 1 ? BEATS_PER_ROW : 2)+1)'(
-                              beat_offset % BUF_ADDR_W'(beats_per_logical_row));
-        chunk_off       = AB_ADDR_W'(intra_row_beats / (DIM_W+$clog2(BEATS_PER_ROW > 1 ? BEATS_PER_ROW : 2)+1)'(BEATS_PER_ROW));
-        bir             = $clog2(BEATS_PER_ROW > 1 ? BEATS_PER_ROW : 2)'(
-                              intra_row_beats % (DIM_W+$clog2(BEATS_PER_ROW > 1 ? BEATS_PER_ROW : 2)+1)'(BEATS_PER_ROW));
+        if (pack_beat_q != '0) begin
+            pack_beat_dec = pack_beat_q - 1'b1;
+        end else begin
+            pack_beat_dec = PACK_BEAT_W'(BEATS_PER_ROW - 1);
+            if (pack_chunk_q != '0) begin
+                pack_chunk_dec = pack_chunk_q - 1'b1;
+            end else if (pack_row_q != '0) begin
+                pack_row_dec   = pack_row_q - 1'b1;
+                pack_chunk_dec = AB_ADDR_W'(chunks_per_row_q - DIM_W'(1));
+            end else begin
+                pack_beat_dec = '0;
+            end
+        end
+
+        beat_offset_live = (pack_base_loaded && pack_busy)
+                         ? (mwu_beat_idx - pack_base_beat)
+                         : '0;
+
+        pack_row_live   = pack_row_q;
+        pack_chunk_live = pack_chunk_q;
+        pack_beat_live  = pack_beat_q;
+
+        if (pack_base_loaded && pack_busy) begin
+            if (beat_offset_live == beat_offset_q + 1'b1) begin
+                pack_row_live   = pack_row_inc;
+                pack_chunk_live = pack_chunk_inc;
+                pack_beat_live  = pack_beat_inc;
+            end else if ((beat_offset_q != '0) && (beat_offset_live == beat_offset_q - 1'b1)) begin
+                pack_row_live   = pack_row_dec;
+                pack_chunk_live = pack_chunk_dec;
+                pack_beat_live  = pack_beat_dec;
+            end
+        end
+
+        if (SA_DIM_IS_POW2)
+            pack_col_live = AB_ADDR_W'(pack_chunk_live << SA_DIM_SHIFT);
+        else
+            pack_col_live = AB_ADDR_W'(pack_chunk_live * AB_ADDR_W'(SA_DIM));
     end
 
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset) begin
+            beat_offset_q    <= '0;
+            chunks_per_row_q <= DIM_W'(1);
+            pack_row_q       <= '0;
+            pack_chunk_q     <= '0;
+            pack_beat_q      <= '0;
+        end else begin
+            if (pack_start) begin
+                beat_offset_q    <= '0;
+                chunks_per_row_q <= pack_chunks_for_cdim(cfg_c_dim);
+                pack_row_q       <= '0;
+                pack_chunk_q     <= '0;
+                pack_beat_q      <= '0;
+            end else if (pack_base_loaded && pack_busy) begin
+                beat_offset_q <= beat_offset_live;
+                pack_row_q    <= pack_row_live;
+                pack_chunk_q  <= pack_chunk_live;
+                pack_beat_q   <= pack_beat_live;
+            end
+        end
+    end
 
     // Drive processing_core's AB Port C (row, col) counters. The base address
     // is wired externally from the AGU. col advances by SA_DIM per chunk so
     // the diagonal-bank AGU lands on the correct in-row tile.
-    // SYNC-BRAM revert: change `row_off_q` → `row_off`.
-    assign ab_rd_row_c = row_off;
-    assign ab_rd_col_c = AB_ADDR_W'(chunk_off * AB_ADDR_W'(SA_DIM));
+    assign ab_rd_row_c = pack_row_live;
+    assign ab_rd_col_c = pack_col_live;
 
     // Slice the SA_DIM-byte BRAM row into the requested AXI-beat slice.
     // The AB BRAM is SYNCHRONOUS: ab_out_data presented in cycle T+1 was
@@ -758,10 +823,10 @@ module buffer_subsystem #(
     // the data we're slicing. Register `bir` so the slice index matches
     // the BRAM-read cycle. For BEATS_PER_ROW=1 (AXI=128) `bir` is always
     // 0 and this register is a no-op — both modes work.
-    logic [$clog2(BEATS_PER_ROW > 1 ? BEATS_PER_ROW : 2)-1:0] bir_q;
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) bir_q <= '0;
-        else        bir_q <= bir;
+    logic [PACK_BEAT_W-1:0] bir_q;
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset) bir_q <= '0;
+        else        bir_q <= pack_beat_live;
     end
 
     always_comb begin

@@ -27,6 +27,7 @@ module memory_read_unit #(
 ) (
     input  logic                        clk,
     input  logic                        rst_n,
+    input  logic                        soft_reset,
 
     // ── Control Interface ──
     input  logic                        start,          // pulse to begin
@@ -146,8 +147,8 @@ module memory_read_unit #(
     // =====================================================================
     // FSM + Datapath
     // =====================================================================
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset) begin
             state         <= S_IDLE;
             current_addr  <= '0;
             beat_counter  <= '0;

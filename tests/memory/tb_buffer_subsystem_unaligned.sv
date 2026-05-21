@@ -114,6 +114,7 @@ module tb_buffer_subsystem_unaligned;
         .DIM_W        (DIM_W)
     ) dut (
         .clk(clk), .rst_n(rst_n),
+        .soft_reset(1'b0),
         .cfg_m_dim(cfg_m_dim),
         .unpack_start(unpack_start),
         .pack_start(pack_start),

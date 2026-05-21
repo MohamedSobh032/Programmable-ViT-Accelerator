@@ -50,7 +50,7 @@ module systolic_pe #(
     assign mac_addend = ACC_WIDTH'(product);
     assign mac_sum   = acc_live + mac_addend;
 
-    always_ff @(posedge clk or negedge rst_n) begin
+    always_ff @(posedge clk) begin
         if (!rst_n) begin
             a_out       <= '0;
             b_out       <= '0;

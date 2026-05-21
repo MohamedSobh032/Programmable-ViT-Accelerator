@@ -29,7 +29,7 @@ module attnmask #(
     logic [3:0] q_r;
     logic [3:0] q_c;
 
-    always_ff @(posedge clk or negedge rst_n) begin
+    always_ff @(posedge clk) begin
         if (!rst_n) begin
             q_r <= '0;
             q_c <= '0;
@@ -76,7 +76,7 @@ module attnmask #(
     end
 
     // Pipelined Output
-    always_ff @(posedge clk or negedge rst_n) begin
+    always_ff @(posedge clk) begin
         if (!rst_n) begin
             row_valid_out <= 1'b0;
             gating_mask   <= '0;
