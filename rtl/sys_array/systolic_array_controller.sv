@@ -98,6 +98,7 @@ module systolic_array_controller #(
     logic                 feed_step;
     logic                 feed_last_beat;
     logic                 drain_last_row;
+    logic                 core_overlap_safe;
     logic                 launch_path_available;
     logic                 can_launch_idle;
     logic                 can_launch_follow;
@@ -157,12 +158,13 @@ module systolic_array_controller #(
     assign feed_step             = (state == S_RUN) && feed_active && feed_ready;
     assign feed_last_beat        = feed_step && (K_size != '0) && (feed_count == K_size - 1'b1);
     assign drain_last_row        = drain_active && (write_row == DIM_WIDTH'(drain_tile.last_row));
-    assign launch_path_available = !drain_active || drain_last_row || (K_size >= DIM_WIDTH'(COL));
+    assign core_overlap_safe     = (K_size > DIM_WIDTH'(COL));
+    assign launch_path_available = !drain_active || drain_last_row || core_overlap_safe;
     assign can_launch_idle       = (state == S_RUN) && !feed_active && next_issue_valid
                                  && !retire_wait_valid && !ready_queue_valid && launch_path_available
                                  && feed_ready;
     assign can_launch_follow     = next_issue_valid && !retire_wait_valid && !ready_queue_valid
-                                 && launch_path_available && feed_ready;
+                                 && core_overlap_safe && launch_path_available && feed_ready;
     assign retire_done_row       = b_stationary_run ? retire_wait_tile.last_row : '0;
     assign retire_wait_done      = retire_wait_valid && tile_done;
 
