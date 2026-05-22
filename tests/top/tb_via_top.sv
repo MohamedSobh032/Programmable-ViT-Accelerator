@@ -603,7 +603,7 @@ module tb_via_top;
         $readmemh({shared_vec_dir, "/b_o.mem"}, mem_b_o);
         $readmemh({shared_vec_dir, "/b_m1.mem"}, mem_b_m1);
         $readmemh({shared_vec_dir, "/b_m2.mem"}, mem_b_m2);
-        $readmemh({vec_dir, "/b_rpb.mem"}, mem_b_rpb);
+        $readmemh({shared_vec_dir, "/b_rpb.mem"}, mem_b_rpb);
         $readmemh({shared_vec_dir, "/requant_multiplier.mem"}, mem_requant_multiplier);
         $readmemh({shared_vec_dir, "/requant_shift.mem"}, mem_requant_shift);
         $readmemh({shared_vec_dir, "/requant_zero_point.mem"}, mem_requant_zero_point);
