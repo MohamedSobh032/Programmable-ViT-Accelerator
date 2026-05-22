@@ -4,17 +4,9 @@ vlib work
 vmap work work
 
 # ── Common compute primitives ─────────────────────────────────────────────────
-vlog -sv ./rtl/common/add_signed.sv
-vlog -sv ./rtl/common/mul_signed.sv
-vlog -sv ./rtl/common/subtract_signed_vector.sv
-vlog -sv ./rtl/common/comb_adder_tree.sv
-vlog -sv ./rtl/common/comb_find_max.sv
 vlog -sv ./rtl/common/requantizer.sv
 
 # ── BRAM primitives and memory banks ─────────────────────────────────────────
-vlog -sv ./rtl/membanks/skewed_bank_agu.sv
-vlog -sv ./rtl/membanks/bram_sp.sv
-vlog -sv ./rtl/membanks/bram_sp_top.sv
 vlog -sv ./rtl/membanks/pipo_bram_sp.sv
 vlog -sv ./rtl/membanks/linearized_bram_dp.sv
 vlog -sv ./rtl/membanks/skewed_bram_dp.sv
@@ -48,7 +40,6 @@ vlog -sv ./rtl/softmax/lut_based/softmax_row_context_store.sv
 vlog -sv ./rtl/softmax/lut_based/softmax_row_scheduler.sv
 vlog -sv ./rtl/softmax/lut_based/softmax_chunk_datapath.sv
 vlog -sv ./rtl/softmax/lut_based/softmax_chunked_engine.sv
-vlog -sv ./rtl/softmax/lut_based/softmax_input_vectors.sv
 
 # ── Memory subsystem ──────────────────────────────────────────────────────────
 vlog -sv ./rtl/memory/memory_read_unit.sv

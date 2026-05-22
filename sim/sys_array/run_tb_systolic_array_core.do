@@ -3,8 +3,6 @@ transcript on
 vlib work
 vmap work work
 
-vlog -sv ./rtl/common/mul_signed.sv
-vlog -sv ./rtl/common/add_signed.sv
 vlog -sv ./rtl/sys_array/systolic_pe.sv
 vlog -sv ./rtl/sys_array/shift_chain.sv
 vlog -sv ./rtl/sys_array/triangular_buffer.sv
