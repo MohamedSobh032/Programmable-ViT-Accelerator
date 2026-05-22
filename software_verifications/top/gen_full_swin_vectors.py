@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate full trace-driven Swin-Tiny vectors for the top-level RTL scheduler."""
+"""Generate full Swin-Tiny vectors for the top-level RTL scheduler."""
 
 from __future__ import annotations
 
@@ -12,9 +12,8 @@ import pickle
 import random
 import re
 import shutil
-import sys
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -31,40 +30,16 @@ WINDOW_SIZE = 7
 SHIFT_SIZE = 3
 PHASE_COUNT = 16
 MAX_REQUANT_CHANNELS = 3072
-MAX_STAGE_CHANNELS = 768
 SOFTMAX_INPUT_RANGE = 12.0
 
-sys.path.insert(0, str(TOP_DIR))
-
-from gen_verify import (  # noqa: E402
-    Config,
-    P_MLP_GEMM1,
-    P_MLP_GEMM2,
-    P_PROJ,
-    P_QKV_K,
-    P_QKV_Q,
-    P_QKV_V,
-    P_S,
-    P_V,
-    as_int_list,
-    compute_requant_fixed_point,
-    fmib_col_image,
-    make_config_words,
-    nested_int,
-    padded_rows,
-    qlinear_effective_bias,
-    qlinear_weights_hw,
-    requantize,
-    tensor_data,
-    write_config_words,
-    write_i32_mem,
-    write_i32_vector_padded,
-    write_i8_matrix_mem,
-    write_i8_mem,
-    write_param_rows,
-    write_phase_requant,
-    write_residual_config,
-)
+P_QKV_Q = 1
+P_QKV_K = 2
+P_QKV_V = 3
+P_S = 4
+P_V = 6
+P_PROJ = 7
+P_MLP_GEMM1 = 9
+P_MLP_GEMM2 = 11
 
 
 BLOCK_NAME_RE = re.compile(r"layers\.(\d+)\.blocks\.(\d+)\.")
@@ -76,6 +51,8 @@ class BlockCapture:
     s_res2: float
     z_res2: int
     shift_size: int
+    rpb_int: torch.Tensor
+    attn_logit_zero_point: int
 
 
 @dataclass(frozen=True)
@@ -95,6 +72,8 @@ class BlockInfo:
     global_output: torch.Tensor
     global_output_scale: float
     global_output_zero_point: int
+    rpb_int: torch.Tensor
+    attn_logit_zero_point: int
     norm1: dict[str, Any]
     qkv: dict[str, Any]
     softmax: dict[str, Any]
@@ -103,6 +82,50 @@ class BlockInfo:
     fc1: dict[str, Any]
     act: dict[str, Any]
     fc2: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class Config:
+    data_width: int = 8
+    acc_width: int = 32
+    bias_width: int = 32
+    sa_dim: int = 16
+    window_size: int = WINDOW_SIZE
+    m_dim: int = WINDOW_SIZE * WINDOW_SIZE
+    c_dim: int = 96
+    c_mlp_dim: int = 384
+    num_heads: int = 3
+    head_dim: int = 32
+    use_relu: int = 0
+    gelu_q_scale: int = 0
+    ln1_z_x: int = 0
+    ln1_z_y: int = 0
+    ln1_n_gamma: int = 0
+    ln2_z_x: int = 0
+    ln2_z_y: int = 0
+    ln2_n_gamma: int = 0
+    am_use_shift_win: int = 0
+    am_is_last_row_win: int = 0
+    am_is_last_col_win: int = 0
+    softmax_input_scale_m: int = 1 << 30
+    softmax_input_scale_shift: int = 30
+    new_block: int = 1
+
+    @property
+    def ln_num_chunks(self) -> int:
+        return self.c_dim // self.sa_dim
+
+    @property
+    def c_chunks(self) -> int:
+        return (self.c_dim + self.sa_dim - 1) // self.sa_dim
+
+    @property
+    def c_mlp_chunks(self) -> int:
+        return (self.c_mlp_dim + self.sa_dim - 1) // self.sa_dim
+
+    @property
+    def m_tiles(self) -> int:
+        return (self.m_dim + self.sa_dim - 1) // self.sa_dim
 
 
 @contextmanager
@@ -129,6 +152,158 @@ _ln_golden = load_module(
     REPO_ROOT / "software_verifications" / "layernorm" / "ln_golden_gen.py",
 )
 pack_cfg_word = _ln_golden.pack_cfg_word
+
+
+def tensor_data(entry: dict[str, Any], key: str) -> torch.Tensor:
+    value = entry[key]
+    if isinstance(value, dict):
+        value = value["data"]
+    return value.detach().cpu()
+
+
+def as_int_list(tensor: torch.Tensor) -> list[int]:
+    return [int(value) for value in tensor.reshape(-1).tolist()]
+
+
+def nested_int(tensor: torch.Tensor) -> list[list[int]]:
+    return [[int(value) for value in row] for row in tensor.tolist()]
+
+
+def write_i8_mem(path: Path, values: list[int]) -> None:
+    path.write_text("".join(f"{value & 0xFF:02x}\n" for value in values))
+
+
+def write_i32_mem(path: Path, values: list[int]) -> None:
+    path.write_text("".join(f"{value & 0xFFFFFFFF:08x}\n" for value in values))
+
+
+def write_param_rows(path: Path, m_gamma: list[int], b_int: list[int], cfg: Config) -> None:
+    lines: list[str] = []
+    for chunk in range(cfg.ln_num_chunks):
+        start = chunk * cfg.sa_dim
+        gamma = m_gamma[start : start + cfg.sa_dim]
+        beta = b_int[start : start + cfg.sa_dim]
+        word = 0
+        for index, value in enumerate(gamma):
+            word |= (value & 0xFF) << (index * 8)
+        beta_base = cfg.sa_dim * 8
+        for index, value in enumerate(beta):
+            word |= (value & 0xFFFF) << (beta_base + index * 16)
+        lines.append(f"{word:0{(cfg.sa_dim * 24 + 3) // 4}x}")
+    path.write_text("\n".join(lines) + "\n")
+
+
+def fmib_col_image(x_matrix: list[list[int]], cfg: Config) -> list[int]:
+    image: list[int] = []
+    for m_tile in range(cfg.m_tiles):
+        for col in range(cfg.c_dim):
+            for lane in range(cfg.sa_dim):
+                row = m_tile * cfg.sa_dim + lane
+                image.append(x_matrix[row][col] if row < cfg.m_dim else 0)
+    return image
+
+
+def padded_rows(values: list[int], row_width: int, pad: int = 0) -> list[int]:
+    rows: list[int] = []
+    for start in range(0, len(values), row_width):
+        row = values[start : start + row_width]
+        rows.extend(row + [pad] * (row_width - len(row)))
+    return rows
+
+
+def write_i8_matrix_mem(path: Path, matrix: torch.Tensor) -> None:
+    write_i8_mem(path, as_int_list(matrix.to(torch.int64)))
+
+
+def write_i32_vector_padded(path: Path, values: torch.Tensor, cfg: Config) -> None:
+    write_i32_mem(path, padded_rows(as_int_list(values.to(torch.int64)), cfg.sa_dim, 0))
+
+
+def compute_requant_fixed_point(ratio: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    ratio = ratio.float()
+    mantissa, exp = torch.frexp(ratio)
+    mult = torch.round(mantissa * (1 << 31)).long()
+    overflow = mult == (1 << 31)
+    if overflow.any():
+        mult[overflow] = mult[overflow] >> 1
+        exp[overflow] = exp[overflow] + 1
+    shift = (31 - exp).long()
+    return mult, shift
+
+
+def qlinear_effective_bias(entry: dict[str, Any], out_slice: slice | None = None) -> torch.Tensor:
+    weights = tensor_data(entry, "q_weights").long()
+    bias = tensor_data(entry, "q_bias").long()
+    if out_slice is not None:
+        weights = weights[out_slice]
+        bias = bias[out_slice]
+    input_zp = int(entry["zp_in"])
+    return bias - input_zp * weights.sum(dim=1)
+
+
+def qlinear_weights_hw(entry: dict[str, Any], out_slice: slice | None = None) -> torch.Tensor:
+    weights = tensor_data(entry, "q_weights").long()
+    if out_slice is not None:
+        weights = weights[out_slice]
+    return weights.t().contiguous().to(torch.int8)
+
+
+def make_config_words(cfg: Config) -> list[int]:
+    words = [0 for _ in range(64)]
+    words[2] = cfg.m_dim
+    words[3] = cfg.c_dim
+    words[4] = cfg.c_mlp_dim
+    words[5] = cfg.num_heads
+    words[6] = cfg.head_dim
+    words[7] = cfg.use_relu
+    words[9] = cfg.gelu_q_scale & 0xFFFF
+    words[17] = cfg.ln_num_chunks
+    words[18] = pack_cfg_word(cfg.ln1_z_x, cfg.ln1_z_y, cfg.ln1_n_gamma)
+    words[23] = cfg.am_is_last_row_win
+    words[24] = cfg.am_is_last_col_win
+    words[38] = cfg.am_use_shift_win
+    words[39] = cfg.softmax_input_scale_m & 0xFFFFFFFF
+    words[40] = cfg.softmax_input_scale_shift & 0xFF
+    words[41] = cfg.new_block & 0x1
+    words[48] = pack_cfg_word(cfg.ln2_z_x, cfg.ln2_z_y, cfg.ln2_n_gamma)
+    return words
+
+
+def write_config_words(path: Path, words: list[int]) -> None:
+    path.write_text("".join(f"{word & 0xFFFFFFFF:08x}\n" for word in words))
+
+
+def write_phase_requant(out_dir: Path, phase_requant: dict[str, list[list[int]]]) -> None:
+    for field in ("multiplier", "shift", "zero_point", "use_dyadic"):
+        values = [value for phase in phase_requant[field] for value in phase]
+        if field == "multiplier":
+            write_i32_mem(out_dir / f"requant_{field}.mem", values)
+        elif field == "use_dyadic":
+            (out_dir / f"requant_{field}.mem").write_text("".join(f"{value & 1:x}\n" for value in values))
+        else:
+            write_i8_mem(out_dir / f"requant_{field}.mem", values)
+
+
+def write_residual_config(out_dir: Path, params: list[dict[str, int]]) -> None:
+    lines: list[str] = []
+    for slot in params:
+        lines.append(f"enable {slot['enable']}")
+        lines.append(f"a_m {slot['a_m']}")
+        lines.append(f"a_s {slot['a_s']}")
+        lines.append(f"a_zp {slot['a_zp']}")
+        lines.append(f"b_m {slot['b_m']}")
+        lines.append(f"b_s {slot['b_s']}")
+        lines.append(f"b_zp {slot['b_zp']}")
+        lines.append(f"out_zp {slot['out_zp']}")
+    (out_dir / "residual_config.txt").write_text("\n".join(lines) + "\n")
+    (out_dir / "residual_enable.mem").write_text("".join(f"{slot['enable'] & 1:x}\n" for slot in params))
+    write_i32_mem(out_dir / "residual_a_multiplier.mem", [slot["a_m"] for slot in params])
+    write_i8_mem(out_dir / "residual_a_shift.mem", [slot["a_s"] for slot in params])
+    write_i8_mem(out_dir / "residual_a_zero_point.mem", [slot["a_zp"] for slot in params])
+    write_i32_mem(out_dir / "residual_b_multiplier.mem", [slot["b_m"] for slot in params])
+    write_i8_mem(out_dir / "residual_b_shift.mem", [slot["b_s"] for slot in params])
+    write_i8_mem(out_dir / "residual_b_zero_point.mem", [slot["b_zp"] for slot in params])
+    write_i8_mem(out_dir / "residual_out_zero_point.mem", [slot["out_zp"] for slot in params])
 
 
 def load_payload(trace_path: Path) -> dict[str, Any]:
@@ -227,11 +402,15 @@ def reconstruct_stage_final_blocks(payload: dict[str, Any]) -> dict[tuple[int, i
 
             def _make_block_hook(stage: int, block_id: int):
                 def _hook(mod, _inp, out):
+                    if mod.attn.rpb_int is None or mod.attn.z_attn is None:
+                        raise RuntimeError(f"Missing quantized RPB for stage {stage} block {block_id}")
                     block_capture[(stage, block_id)] = BlockCapture(
                         output=out.detach().cpu(),
                         s_res2=float(mod.s_res2.item()),
                         z_res2=int(mod.z_res2.item()),
                         shift_size=int(mod.shift_size),
+                        rpb_int=mod.attn.rpb_int.detach().cpu().long(),
+                        attn_logit_zero_point=int(mod.attn.z_attn.item()),
                     )
 
                 return _hook
@@ -348,6 +527,7 @@ def collect_block_infos(trace: dict[str, Any], captures: dict[tuple[int, int], B
                 global_output = next_input
                 output_scale = float(trace[f"layers.{stage}.blocks.{block + 1}.norm1"]["scale_in"])
                 output_zero_point = int(trace[f"layers.{stage}.blocks.{block + 1}.norm1"]["zp_in"])
+                capture = captures[(stage, block)]
             else:
                 capture = captures[(stage, block)]
                 global_output = capture.output[0].to(torch.int8).cpu()
@@ -371,6 +551,8 @@ def collect_block_infos(trace: dict[str, Any], captures: dict[tuple[int, int], B
                     global_output=global_output,
                     global_output_scale=output_scale,
                     global_output_zero_point=output_zero_point,
+                    rpb_int=capture.rpb_int,
+                    attn_logit_zero_point=capture.attn_logit_zero_point,
                     norm1=entries["norm1"],
                     qkv=entries["qkv"],
                     softmax=entries["softmax"],
@@ -413,7 +595,7 @@ def build_phase_requant(info: BlockInfo) -> dict[str, list[list[int]]]:
     ratio_qk *= 1.0 / math.sqrt(info.head_dim)
     ratio_qk /= float(info.softmax["scale_in"])
     qk_multiplier, qk_shift = compute_requant_fixed_point(torch.tensor([ratio_qk]))
-    set_channels(P_S, qk_multiplier, qk_shift, 0, WINDOW_SIZE * WINDOW_SIZE)
+    set_channels(P_S, qk_multiplier, qk_shift, info.attn_logit_zero_point, WINDOW_SIZE * WINDOW_SIZE)
 
     ratio_av = float(info.qkv["scale_out"]) / (float(info.proj["scale_in"]) * 255.0)
     av_multiplier, av_shift = compute_requant_fixed_point(torch.tensor([ratio_av]))
@@ -470,26 +652,12 @@ def residual_params(info: BlockInfo) -> list[dict[str, int]]:
     ]
 
 
-def make_p_s_correction(info: BlockInfo, window_index: int, phase_requant_cfg: dict[str, list[list[int]]]) -> torch.Tensor:
-    qkv_out = tensor_data(info.qkv, "q_output")[window_index].long()
-    q_raw = qkv_out[:, 0:info.c_dim] - int(info.qkv["zp_out"])
-    k_raw = qkv_out[:, info.c_dim:2 * info.c_dim] - int(info.qkv["zp_out"])
-    logits_target = tensor_data(info.softmax, "q_input")[window_index].long()
-
-    correction = torch.zeros((info.num_heads, WINDOW_SIZE * WINDOW_SIZE, WINDOW_SIZE * WINDOW_SIZE), dtype=torch.long)
-    m_qk = torch.tensor([phase_requant_cfg["m_qk"][0]], dtype=torch.long)
-    s_qk = torch.tensor([phase_requant_cfg["s_qk"][0]], dtype=torch.long)
-
-    for head in range(info.num_heads):
-        start = head * info.head_dim
-        stop = start + info.head_dim
-        q_head = q_raw[:, start:stop]
-        k_head = k_raw[:, start:stop]
-        acc = q_head.double().matmul(k_head.t().double()).long()
-        base = requantize(acc, m_qk, s_qk, 0).clamp(-128, 127)
-        correction[head] = logits_target[head] - base
-
-    return correction
+def flatten_rpb_values(rpb_matrix: torch.Tensor, cfg: Config) -> list[int]:
+    values: list[int] = []
+    for head in rpb_matrix.long():
+        for row in head:
+            values.extend(padded_rows(as_int_list(row), cfg.sa_dim, 0))
+    return values
 
 
 def make_cfg(info: BlockInfo, window_index: int) -> Config:
@@ -546,6 +714,8 @@ def write_block_shared(info: BlockInfo, block_dir: Path, phase_requant_cfg: dict
     write_i8_mem(block_dir / "global_input.mem", [int(value) for value in info.global_input.reshape(-1).tolist()])
     write_i8_mem(block_dir / "expected_global.mem", [int(value) for value in info.global_output.reshape(-1).tolist()])
 
+    write_i32_mem(block_dir / "b_rpb.mem", flatten_rpb_values(info.rpb_int, cfg))
+
     write_i8_matrix_mem(block_dir / "w_q.mem", qlinear_weights_hw(info.qkv, slice(0, info.c_dim)))
     write_i8_matrix_mem(block_dir / "w_k.mem", qlinear_weights_hw(info.qkv, slice(info.c_dim, 2 * info.c_dim)))
     write_i8_matrix_mem(block_dir / "w_v.mem", qlinear_weights_hw(info.qkv, slice(2 * info.c_dim, 3 * info.c_dim)))
@@ -595,7 +765,7 @@ def write_block_shared(info: BlockInfo, block_dir: Path, phase_requant_cfg: dict
     (block_dir / "block_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
 
 
-def emit_window_vectors(info: BlockInfo, block_dir: Path, phase_requant_cfg: dict[str, list[list[int]]]) -> None:
+def emit_window_vectors(info: BlockInfo, block_dir: Path) -> None:
     input_windows = window_partition_tensor(info.global_input.long(), info.h_dim, info.w_dim, info.shift_size).to(torch.int8)
     output_windows = window_partition_tensor(info.global_output.long(), info.h_dim, info.w_dim, info.shift_size).to(torch.int8)
     scatter_windows = scatter_index_windows(info.h_dim, info.w_dim, info.shift_size)
@@ -608,13 +778,15 @@ def emit_window_vectors(info: BlockInfo, block_dir: Path, phase_requant_cfg: dic
         write_config_words(window_dir / "config_words.mem", make_config_words(cfg))
         write_i8_mem(window_dir / "fmib_x_col.mem", fmib_col_image(nested_int(input_windows[window_index].long()), cfg))
         write_i8_matrix_mem(window_dir / "expected_final.mem", output_windows[window_index])
+        write_i8_mem(
+            window_dir / "expected_softmax.mem",
+            flatten_rpb_values(tensor_data(info.softmax, "q_output")[window_index].long(), cfg),
+        )
+        write_i8_mem(
+            window_dir / "expected_softmax_input.mem",
+            flatten_rpb_values(tensor_data(info.softmax, "q_input")[window_index].long(), cfg),
+        )
 
-        correction = make_p_s_correction(info, window_index, phase_requant_cfg)
-        rpb_values: list[int] = []
-        for head in correction:
-            for row in head:
-                rpb_values.extend(padded_rows(as_int_list(row), cfg.sa_dim, 0))
-        write_i32_mem(window_dir / "b_rpb.mem", rpb_values)
         write_scatter_indices(window_dir / "scatter_indices.mem", scatter_windows[window_index])
 
 
@@ -638,7 +810,7 @@ def emit_vectors(payload: dict[str, Any], out_dir: Path) -> None:
         block_dir.mkdir(parents=True, exist_ok=True)
         phase_requant_cfg = build_phase_requant(info)
         write_block_shared(info, block_dir, phase_requant_cfg)
-        emit_window_vectors(info, block_dir, phase_requant_cfg)
+        emit_window_vectors(info, block_dir)
         top_manifest["blocks"].append(
             {
                 "stage": info.stage,
@@ -665,7 +837,7 @@ def main() -> None:
     args = parse_args()
     payload = load_payload(args.trace)
     emit_vectors(payload, args.out_dir)
-    print(f"[gen_full_swin_vectors] wrote full-system vectors to {args.out_dir}")
+    print(f"[gen_full_swin_vectors] wrote deployable full-system vectors to {args.out_dir}")
 
 
 if __name__ == "__main__":

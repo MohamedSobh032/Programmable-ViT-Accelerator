@@ -151,7 +151,7 @@ def layer_norm_op_c2(x, M_gamma_signed, b_int, n_gamma, z_x, z_y):
 
 def layer_norm_op(x, gamma_signed, b_int, packed_cfg):
     """
-    Backward-compat shim used by software_verifications/top/gen_verify.py.
+    Backward-compat shim for packed layer-norm config consumers.
 
     `packed_cfg` is a 32-bit packed config word with the layout used by
     ln_cfg.mem and the controller register file:
@@ -201,9 +201,8 @@ def pack_cfg_word(z_x: int, z_y: int, n_gamma: int) -> int:
 
 
 # ---------------------------------------------------------------------------
-# Calibration helper used by gen_verify.py: pick (M_gamma_signed, b_int,
-# n_gamma) for given fp γ,β by emulating the freeze() path of
-# QIntLayerNorm_HW with q1_signed/global.
+# Calibration helper: pick (M_gamma_signed, b_int, n_gamma) for given fp γ,β by
+# emulating the freeze() path of QIntLayerNorm_HW with q1_signed/global.
 # ---------------------------------------------------------------------------
 def freeze_gamma_beta(gamma_fp, beta_fp, s_y):
     """

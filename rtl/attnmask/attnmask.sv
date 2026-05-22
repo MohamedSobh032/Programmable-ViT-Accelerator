@@ -16,9 +16,9 @@ module attnmask #(
 
     // Decoupled Data Passthrough
     input  logic                                row_valid_in,
-    input  logic signed [DATA_WIDTH-1:0]        data_in [VECTOR_SIZE-1:0],
+    input  logic signed [DATA_WIDTH-1:0]        data_in [VECTOR_SIZE],
 
-    output logic signed [DATA_WIDTH-1:0]        data_out [VECTOR_SIZE-1:0],
+    output logic signed [DATA_WIDTH-1:0]        data_out [VECTOR_SIZE],
     output logic [VECTOR_SIZE-1:0]              gating_mask,     // 1 = Pass/Valid, 0 = Block/Invalid
     output logic                                row_valid_out
 );
@@ -107,27 +107,38 @@ module attnmask_chunk #(
     input  logic                                is_last_col_win,
     input  logic [INDEX_WIDTH-1:0]              row_idx_i,
     input  logic [INDEX_WIDTH-1:0]              col_base_i,
-    input  logic                                lane_active_i [VECTOR_SIZE-1:0],
-    input  logic signed [DATA_WIDTH-1:0]        data_in [VECTOR_SIZE-1:0],
-    output logic signed [DATA_WIDTH-1:0]        data_out [VECTOR_SIZE-1:0],
-    output logic                                pass_mask_o [VECTOR_SIZE-1:0]
+    input  logic                                lane_active_i [VECTOR_SIZE],
+    input  logic signed [DATA_WIDTH-1:0]        data_in [VECTOR_SIZE],
+    output logic signed [DATA_WIDTH-1:0]        data_out [VECTOR_SIZE],
+    output logic                                pass_mask_o [VECTOR_SIZE]
 );
 
     localparam int BP = WINDOW_SIZE_M - SHIFT_SIZE_S;
 
-    logic [1:0] query_zone;
+    logic       query_row_shift;
+    logic       query_col_shift;
+
+    function automatic logic row_in_shift_region(
+        input int idx
+    );
+        begin
+            row_in_shift_region = ((idx / WINDOW_SIZE_M) >= BP);
+        end
+    endfunction
+
+    function automatic logic col_in_shift_region(
+        input int idx
+    );
+        begin
+            col_in_shift_region = ((idx % WINDOW_SIZE_M) >= BP);
+        end
+    endfunction
 
     always_comb begin
-        query_zone = {
-            is_last_row_win && ((int'(row_idx_i) / WINDOW_SIZE_M) >= BP),
-            is_last_col_win && ((int'(row_idx_i) % WINDOW_SIZE_M) >= BP)
-        };
+        query_row_shift = row_in_shift_region(int'(row_idx_i));
+        query_col_shift = col_in_shift_region(int'(row_idx_i));
 
         for (int i = 0; i < VECTOR_SIZE; i++) begin
-            automatic int lane_idx;
-
-            lane_idx = int'(col_base_i) + i;
-
             if (!lane_active_i[i]) begin
                 pass_mask_o[i] = 1'b0;
                 data_out[i] = MIN_VAL;
@@ -135,10 +146,8 @@ module attnmask_chunk #(
                 pass_mask_o[i] = 1'b1;
                 data_out[i] = data_in[i];
             end else begin
-                pass_mask_o[i] = (query_zone == {
-                    (is_last_row_win && ((lane_idx / WINDOW_SIZE_M) >= BP)),
-                    (is_last_col_win && ((lane_idx % WINDOW_SIZE_M) >= BP))
-                });
+                pass_mask_o[i] = (!is_last_row_win || (query_row_shift == row_in_shift_region(int'(col_base_i) + i)))
+                              && (!is_last_col_win || (query_col_shift == col_in_shift_region(int'(col_base_i) + i)));
                 data_out[i] = pass_mask_o[i] ? data_in[i] : MIN_VAL;
             end
         end

@@ -110,6 +110,10 @@ module requantizer_vector #(
     logic signed [OUT_WIDTH-1:0] zero_point_q  [NUM_ELEMENTS];
     logic                        use_dyadic_q  [NUM_ELEMENTS];
     logic                        valid_q;
+    logic signed [ROUND_W-1:0]   rounded_q     [NUM_ELEMENTS];
+    logic signed [OUT_WIDTH-1:0] zero_point_qq [NUM_ELEMENTS];
+    logic                        use_dyadic_qq [NUM_ELEMENTS];
+    logic                        valid_shift_q;
 
     function automatic logic signed [OUT_WIDTH-1:0] saturate_to_out(
         input logic signed [ROUND_W-1:0] value
@@ -152,18 +156,19 @@ module requantizer_vector #(
 
     always_ff @(posedge clk) begin
         if (!rst_n) begin
-            valid_out <= 1'b0;
-            for (int i = 0; i < NUM_ELEMENTS; i++)
-                data_out[i] <= '0;
+            valid_shift_q <= 1'b0;
+            for (int i = 0; i < NUM_ELEMENTS; i++) begin
+                rounded_q[i]     <= '0;
+                zero_point_qq[i] <= '0;
+                use_dyadic_qq[i] <= 1'b0;
+            end
         end else begin
-            valid_out <= valid_q;
+            valid_shift_q <= valid_q;
             for (int i = 0; i < NUM_ELEMENTS; i++) begin
                 automatic logic signed [ROUND_W-1:0] product_ext;
                 automatic logic signed [ROUND_W-1:0] passthrough_ext;
                 automatic logic signed [ROUND_W-1:0] shifted_product;
                 automatic logic signed [ROUND_W-1:0] round_inc;
-                automatic logic signed [ROUND_W-1:0] zero_point_ext;
-                automatic logic signed [ROUND_W-1:0] requant_value;
                 automatic int shift_amt;
 
                 shift_amt = int'(right_shift_q[i]);
@@ -172,7 +177,6 @@ module requantizer_vector #(
 
                 product_ext     = {product_q[i][PRODUCT_W-1], product_q[i]};
                 passthrough_ext = {{(ROUND_W-IN_WIDTH){passthrough_q[i][IN_WIDTH-1]}}, passthrough_q[i]};
-                zero_point_ext  = {{(ROUND_W-OUT_WIDTH){zero_point_q[i][OUT_WIDTH-1]}}, zero_point_q[i]};
                 shifted_product = product_ext >>> shift_amt;
                 round_inc       = '0;
 
@@ -180,9 +184,32 @@ module requantizer_vector #(
                     round_inc = {{(ROUND_W-1){1'b0}}, product_ext[shift_amt - 1]};
 
                 if (use_dyadic_q[i])
-                    requant_value = shifted_product + round_inc + zero_point_ext;
+                    rounded_q[i] <= shifted_product + round_inc;
                 else
-                    requant_value = passthrough_ext >>> shift_amt;
+                    rounded_q[i] <= passthrough_ext >>> shift_amt;
+
+                zero_point_qq[i] <= zero_point_q[i];
+                use_dyadic_qq[i] <= use_dyadic_q[i];
+            end
+        end
+    end
+
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            valid_out <= 1'b0;
+            for (int i = 0; i < NUM_ELEMENTS; i++)
+                data_out[i] <= '0;
+        end else begin
+            valid_out <= valid_shift_q;
+            for (int i = 0; i < NUM_ELEMENTS; i++) begin
+                automatic logic signed [ROUND_W-1:0] zero_point_ext;
+                automatic logic signed [ROUND_W-1:0] requant_value;
+
+                zero_point_ext = {{(ROUND_W-OUT_WIDTH){zero_point_qq[i][OUT_WIDTH-1]}}, zero_point_qq[i]};
+                if (use_dyadic_qq[i])
+                    requant_value = rounded_q[i] + zero_point_ext;
+                else
+                    requant_value = rounded_q[i];
 
                 data_out[i] <= saturate_to_out(requant_value);
             end

@@ -5,8 +5,8 @@
 //
 // Source options:
 //   2'b00: FMIB * Weights path             (post-normalization)
-//   2'b01: Activation * Weights path       (pre-normalization)
-//   2'b10: Activation * Activation path    (projection)
+//   2'b01: Activation Port B * Weights path (pre-normalization)
+//   2'b10: Activation Port A * Activation Port B path (projection)
 //
 // Notes:
 // - A output is SA_ROW-wide, B output is SA_COL-wide.
@@ -30,12 +30,10 @@ module systolic_input_selector #(
 );
 
     logic sel_a_fmib;
-    logic sel_a_activation;
     logic sel_b_weights;
     logic sel_b_activation;
 
     assign sel_a_fmib       = (mode == 2'b00);
-    assign sel_a_activation = (mode == 2'b01) || (mode == 2'b10);
     assign sel_b_weights    = !mode[1];
     assign sel_b_activation = (mode == 2'b10);
 
@@ -43,7 +41,9 @@ module systolic_input_selector #(
         for (int i = 0; i < SA_DIM; i++) begin
             if (sel_a_fmib)
                 a_out[i] = fmib_input[i];
-            else if (sel_a_activation)
+            else if (mode == 2'b01)
+                a_out[i] = activation_input_2[i];
+            else if (mode == 2'b10)
                 a_out[i] = activation_input_1[i];
             else
                 a_out[i] = '0;

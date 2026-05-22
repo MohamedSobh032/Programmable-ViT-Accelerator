@@ -46,6 +46,12 @@ module layer_norm #(
 );
 
     localparam int SHIFT_LEN = $clog2(CHUNK_SIZE);
+    localparam int REDUCE_TREE_SIZE = 1 << SHIFT_LEN;
+
+    initial begin
+        if ((CHUNK_SIZE <= 0) || ((CHUNK_SIZE & (CHUNK_SIZE - 1)) != 0))
+            $error("layer_norm requires power-of-two CHUNK_SIZE for shift and reduction tree sizing");
+    end
 
     // ====================================================================
     // FSM
@@ -124,6 +130,8 @@ module layer_norm #(
     // ====================================================================
     logic signed [13:0] in_chunk_sum;
     logic signed [21:0] in_chunk_sum_sq;
+    logic signed [13:0] in_sum_tree    [0:SHIFT_LEN][0:REDUCE_TREE_SIZE-1];
+    logic        [21:0] in_sum_sq_tree [0:SHIFT_LEN][0:REDUCE_TREE_SIZE-1];
 
     // Stage 1 pipeline registers
     logic signed [9:0]  qi_q          [CHUNK_SIZE];
@@ -152,12 +160,29 @@ module layer_norm #(
 
     // Stage 2 adder trees
     always_comb begin
-        in_chunk_sum    = '0;
-        in_chunk_sum_sq = '0;
-        for (int i = 0; i < CHUNK_SIZE; i++) begin
-            in_chunk_sum    = in_chunk_sum    + 14'(qi_q[i]);
-            in_chunk_sum_sq = in_chunk_sum_sq + 22'(qi_sq_q[i]);
+        for (int level = 0; level <= SHIFT_LEN; level++) begin
+            for (int i = 0; i < REDUCE_TREE_SIZE; i++) begin
+                in_sum_tree[level][i]    = '0;
+                in_sum_sq_tree[level][i] = '0;
+            end
         end
+
+        for (int i = 0; i < REDUCE_TREE_SIZE; i++) begin
+            if (i < CHUNK_SIZE) begin
+                in_sum_tree[0][i]    = 14'(qi_q[i]);
+                in_sum_sq_tree[0][i] = 22'(qi_sq_q[i]);
+            end
+        end
+
+        for (int level = 0; level < SHIFT_LEN; level++) begin
+            for (int i = 0; i < (REDUCE_TREE_SIZE >> (level + 1)); i++) begin
+                in_sum_tree[level + 1][i]    = in_sum_tree[level][2*i] + in_sum_tree[level][2*i + 1];
+                in_sum_sq_tree[level + 1][i] = in_sum_sq_tree[level][2*i] + in_sum_sq_tree[level][2*i + 1];
+            end
+        end
+
+        in_chunk_sum    = in_sum_tree[SHIFT_LEN][0];
+        in_chunk_sum_sq = in_sum_sq_tree[SHIFT_LEN][0];
     end
 
     // ====================================================================
@@ -191,7 +216,9 @@ module layer_norm #(
     // ====================================================================
     logic [15:0] isqrt_data;
     isqrt_log_lut u_isqrt_log_lut (
-        .var_in (reg_var),
+        .clk    (clk),
+        .rst_n  (rst_n),
+        .var_in (var_clamped),
         .data   (isqrt_data)
     );
 
@@ -232,16 +259,19 @@ module layer_norm #(
     logic signed [15:0]        pipe3_beta   [CHUNK_SIZE];
     logic                      pipe3_valid;
 
+    logic signed [31:0]        pipe4_shifted [CHUNK_SIZE];
+    logic                      pipe4_round   [CHUNK_SIZE];
+    logic signed [15:0]        pipe4_beta    [CHUNK_SIZE];
+    logic signed [DATA_W-1:0]  pipe4_z_y;
+    logic                      pipe4_valid;
+
     logic signed [DATA_W-1:0] norm_out [CHUNK_SIZE];
 
     always_comb begin
-        automatic logic [5:0] total_s = 6'd16 + 6'(n_gamma_reg);
         for (int i = 0; i < CHUNK_SIZE; i++) begin
-            automatic logic signed [PRODG_W-1:0] shifted =
-                pipe3_prod_g[i] >>> total_s;
             automatic logic signed [31:0] y_int =
-                shifted[31:0] + 32'(pipe3_prod_g[i][total_s - 1])
-              + 32'(signed'(pipe3_beta[i])) + 32'(signed'(z_y_reg));
+                pipe4_shifted[i] + 32'(pipe4_round[i])
+              + 32'(signed'(pipe4_beta[i])) + 32'(signed'(pipe4_z_y));
             if (y_int >  32'sd127)  norm_out[i] =  8'sd127;
             else if (y_int < -32'sd128) norm_out[i] = -8'sd128;
             else norm_out[i] = y_int[DATA_W-1:0];
@@ -297,12 +327,14 @@ module layer_norm #(
             pipe1_valid <= 1'b0;
             pipe2_valid <= 1'b0;
             pipe3_valid <= 1'b0;
+            pipe4_valid <= 1'b0;
         end else begin
             // Pipeline shift registers (unconditional operation)
             pipe1_valid <= (current_state == STREAM_OUT);
             pipe2_valid <= pipe1_valid;
             pipe3_valid <= pipe2_valid;
-            valid_out   <= pipe3_valid;
+            pipe4_valid <= pipe3_valid;
+            valid_out   <= pipe4_valid;
 
 
 
@@ -358,7 +390,7 @@ module layer_norm #(
                         // cycle 1: latch variance
                         reg_var      <= var_clamped;
                     end else if (math_cnt == 2'd2) begin
-                        // cycle 2: latch isqrt (combinational on reg_var)
+                        // cycle 2: latch isqrt after LUT exponent retiming
                         reg_isqrt <= isqrt_data;
                         rd_ptr    <= '0;
                     end
@@ -400,6 +432,17 @@ module layer_norm #(
         end
 
         if (pipe3_valid) begin
+            automatic logic [5:0] total_s = 6'd16 + 6'(n_gamma_reg);
+            pipe4_z_y <= z_y_reg;
+            for (int i = 0; i < CHUNK_SIZE; i++) begin
+                automatic logic signed [PRODG_W-1:0] shifted = pipe3_prod_g[i] >>> total_s;
+                pipe4_shifted[i] <= shifted[31:0];
+                pipe4_round[i]   <= pipe3_prod_g[i][total_s - 1];
+                pipe4_beta[i]    <= pipe3_beta[i];
+            end
+        end
+
+        if (pipe4_valid) begin
             for (int i = 0; i < CHUNK_SIZE; i++) begin
                 data_out[i] <= norm_out[i];
             end

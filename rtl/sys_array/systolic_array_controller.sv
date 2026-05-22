@@ -224,7 +224,6 @@ module systolic_array_controller #(
                     drain_tile_n          = '0;
                     drain_m_offset_n      = '0;
                     drain_n_offset_n      = '0;
-                    write_row_n           = '0;
                     drain_bank_n          = 1'b0;
                 end
             end

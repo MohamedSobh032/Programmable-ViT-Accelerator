@@ -100,6 +100,9 @@ module activation_buffer_compact #(
     logic [ELEM_ADDR_W-1:0] rd_a_row_base_h;
     logic [ELEM_ADDR_W-1:0] rd_b_row_base_c;
     logic [ELEM_ADDR_W-1:0] rd_b_row_base_h;
+    logic [ELEM_ADDR_W-1:0] wr_row_base;
+    logic [ELEM_ADDR_W-1:0] rd_a_row_base;
+    logic [ELEM_ADDR_W-1:0] rd_b_row_base;
     logic [ELEM_ADDR_W-1:0] wr_col_word_addr;
     logic [ELEM_ADDR_W-1:0] rd_a_col_word_addr;
     logic [ELEM_ADDR_W-1:0] rd_b_col_word_addr;
@@ -111,6 +114,10 @@ module activation_buffer_compact #(
         rd_a_row_base_h = ELEM_ADDR_W'(base_rd_a_addr) + mul_const_words(ELEM_ADDR_W'(row_rd_a_addr), H_ROW_WORDS);
         rd_b_row_base_c = ELEM_ADDR_W'(base_rd_b_addr) + mul_const_words(ELEM_ADDR_W'(row_rd_b_addr), C_ROW_WORDS);
         rd_b_row_base_h = ELEM_ADDR_W'(base_rd_b_addr) + mul_const_words(ELEM_ADDR_W'(row_rd_b_addr), H_ROW_WORDS);
+
+        wr_row_base     = wr_use_h_layout     ? wr_row_base_h     : wr_row_base_c;
+        rd_a_row_base   = rd_a_use_h_layout   ? rd_a_row_base_h   : rd_a_row_base_c;
+        rd_b_row_base   = rd_b_use_h_layout   ? rd_b_row_base_h   : rd_b_row_base_c;
 
         wr_col_word_addr   = ELEM_ADDR_W'(col_wr_addr)   >> WORD_SHIFT;
         rd_a_col_word_addr = ELEM_ADDR_W'(col_rd_a_addr) >> WORD_SHIFT;
@@ -130,6 +137,9 @@ module activation_buffer_compact #(
         logic [ELEM_ADDR_W-1:0] rd_a_lane_stride_h;
         logic [ELEM_ADDR_W-1:0] rd_b_lane_stride_c;
         logic [ELEM_ADDR_W-1:0] rd_b_lane_stride_h;
+        logic [ELEM_ADDR_W-1:0] wr_lane_stride;
+        logic [ELEM_ADDR_W-1:0] rd_a_lane_stride;
+        logic [ELEM_ADDR_W-1:0] rd_b_lane_stride;
         logic [ADDR_WIDTH-1:0] wr_addr_bank;
         logic [ADDR_WIDTH-1:0] rd_a_addr_bank;
         logic [ADDR_WIDTH-1:0] rd_b_addr_bank;
@@ -149,65 +159,36 @@ module activation_buffer_compact #(
             rd_b_lane_stride_c = mul_const_words(ELEM_ADDR_W'(rd_b_lane_idx), C_ROW_WORDS);
             rd_b_lane_stride_h = mul_const_words(ELEM_ADDR_W'(rd_b_lane_idx), H_ROW_WORDS);
 
-            if (wr_use_h_layout) begin
-                wr_addr_bank = lane_word_addr(
-                    wr_mode,
-                    wr_row_base_h,
-                    col_wr_addr,
-                    wr_col_word_addr,
-                    wr_lane_idx,
-                    wr_lane_stride_h
-                );
-            end else begin
-                wr_addr_bank = lane_word_addr(
-                    wr_mode,
-                    wr_row_base_c,
-                    col_wr_addr,
-                    wr_col_word_addr,
-                    wr_lane_idx,
-                    wr_lane_stride_c
-                );
-            end
+            wr_lane_stride     = wr_use_h_layout     ? wr_lane_stride_h     : wr_lane_stride_c;
+            rd_a_lane_stride   = rd_a_use_h_layout   ? rd_a_lane_stride_h   : rd_a_lane_stride_c;
+            rd_b_lane_stride   = rd_b_use_h_layout   ? rd_b_lane_stride_h   : rd_b_lane_stride_c;
 
-            if (rd_a_use_h_layout) begin
-                rd_a_addr_bank = lane_word_addr(
-                    rd_a_mode,
-                    rd_a_row_base_h,
-                    col_rd_a_addr,
-                    rd_a_col_word_addr,
-                    rd_a_lane_idx,
-                    rd_a_lane_stride_h
-                );
-            end else begin
-                rd_a_addr_bank = lane_word_addr(
-                    rd_a_mode,
-                    rd_a_row_base_c,
-                    col_rd_a_addr,
-                    rd_a_col_word_addr,
-                    rd_a_lane_idx,
-                    rd_a_lane_stride_c
-                );
-            end
+            wr_addr_bank = lane_word_addr(
+                wr_mode,
+                wr_row_base,
+                col_wr_addr,
+                wr_col_word_addr,
+                wr_lane_idx,
+                wr_lane_stride
+            );
 
-            if (rd_b_use_h_layout) begin
-                rd_b_addr_bank = lane_word_addr(
-                    rd_b_mode,
-                    rd_b_row_base_h,
-                    col_rd_b_addr,
-                    rd_b_col_word_addr,
-                    rd_b_lane_idx,
-                    rd_b_lane_stride_h
-                );
-            end else begin
-                rd_b_addr_bank = lane_word_addr(
-                    rd_b_mode,
-                    rd_b_row_base_c,
-                    col_rd_b_addr,
-                    rd_b_col_word_addr,
-                    rd_b_lane_idx,
-                    rd_b_lane_stride_c
-                );
-            end
+            rd_a_addr_bank = lane_word_addr(
+                rd_a_mode,
+                rd_a_row_base,
+                col_rd_a_addr,
+                rd_a_col_word_addr,
+                rd_a_lane_idx,
+                rd_a_lane_stride
+            );
+
+            rd_b_addr_bank = lane_word_addr(
+                rd_b_mode,
+                rd_b_row_base,
+                col_rd_b_addr,
+                rd_b_col_word_addr,
+                rd_b_lane_idx,
+                rd_b_lane_stride
+            );
 
             port_a_addr    = wr_en ? wr_addr_bank : rd_a_addr_bank;
         end

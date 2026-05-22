@@ -98,12 +98,30 @@ module controller_dma_sequencer #(
     logic       prefetch_target_ready;
     logic       prefetch_target_inflight;
     logic       prefetch_target_completing;
+    logic       prefetch_mem_req;
     logic       mem_xfer_done;
+    logic       wt_bias_chain_wait;
     logic       writeback_started_q;
     logic       writeback_done_q;
     logic       mem_state_is_idle;
     logic       mem_state_is_issue;
     logic       mem_state_is_wait;
+    logic       state_needs_fmib_load;
+    logic       state_needs_wt_load;
+    logic       state_needs_bias_load;
+    logic       state_needs_requant_load;
+    logic       state_is_ln_dma_phase;
+    logic       next_needs_fmib_load;
+    logic       next_needs_wt_load;
+    logic       next_needs_bias_load;
+    logic       next_needs_ln_load;
+    logic       next_needs_requant_load;
+    logic       next_needs_writeback;
+    logic       active_needs_wt_load;
+    logic       active_needs_bias_load;
+    logic       active_needs_requant_load;
+    logic       active_needs_writeback;
+    logic       active_is_ln_dma_phase;
     logic       phase_fmib_req;
     logic       phase_gelu_req;
     logic       phase_ln_req;
@@ -236,9 +254,26 @@ module controller_dma_sequencer #(
                              || (mem_state == MEM_WB_WAIT)
                              || (mem_state == MEM_RQ_WAIT)
                              || (mem_state == MEM_GELU_WAIT);
+    assign state_needs_fmib_load    = needs_fmib_load(state);
+    assign state_needs_wt_load      = needs_wt_load(state);
+    assign state_needs_bias_load    = needs_bias_load(state);
+    assign state_needs_requant_load = needs_requant_load(state);
+    assign state_is_ln_dma_phase    = is_ln_dma_phase(state);
+    assign next_needs_fmib_load     = needs_fmib_load(next_state);
+    assign next_needs_wt_load       = needs_wt_load(next_state);
+    assign next_needs_bias_load     = needs_bias_load(next_state);
+    assign next_needs_ln_load       = needs_ln_load(next_state);
+    assign next_needs_requant_load  = needs_requant_load(next_state);
+    assign next_needs_writeback     = needs_writeback(next_state);
+    assign active_needs_wt_load     = needs_wt_load(active_req_q.phase);
+    assign active_needs_bias_load   = needs_bias_load(active_req_q.phase);
+    assign active_needs_requant_load = needs_requant_load(active_req_q.phase);
+    assign active_needs_writeback   = needs_writeback(active_req_q.phase);
+    assign active_is_ln_dma_phase   = is_ln_dma_phase(active_req_q.phase);
     assign mem_xfer_done            = mem_state_is_wait && xfer_done;
+    assign wt_bias_chain_wait       = (mem_state == MEM_WT_WAIT) && active_req_q.wt_needs_bias_chain;
     assign gelu_load_done           = (mem_state == MEM_GELU_WAIT) && xfer_done;
-    assign fmib_request_phase       = needs_fmib_load(state) ? state : next_state;
+    assign fmib_request_phase       = state_needs_fmib_load ? state : next_state;
     assign next_ln_dma_phase        = translate_ln_phase(state, next_state);
     assign prefetch_ln_dma_phase    = translate_ln_phase(state, P_NORM1);
     assign next_phase_ln_prefetched = (prefetched_ln_phase_q == next_ln_dma_phase);
@@ -248,39 +283,39 @@ module controller_dma_sequencer #(
                                         || (requant_slot_valid_q[1] && (requant_slot1_phase_q == next_state)
                                         && (requant_slot1_row_base_q == '0));
     assign wt_target_is_first_tile = (active_req_q.wt_tile_col == '0);
-    assign wt_tile_xfer_done       = (mem_state == MEM_WT_WAIT) && xfer_done && needs_wt_load(active_req_q.phase);
+    assign wt_tile_xfer_done       = (mem_state == MEM_WT_WAIT) && xfer_done && active_needs_wt_load;
     assign wt_phase_ready_done     = wt_target_is_first_tile
                                   && (((mem_state == MEM_WT_WAIT) && !active_req_q.wt_needs_bias_chain)
                                   || (mem_state == MEM_BIAS_WAIT))
                                   && xfer_done
-                                  && needs_wt_load(active_req_q.phase);
+                                  && active_needs_wt_load;
     assign wt_load_done            = wt_phase_ready_done;
     assign bias_load_done          = (mem_state == MEM_BIAS_WAIT) && xfer_done
-                                  && needs_bias_load(active_req_q.phase)
-                                  && !needs_wt_load(active_req_q.phase);
-    assign ln_load_done            = mem_xfer_done && is_ln_dma_phase(active_req_q.phase);
-    assign requant_load_done       = (mem_state == MEM_RQ_WAIT) && xfer_done && needs_requant_load(active_req_q.phase);
+                                  && active_needs_bias_load
+                                  && !active_needs_wt_load;
+    assign ln_load_done            = mem_xfer_done && active_is_ln_dma_phase;
+    assign requant_load_done       = (mem_state == MEM_RQ_WAIT) && xfer_done && active_needs_requant_load;
     assign fmib_load_done          = (mem_state == MEM_FMIB_WAIT) && xfer_done;
-    assign writeback_done          = (mem_xfer_done && needs_writeback(active_req_q.phase))
+    assign writeback_done          = (mem_xfer_done && active_needs_writeback)
                                   || (writeback_done_q && (state == P_WRITEBACK));
     assign phase_fmib_pending      = phase_fmib_pending_q && !fmib_load_done;
     assign phase_gelu_pending      = phase_gelu_pending_q && !gelu_load_done;
     assign phase_bias_pending      = phase_bias_pending_q && !bias_load_done;
     assign phase_requant_pending   = phase_requant_pending_q
                                   && !(requant_load_done && (active_req_q.requant_row_base == '0));
-    assign phase_fmib_req          = (phase_change && needs_fmib_load(next_state) && !cfg_new_block)
+    assign phase_fmib_req          = (phase_change && next_needs_fmib_load && !cfg_new_block)
                                   || phase_fmib_pending;
-    assign phase_gelu_req          = (phase_change && needs_fmib_load(next_state) && cfg_new_block)
+    assign phase_gelu_req          = (phase_change && next_needs_fmib_load && cfg_new_block)
                                   || phase_gelu_pending;
     assign phase_ln_req            = phase_change
-                                  && needs_ln_load(next_state)
+                                  && next_needs_ln_load
                                   && !(next_phase_ln_prefetched || next_phase_ln_completing);
     assign phase_writeback_req     = phase_change
-                                  && needs_writeback(next_state)
+                                  && next_needs_writeback
                                   && !writeback_started_q
                                   && !writeback_done_q;
     assign prefetch_target_ready      = (prefetched_ln_phase_q == prefetch_ln_dma_phase);
-    assign prefetch_target_inflight   = is_ln_dma_phase(active_req_q.phase)
+    assign prefetch_target_inflight   = active_is_ln_dma_phase
                                      && (active_req_q.phase == prefetch_ln_dma_phase)
                                      && !mem_state_is_idle
                                      && !mem_xfer_done;
@@ -292,7 +327,7 @@ module controller_dma_sequencer #(
                                      && !prefetch_target_completing;
     assign wt_request_slot            = wt_slot_for_col(wt_next_tile_col);
     assign wt_request_slot_free       = !wt_read_active || (wt_read_slot != wt_request_slot);
-    assign wt_tile_mem_req            = needs_wt_load(state)
+    assign wt_tile_mem_req            = state_needs_wt_load
                                      && !phase_change
                                      && (wt_next_tile_col < wt_n_out(state))
                                      && wt_request_slot_free;
@@ -307,7 +342,7 @@ module controller_dma_sequencer #(
                                      && (requant_slot1_row_base_q == requant_req_row_base);
     assign requant_req_hit            = requant_req_slot0_hit || requant_req_slot1_hit;
     assign requant_req_in_range       = (requant_req_row_base < requant_rows_out(state));
-    assign requant_window_mem_req     = needs_requant_load(state)
+    assign requant_window_mem_req     = state_needs_requant_load
                                      && !phase_change
                                      && requant_read_active
                                      && requant_req_in_range
@@ -351,7 +386,7 @@ module controller_dma_sequencer #(
             request_sel.phase               = state;
             request_sel.wt_tile_col         = wt_next_tile_col;
             request_sel.wt_slot             = wt_request_slot;
-            request_sel.wt_needs_bias_chain = needs_bias_load(state) && (wt_next_tile_col == '0);
+            request_sel.wt_needs_bias_chain = state_needs_bias_load && (wt_next_tile_col == '0);
         end else if (phase_bias_pending) begin
             request_sel.valid = 1'b1;
             request_sel.kind  = REQ_BIAS;
@@ -365,7 +400,7 @@ module controller_dma_sequencer #(
 
     assign request_issue_state  = issue_state_for_kind(request_sel.kind);
     assign request_accept       = request_sel.valid
-                               && (mem_state_is_idle || (mem_xfer_done && !((mem_state == MEM_WT_WAIT) && active_req_q.wt_needs_bias_chain)));
+                               && (mem_state_is_idle || (mem_xfer_done && !wt_bias_chain_wait));
     assign mem_state_dbg        = mem_state;
     assign mem_target_phase_out = active_req_q.phase;
     assign prefetched_ln_phase  = prefetched_ln_phase_q;
@@ -410,7 +445,7 @@ module controller_dma_sequencer #(
             wt_slot0_col_q  <= '0;
             wt_slot1_col_q  <= '0;
         end else begin
-            if (phase_change && (needs_wt_load(next_state) || (next_state == P_IDLE))) begin
+            if (phase_change && (next_needs_wt_load || (next_state == P_IDLE))) begin
                 wt_slot_valid_q <= '0;
                 wt_slot0_col_q  <= '0;
                 wt_slot1_col_q  <= '0;
@@ -472,7 +507,7 @@ module controller_dma_sequencer #(
                 prefetched_ln_phase_q <= P_IDLE;
             end
 
-            if (ln_load_done && !is_ln_dma_phase(state)) begin
+            if (ln_load_done && !state_is_ln_dma_phase) begin
                 prefetched_ln_phase_q <= active_req_q.phase;
             end
         end
@@ -488,8 +523,8 @@ module controller_dma_sequencer #(
                 phase_gelu_pending_q <= 1'b0;
             end else begin
                 if (phase_change) begin
-                    phase_fmib_pending_q <= needs_fmib_load(next_state);
-                    phase_gelu_pending_q <= needs_fmib_load(next_state) && cfg_new_block;
+                    phase_fmib_pending_q <= next_needs_fmib_load;
+                    phase_gelu_pending_q <= next_needs_fmib_load && cfg_new_block;
                 end
 
                 if (gelu_load_done) begin
@@ -513,8 +548,8 @@ module controller_dma_sequencer #(
                 phase_requant_pending_q <= 1'b0;
             end else begin
                 if (phase_change) begin
-                    phase_bias_pending_q    <= needs_bias_load(next_state) && !needs_wt_load(next_state);
-                    phase_requant_pending_q <= needs_requant_load(next_state) && !next_phase_requant_available;
+                    phase_bias_pending_q    <= next_needs_bias_load && !next_needs_wt_load;
+                    phase_requant_pending_q <= next_needs_requant_load && !next_phase_requant_available;
                 end
 
                 if (bias_load_done) begin
@@ -561,7 +596,7 @@ module controller_dma_sequencer #(
             end
         end else if (mem_state_is_wait) begin
             if (xfer_done) begin
-                if ((mem_state == MEM_WT_WAIT) && active_req_q.wt_needs_bias_chain) begin
+                if (wt_bias_chain_wait) begin
                     mem_next_state = MEM_BIAS_ISSUE;
                 end else if (request_sel.valid) begin
                     mem_next_state = request_issue_state;

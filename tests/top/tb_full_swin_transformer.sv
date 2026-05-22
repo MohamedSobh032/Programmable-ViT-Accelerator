@@ -189,7 +189,6 @@ module system_top_stage_node #(
         .M_MAX           (M_MAX),
         .C_MAX           (C_MAX),
         .C_MLP_MAX       (C_MLP_MAX),
-        .HEAD_DIM_MAX    (HEAD_DIM_MAX),
         .AXI_LITE_ADDR_W (AXI_LITE_ADDR_W),
         .AXI_LITE_DATA_W (AXI_LITE_DATA_W),
         .AXI_DATA_W      (AXI_DATA_W),
@@ -314,7 +313,6 @@ module tb_full_swin_transformer;
     localparam int P_S              = 4;
     localparam int P_V              = 6;
     localparam int P_PROJ           = 7;
-    localparam int P_NORM1          = 8;
     localparam int P_MLP_GEMM1      = 9;
     localparam int P_MLP_GEMM2      = 11;
 
@@ -401,6 +399,9 @@ module tb_full_swin_transformer;
     int start_stage = 0;
     int start_block = 0;
     int start_window = 0;
+    int stop_stage = -1;
+    int stop_block = -1;
+    int stop_window = -1;
 
     logic clk   = 1'b0;
     logic rst_n = 1'b0;
@@ -456,6 +457,7 @@ module tb_full_swin_transformer;
     logic [31:0] mem_i32_buf [0:MAX_C_MLP_DIM-1];
 
     logic [7:0] mem_global_ref [0:MAX_GLOBAL_ELEMS-1];
+    logic [7:0] mem_host_global [0:MAX_GLOBAL_ELEMS-1];
     logic [7:0] mem_actual_input_global [0:MAX_GLOBAL_ELEMS-1];
     logic [7:0] mem_actual_output_global [0:MAX_GLOBAL_ELEMS-1];
     int input_visit_count [0:MAX_TOKENS-1];
@@ -472,17 +474,11 @@ module tb_full_swin_transformer;
 
     bit block_watchdog_active = 1'b0;
     bit window_watchdog_active = 1'b0;
-    bit dbg_stage1_probe_active = 1'b0;
     int watchdog_stage = -1;
     int watchdog_block = -1;
     int watchdog_window = -1;
     longint unsigned block_deadline_cycle = 0;
     longint unsigned window_deadline_cycle = 0;
-    int dbg_stage1_nl_seen_pre_norm1 = 0;
-    int dbg_stage1_nl_seen_q = 0;
-    int dbg_stage1_nl_seen_norm2 = 0;
-    int dbg_stage1_nl_seen_mlp1 = 0;
-    int dbg_stage1_nl_seen_mlp2 = 0;
 
     always_ff @(posedge clk) begin
         if (rst_n) begin
@@ -579,6 +575,10 @@ module tb_full_swin_transformer;
         return $sformatf("w%0d", window_index);
     endfunction
 
+    function automatic bit is_stop_window(input int stage, input int block, input int window_index);
+        return (stop_stage == stage) && (stop_block == block) && (stop_window == window_index);
+    endfunction
+
     task automatic fail_watchdog(input string reason, input string ctx);
         $display(
             "[TB] WATCHDOG %s: context=%s stage=%0d block=%0d window=%0d sim_cycle=%0d block_deadline=%0d window_deadline=%0d",
@@ -631,19 +631,6 @@ module tb_full_swin_transformer;
         window_watchdog_active = 1'b0;
         watchdog_window = -1;
         window_deadline_cycle = 0;
-    endtask
-
-    task automatic arm_stage1_probe();
-        dbg_stage1_probe_active = 1'b1;
-        dbg_stage1_nl_seen_pre_norm1 = 0;
-        dbg_stage1_nl_seen_q = 0;
-        dbg_stage1_nl_seen_norm2 = 0;
-        dbg_stage1_nl_seen_mlp1 = 0;
-        dbg_stage1_nl_seen_mlp2 = 0;
-    endtask
-
-    task automatic disarm_stage1_probe();
-        dbg_stage1_probe_active = 1'b0;
     endtask
 
     task automatic wait_cycles_with_watchdog(input int cycles, input string ctx);
@@ -707,106 +694,6 @@ module tb_full_swin_transformer;
         $display("[TB] Packed GELU LUT: stage=%0d beats=%0d addr=0x%08h from %s",
             stage_slot, beat_idx, DRAM_GELU_LUT, lut_path);
     endtask
-
-    always_ff @(posedge clk) begin
-        automatic logic [3:0] cs;
-
-        if (rst_n && dbg_stage1_probe_active) begin
-            cs = u_dut.dut.u_via_top.phase_id;
-            if (u_dut.dut.u_via_top.u_processing_core.nl_out_valid) begin
-                if ((cs == P_NORM1) && !u_dut.dut.u_via_top.ctrl_norm_stage_is_mlp
-                        && (dbg_stage1_nl_seen_pre_norm1 == 0)) begin
-                    $display(
-                        "[TB][DBG] s1 pre_norm1 first NL: row=%0d col=%0d data[0]=%0d data[1]=%0d data[15]=%0d src[0]=%0d src[1]=%0d src[15]=%0d",
-                        u_dut.dut.u_via_top.agu_wr_ab_row,
-                        u_dut.dut.u_via_top.agu_wr_ab_col,
-                        u_dut.dut.u_via_top.u_processing_core.nl_out_data[0],
-                        u_dut.dut.u_via_top.u_processing_core.nl_out_data[1],
-                        u_dut.dut.u_via_top.u_processing_core.nl_out_data[15],
-                        u_dut.dut.u_via_top.u_processing_core.nl_src_data[0],
-                        u_dut.dut.u_via_top.u_processing_core.nl_src_data[1],
-                        u_dut.dut.u_via_top.u_processing_core.nl_src_data[15]
-                    );
-                    $display(
-                        "[TB][DBG] s1 pre_norm1 LN cfg: chunks=%0d z_x=%0d z_y=%0d n_gamma=%0d rd_addr=%0d gamma[0]=%0d gamma[1]=%0d gamma[15]=%0d beta[0]=%0d beta[1]=%0d beta[15]=%0d",
-                        u_dut.dut.cfg_ln_num_chunks,
-                        $signed(u_dut.dut.cfg_ln1_z_x),
-                        $signed(u_dut.dut.cfg_ln1_z_y),
-                        u_dut.dut.cfg_ln1_n_gamma,
-                        u_dut.dut.u_via_top.u_processing_core.ln_param_rd_addr,
-                        u_dut.dut.u_via_top.u_processing_core.ln_param_gamma[0],
-                        u_dut.dut.u_via_top.u_processing_core.ln_param_gamma[1],
-                        u_dut.dut.u_via_top.u_processing_core.ln_param_gamma[15],
-                        u_dut.dut.u_via_top.u_processing_core.ln_param_beta[0],
-                        u_dut.dut.u_via_top.u_processing_core.ln_param_beta[1],
-                        u_dut.dut.u_via_top.u_processing_core.ln_param_beta[15]
-                    );
-                    dbg_stage1_nl_seen_pre_norm1 <= 1;
-                end
-
-                if ((cs == P_QKV_Q) && (dbg_stage1_nl_seen_q == 0)) begin
-                    $display(
-                        "[TB][DBG] s1 q first NL: row=%0d col=%0d data[0]=%0d data[1]=%0d data[15]=%0d src[0]=%0d src[1]=%0d src[15]=%0d",
-                        u_dut.dut.u_via_top.agu_wr_ab_row,
-                        u_dut.dut.u_via_top.agu_wr_ab_col,
-                        u_dut.dut.u_via_top.u_processing_core.nl_out_data[0],
-                        u_dut.dut.u_via_top.u_processing_core.nl_out_data[1],
-                        u_dut.dut.u_via_top.u_processing_core.nl_out_data[15],
-                        u_dut.dut.u_via_top.u_processing_core.nl_src_data[0],
-                        u_dut.dut.u_via_top.u_processing_core.nl_src_data[1],
-                        u_dut.dut.u_via_top.u_processing_core.nl_src_data[15]
-                    );
-                    dbg_stage1_nl_seen_q <= 1;
-                end
-
-                if ((cs == P_NORM1) && u_dut.dut.u_via_top.ctrl_norm_stage_is_mlp
-                        && (dbg_stage1_nl_seen_norm2 == 0)) begin
-                    $display(
-                        "[TB][DBG] s1 norm2 first NL: row=%0d col=%0d data[0]=%0d data[1]=%0d data[15]=%0d src[0]=%0d src[1]=%0d src[15]=%0d",
-                        u_dut.dut.u_via_top.agu_wr_ab_row,
-                        u_dut.dut.u_via_top.agu_wr_ab_col,
-                        u_dut.dut.u_via_top.u_processing_core.nl_out_data[0],
-                        u_dut.dut.u_via_top.u_processing_core.nl_out_data[1],
-                        u_dut.dut.u_via_top.u_processing_core.nl_out_data[15],
-                        u_dut.dut.u_via_top.u_processing_core.nl_src_data[0],
-                        u_dut.dut.u_via_top.u_processing_core.nl_src_data[1],
-                        u_dut.dut.u_via_top.u_processing_core.nl_src_data[15]
-                    );
-                    dbg_stage1_nl_seen_norm2 <= 1;
-                end
-
-                if ((cs == P_MLP_GEMM1) && (dbg_stage1_nl_seen_mlp1 == 0)) begin
-                    $display(
-                        "[TB][DBG] s1 mlp1 first NL: row=%0d col=%0d data[0]=%0d data[1]=%0d data[15]=%0d src[0]=%0d src[1]=%0d src[15]=%0d",
-                        u_dut.dut.u_via_top.agu_wr_ab_row,
-                        u_dut.dut.u_via_top.agu_wr_ab_col,
-                        u_dut.dut.u_via_top.u_processing_core.nl_out_data[0],
-                        u_dut.dut.u_via_top.u_processing_core.nl_out_data[1],
-                        u_dut.dut.u_via_top.u_processing_core.nl_out_data[15],
-                        u_dut.dut.u_via_top.u_processing_core.nl_src_data[0],
-                        u_dut.dut.u_via_top.u_processing_core.nl_src_data[1],
-                        u_dut.dut.u_via_top.u_processing_core.nl_src_data[15]
-                    );
-                    dbg_stage1_nl_seen_mlp1 <= 1;
-                end
-
-                if ((cs == P_MLP_GEMM2) && (dbg_stage1_nl_seen_mlp2 == 0)) begin
-                    $display(
-                        "[TB][DBG] s1 mlp2 first NL: row=%0d col=%0d data[0]=%0d data[1]=%0d data[15]=%0d src[0]=%0d src[1]=%0d src[15]=%0d",
-                        u_dut.dut.u_via_top.agu_wr_ab_row,
-                        u_dut.dut.u_via_top.agu_wr_ab_col,
-                        u_dut.dut.u_via_top.u_processing_core.nl_out_data[0],
-                        u_dut.dut.u_via_top.u_processing_core.nl_out_data[1],
-                        u_dut.dut.u_via_top.u_processing_core.nl_out_data[15],
-                        u_dut.dut.u_via_top.u_processing_core.nl_src_data[0],
-                        u_dut.dut.u_via_top.u_processing_core.nl_src_data[1],
-                        u_dut.dut.u_via_top.u_processing_core.nl_src_data[15]
-                    );
-                    dbg_stage1_nl_seen_mlp2 <= 1;
-                end
-            end
-        end
-    end
 
     task automatic axi_write(
         input int stage_slot,
@@ -881,7 +768,7 @@ module tb_full_swin_transformer;
         axi_write(stage_slot, AXI_LITE_ADDR_W'(W_GELU_Q_SCALE),        cfg_words[9]);
     endtask
 
-    task automatic program_window_tail_cfg(input int stage_slot);
+    task automatic program_window_tail_cfg(input int stage_slot, input bit force_new_block);
         axi_write(stage_slot, AXI_LITE_ADDR_W'(W_LN_NUM_CHUNKS),       cfg_words[17]);
         axi_write(stage_slot, AXI_LITE_ADDR_W'(W_LN_CFG),              cfg_words[18]);
         axi_write(stage_slot, AXI_LITE_ADDR_W'(W_LN2_CFG),             cfg_words[48]);
@@ -890,7 +777,7 @@ module tb_full_swin_transformer;
         axi_write(stage_slot, AXI_LITE_ADDR_W'(W_USE_SHIFT_WIN),       cfg_words[38]);
         axi_write(stage_slot, AXI_LITE_ADDR_W'(W_SOFTMAX_SCALE_M),     cfg_words[39]);
         axi_write(stage_slot, AXI_LITE_ADDR_W'(W_SOFTMAX_SCALE_SHIFT), cfg_words[40]);
-        axi_write(stage_slot, AXI_LITE_ADDR_W'(W_NEW_BLOCK),           cfg_words[41]);
+        axi_write(stage_slot, AXI_LITE_ADDR_W'(W_NEW_BLOCK),           force_new_block ? 32'd1 : cfg_words[41]);
         axi_write(stage_slot, AXI_LITE_ADDR_W'(W_CTRL), 32'h0000_0008);
     endtask
 
@@ -986,6 +873,25 @@ module tb_full_swin_transformer;
             input_visit_count[token]  = 0;
             output_visit_count[token] = 0;
         end
+    endtask
+
+    task automatic load_host_global_input(
+        input string block_dir,
+        input int token_count,
+        input int c_dim
+    );
+        int total_elems;
+        total_elems = token_count * c_dim;
+        $readmemh({block_dir, "/global_input.mem"}, mem_host_global);
+        $display("[TB] Host loaded activation seed from %s/global_input.mem (%0d elems)", block_dir, total_elems);
+    endtask
+
+    task automatic commit_output_to_host(input int token_count, input int c_dim);
+        int total_elems;
+        total_elems = token_count * c_dim;
+        for (int i = 0; i < total_elems; i++)
+            mem_host_global[i] = mem_actual_output_global[i];
+        $display("[TB] Host committed RTL block output as next activation tensor (%0d elems)", total_elems);
     endtask
 
     task automatic load_and_pack_weight(
@@ -1156,6 +1062,28 @@ module tb_full_swin_transformer;
         $display("[TB] Packed FMIB: %0d beats at 0x%08h", beat_idx, DRAM_ACT);
     endtask
 
+    task automatic build_fmib_from_host_window(input int c_dim);
+        for (int idx = 0; idx < MAX_M_TILES*MAX_C_DIM*SA_DIM; idx++)
+            mem_fmib_x[idx] = '0;
+
+        for (int col = 0; col < c_dim; col++) begin
+            for (int m_tile = 0; m_tile < MAX_M_TILES; m_tile++) begin
+                for (int lane = 0; lane < SA_DIM; lane++) begin
+                    int local_token;
+                    int global_token;
+                    int dst_idx;
+
+                    local_token = m_tile * SA_DIM + lane;
+                    dst_idx = (m_tile * c_dim + col) * SA_DIM + lane;
+                    if (local_token < WINDOW_TOKENS) begin
+                        global_token = mem_scatter_indices[local_token];
+                        mem_fmib_x[dst_idx] = mem_host_global[global_token * c_dim + col];
+                    end
+                end
+            end
+        end
+    endtask
+
     task automatic load_block_shared(
         input int stage_slot,
         input string block_dir,
@@ -1203,18 +1131,20 @@ module tb_full_swin_transformer;
         load_gelu_lut_to_dram(stage_slot, {block_dir, "/gelu_lut.mem"});
     endtask
 
-    task automatic load_window_vectors(
+    task automatic load_block_rpb(
         input int stage_slot,
-        input string window_dir,
+        input string block_dir,
         input int num_heads
     );
+        $readmemh({block_dir, "/b_rpb.mem"}, mem_b_rpb);
+        pack_rpb_to_dram(stage_slot, num_heads, mem_b_rpb, "RPB");
+    endtask
+
+    task automatic load_window_vectors(input string window_dir);
         $display("[TB] Loading window vectors from %s", window_dir);
         $readmemh({window_dir, "/config_words.mem"}, cfg_words);
-        $readmemh({window_dir, "/fmib_x_col.mem"}, mem_fmib_x);
         $readmemh({window_dir, "/expected_final.mem"}, mem_expect_window);
         $readmemh({window_dir, "/scatter_indices.mem"}, mem_scatter_indices);
-        $readmemh({window_dir, "/b_rpb.mem"}, mem_b_rpb);
-        pack_rpb_to_dram(stage_slot, num_heads, mem_b_rpb, "RPB");
     endtask
 
     task automatic reconstruct_input_window(input int c_dim);
@@ -1393,242 +1323,6 @@ module tb_full_swin_transformer;
         end
     endtask
 
-    task automatic debug_check_stage0_cfg();
-        if (u_dut.dut.cfg_m_dim !== cfg_words[2])
-            $display("[TB][DBG] cfg_m_dim mismatch got=%0d exp=%0d", u_dut.dut.cfg_m_dim, cfg_words[2]);
-        if (u_dut.dut.cfg_c_dim !== cfg_words[3])
-            $display("[TB][DBG] cfg_c_dim mismatch got=%0d exp=%0d", u_dut.dut.cfg_c_dim, cfg_words[3]);
-        if (u_dut.dut.cfg_c_mlp_dim !== cfg_words[4])
-            $display("[TB][DBG] cfg_c_mlp_dim mismatch got=%0d exp=%0d", u_dut.dut.cfg_c_mlp_dim, cfg_words[4]);
-        if (u_dut.dut.cfg_num_heads !== cfg_words[5])
-            $display("[TB][DBG] cfg_num_heads mismatch got=%0d exp=%0d", u_dut.dut.cfg_num_heads, cfg_words[5]);
-        if (u_dut.dut.cfg_head_dim !== cfg_words[6])
-            $display("[TB][DBG] cfg_head_dim mismatch got=%0d exp=%0d", u_dut.dut.cfg_head_dim, cfg_words[6]);
-        if (u_dut.dut.cfg_dram_wt_q !== DRAM_WT_Q)
-            $display("[TB][DBG] cfg_dram_wt_q mismatch got=0x%08h exp=0x%08h", u_dut.dut.cfg_dram_wt_q, DRAM_WT_Q);
-        if (u_dut.dut.cfg_dram_bias_rpb !== DRAM_BIAS_RPB)
-            $display("[TB][DBG] cfg_dram_bias_rpb mismatch got=0x%08h exp=0x%08h", u_dut.dut.cfg_dram_bias_rpb, DRAM_BIAS_RPB);
-        if (u_dut.dut.cfg_dram_requant !== DRAM_REQUANT)
-            $display("[TB][DBG] cfg_dram_requant mismatch got=0x%08h exp=0x%08h", u_dut.dut.cfg_dram_requant, DRAM_REQUANT);
-    endtask
-
-    task automatic debug_check_stage0_block1_cfg();
-        if (u_dut.dut.cfg_am_use_shift_win !== cfg_words[38][0])
-            $display("[TB][DBG] block1 cfg_am_use_shift_win mismatch got=%0d exp=%0d", u_dut.dut.cfg_am_use_shift_win, cfg_words[38][0]);
-        if (u_dut.dut.cfg_softmax_input_scale_m !== $signed(cfg_words[39]))
-            $display("[TB][DBG] block1 cfg_softmax_input_scale_m mismatch got=%0d exp=%0d", u_dut.dut.cfg_softmax_input_scale_m, $signed(cfg_words[39]));
-        if (u_dut.dut.cfg_softmax_input_scale_shift !== $signed(cfg_words[40][7:0]))
-            $display("[TB][DBG] block1 cfg_softmax_input_scale_shift mismatch got=%0d exp=%0d", $signed(u_dut.dut.cfg_softmax_input_scale_shift), $signed(cfg_words[40][7:0]));
-
-        for (int slot = 0; slot < 2; slot++) begin
-            if (u_dut.dut.cfg_residual_enable[slot] !== mem_residual_enable[slot][0])
-                $display("[TB][DBG] block1 residual_enable[%0d] mismatch got=%0d exp=%0d", slot, u_dut.dut.cfg_residual_enable[slot], mem_residual_enable[slot][0]);
-            if (u_dut.dut.cfg_residual_a_multiplier[slot] !== $signed(mem_residual_a_multiplier[slot]))
-                $display("[TB][DBG] block1 residual_a_multiplier[%0d] mismatch got=%0d exp=%0d", slot, u_dut.dut.cfg_residual_a_multiplier[slot], $signed(mem_residual_a_multiplier[slot]));
-            if (u_dut.dut.cfg_residual_a_shift[slot] !== mem_residual_a_shift[slot])
-                $display("[TB][DBG] block1 residual_a_shift[%0d] mismatch got=%0d exp=%0d", slot, u_dut.dut.cfg_residual_a_shift[slot], mem_residual_a_shift[slot]);
-            if (u_dut.dut.cfg_residual_a_zero_point[slot] !== $signed(mem_residual_a_zero_point[slot]))
-                $display("[TB][DBG] block1 residual_a_zero_point[%0d] mismatch got=%0d exp=%0d", slot, $signed(u_dut.dut.cfg_residual_a_zero_point[slot]), $signed(mem_residual_a_zero_point[slot]));
-            if (u_dut.dut.cfg_residual_b_multiplier[slot] !== $signed(mem_residual_b_multiplier[slot]))
-                $display("[TB][DBG] block1 residual_b_multiplier[%0d] mismatch got=%0d exp=%0d", slot, u_dut.dut.cfg_residual_b_multiplier[slot], $signed(mem_residual_b_multiplier[slot]));
-            if (u_dut.dut.cfg_residual_b_shift[slot] !== mem_residual_b_shift[slot])
-                $display("[TB][DBG] block1 residual_b_shift[%0d] mismatch got=%0d exp=%0d", slot, u_dut.dut.cfg_residual_b_shift[slot], mem_residual_b_shift[slot]);
-            if (u_dut.dut.cfg_residual_b_zero_point[slot] !== $signed(mem_residual_b_zero_point[slot]))
-                $display("[TB][DBG] block1 residual_b_zero_point[%0d] mismatch got=%0d exp=%0d", slot, $signed(u_dut.dut.cfg_residual_b_zero_point[slot]), $signed(mem_residual_b_zero_point[slot]));
-            if (u_dut.dut.cfg_residual_out_zero_point[slot] !== $signed(mem_residual_out_zero_point[slot]))
-                $display("[TB][DBG] block1 residual_out_zero_point[%0d] mismatch got=%0d exp=%0d", slot, $signed(u_dut.dut.cfg_residual_out_zero_point[slot]), $signed(mem_residual_out_zero_point[slot]));
-        end
-    endtask
-
-    task automatic debug_check_stage0_block1_fmib();
-        int mismatch_count;
-
-        mismatch_count = 0;
-        for (int beat = 0; beat < S0_C_DIM * MAX_M_TILES * BEATS_PER_ROW; beat++) begin
-            logic [AXI_DATA_W-1:0] got_word;
-            logic [AXI_DATA_W-1:0] exp_word;
-            int col;
-            int m_tile;
-            int s;
-
-            exp_word = '0;
-            col = beat / (MAX_M_TILES * BEATS_PER_ROW);
-            m_tile = (beat / BEATS_PER_ROW) % MAX_M_TILES;
-            s = beat % BEATS_PER_ROW;
-            for (int e = 0; e < ELEMS_PER_BEAT; e++) begin
-                int lane;
-                int src_idx;
-                lane = s * ELEMS_PER_BEAT + e;
-                if (lane < SA_DIM) begin
-                    src_idx = (m_tile * S0_C_DIM + col) * SA_DIM + lane;
-                    exp_word[e*8 +: 8] = mem_fmib_x[src_idx];
-                end
-            end
-
-            node_get_dram_word(0, (DRAM_ACT >> DRAM_ADDR_SHIFT) + beat, got_word);
-            if (got_word !== exp_word) begin
-                if (mismatch_count < 8) begin
-                    $display(
-                        "[TB][DBG] block1 fmib beat %0d mismatch got=%h exp=%h col=%0d tile=%0d s=%0d",
-                        beat,
-                        got_word,
-                        exp_word,
-                        col,
-                        m_tile,
-                        s
-                    );
-                end
-                mismatch_count++;
-            end
-        end
-        if (mismatch_count != 0)
-            $display("[TB][DBG] block1 fmib total mismatches=%0d", mismatch_count);
-    endtask
-
-    task automatic debug_check_stage0_block1_rpb();
-        for (int beat = 0; beat < 4; beat++) begin
-            logic [AXI_DATA_W-1:0] got_word;
-            logic [AXI_DATA_W-1:0] exp_word;
-            int head;
-            int row;
-            int chunk;
-            int s;
-
-            exp_word = '0;
-            head = 0;
-            row = (beat / (RPB_ROW_WORDS * BIAS_BEATS_PER_ROW)) % SM_VECTOR_DIM;
-            chunk = (beat / BIAS_BEATS_PER_ROW) % RPB_ROW_WORDS;
-            s = beat % BIAS_BEATS_PER_ROW;
-            for (int e = 0; e < ELEMS_PER_BIAS_BEAT; e++) begin
-                int lane;
-                int col;
-                int idx;
-                lane = s * ELEMS_PER_BIAS_BEAT + e;
-                col = chunk * SA_DIM + lane;
-                idx = head * SM_VECTOR_DIM * RPB_ROW_STRIDE + row * RPB_ROW_STRIDE + col;
-                if (col < SM_VECTOR_DIM)
-                    exp_word[e*BIAS_WIDTH +: BIAS_WIDTH] = mem_b_rpb[idx];
-            end
-
-            node_get_dram_word(0, (DRAM_BIAS_RPB >> DRAM_ADDR_SHIFT) + beat, got_word);
-            if (got_word !== exp_word) begin
-                $display(
-                    "[TB][DBG] block1 rpb beat %0d mismatch got=%h exp=%h row=%0d chunk=%0d s=%0d",
-                    beat,
-                    got_word,
-                    exp_word,
-                    row,
-                    chunk,
-                    s
-                );
-            end
-        end
-    endtask
-
-    task automatic debug_check_stage1_cfg();
-        if (u_dut.dut.cfg_m_dim !== cfg_words[2])
-            $display("[TB][DBG] s1 cfg_m_dim mismatch got=%0d exp=%0d", u_dut.dut.cfg_m_dim, cfg_words[2]);
-        if (u_dut.dut.cfg_c_dim !== cfg_words[3])
-            $display("[TB][DBG] s1 cfg_c_dim mismatch got=%0d exp=%0d", u_dut.dut.cfg_c_dim, cfg_words[3]);
-        if (u_dut.dut.cfg_c_mlp_dim !== cfg_words[4])
-            $display("[TB][DBG] s1 cfg_c_mlp_dim mismatch got=%0d exp=%0d", u_dut.dut.cfg_c_mlp_dim, cfg_words[4]);
-        if (u_dut.dut.cfg_num_heads !== cfg_words[5])
-            $display("[TB][DBG] s1 cfg_num_heads mismatch got=%0d exp=%0d", u_dut.dut.cfg_num_heads, cfg_words[5]);
-        if (u_dut.dut.cfg_head_dim !== cfg_words[6])
-            $display("[TB][DBG] s1 cfg_head_dim mismatch got=%0d exp=%0d", u_dut.dut.cfg_head_dim, cfg_words[6]);
-        if (u_dut.dut.cfg_dram_wt_q !== DRAM_WT_Q)
-            $display("[TB][DBG] s1 cfg_dram_wt_q mismatch got=0x%08h exp=0x%08h", u_dut.dut.cfg_dram_wt_q, DRAM_WT_Q);
-        if (u_dut.dut.cfg_dram_bias_rpb !== DRAM_BIAS_RPB)
-            $display("[TB][DBG] s1 cfg_dram_bias_rpb mismatch got=0x%08h exp=0x%08h", u_dut.dut.cfg_dram_bias_rpb, DRAM_BIAS_RPB);
-        if (u_dut.dut.cfg_dram_requant !== DRAM_REQUANT)
-            $display("[TB][DBG] s1 cfg_dram_requant mismatch got=0x%08h exp=0x%08h", u_dut.dut.cfg_dram_requant, DRAM_REQUANT);
-    endtask
-
-    task automatic debug_check_stage1_block0_fmib();
-        int mismatch_count;
-
-        mismatch_count = 0;
-        for (int beat = 0; beat < S1_C_DIM * MAX_M_TILES * BEATS_PER_ROW; beat++) begin
-            logic [AXI_DATA_W-1:0] got_word;
-            logic [AXI_DATA_W-1:0] exp_word;
-            int col;
-            int m_tile;
-            int s;
-
-            exp_word = '0;
-            col = beat / (MAX_M_TILES * BEATS_PER_ROW);
-            m_tile = (beat / BEATS_PER_ROW) % MAX_M_TILES;
-            s = beat % BEATS_PER_ROW;
-            for (int e = 0; e < ELEMS_PER_BEAT; e++) begin
-                int lane;
-                int src_idx;
-                lane = s * ELEMS_PER_BEAT + e;
-                if (lane < SA_DIM) begin
-                    src_idx = (m_tile * S1_C_DIM + col) * SA_DIM + lane;
-                    exp_word[e*8 +: 8] = mem_fmib_x[src_idx];
-                end
-            end
-
-            node_get_dram_word(1, (DRAM_ACT >> DRAM_ADDR_SHIFT) + beat, got_word);
-            if (got_word !== exp_word) begin
-                if (mismatch_count < 8) begin
-                    $display(
-                        "[TB][DBG] s1 fmib beat %0d mismatch got=%h exp=%h col=%0d tile=%0d s=%0d",
-                        beat,
-                        got_word,
-                        exp_word,
-                        col,
-                        m_tile,
-                        s
-                    );
-                end
-                mismatch_count++;
-            end
-        end
-        if (mismatch_count != 0)
-            $display("[TB][DBG] s1 fmib total mismatches=%0d", mismatch_count);
-    endtask
-
-    task automatic debug_check_stage1_block0_rpb();
-        for (int beat = 0; beat < 4; beat++) begin
-            logic [AXI_DATA_W-1:0] got_word;
-            logic [AXI_DATA_W-1:0] exp_word;
-            int head;
-            int row;
-            int chunk;
-            int s;
-
-            exp_word = '0;
-            head = 0;
-            row = (beat / (RPB_ROW_WORDS * BIAS_BEATS_PER_ROW)) % SM_VECTOR_DIM;
-            chunk = (beat / BIAS_BEATS_PER_ROW) % RPB_ROW_WORDS;
-            s = beat % BIAS_BEATS_PER_ROW;
-            for (int e = 0; e < ELEMS_PER_BIAS_BEAT; e++) begin
-                int lane;
-                int col;
-                int idx;
-                lane = s * ELEMS_PER_BIAS_BEAT + e;
-                col = chunk * SA_DIM + lane;
-                idx = head * SM_VECTOR_DIM * RPB_ROW_STRIDE + row * RPB_ROW_STRIDE + col;
-                if (col < SM_VECTOR_DIM)
-                    exp_word[e*BIAS_WIDTH +: BIAS_WIDTH] = mem_b_rpb[idx];
-            end
-
-            node_get_dram_word(1, (DRAM_BIAS_RPB >> DRAM_ADDR_SHIFT) + beat, got_word);
-            if (got_word !== exp_word) begin
-                $display(
-                    "[TB][DBG] s1 rpb beat %0d mismatch got=%h exp=%h row=%0d chunk=%0d s=%0d",
-                    beat,
-                    got_word,
-                    exp_word,
-                    row,
-                    chunk,
-                    s
-                );
-            end
-        end
-    endtask
-
     // Reuse one physical DUT compiled for the maximum stage footprint.
     system_top_stage_node #(
         .DATA_WIDTH       (DATA_WIDTH),
@@ -1695,8 +1389,14 @@ module tb_full_swin_transformer;
         void'($value$plusargs("START_STAGE=%d", start_stage));
         void'($value$plusargs("START_BLOCK=%d", start_block));
         void'($value$plusargs("START_WINDOW=%d", start_window));
+        void'($value$plusargs("STOP_STAGE=%d", stop_stage));
+        void'($value$plusargs("STOP_BLOCK=%d", stop_block));
+        void'($value$plusargs("STOP_WINDOW=%d", stop_window));
         $display("[TB] Loading full-system vectors from %s", vec_dir);
         $display("[TB] Start point: stage=%0d block=%0d window=%0d", start_stage, start_block, start_window);
+        if (stop_stage >= 0)
+            $display("[TB] Stop point: stage=%0d block=%0d window=%0d", stop_stage, stop_block, stop_window);
+        $display("[TB] Deployable host-feed mode: enabled");
 
         for (stage = start_stage; stage < NUM_STAGES; stage++) begin
             h_dim       = stage_hw(stage);
@@ -1725,42 +1425,34 @@ module tb_full_swin_transformer;
                 clear_global_buffers(token_count, c_dim);
                 load_block_shared(stage, block_dir, c_dim, c_mlp_dim, num_heads);
                 pack_requant_to_dram(stage, c_dim, c_mlp_dim, HEAD_DIM);
+                if ((block == block_start_idx) || (block == 0))
+                    load_host_global_input(block_dir, token_count, c_dim);
+                load_block_rpb(stage, block_dir, num_heads);
 
                 for (window_index = window_start_idx; window_index < stage_num_windows(stage); window_index++) begin
                     window_dir = $sformatf("%s/%s", block_dir, window_subdir(window_index));
                     start_window_watchdog(stage, block, window_index);
-                    load_window_vectors(stage, window_dir, num_heads);
+                    load_window_vectors(window_dir);
+                    build_fmib_from_host_window(c_dim);
                     reconstruct_input_window(c_dim);
                     pack_fmib_to_dram(stage, c_dim);
                     if (window_index == window_start_idx) begin
                         hard_reset_dut();
                         program_window_cfg(stage);
                         program_residual_cfg(stage);
-                        program_window_tail_cfg(stage);
+                        program_window_tail_cfg(stage, window_index != 0);
                         program_static_dram_bases(stage);
-                        if ((stage == 0) && (block == 0) && (window_start_idx == 0))
-                            debug_check_stage0_cfg();
-                        if ((stage == 0) && (block == 1) && (window_start_idx == 0)) begin
-                            debug_check_stage0_block1_cfg();
-                            debug_check_stage0_block1_fmib();
-                            debug_check_stage0_block1_rpb();
-                        end
-                        if ((stage == 1) && (block == 0) && (window_start_idx == 0)) begin
-                            debug_check_stage1_cfg();
-                            debug_check_stage1_block0_fmib();
-                            debug_check_stage1_block0_rpb();
-                        end
                     end else begin
                         program_window_edge_cfg(stage);
                     end
                     node_clear_output_capture(stage);
-                    if ((stage == 1) && (block == 0) && (window_index == 0))
-                        arm_stage1_probe();
                     wait_for_irq_rise(stage, stage, block, window_index);
                     verify_window_output(stage, stage, block, window_index, c_dim);
-                    if ((stage == 1) && (block == 0) && (window_index == 0))
-                        disarm_stage1_probe();
                     stop_window_watchdog();
+                    if (is_stop_window(stage, block, window_index)) begin
+                        $display("\n*** FULL_SWIN_TRANSFORMER PARTIAL TEST PASSED through s%0d b%0d w%0d ***\n", stage, block, window_index);
+                        $finish;
+                    end
                 end
 
                 if (window_start_idx == 0) begin
@@ -1788,6 +1480,9 @@ module tb_full_swin_transformer;
                 end else begin
                     $display("[TB] Skipping block-global compares for s%0d b%0d because START_WINDOW=%0d", stage, block, window_start_idx);
                 end
+
+                if (window_start_idx == 0)
+                    commit_output_to_host(token_count, c_dim);
 
                 if ((block == stage_depth(stage) - 1) && (stage < NUM_STAGES - 1)) begin
                     $display(

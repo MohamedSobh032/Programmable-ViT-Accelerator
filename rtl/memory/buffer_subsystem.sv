@@ -130,11 +130,11 @@ module buffer_subsystem #(
     input  logic                              buf_bias_a_wr_en,
     input  logic [AXI_DATA_W-1:0]             buf_bias_a_wr_data,
 
-    // MWU read-back interface (128-bit beat address from MWU)
-    // MWU beat counter (0,1,2,... for the current write transfer). Used
-    // here to walk (row, chunk, beat-in-row) into the AB BRAM. Not a
-    // buffer address — the AGU owns base addressing.
+    // MWU read-back interface. Step strobes track the MWU rd_ptr updates;
+    // the AGU owns base addressing.
     input  logic [BUF_ADDR_W-1:0]             mwu_beat_idx,
+    input  logic                              mwu_rd_advance,
+    input  logic                              mwu_rd_rewind,
     output logic [AXI_DATA_W-1:0]             buf_out_b_rd_data,
 
     // ── Compute side: to processing_core preload write ports ─────────────
@@ -474,20 +474,20 @@ module buffer_subsystem #(
     always_comb begin
         // Default: all writes disabled
         fmib_wr_en        = 1'b0;
-        fmib_wr_row_addr  = '0;
-        fmib_wr_col_addr  = '0;
+        fmib_wr_row_addr  = fmib_row_q;
+        fmib_wr_col_addr  = fmib_col_q;
         for (int c = 0; c < SA_DIM; c++)
             fmib_wr_data[c] = '0;
 
         wt_wr_en        = 1'b0;
-        wt_wr_row_addr  = '0;
+        wt_wr_row_addr  = wt_row_q;
         wt_wr_col_addr  = '0;
         for (int c = 0; c < SA_DIM; c++)
             wt_wr_data[c] = '0;
 
         bias_wr_en        = 1'b0;
-        bias_wr_row_addr  = '0;
-        bias_wr_col_addr  = '0;
+        bias_wr_row_addr  = bias_row_q;
+        bias_wr_col_addr  = bias_col_q;
         for (int c = 0; c < SA_DIM; c++)
             bias_wr_data[c] = '0;
 
@@ -495,20 +495,14 @@ module buffer_subsystem #(
             unique case (commit_type)
                 3'b000: begin  // → FMIB (MODE_COL)
                     fmib_wr_en        = 1'b1;
-                    fmib_wr_row_addr  = fmib_row_q;
-                    fmib_wr_col_addr  = fmib_col_q;
                     fmib_wr_data      = commit_row_elems;
                 end
                 3'b001: begin  // → WT (MODE_ROW)
                     wt_wr_en        = 1'b1;
-                    wt_wr_row_addr  = wt_row_q;
-                    wt_wr_col_addr  = '0;
                     wt_wr_data      = commit_row_elems;
                 end
                 3'b010: begin  // → BIAS (MODE_ROW)
                     bias_wr_en        = 1'b1;
-                    bias_wr_row_addr  = bias_row_q;
-                    bias_wr_col_addr  = bias_col_q;
                     bias_wr_data      = bias_row_elems;
                 end
                 default: ;
@@ -667,21 +661,18 @@ module buffer_subsystem #(
     //          and captures row 1.
     // =====================================================================
 
-    logic [BUF_ADDR_W-1:0]          pack_base_beat;
     logic                            pack_base_loaded;
 
     always_ff @(posedge clk) begin
         if (!rst_n || soft_reset) begin
             pack_busy        <= 1'b0;
-            pack_base_beat   <= '0;
             pack_base_loaded <= 1'b0;
         end else begin
             if (pack_start) begin
                 pack_busy        <= 1'b1;
                 pack_base_loaded <= 1'b0;
             end else if (pack_busy && !pack_base_loaded) begin
-                // First cycle MWU drives mwu_beat_idx after start: latch it.
-                pack_base_beat   <= mwu_beat_idx;
+                // Wait one cycle for MWU start to reset rd_ptr to beat zero.
                 pack_base_loaded <= 1'b1;
             end
         end
@@ -691,22 +682,23 @@ module buffer_subsystem #(
     localparam bit SA_DIM_IS_POW2 = ((SA_DIM & (SA_DIM - 1)) == 0);
     localparam int SA_DIM_SHIFT = SA_DIM_IS_POW2 ? $clog2(SA_DIM) : 0;
 
-    logic [BUF_ADDR_W-1:0]              beat_offset_live;
-    logic [BUF_ADDR_W-1:0]              beat_offset_q;
     logic [DIM_W-1:0]                   chunks_per_row_q;
     logic [AB_ADDR_W-1:0]               pack_row_q;
+    logic [AB_ADDR_W-1:0]               pack_row_next_q;
     logic [AB_ADDR_W-1:0]               pack_chunk_q;
+    logic                               pack_chunk_last_q;
     logic [PACK_BEAT_W-1:0]             pack_beat_q;
-    logic [AB_ADDR_W-1:0]               pack_row_live;
-    logic [AB_ADDR_W-1:0]               pack_chunk_live;
-    logic [PACK_BEAT_W-1:0]             pack_beat_live;
+    logic [AB_ADDR_W-1:0]               pack_col_q;
     logic [AB_ADDR_W-1:0]               pack_row_inc;
     logic [AB_ADDR_W-1:0]               pack_chunk_inc;
+    logic                               pack_chunk_last_inc;
     logic [PACK_BEAT_W-1:0]             pack_beat_inc;
     logic [AB_ADDR_W-1:0]               pack_row_dec;
     logic [AB_ADDR_W-1:0]               pack_chunk_dec;
+    logic                               pack_chunk_last_dec;
     logic [PACK_BEAT_W-1:0]             pack_beat_dec;
-    logic [AB_ADDR_W-1:0]               pack_col_live;
+    logic                               pack_step_advance;
+    logic                               pack_step_rewind;
 
     logic [AXI_DATA_W-1:0]              comb_beat_slice;
 
@@ -726,18 +718,35 @@ module buffer_subsystem #(
         end
     endfunction
 
+    function automatic logic [AB_ADDR_W-1:0] pack_col_for_chunk(
+        input logic [AB_ADDR_W-1:0] chunk
+    );
+        begin
+            if (SA_DIM_IS_POW2)
+                pack_col_for_chunk = AB_ADDR_W'(chunk << SA_DIM_SHIFT);
+            else
+                pack_col_for_chunk = AB_ADDR_W'(chunk * AB_ADDR_W'(SA_DIM));
+        end
+    endfunction
+
+    assign pack_step_advance = pack_busy && pack_base_loaded && mwu_rd_advance;
+    assign pack_step_rewind  = pack_busy && pack_base_loaded && mwu_rd_rewind;
+
     always_comb begin
         pack_row_inc   = pack_row_q;
         pack_chunk_inc = pack_chunk_q;
+        pack_chunk_last_inc = pack_chunk_last_q;
         pack_beat_inc  = pack_beat_q;
 
         if (pack_beat_q == PACK_BEAT_W'(BEATS_PER_ROW - 1)) begin
             pack_beat_inc = '0;
-            if ((DIM_W'(pack_chunk_q) + DIM_W'(1)) >= chunks_per_row_q) begin
+            if (pack_chunk_last_q) begin
                 pack_chunk_inc = '0;
-                pack_row_inc   = pack_row_q + 1'b1;
+                pack_chunk_last_inc = (chunks_per_row_q == DIM_W'(1));
+                pack_row_inc   = pack_row_next_q;
             end else begin
                 pack_chunk_inc = pack_chunk_q + 1'b1;
+                pack_chunk_last_inc = ((DIM_W'(pack_chunk_q) + DIM_W'(2)) >= chunks_per_row_q);
             end
         end else begin
             pack_beat_inc = pack_beat_q + 1'b1;
@@ -745,6 +754,7 @@ module buffer_subsystem #(
 
         pack_row_dec   = pack_row_q;
         pack_chunk_dec = pack_chunk_q;
+        pack_chunk_last_dec = pack_chunk_last_q;
         pack_beat_dec  = pack_beat_q;
 
         if (pack_beat_q != '0) begin
@@ -753,59 +763,50 @@ module buffer_subsystem #(
             pack_beat_dec = PACK_BEAT_W'(BEATS_PER_ROW - 1);
             if (pack_chunk_q != '0) begin
                 pack_chunk_dec = pack_chunk_q - 1'b1;
+                pack_chunk_last_dec = 1'b0;
             end else if (pack_row_q != '0) begin
                 pack_row_dec   = pack_row_q - 1'b1;
                 pack_chunk_dec = AB_ADDR_W'(chunks_per_row_q - DIM_W'(1));
+                pack_chunk_last_dec = 1'b1;
             end else begin
                 pack_beat_dec = '0;
             end
         end
 
-        beat_offset_live = (pack_base_loaded && pack_busy)
-                         ? (mwu_beat_idx - pack_base_beat)
-                         : '0;
-
-        pack_row_live   = pack_row_q;
-        pack_chunk_live = pack_chunk_q;
-        pack_beat_live  = pack_beat_q;
-
-        if (pack_base_loaded && pack_busy) begin
-            if (beat_offset_live == beat_offset_q + 1'b1) begin
-                pack_row_live   = pack_row_inc;
-                pack_chunk_live = pack_chunk_inc;
-                pack_beat_live  = pack_beat_inc;
-            end else if ((beat_offset_q != '0) && (beat_offset_live == beat_offset_q - 1'b1)) begin
-                pack_row_live   = pack_row_dec;
-                pack_chunk_live = pack_chunk_dec;
-                pack_beat_live  = pack_beat_dec;
-            end
-        end
-
-        if (SA_DIM_IS_POW2)
-            pack_col_live = AB_ADDR_W'(pack_chunk_live << SA_DIM_SHIFT);
-        else
-            pack_col_live = AB_ADDR_W'(pack_chunk_live * AB_ADDR_W'(SA_DIM));
     end
 
     always_ff @(posedge clk) begin
         if (!rst_n || soft_reset) begin
-            beat_offset_q    <= '0;
             chunks_per_row_q <= DIM_W'(1);
             pack_row_q       <= '0;
+            pack_row_next_q  <= AB_ADDR_W'(1);
             pack_chunk_q     <= '0;
+            pack_chunk_last_q <= 1'b1;
             pack_beat_q      <= '0;
+            pack_col_q       <= '0;
         end else begin
             if (pack_start) begin
-                beat_offset_q    <= '0;
                 chunks_per_row_q <= pack_chunks_for_cdim(cfg_c_dim);
                 pack_row_q       <= '0;
+                pack_row_next_q  <= AB_ADDR_W'(1);
                 pack_chunk_q     <= '0;
+                pack_chunk_last_q <= (pack_chunks_for_cdim(cfg_c_dim) == DIM_W'(1));
                 pack_beat_q      <= '0;
-            end else if (pack_base_loaded && pack_busy) begin
-                beat_offset_q <= beat_offset_live;
-                pack_row_q    <= pack_row_live;
-                pack_chunk_q  <= pack_chunk_live;
-                pack_beat_q   <= pack_beat_live;
+                pack_col_q       <= '0;
+            end else if (pack_step_advance) begin
+                pack_row_q       <= pack_row_inc;
+                pack_row_next_q  <= pack_row_inc + 1'b1;
+                pack_chunk_q     <= pack_chunk_inc;
+                pack_chunk_last_q <= pack_chunk_last_inc;
+                pack_beat_q      <= pack_beat_inc;
+                pack_col_q       <= pack_col_for_chunk(pack_chunk_inc);
+            end else if (pack_step_rewind) begin
+                pack_row_q       <= pack_row_dec;
+                pack_row_next_q  <= pack_row_dec + 1'b1;
+                pack_chunk_q     <= pack_chunk_dec;
+                pack_chunk_last_q <= pack_chunk_last_dec;
+                pack_beat_q      <= pack_beat_dec;
+                pack_col_q       <= pack_col_for_chunk(pack_chunk_dec);
             end
         end
     end
@@ -813,8 +814,8 @@ module buffer_subsystem #(
     // Drive processing_core's AB Port C (row, col) counters. The base address
     // is wired externally from the AGU. col advances by SA_DIM per chunk so
     // the diagonal-bank AGU lands on the correct in-row tile.
-    assign ab_rd_row_c = pack_row_live;
-    assign ab_rd_col_c = pack_col_live;
+    assign ab_rd_row_c = pack_row_q;
+    assign ab_rd_col_c = pack_col_q;
 
     // Slice the SA_DIM-byte BRAM row into the requested AXI-beat slice.
     // The AB BRAM is SYNCHRONOUS: ab_out_data presented in cycle T+1 was
@@ -826,7 +827,7 @@ module buffer_subsystem #(
     logic [PACK_BEAT_W-1:0] bir_q;
     always_ff @(posedge clk) begin
         if (!rst_n || soft_reset) bir_q <= '0;
-        else        bir_q <= pack_beat_live;
+        else        bir_q <= pack_beat_q;
     end
 
     always_comb begin

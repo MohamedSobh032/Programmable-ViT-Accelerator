@@ -26,21 +26,46 @@ module bias_active_cache #(
     localparam int ROW_WORDS  = (ROW_STRIDE + WIDTH_ELEMENTS - 1) / WIDTH_ELEMENTS;
     localparam int ELEM_ADDR_W = 2 * COORD_ADDR_W + 1;
 
+    function automatic logic [ELEM_ADDR_W-1:0] mul_const_words(
+        input logic [ELEM_ADDR_W-1:0] value,
+        input int                     words
+    );
+        automatic logic [ELEM_ADDR_W-1:0] acc;
+        begin
+            acc = '0;
+            for (int bit_idx = 0; bit_idx < ELEM_ADDR_W; bit_idx++) begin
+                if (((words >> bit_idx) & 1) != 0)
+                    acc = acc + (value << bit_idx);
+            end
+            mul_const_words = acc;
+        end
+    endfunction
+
     function automatic logic [CACHE_ADDR_W-1:0] physical_addr(
-        input logic [COORD_ADDR_W-1:0] row_addr,
-        input logic [COORD_ADDR_W-1:0] col_addr
+        input logic [ELEM_ADDR_W-1:0] row_word_base,
+        input logic [ELEM_ADDR_W-1:0] col_word_addr
     );
         automatic logic [ELEM_ADDR_W-1:0] word_addr;
-        word_addr = (ELEM_ADDR_W'(row_addr) * ELEM_ADDR_W'(ROW_WORDS))
-                  + (ELEM_ADDR_W'(col_addr) >> WORD_SHIFT);
+        word_addr = row_word_base + col_word_addr;
         physical_addr = CACHE_ADDR_W'(word_addr);
     endfunction
 
+    logic [ELEM_ADDR_W-1:0] wr_row_word_base;
+    logic [ELEM_ADDR_W-1:0] rd_row_word_base;
+    logic [ELEM_ADDR_W-1:0] wr_col_word_addr;
+    logic [ELEM_ADDR_W-1:0] rd_col_word_addr;
     logic [CACHE_ADDR_W-1:0] wr_phys_addr;
     logic [CACHE_ADDR_W-1:0] rd_phys_addr;
 
-    assign wr_phys_addr = physical_addr(row_wr_addr, col_wr_addr);
-    assign rd_phys_addr = physical_addr(row_rd_addr, col_rd_addr);
+    always_comb begin
+        wr_row_word_base = mul_const_words(ELEM_ADDR_W'(row_wr_addr), ROW_WORDS);
+        rd_row_word_base = mul_const_words(ELEM_ADDR_W'(row_rd_addr), ROW_WORDS);
+        wr_col_word_addr = ELEM_ADDR_W'(col_wr_addr) >> WORD_SHIFT;
+        rd_col_word_addr = ELEM_ADDR_W'(col_rd_addr) >> WORD_SHIFT;
+
+        wr_phys_addr = physical_addr(wr_row_word_base, wr_col_word_addr);
+        rd_phys_addr = physical_addr(rd_row_word_base, rd_col_word_addr);
+    end
 
     for (genvar lane = 0; lane < WIDTH_ELEMENTS; lane++) begin : g_lane
         (* ram_style = "block" *) logic signed [DATA_WIDTH-1:0] mem [CACHE_DEPTH];

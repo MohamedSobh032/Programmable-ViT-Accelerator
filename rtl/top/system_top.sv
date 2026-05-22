@@ -193,8 +193,14 @@ module system_top #(
     logic                       acc_busy;
     logic                       acc_done;
     logic [3:0]                 dma_err;
-    logic                       sys_rst_n;
-    logic                       soft_reset_user;
+    logic                       rst_n_cfg;
+    logic                       rst_n_mem;
+    logic                       rst_n_buf;
+    logic                       rst_n_accel;
+    logic                       soft_reset_cfg;
+    logic                       soft_reset_mem;
+    logic                       soft_reset_buf;
+    logic                       soft_reset_accel;
 
     // CRF outputs
     logic [DIM_WIDTH-1:0]       cfg_m_dim;
@@ -260,6 +266,8 @@ module system_top #(
     logic                       buf_bias_a_wr_en;
     logic [AXI_DATA_W-1:0]      buf_bias_a_wr_data;
     logic [BUF_ADDR_W-1:0]      mwu_beat_idx;
+    logic                       mwu_rd_advance;
+    logic                       mwu_rd_rewind;
     logic [AXI_DATA_W-1:0]      buf_out_b_rd_data;
 
     // buffer_subsystem ↔ via_top (preload ports)
@@ -319,13 +327,26 @@ module system_top #(
     // =========================================================================
     // ── Reset structure ─────────────────────────────────────────────────────
     // =========================================================================
-    assign sys_rst_n = rst_n;
-
     always_ff @(posedge clk) begin
-        if (!rst_n)
-            soft_reset_user <= 1'b0;
-        else
-            soft_reset_user <= soft_reset;
+        if (!rst_n) begin
+            rst_n_cfg        <= 1'b0;
+            rst_n_mem        <= 1'b0;
+            rst_n_buf        <= 1'b0;
+            rst_n_accel      <= 1'b0;
+            soft_reset_cfg   <= 1'b0;
+            soft_reset_mem   <= 1'b0;
+            soft_reset_buf   <= 1'b0;
+            soft_reset_accel <= 1'b0;
+        end else begin
+            rst_n_cfg        <= 1'b1;
+            rst_n_mem        <= 1'b1;
+            rst_n_buf        <= 1'b1;
+            rst_n_accel      <= 1'b1;
+            soft_reset_cfg   <= soft_reset;
+            soft_reset_mem   <= soft_reset;
+            soft_reset_buf   <= soft_reset;
+            soft_reset_accel <= soft_reset;
+        end
     end
 
     // CRF stores num_chunks as 7-bit; via_top expects LN_CHUNK_CNT_W bits.
@@ -404,8 +425,8 @@ module system_top #(
         .CFG_DATA_W       (CFG_DATA_W)
     ) u_crf (
         .clk                    (clk),
-        .rst_n                  (sys_rst_n),
-        .soft_reset             (soft_reset_user),
+        .rst_n                  (rst_n_cfg),
+        .soft_reset             (soft_reset_cfg),
 
         .cfg_wr_en              (cfg_wr_en),
         .cfg_wr_addr            (cfg_wr_addr),
@@ -473,8 +494,8 @@ module system_top #(
         .MAX_BURST_LEN (MAX_BURST_LEN)
     ) u_mem_controller (
         .clk    (clk),
-        .rst_n  (sys_rst_n),
-        .soft_reset(soft_reset_user),
+        .rst_n  (rst_n_mem),
+        .soft_reset(soft_reset_mem),
 
         .xfer_start (xfer_start),
         .xfer_type  (xfer_type),
@@ -523,6 +544,8 @@ module system_top #(
 
         // ← buffer_subsystem (MWU read-back path)
         .mwu_beat_idx      (mwu_beat_idx),
+        .mwu_rd_advance    (mwu_rd_advance),
+        .mwu_rd_rewind     (mwu_rd_rewind),
         .buf_out_b_rd_data (buf_out_b_rd_data),
 
         // straps
@@ -554,8 +577,8 @@ module system_top #(
         .SM_VECTOR_DIM   (SM_VECTOR_DIM)
     ) u_buffer_subsystem (
         .clk        (clk),
-        .rst_n      (sys_rst_n),
-        .soft_reset (soft_reset_user),
+        .rst_n      (rst_n_buf),
+        .soft_reset (soft_reset_buf),
 
         .cfg_m_dim  (cfg_m_dim),
         .cfg_c_dim  (cfg_c_dim),
@@ -578,6 +601,8 @@ module system_top #(
 
         // To mem_controller (MWU read-back)
         .mwu_beat_idx      (mwu_beat_idx),
+        .mwu_rd_advance    (mwu_rd_advance),
+        .mwu_rd_rewind     (mwu_rd_rewind),
         .buf_out_b_rd_data (buf_out_b_rd_data),
 
         // To via_top (preload write ports)
@@ -682,8 +707,8 @@ module system_top #(
         .BUF_ADDR_W      (BUF_ADDR_W)
     ) u_via_top (
         .clk    (clk),
-        .rst_n  (sys_rst_n),
-        .soft_reset(soft_reset_user),
+        .rst_n  (rst_n_accel),
+        .soft_reset(soft_reset_accel),
 
         .start  (start_pulse),
         .busy   (acc_busy),

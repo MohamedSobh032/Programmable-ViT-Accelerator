@@ -52,6 +52,8 @@ module memory_write_unit #(
 
     // ── Buffer Read Port ──
     output logic [BUF_ADDR_W-1:0]       buf_rd_addr,
+    output logic                        buf_rd_advance,
+    output logic                        buf_rd_rewind,
     input  logic [AXI_DATA_W-1:0]       buf_rd_data,
 
     // ── Error status (sticky; cleared by rst_n or new start) ──
@@ -153,6 +155,10 @@ module memory_write_unit #(
     // Buffer read address
     // =====================================================================
     assign buf_rd_addr = rd_ptr;
+    assign buf_rd_advance = ((state == S_AW_SEND) && m_axi_awready) ||
+                            (state == S_PF) ||
+                            ((state == S_W_BEAT) && m_axi_wready && (beat_count != burst_len_reg));
+    assign buf_rd_rewind  = (state == S_W_BEAT) && m_axi_wready && (beat_count == burst_len_reg);
 
     // =====================================================================
     // FSM + Datapath

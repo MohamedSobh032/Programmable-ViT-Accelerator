@@ -18,7 +18,11 @@ module softmax_chunk_mask_stage #(
     output logic signed [DATA_WIDTH-1:0] chunk_max_o
 );
 
+    localparam int MAX_TREE_LEVELS = $clog2(SA_DIM);
+    localparam int MAX_TREE_SIZE   = 1 << MAX_TREE_LEVELS;
+
     logic lane_active [SA_DIM];
+    logic signed [DATA_WIDTH-1:0] max_tree [0:MAX_TREE_LEVELS][0:MAX_TREE_SIZE-1];
 
     always_comb begin
         for (int i = 0; i < SA_DIM; i++) begin
@@ -49,11 +53,27 @@ module softmax_chunk_mask_stage #(
     );
 
     always_comb begin
-        chunk_max_o = MIN_VAL;
-        for (int i = 0; i < SA_DIM; i++) begin
-            if (pass_o[i] && (data_o[i] > chunk_max_o))
-                chunk_max_o = data_o[i];
+        for (int i = 0; i < MAX_TREE_SIZE; i++) begin
+            if ((i < SA_DIM) && pass_o[i])
+                max_tree[0][i] = data_o[i];
+            else
+                max_tree[0][i] = MIN_VAL;
         end
+
+        for (int level = 0; level < MAX_TREE_LEVELS; level++) begin
+            for (int i = 0; i < MAX_TREE_SIZE; i++) begin
+                if (i < (MAX_TREE_SIZE >> (level + 1))) begin
+                    if (max_tree[level][2*i] > max_tree[level][2*i + 1])
+                        max_tree[level + 1][i] = max_tree[level][2*i];
+                    else
+                        max_tree[level + 1][i] = max_tree[level][2*i + 1];
+                end else begin
+                    max_tree[level + 1][i] = MIN_VAL;
+                end
+            end
+        end
+
+        chunk_max_o = max_tree[MAX_TREE_LEVELS][0];
     end
 
 endmodule

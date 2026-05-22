@@ -20,6 +20,8 @@ module isqrt_log_lut #(
     parameter int LUT_MANT_B  = 4,
     parameter int LUT_SIZE    = (LUT_MAX_EXP + 1) * (1 << LUT_MANT_B)  // 560
 )(
+    input  logic             clk,
+    input  logic             rst_n,
     input  logic [VAR_W-1:0] var_in,
     output logic [15:0]      data
 );
@@ -43,25 +45,40 @@ module isqrt_log_lut #(
         end
     end
 
-    logic [5:0] e_clamped;
-    assign e_clamped = (e_raw > 6'(LUT_MAX_EXP)) ? 6'(LUT_MAX_EXP) : e_raw;
+    logic [5:0] e_clamped_d;
+    logic [5:0] e_clamped_q;
+    logic [VAR_W-1:0] var_q;
+    logic             zero_q;
+    assign e_clamped_d = (e_raw > 6'(LUT_MAX_EXP)) ? 6'(LUT_MAX_EXP) : e_raw;
+
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            e_clamped_q <= '0;
+            var_q       <= '0;
+            zero_q      <= 1'b1;
+        end else begin
+            e_clamped_q <= e_clamped_d;
+            var_q       <= var_in;
+            zero_q      <= (var_in == '0);
+        end
+    end
 
     // Mantissa extraction: (var_in >> max(0, e - LUT_MANT_B)) & 0xF
     logic [5:0] shift_amt;
-    assign shift_amt = (e_clamped > 6'(LUT_MANT_B)) ? (e_clamped - 6'(LUT_MANT_B))
-                                                    : 6'd0;
+    assign shift_amt = (e_clamped_q > 6'(LUT_MANT_B)) ? (e_clamped_q - 6'(LUT_MANT_B))
+                                                      : 6'd0;
 
     logic [VAR_W-1:0] mant_full;
-    assign mant_full = var_in >> shift_amt;
+    assign mant_full = var_q >> shift_amt;
     logic [LUT_MANT_B-1:0] mant;
     assign mant = mant_full[LUT_MANT_B-1:0];
 
     // addr = e * 16 + mant (concatenation since 1<<LUT_MANT_B == 16)
     logic [$clog2(LUT_SIZE)-1:0] addr;
-    assign addr = {e_clamped, mant};
+    assign addr = {e_clamped_q, mant};
 
     always_comb begin
-        if (var_in == '0) data = 16'hFFFF;
+        if (zero_q) data = 16'hFFFF;
         else              data = rom[addr];
     end
 
