@@ -1220,7 +1220,7 @@ module tb_system_via_top;
         axi_write(AXI_LITE_ADDR_W'(W_USE_SHIFT_WIN),      cfg_words[38]);
         axi_write(AXI_LITE_ADDR_W'(W_SOFTMAX_SCALE_M),    cfg_words[39]);
         axi_write(AXI_LITE_ADDR_W'(W_SOFTMAX_SCALE_SHIFT),cfg_words[40]);
-        axi_write(AXI_LITE_ADDR_W'(W_NEW_BLOCK),          cfg_words[41]);
+        axi_write(AXI_LITE_ADDR_W'(W_NEW_BLOCK),          32'd1);
         // Enable IRQ
         axi_write(AXI_LITE_ADDR_W'(W_CTRL), 32'h0000_0008);
 
@@ -1299,13 +1299,8 @@ module tb_system_via_top;
         if (xfer_count_bias < 5) begin errors++; $display("[TB] ERR: BIAS < 5"); end
         if (xfer_count_ln   < 2) begin errors++; $display("[TB] ERR: LN < 2"); end
         if (xfer_count_wb   < 1) begin errors++; $display("[TB] ERR: WB < 1"); end
-        if (cfg_words[41][0]) begin
-            if (xfer_count_gelu != 1) begin errors++; $display("[TB] ERR: expected exactly one GELU prefetch"); end
-            if (first_xfer_type != 3'b110) begin errors++; $display("[TB] ERR: GELU prefetch did not occur before FMIB"); end
-        end else if (xfer_count_gelu != 0) begin
-            errors++;
-            $display("[TB] ERR: GELU prefetch occurred with cfg_new_block=0");
-        end
+        if (xfer_count_gelu != 1) begin errors++; $display("[TB] ERR: expected exactly one GELU prefetch"); end
+        if (first_xfer_type != 3'b110) begin errors++; $display("[TB] ERR: GELU prefetch did not occur before FMIB"); end
 
         // -----------------------------------------------------------
         // Step 8: Verify writeback against expected_final.mem

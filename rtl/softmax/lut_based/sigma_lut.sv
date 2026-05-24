@@ -21,9 +21,19 @@ module sigma_lut #(
     (* rom_style = "distributed" *) 
     logic [DATA_WIDTH-1:0] rom_data [0:ROM_DEPTH-1];
 
-    // Load the pre-computed 2D softmax values
     initial begin
+`ifdef SYNTHESIS
         $readmemh(ROM_FILE, rom_data);
+`else
+        int rom_fd;
+        rom_fd = $fopen(ROM_FILE, "r");
+        if (rom_fd != 0) begin
+            $fclose(rom_fd);
+            $readmemh(ROM_FILE, rom_data);
+        end else begin
+            $readmemh("rtl/softmax/lut_based/sigma_lut.mem", rom_data);
+        end
+`endif
     end
 
     // Extract the 2nd index (MSBs of the sum) once, as it is shared across all 49 lanes

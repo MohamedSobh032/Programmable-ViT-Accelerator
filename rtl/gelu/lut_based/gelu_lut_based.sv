@@ -1,22 +1,13 @@
-`timescale 1ns / 1ps
-
-`ifdef SYNTHESIS
-    `define GELU_ROM_FILE "gelu_lut.mem"
-`else
-    `define GELU_ROM_FILE "./rtl/gelu/lut_based/gelu_lut.mem"
-`endif
-
 module gelu_lut_based #(
     parameter int DATA_WIDTH  = 8,
     parameter int VECTOR_SIZE = 16,
-    parameter int LOAD_BUS_W  = 64,
-    parameter string ROM_FILE = `GELU_ROM_FILE
+    parameter int LOAD_BUS_W  = 64
 ) (
-    input  logic                        clk,
+    input  logic                         clk,
     input  logic signed [DATA_WIDTH-1:0] in_vector  [VECTOR_SIZE-1:0],
-    input  logic                        gelu_lut_wr_en,
-    input  logic [DATA_WIDTH-1:0]      gelu_lut_wr_beat_idx,
-    input  logic [LOAD_BUS_W-1:0]      gelu_lut_wr_data,
+    input  logic                         gelu_lut_wr_en,
+    input  logic        [DATA_WIDTH-1:0] gelu_lut_wr_beat_idx,
+    input  logic        [LOAD_BUS_W-1:0] gelu_lut_wr_data,
     output logic signed [DATA_WIDTH-1:0] out_vector [VECTOR_SIZE-1:0]
 );
 
@@ -26,17 +17,7 @@ module gelu_lut_based #(
     localparam int BANK_SEL_W = (BANK_SEL_BITS > 0) ? BANK_SEL_BITS : 1;
     localparam int ROW_ADDR_W = DATA_WIDTH - BANK_SEL_BITS;
     localparam int ROW_DEPTH = 1 << ROW_ADDR_W;
-    localparam logic [DATA_WIDTH-1:0] ADDR_BIAS = {
-        1'b1, {(DATA_WIDTH-1){1'b0}}
-    };
-
-`ifndef SYNTHESIS
-    logic [DATA_WIDTH-1:0] rom_data [0:ROM_DEPTH-1];
-
-    initial begin
-        $readmemh(ROM_FILE, rom_data);
-    end
-`endif
+    localparam logic [DATA_WIDTH-1:0] ADDR_BIAS = {1'b1, {(DATA_WIDTH-1){1'b0}}};
 
     genvar lane_idx;
     genvar bank_idx;
@@ -59,30 +40,6 @@ module gelu_lut_based #(
             for (bank_idx = 0; bank_idx < LOAD_ELEMS; bank_idx = bank_idx + 1) begin : g_bank
                 (* ram_style = "distributed" *)
                 logic [DATA_WIDTH-1:0] bank_mem [0:ROW_DEPTH-1];
-
-`ifndef SYNTHESIS
-                initial begin
-                    #0;
-                    for (int row_idx = 0; row_idx < ROW_DEPTH; row_idx++) begin
-                        if (((row_idx * LOAD_ELEMS) + bank_idx) < ROM_DEPTH)
-                            bank_mem[row_idx] = rom_data[(row_idx * LOAD_ELEMS) + bank_idx];
-                        else
-                            bank_mem[row_idx] = '0;
-                    end
-                end
-`else
-                logic [DATA_WIDTH-1:0] bank_init_data [0:ROM_DEPTH-1];
-
-                initial begin
-                    $readmemh(ROM_FILE, bank_init_data);
-                    for (int row_idx = 0; row_idx < ROW_DEPTH; row_idx++) begin
-                        if (((row_idx * LOAD_ELEMS) + bank_idx) < ROM_DEPTH)
-                            bank_mem[row_idx] = bank_init_data[(row_idx * LOAD_ELEMS) + bank_idx];
-                        else
-                            bank_mem[row_idx] = '0;
-                    end
-                end
-`endif
 
                 always @(posedge clk) begin
                     if (gelu_lut_wr_en && (int'(gelu_lut_wr_beat_idx) < ROW_DEPTH))

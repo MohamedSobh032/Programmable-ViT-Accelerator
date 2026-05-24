@@ -91,6 +91,9 @@ module tb_via_top;
     localparam logic [2:0] XFER_LN   = 3'b011;
     localparam logic [2:0] XFER_WRITE = 3'b100;
     localparam logic [2:0] XFER_REQUANT = 3'b101;
+    localparam logic [2:0] XFER_GELU = 3'b110;
+    localparam int GELU_LUT_ELEMS_PER_BEAT = AXI_BUS_BIT_DIM / DATA_WIDTH;
+    localparam int GELU_LUT_BEATS = ((1 << DATA_WIDTH) + GELU_LUT_ELEMS_PER_BEAT - 1) / GELU_LUT_ELEMS_PER_BEAT;
 
     localparam string VEC_DIR_DEFAULT = "software_verifications/top/full_swin_vectors/s0_b0/w000";
 
@@ -171,6 +174,7 @@ module tb_via_top;
     logic [DIM_WIDTH-1:0] cfg_num_heads;
     logic [DIM_WIDTH-1:0] cfg_head_dim;
     logic                 cfg_use_relu;
+    logic                 cfg_new_block;
     logic                 cfg_residual_enable [0:1];
     logic signed [31:0]   cfg_residual_a_multiplier [0:1];
     logic [7:0]           cfg_residual_a_shift [0:1];
@@ -215,6 +219,10 @@ module tb_via_top;
     logic [REQUANT_PARAM_ADDR_W-1:0] requant_param_wr_addr;
     logic [REQUANT_ROW_W-1:0] requant_param_wr_data;
 
+    logic                         gelu_lut_wr_en;
+    logic        [DATA_WIDTH-1:0] gelu_lut_wr_beat_idx;
+    logic        [AXI_BUS_BIT_DIM-1:0] gelu_lut_wr_data;
+
     logic [AB_ADDR_W-1:0] ab_rd_row;
     logic [AB_ADDR_W-1:0] ab_rd_col;
     logic signed [DATA_WIDTH-1:0] ab_rd_data [SA_DIM];
@@ -246,6 +254,7 @@ module tb_via_top;
         .BIAS_DEPTH(BIAS_DEPTH),
         .OB_DEPTH(OB_DEPTH),
         .AB_DEPTH(AB_DEPTH),
+        .GELU_LUT_LOAD_W(AXI_BUS_BIT_DIM),
         .FMIB_ADDR_W(FMIB_ADDR_W),
         .WT_ADDR_W(WT_ADDR_W),
         .BIAS_ADDR_W(BIAS_ADDR_W),
@@ -288,6 +297,7 @@ module tb_via_top;
         .cfg_num_heads(cfg_num_heads),
         .cfg_head_dim(cfg_head_dim),
         .cfg_use_relu(cfg_use_relu),
+        .cfg_new_block(cfg_new_block),
         .cfg_residual_enable(cfg_residual_enable),
         .cfg_residual_a_multiplier(cfg_residual_a_multiplier),
         .cfg_residual_a_shift(cfg_residual_a_shift),
@@ -327,6 +337,9 @@ module tb_via_top;
         .requant_param_wr_slot(requant_param_wr_slot),
         .requant_param_wr_addr(requant_param_wr_addr),
         .requant_param_wr_data(requant_param_wr_data),
+        .gelu_lut_wr_en(gelu_lut_wr_en),
+        .gelu_lut_wr_beat_idx(gelu_lut_wr_beat_idx),
+        .gelu_lut_wr_data(gelu_lut_wr_data),
         .ab_rd_row(ab_rd_row),
         .ab_rd_col(ab_rd_col),
         .ab_rd_data(ab_rd_data),
@@ -360,6 +373,7 @@ module tb_via_top;
     logic [7:0] mem_requant_shift [0:PHASE_COUNT*REQUANT_CHANNELS-1];
     logic [7:0] mem_requant_zero_point [0:PHASE_COUNT*REQUANT_CHANNELS-1];
     logic [0:0] mem_requant_use_dyadic [0:PHASE_COUNT*REQUANT_CHANNELS-1];
+    logic [7:0] mem_gelu_lut [0:(1 << DATA_WIDTH)-1];
     logic [0:0] mem_residual_enable [0:1];
     logic [31:0] mem_residual_a_multiplier [0:1];
     logic [7:0] mem_residual_a_shift [0:1];
@@ -516,6 +530,7 @@ module tb_via_top;
         cfg_num_heads = '0;
         cfg_head_dim = '0;
         cfg_use_relu = 1'b0;
+        cfg_new_block = 1'b1;
         cfg_ln_num_chunks = '0;
         cfg_ln1_z_x = '0;
         cfg_ln1_z_y = '0;
@@ -542,6 +557,9 @@ module tb_via_top;
         requant_param_wr_slot = 1'b0;
         requant_param_wr_addr = '0;
         requant_param_wr_data = '0;
+        gelu_lut_wr_en = 1'b0;
+        gelu_lut_wr_beat_idx = '0;
+        gelu_lut_wr_data = '0;
         ab_rd_row = '0;
         ab_rd_col = '0;
         for (int lane = 0; lane < SA_DIM; lane++) begin
@@ -561,18 +579,18 @@ module tb_via_top;
         end
     endtask
 
-    task automatic maybe_load_gelu_lut(input string lut_path);
+    task automatic load_gelu_lut_file(input string lut_path);
         int fd;
 
         fd = $fopen(lut_path, "r");
         if (fd == 0) begin
-            $display("[%0t] GELU LUT not found at %s; keeping current ROM", $time, lut_path);
+            $display("[%0t] GELU LUT not found at %s", $time, lut_path);
             return;
         end
 
         $fclose(fd);
-        $readmemh(lut_path, dut.u_processing_core.u_nl_block.u_gelu.u_gelu_lut_based.rom_data);
-        $display("[%0t] Loaded GELU LUT from %s", $time, lut_path);
+        $readmemh(lut_path, mem_gelu_lut);
+        $display("[%0t] Loaded GELU LUT source from %s", $time, lut_path);
     endtask
 
     task automatic load_vector_files();
@@ -619,7 +637,7 @@ module tb_via_top;
         $readmemh({shared_vec_dir, "/ln1_params.mem"}, mem_ln1);
         $readmemh({shared_vec_dir, "/ln2_params.mem"}, mem_ln2);
         $readmemh({vec_dir, "/expected_final.mem"}, mem_expect);
-        maybe_load_gelu_lut({shared_vec_dir, "/gelu_lut.mem"});
+        load_gelu_lut_file({shared_vec_dir, "/gelu_lut.mem"});
 
         dbg_norm1_fd      = $fopen({vec_dir, "/actual_norm1.mem"}, "w");
         dbg_norm1_in_fd   = $fopen({vec_dir, "/actual_norm1_input.mem"}, "w");
@@ -1194,6 +1212,7 @@ module tb_via_top;
         cfg_num_heads = DIM_WIDTH'(cfg_words[5]);
         cfg_head_dim = DIM_WIDTH'(cfg_words[6]);
         cfg_use_relu = cfg_words[7][0];
+        cfg_new_block = 1'b1;
         for (int slot = 0; slot < 2; slot++) begin
             cfg_residual_enable[slot] = mem_residual_enable[slot][0];
             cfg_residual_a_multiplier[slot] = $signed(mem_residual_a_multiplier[slot]);
@@ -1242,6 +1261,7 @@ module tb_via_top;
             bias_wr_en = 1'b0;
             ln_param_wr_en = 1'b0;
             requant_param_wr_en = 1'b0;
+            gelu_lut_wr_en = 1'b0;
         end
     endtask
 
@@ -1483,6 +1503,28 @@ module tb_via_top;
         load_requant_params(ctrl_mem_requant_wr_slot, int'(ctrl_mem_target_phase), int'(ctrl_mem_requant_row_base));
     endtask
 
+    task automatic service_gelu_xfer();
+        $display("[%0t] Mock DMA GELU LUT beats=%0d", $time, GELU_LUT_BEATS);
+        for (int beat = 0; beat < GELU_LUT_BEATS; beat++) begin
+            idle_dma_bus(0);
+            @(negedge clk);
+            gelu_lut_wr_en = 1'b1;
+            gelu_lut_wr_beat_idx = DATA_WIDTH'(beat);
+            gelu_lut_wr_data = '0;
+            for (int lane = 0; lane < GELU_LUT_ELEMS_PER_BEAT; lane++) begin
+                int idx;
+                idx = beat * GELU_LUT_ELEMS_PER_BEAT + lane;
+                if (idx < (1 << DATA_WIDTH))
+                    gelu_lut_wr_data[lane*DATA_WIDTH +: DATA_WIDTH] = mem_gelu_lut[idx];
+            end
+        end
+
+        @(negedge clk);
+        gelu_lut_wr_en = 1'b0;
+        gelu_lut_wr_beat_idx = '0;
+        gelu_lut_wr_data = '0;
+    endtask
+
     task automatic service_write_xfer();
         $display("[%0t] Mock DMA WRITEBACK from AB_OUT", $time);
         idle_dma_bus(vec_writeback_beats() * XFER_CYCLES_PER_LINE);
@@ -1506,6 +1548,7 @@ module tb_via_top;
             XFER_LN:   service_ln_xfer();
             XFER_WRITE: service_write_xfer();
             XFER_REQUANT: service_requant_xfer();
+            XFER_GELU: service_gelu_xfer();
             default: begin
                 $display("[%0t] ERROR: unsupported xfer_type=%03b", $time, req_type);
                 $finish;

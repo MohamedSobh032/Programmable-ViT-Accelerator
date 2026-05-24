@@ -7,8 +7,8 @@ module softmax_chunk_datapath #(
     parameter int SIGMA_ADDR1_WIDTH = 6,
     parameter int SIGMA_ADDR2_WIDTH = 8,
     parameter int SUM_WIDTH = DATA_WIDTH + $clog2(VECTOR_DIM) + 1,
-    parameter string EXP_ROM_FILE = "./rtl/softmax/lut_based/exp_lut.mem",
-    parameter string SIGMA_ROM_FILE = "./rtl/softmax/lut_based/sigma_lut.mem"
+    parameter string EXP_ROM_FILE = "exp_lut.mem",
+    parameter string SIGMA_ROM_FILE = "sigma_lut.mem"
 ) (
     input  logic                         clk,
     input  logic                         rst_n,

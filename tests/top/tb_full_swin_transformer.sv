@@ -1440,7 +1440,7 @@ module tb_full_swin_transformer;
                         hard_reset_dut();
                         program_window_cfg(stage);
                         program_residual_cfg(stage);
-                        program_window_tail_cfg(stage, window_index != 0);
+                        program_window_tail_cfg(stage, window_start_idx != 0);
                         program_static_dram_bases(stage);
                     end else begin
                         program_window_edge_cfg(stage);
