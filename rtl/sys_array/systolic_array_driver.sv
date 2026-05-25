@@ -70,6 +70,8 @@ module systolic_array_driver #(
     logic signed [DATA_WIDTH-1:0]      b_feed [COL];
     logic                              clear_acc;
     logic                              tile_done;
+    logic                              sa_start_req;
+    logic                              a_unsigned_run;
     logic signed [ACC_WIDTH-1:0]       acc_bank0 [ROW][COL];
     logic signed [ACC_WIDTH-1:0]       acc_bank1 [ROW][COL];
     localparam int ROW_IDX_W = (ROW > 1) ? $clog2(ROW) : 1;
@@ -81,6 +83,8 @@ module systolic_array_driver #(
     // across it. The controller latches this per run so launch, retire, and
     // prefetch address ownership stay phase-stable.
 
+    assign sa_start_req = start_mul && !soft_reset;
+
     always_comb begin
         a_row_addr = feed_m_offset;
         a_col_addr = feed_count;
@@ -90,9 +94,11 @@ module systolic_array_driver #(
     end
 
     always_comb begin
-        for (int r = 0; r < ROW; r++)
+        a_feed[0] = a_row_data[0];
+        for (int r = 1; r < ROW; r++)
             a_feed[r] = row_active_q[r] ? a_row_data[r] : '0;
-        for (int c = 0; c < COL; c++)
+        b_feed[0] = b_col_data[0];
+        for (int c = 1; c < COL; c++)
             b_feed[c] = col_active_q[c] ? b_col_data[c] : '0;
     end
 
@@ -116,7 +122,7 @@ module systolic_array_driver #(
         .clk             (clk),
         .rst_n           (rst_n),
         .soft_reset      (soft_reset),
-        .start_mul       (start_mul && !soft_reset),
+        .start_mul       (sa_start_req),
         .M_size          (M_size),
         .N_size          (N_size),
         .K_size          (K_size),
@@ -149,11 +155,14 @@ module systolic_array_driver #(
             feed_last_q <= '0;
             row_active_q <= '0;
             col_active_q <= '0;
+            a_unsigned_run <= 1'b0;
         end else begin
             feed_valid_q <= feed_issue_valid;
             feed_last_q <= feed_last_issue;
             row_active_q <= row_active_issue;
             col_active_q <= col_active_issue;
+            if (sa_start_req && !busy)
+                a_unsigned_run <= a_unsigned;
         end
     end
 
@@ -167,7 +176,7 @@ module systolic_array_driver #(
         .clk             (clk),
         .rst_n           (rst_n),
         .clear_acc       (clear_acc),
-        .a_unsigned      (a_unsigned),
+        .a_unsigned      (a_unsigned_run),
         .feed_valid      (feed_valid_q),
         .feed_last       (feed_last_q),
         .col_active      (col_active_q),

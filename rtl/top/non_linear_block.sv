@@ -48,6 +48,8 @@ module non_linear_block #(
     localparam logic [2:0] NL_MODE_SOFTMAX     = 3'd4;
     localparam int SM_WINDOW_SIZE = 7;
     localparam int SM_SHIFT_SIZE  = 3;
+    localparam int SM_SHIFT_BOUNDARY = SM_WINDOW_SIZE - SM_SHIFT_SIZE;
+    localparam int SM_ROW_SHIFT_BASE = SM_WINDOW_SIZE * SM_SHIFT_BOUNDARY;
 
     logic signed [DATA_WIDTH-1:0]    nl_pipe_data_q [SA_DIM];
     logic                            nl_pipe_valid_q;
@@ -55,6 +57,8 @@ module non_linear_block #(
     logic                            nl_pipe_direct_q;
     logic [SM_ROW_LEN_W-1:0]         nl_pipe_row_q;
     logic [SM_ROW_LEN_W-1:0]         nl_pipe_col_q;
+    logic                            nl_pipe_query_row_shift_q;
+    logic                            nl_pipe_query_col_shift_q;
     logic                            nl_pipe_ready;
     logic                            nl_pipe_accept;
     logic                            nl_pipe_consume;
@@ -88,6 +92,22 @@ module non_linear_block #(
     logic [SM_ROW_LEN_W-1:0]         softmax_out_col;
     logic signed [DATA_WIDTH-1:0]    softmax_out_data [SA_DIM];
 
+    function automatic logic softmax_query_row_shift_region(
+        input logic [SM_ROW_LEN_W-1:0] token_idx
+    );
+        begin
+            softmax_query_row_shift_region = (int'(token_idx) >= SM_ROW_SHIFT_BASE);
+        end
+    endfunction
+
+    function automatic logic softmax_query_col_shift_region(
+        input logic [SM_ROW_LEN_W-1:0] token_idx
+    );
+        begin
+            softmax_query_col_shift_region = ((int'(token_idx) % SM_WINDOW_SIZE) >= SM_SHIFT_BOUNDARY);
+        end
+    endfunction
+
     assign pipe_is_passthrough = (nl_pipe_mode_q == NL_MODE_PASSTHROUGH);
     assign pipe_is_ln          = (nl_pipe_mode_q == NL_MODE_LAYER_NORM);
     assign pipe_is_relu        = (nl_pipe_mode_q == NL_MODE_RELU);
@@ -116,6 +136,8 @@ module non_linear_block #(
             nl_pipe_direct_q <= 1'b0;
             nl_pipe_row_q    <= '0;
             nl_pipe_col_q    <= '0;
+            nl_pipe_query_row_shift_q <= 1'b0;
+            nl_pipe_query_col_shift_q <= 1'b0;
             for (int i = 0; i < SA_DIM; i++)
                 nl_pipe_data_q[i] <= '0;
         end else if (nl_pipe_accept) begin
@@ -124,6 +146,8 @@ module non_linear_block #(
             nl_pipe_direct_q <= ctrl_nl_direct;
             nl_pipe_row_q    <= ctrl_nl_row;
             nl_pipe_col_q    <= ctrl_nl_col;
+            nl_pipe_query_row_shift_q <= softmax_query_row_shift_region(ctrl_nl_row);
+            nl_pipe_query_col_shift_q <= softmax_query_col_shift_region(ctrl_nl_row);
             for (int i = 0; i < SA_DIM; i++)
                 nl_pipe_data_q[i] <= nl_src_data[i];
         end else if (nl_pipe_consume) begin
@@ -207,6 +231,8 @@ module non_linear_block #(
         .use_shift_win_i      (ctrl_am_use_shift_win),
         .is_last_row_win_i    (ctrl_am_is_last_row_win),
         .is_last_col_win_i    (ctrl_am_is_last_col_win),
+        .query_row_shift_i    (nl_pipe_query_row_shift_q),
+        .query_col_shift_i    (nl_pipe_query_col_shift_q),
         .chunk_valid_i        (softmax_consume),
         .chunk_row_i          (nl_pipe_row_q),
         .chunk_col_i          (nl_pipe_col_q),

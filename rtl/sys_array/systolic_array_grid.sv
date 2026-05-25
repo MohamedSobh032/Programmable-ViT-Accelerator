@@ -8,7 +8,6 @@ module systolic_array_grid #(
     parameter int COL_IDX_W = (COL > 1) ? $clog2(COL) : 1
 ) (
     input  logic                         clk,
-    input  logic                         rst_n,
     input  logic                         clear_acc,
     input  logic                         a_unsigned,
     input  logic [ROW_IDX_W-1:0]         done_row_index,
@@ -54,7 +53,6 @@ module systolic_array_grid #(
                     .ACC_WIDTH  (ACC_WIDTH)
                 ) u_pe (
                     .clk         (clk),
-                    .rst_n       (rst_n),
                     .clear_acc   (clear_acc),
                     .a_unsigned  (a_unsigned),
                     .a_in        (a_bus[gr][gc]),

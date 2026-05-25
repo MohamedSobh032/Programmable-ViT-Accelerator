@@ -82,7 +82,6 @@ module systolic_array_core #(
         .DIM_WIDTH  (DIM_WIDTH)
     ) u_grid (
         .clk             (clk),
-        .rst_n           (rst_n),
         .clear_acc       (clear_acc),
         .a_unsigned      (a_unsigned),
         .done_row_index  (done_row_index),

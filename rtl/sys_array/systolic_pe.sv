@@ -3,7 +3,6 @@ module systolic_pe #(
     parameter int ACC_WIDTH
 ) (
     input  logic                         clk,
-    input  logic                         rst_n,
     input  logic                         clear_acc,
     input  logic                         a_unsigned,
 
@@ -51,18 +50,7 @@ module systolic_pe #(
     assign mac_sum   = acc_live + mac_addend;
 
     always_ff @(posedge clk) begin
-        if (!rst_n) begin
-            a_out       <= '0;
-            b_out       <= '0;
-            a_valid_out <= 1'b0;
-            b_valid_out <= 1'b0;
-            tile_last_out <= 1'b0;
-            acc_live     <= '0;
-            acc_bank0   <= '0;
-            acc_bank1   <= '0;
-            active_bank <= 1'b0;
-            tile_done   <= 1'b0;
-        end else if (clear_acc) begin
+        if (clear_acc) begin
             a_out       <= '0;
             b_out       <= '0;
             a_valid_out <= 1'b0;
