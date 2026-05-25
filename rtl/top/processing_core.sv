@@ -339,6 +339,11 @@ module processing_core #(
     logic                          wt_rd_slot0_hit;
     logic                          wt_rd_slot1_hit;
     logic                          wt_feed_valid;
+    logic                          requant_phase_active;
+    logic                          requant_req_slot0_ready;
+    logic                          requant_req_slot1_ready;
+    logic                          requant_req_ready;
+    logic                          requant_feed_valid;
     logic signed [DATA_WIDTH-1:0]  nl_out_data       [SA_DIM];
     logic                          nl_out_valid_raw;
     logic signed [DATA_WIDTH-1:0]  nl_src_data       [SA_DIM];
@@ -570,6 +575,15 @@ module processing_core #(
     assign wt_read_slot       = wt_rd_slot1_hit && !wt_rd_slot0_hit;
     assign wt_read_active     = sa_busy && wt_phase_active;
     assign requant_read_active = sa_busy;
+    assign requant_phase_active = (ctrl_si_mode != 2'b00);
+    assign requant_req_slot0_ready = ctrl_requant_slot_valid[0]
+                                  && (ctrl_requant_slot0_phase == ctrl_phase_id)
+                                  && (ctrl_requant_slot0_row_base == requant_req_row_base);
+    assign requant_req_slot1_ready = ctrl_requant_slot_valid[1]
+                                  && (ctrl_requant_slot1_phase == ctrl_phase_id)
+                                  && (ctrl_requant_slot1_row_base == requant_req_row_base);
+    assign requant_req_ready       = requant_req_slot0_ready || requant_req_slot1_ready;
+    assign requant_feed_valid      = !requant_phase_active || requant_req_ready;
 
     ln_param_buf #(
         .DATA_W     (DATA_WIDTH),
@@ -1235,7 +1249,7 @@ module processing_core #(
         .soft_reset             (soft_reset),
         .start_mat_i            (ctrl_am_start_mat),
         .phase_id_i             (ctrl_phase_id),
-        .base_feed_valid_i      (wt_feed_valid),
+        .base_feed_valid_i      (wt_feed_valid && requant_feed_valid),
         .ctrl_sm_buf_read_a_i   (ctrl_sm_buf_read_a),
         .score_rd_base_default_i(ab_rd_a_base_default),
         .score_rd_col_default_i (ab_rd_a_col_default),
