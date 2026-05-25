@@ -102,7 +102,7 @@ module non_linear_block #(
     assign nl_pipe_consume           = unary_consume || gelu_consume || ln_consume || softmax_consume;
     assign nl_pipe_ready             = !nl_pipe_valid_q || nl_pipe_consume;
     assign nl_pipe_accept            = ctrl_nl_valid && !soft_reset && nl_pipe_ready;
-    assign nl_busy                   = !soft_reset && !nl_pipe_ready;
+    assign nl_busy                   = !soft_reset && (!nl_pipe_ready || softmax_busy_window);
 
     assign softmax_stream_active_o    = softmax_out_valid && !soft_reset;
     assign softmax_out_valid_o        = softmax_out_valid && !soft_reset;

@@ -233,6 +233,8 @@ module processing_core #(
     localparam logic [3:0] P_PROJ      = 4'd7;
     localparam logic [3:0] P_MLP_GEMM1 = 4'd9;
     localparam logic [3:0] P_MLP_GEMM2 = 4'd11;
+    localparam logic [SM_ROW_LEN_W-1:0] SM_LAST_COL =
+        (SM_VECTOR_DIM > SA_DIM) ? SM_ROW_LEN_W'(SM_VECTOR_DIM - SA_DIM) : '0;
     localparam int WT_SLOT_DEPTH = WT_DEPTH / 2;
     localparam int WT_SLOT_ADDR_W = (WT_SLOT_DEPTH > 1) ? $clog2(WT_SLOT_DEPTH) : 1;
     localparam int SA_DIM_SHIFT = $clog2(SA_DIM);
@@ -361,6 +363,19 @@ module processing_core #(
     logic                          nl_feed_direct;
     logic        [SM_ROW_LEN_W-1:0] nl_feed_row;
     logic        [SM_ROW_LEN_W-1:0] nl_feed_col;
+    logic [SM_ROW_LEN_W-1:0]       ps_completed_rows_q;
+    logic [SM_ROW_LEN_W-1:0]       ps_replay_row_q;
+    logic [SM_ROW_LEN_W-1:0]       ps_replay_col_q;
+    logic [SM_ROW_LEN_W-1:0]       ps_replay_read_row_q;
+    logic [SM_ROW_LEN_W-1:0]       ps_replay_read_col_q;
+    logic [SM_ROW_LEN_W-1:0]       ps_replay_next_row;
+    logic [SM_ROW_LEN_W-1:0]       ps_replay_next_col;
+    logic [SM_ROW_LEN_W-1:0]       ps_replay_req_row;
+    logic [SM_ROW_LEN_W-1:0]       ps_replay_req_col;
+    logic                          ps_replay_read_pending_q;
+    logic                          ps_replay_read_fire;
+    logic                          ps_replay_feed_valid;
+    logic                          ps_replay_feed_fire;
     logic                          nl_ln_issue_q;
     logic                          nl_ln_issue_qq;
     logic [LN_CHUNK_CNT_W-1:0]     ln_param_rd_addr;
@@ -509,12 +524,34 @@ module processing_core #(
             nl_issue_src = NL_FEED_OB_A;
         end
     end
-    assign p_s_direct_active = (ctrl_phase_id == P_S) && sa_res_valid;
+    assign p_s_direct_active = 1'b0;
     assign nl_issue_reads_ob_b = ctrl_sm_buf_read_a && !ctrl_sm_buf_write && ctrl_nl_valid;
-    assign nl_feed_valid = !soft_reset && ((ctrl_phase_id == P_S) ? ctrl_nl_valid : nl_issue_q.valid);
-    assign nl_feed_direct = (ctrl_phase_id == P_S) ? 1'b1 : nl_issue_q.direct;
-    assign nl_feed_row = (ctrl_phase_id == P_S) ? SM_ROW_LEN_W'(ob_result_row_q) : nl_issue_q.row;
-    assign nl_feed_col = (ctrl_phase_id == P_S) ? SM_ROW_LEN_W'(ob_result_col_q) : nl_issue_q.col;
+    always_comb begin
+        if (ps_replay_col_q >= SM_LAST_COL) begin
+            ps_replay_next_row = ps_replay_row_q + 1'b1;
+            ps_replay_next_col = '0;
+        end else begin
+            ps_replay_next_row = ps_replay_row_q;
+            ps_replay_next_col = ps_replay_col_q + SM_ROW_LEN_W'(SA_DIM);
+        end
+
+        ps_replay_req_row = ps_replay_feed_valid ? ps_replay_next_row : ps_replay_row_q;
+        ps_replay_req_col = ps_replay_feed_valid ? ps_replay_next_col : ps_replay_col_q;
+    end
+
+    assign ps_replay_feed_valid = !soft_reset
+                                && (ctrl_phase_id == P_S)
+                                && ps_replay_read_pending_q
+                                && !nl_busy_from_nlb;
+    assign ps_replay_feed_fire = ps_replay_feed_valid;
+    assign ps_replay_read_fire = !soft_reset
+                               && (ctrl_phase_id == P_S)
+                               && (!ps_replay_read_pending_q || ps_replay_feed_fire)
+                               && (ps_replay_req_row < ps_completed_rows_q);
+    assign nl_feed_valid = !soft_reset && ((ctrl_phase_id == P_S) ? ps_replay_feed_valid : nl_issue_q.valid);
+    assign nl_feed_direct = (ctrl_phase_id == P_S) ? 1'b0 : nl_issue_q.direct;
+    assign nl_feed_row = (ctrl_phase_id == P_S) ? ps_replay_read_row_q : nl_issue_q.row;
+    assign nl_feed_col = (ctrl_phase_id == P_S) ? ps_replay_read_col_q : nl_issue_q.col;
     assign nl_busy = nl_busy_from_nlb || nl_ln_issue_q || nl_ln_issue_qq;
 
     assign fmib_rd_a_row_addr = (ctrl_ob_load_valid || nl_ln_mode)
@@ -1127,6 +1164,32 @@ module processing_core #(
         end
     end
 
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset || ctrl_am_start_mat) begin
+            ps_completed_rows_q      <= '0;
+            ps_replay_row_q          <= '0;
+            ps_replay_col_q          <= '0;
+            ps_replay_read_row_q     <= '0;
+            ps_replay_read_col_q     <= '0;
+            ps_replay_read_pending_q <= 1'b0;
+        end else begin
+            if (sa_res_valid && (post_result_phase_q == P_S) && (ob_result_col_q >= OB_ADDR_W'(SM_LAST_COL)))
+                ps_completed_rows_q <= ps_completed_rows_q + 1'b1;
+
+            if (ps_replay_feed_fire) begin
+                ps_replay_read_pending_q <= 1'b0;
+                ps_replay_row_q          <= ps_replay_next_row;
+                ps_replay_col_q          <= ps_replay_next_col;
+            end
+
+            if (ps_replay_read_fire) begin
+                ps_replay_read_pending_q <= 1'b1;
+                ps_replay_read_row_q     <= ps_replay_req_row;
+                ps_replay_read_col_q     <= ps_replay_req_col;
+            end
+        end
+    end
+
     always_comb begin
         if (ctrl_ob_load_valid_q) begin
             for (int i = 0; i < SA_DIM; i++)
@@ -1145,16 +1208,33 @@ module processing_core #(
         ob_wr_col_addr  = ctrl_ob_load_valid_q ? ob_prefill_col_addr_q : ob_result_col_q;
     end
 
-    assign ob_rd_b_base_addr_sel = nl_issue_reads_ob_b ? agu_rd_ob_base_addr : agu_rd_ob_base_addr_b;
-    assign ob_rd_b_row_addr_sel  = nl_issue_reads_ob_b ? agu_rd_ob_row_addr  : OB_ADDR_W'(sa_res_row_addr);
-    assign ob_rd_b_col_addr_sel  = nl_issue_reads_ob_b ? agu_rd_ob_col_addr  : OB_ADDR_W'(sa_res_col_addr);
+    always_comb begin
+        if (ps_replay_read_fire) begin
+            ob_rd_b_base_addr_sel = agu_wr_ob_base;
+            ob_rd_b_row_addr_sel  = OB_ADDR_W'(ps_replay_req_row);
+            ob_rd_b_col_addr_sel  = OB_ADDR_W'(ps_replay_req_col);
+        end else if ((ctrl_phase_id == P_S) && ps_replay_read_pending_q) begin
+            ob_rd_b_base_addr_sel = agu_wr_ob_base;
+            ob_rd_b_row_addr_sel  = OB_ADDR_W'(ps_replay_read_row_q);
+            ob_rd_b_col_addr_sel  = OB_ADDR_W'(ps_replay_read_col_q);
+        end else if (nl_issue_reads_ob_b) begin
+            ob_rd_b_base_addr_sel = agu_rd_ob_base_addr;
+            ob_rd_b_row_addr_sel  = agu_rd_ob_row_addr;
+            ob_rd_b_col_addr_sel  = agu_rd_ob_col_addr;
+        end else begin
+            ob_rd_b_base_addr_sel = agu_rd_ob_base_addr_b;
+            ob_rd_b_row_addr_sel  = OB_ADDR_W'(sa_res_row_addr);
+            ob_rd_b_col_addr_sel  = OB_ADDR_W'(sa_res_col_addr);
+        end
+    end
     assign nl_use_post_src = p_s_direct_active || (!nl_issue_reads_ob_b && nl_post_selected_q);
     always_comb begin
         for (int i = 0; i < SA_DIM; i++) begin
             nl_post_src_data[i] = p_s_direct_active ? post_requant_data[i] : nl_post_data_q[i];
             nl_base_src_data[i] = nl_ln_mode ? fmib_row_rd_data[i] : ob_rd_a_data[i];
             nl_live_src_data[i] = nl_issue_reads_ob_b ? ob_rd_b_data[i] : nl_base_src_data[i];
-            nl_src_data[i]      = nl_use_post_src ? nl_post_src_data[i] : nl_live_src_data[i];
+            nl_src_data[i]      = ps_replay_feed_valid ? ob_rd_b_data[i]
+                                : (nl_use_post_src ? nl_post_src_data[i] : nl_live_src_data[i]);
         end
     end
 

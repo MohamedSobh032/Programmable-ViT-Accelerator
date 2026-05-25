@@ -27,42 +27,53 @@ module softmax_row_context_store #(
 
     localparam logic [ROW_LEN_W-1:0] LAST_COL =
         (VECTOR_DIM > SA_DIM) ? ROW_LEN_W'(VECTOR_DIM - SA_DIM) : '0;
-    localparam int COL_CHUNKS = (VECTOR_DIM + SA_DIM - 1) / SA_DIM;
-    localparam int COL_CHUNK_W = (COL_CHUNKS <= 1) ? 1 : $clog2(COL_CHUNKS);
 
-    logic signed [DATA_WIDTH-1:0] row_data_q [VECTOR_DIM-1:0][COL_CHUNKS-1:0][SA_DIM-1:0];
-    logic                         row_pass_q [VECTOR_DIM-1:0][COL_CHUNKS-1:0][SA_DIM-1:0];
-    logic signed [DATA_WIDTH-1:0] row_max_q  [VECTOR_DIM-1:0];
-    logic [COL_CHUNK_W-1:0]       read_chunk_idx;
-    logic [COL_CHUNK_W-1:0]       capture_chunk_idx;
+    logic signed [DATA_WIDTH-1:0] row_data_q [VECTOR_DIM-1:0];
+    logic                         row_pass_q [VECTOR_DIM-1:0];
+    logic signed [DATA_WIDTH-1:0] row_max_q;
+    logic                         row_active_q;
+    logic                         row_full_q;
+    logic [ROW_LEN_W-1:0]         active_row_q;
+    logic [ROW_LEN_W-1:0]         expected_col_q;
 
-    function automatic logic [COL_CHUNK_W-1:0] col_chunk_index(
+    function automatic logic last_col(
         input logic [ROW_LEN_W-1:0] col
     );
         begin
-            col_chunk_index = '0;
-            for (int chunk = 0; chunk < COL_CHUNKS; chunk++) begin
-                if ((int'(col) >= (chunk * SA_DIM)) &&
-                    (int'(col) < ((chunk + 1) * SA_DIM))) begin
-                    col_chunk_index = COL_CHUNK_W'(chunk);
-                end
-            end
+            last_col = (col >= LAST_COL);
         end
     endfunction
 
-    assign capture_ready_o = !row_ready_o[capture_row_i];
-    assign read_row_max_o  = row_max_q[read_row_i];
-    assign read_chunk_idx = col_chunk_index(read_col_i);
-    assign capture_chunk_idx = col_chunk_index(capture_col_i);
+    function automatic logic [ROW_LEN_W-1:0] next_col(
+        input logic [ROW_LEN_W-1:0] col
+    );
+        begin
+            if (last_col(col))
+                next_col = '0;
+            else
+                next_col = col + ROW_LEN_W'(SA_DIM);
+        end
+    endfunction
+
+    assign capture_ready_o = !row_full_q
+                          && ((!row_active_q && (capture_col_i == '0))
+                           || (row_active_q && (capture_row_i == active_row_q)
+                                           && (capture_col_i == expected_col_q)));
+    assign read_row_max_o  = (row_active_q && (read_row_i == active_row_q)) ? row_max_q : MIN_VAL;
+
+    always_comb begin
+        for (int row = 0; row < VECTOR_DIM; row++)
+            row_ready_o[row] = row_active_q && row_full_q && (active_row_q == ROW_LEN_W'(row));
+    end
 
     always_comb begin
         for (int i = 0; i < SA_DIM; i++) begin
             automatic int lane_idx;
 
             lane_idx = int'(read_col_i) + i;
-            if (lane_idx < VECTOR_DIM) begin
-                read_data_o[i] = row_data_q[read_row_i][read_chunk_idx][i];
-                read_pass_o[i] = row_pass_q[read_row_i][read_chunk_idx][i];
+            if ((lane_idx < VECTOR_DIM) && row_active_q && (read_row_i == active_row_q)) begin
+                read_data_o[i] = row_data_q[lane_idx];
+                read_pass_o[i] = row_pass_q[lane_idx];
             end else begin
                 read_data_o[i] = '0;
                 read_pass_o[i] = 1'b0;
@@ -72,41 +83,58 @@ module softmax_row_context_store #(
 
     always_ff @(posedge clk) begin
         if (!rst_n) begin
-            for (int row = 0; row < VECTOR_DIM; row++) begin
-                row_ready_o[row] <= 1'b0;
-                row_max_q[row]   <= MIN_VAL;
+            row_active_q   <= 1'b0;
+            row_full_q     <= 1'b0;
+            active_row_q   <= '0;
+            expected_col_q <= '0;
+            row_max_q      <= MIN_VAL;
+            for (int idx = 0; idx < VECTOR_DIM; idx++) begin
+                row_data_q[idx] <= '0;
+                row_pass_q[idx] <= 1'b0;
             end
         end else if (clear_i) begin
-            for (int row = 0; row < VECTOR_DIM; row++) begin
-                row_ready_o[row] <= 1'b0;
-                row_max_q[row]   <= MIN_VAL;
+            row_active_q   <= 1'b0;
+            row_full_q     <= 1'b0;
+            active_row_q   <= '0;
+            expected_col_q <= '0;
+            row_max_q      <= MIN_VAL;
+            for (int idx = 0; idx < VECTOR_DIM; idx++) begin
+                row_data_q[idx] <= '0;
+                row_pass_q[idx] <= 1'b0;
             end
         end else begin
-            if (release_valid_i) begin
-                row_ready_o[release_row_i] <= 1'b0;
-                row_max_q[release_row_i]   <= MIN_VAL;
+            if (release_valid_i && row_active_q && (release_row_i == active_row_q)) begin
+                row_active_q   <= 1'b0;
+                row_full_q     <= 1'b0;
+                active_row_q   <= '0;
+                expected_col_q <= '0;
+                row_max_q      <= MIN_VAL;
             end
 
             if (capture_valid_i && capture_ready_o) begin
                 automatic logic signed [DATA_WIDTH-1:0] next_row_max;
 
-                next_row_max = row_max_q[capture_row_i];
+                next_row_max = row_active_q ? row_max_q : MIN_VAL;
                 if (capture_chunk_max_i > next_row_max)
                     next_row_max = capture_chunk_max_i;
+
+                row_active_q   <= 1'b1;
+                active_row_q   <= capture_row_i;
+                expected_col_q <= next_col(capture_col_i);
 
                 for (int i = 0; i < SA_DIM; i++) begin
                     automatic int lane_idx;
 
                     lane_idx = int'(capture_col_i) + i;
                     if (lane_idx < VECTOR_DIM) begin
-                        row_data_q[capture_row_i][capture_chunk_idx][i] <= capture_data_i[i];
-                        row_pass_q[capture_row_i][capture_chunk_idx][i] <= capture_pass_i[i];
+                        row_data_q[lane_idx] <= capture_data_i[i];
+                        row_pass_q[lane_idx] <= capture_pass_i[i];
                     end
                 end
 
-                row_max_q[capture_row_i] <= next_row_max;
-                if (capture_col_i >= LAST_COL)
-                    row_ready_o[capture_row_i] <= 1'b1;
+                row_max_q <= next_row_max;
+                if (last_col(capture_col_i))
+                    row_full_q <= 1'b1;
             end
         end
     end
