@@ -15,7 +15,8 @@ module softmax_row_context_store #(
     input  logic                         capture_pass_i [SA_DIM],
     input  logic signed [DATA_WIDTH-1:0] capture_chunk_max_i,
     output logic                         capture_ready_o,
-    output logic                         row_ready_o [VECTOR_DIM-1:0],
+    output logic                         row_ready_valid_o,
+    output logic [ROW_LEN_W-1:0]         row_ready_row_o,
     input  logic [ROW_LEN_W-1:0]         read_row_i,
     input  logic [ROW_LEN_W-1:0]         read_col_i,
     output logic signed [DATA_WIDTH-1:0] read_data_o [SA_DIM],
@@ -27,6 +28,7 @@ module softmax_row_context_store #(
 
     localparam logic [ROW_LEN_W-1:0] LAST_COL =
         (VECTOR_DIM > SA_DIM) ? ROW_LEN_W'(VECTOR_DIM - SA_DIM) : '0;
+    localparam int COL_CHUNKS = (VECTOR_DIM + SA_DIM - 1) / SA_DIM;
 
     logic signed [DATA_WIDTH-1:0] row_data_q [VECTOR_DIM-1:0];
     logic                         row_pass_q [VECTOR_DIM-1:0];
@@ -60,26 +62,30 @@ module softmax_row_context_store #(
                            || (row_active_q && (capture_row_i == active_row_q)
                                            && (capture_col_i == expected_col_q)));
     assign read_row_max_o  = (row_active_q && (read_row_i == active_row_q)) ? row_max_q : MIN_VAL;
+    assign row_ready_valid_o = row_active_q && row_full_q;
+    assign row_ready_row_o   = row_ready_valid_o ? active_row_q : '0;
 
-    always_comb begin
-        for (int row = 0; row < VECTOR_DIM; row++)
-            row_ready_o[row] = row_active_q && row_full_q && (active_row_q == ROW_LEN_W'(row));
-    end
+    genvar read_lane;
+    generate
+        for (read_lane = 0; read_lane < SA_DIM; read_lane = read_lane + 1) begin : g_read_lane
+            always_comb begin
+                read_data_o[read_lane] = '0;
+                read_pass_o[read_lane] = 1'b0;
 
-    always_comb begin
-        for (int i = 0; i < SA_DIM; i++) begin
-            automatic int lane_idx;
+                if (row_active_q && (read_row_i == active_row_q)) begin
+                    for (int chunk = 0; chunk < COL_CHUNKS; chunk++) begin
+                        automatic int lane_idx;
 
-            lane_idx = int'(read_col_i) + i;
-            if ((lane_idx < VECTOR_DIM) && row_active_q && (read_row_i == active_row_q)) begin
-                read_data_o[i] = row_data_q[lane_idx];
-                read_pass_o[i] = row_pass_q[lane_idx];
-            end else begin
-                read_data_o[i] = '0;
-                read_pass_o[i] = 1'b0;
+                        lane_idx = (chunk * SA_DIM) + read_lane;
+                        if ((read_col_i == ROW_LEN_W'(chunk * SA_DIM)) && (lane_idx < VECTOR_DIM)) begin
+                            read_data_o[read_lane] = row_data_q[lane_idx];
+                            read_pass_o[read_lane] = row_pass_q[lane_idx];
+                        end
+                    end
+                end
             end
         end
-    end
+    endgenerate
 
     always_ff @(posedge clk) begin
         if (!rst_n) begin

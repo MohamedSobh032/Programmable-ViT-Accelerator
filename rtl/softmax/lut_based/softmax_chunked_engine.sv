@@ -41,7 +41,8 @@ module softmax_chunked_engine #(
     logic signed [DATA_WIDTH-1:0] masked_chunk_max;
     logic                         capture_fire;
 
-    logic                         row_ready [VECTOR_DIM-1:0];
+    logic                         row_ready_valid;
+    logic [ROW_LEN_W-1:0]         row_ready_row;
     logic signed [DATA_WIDTH-1:0] context_data [SA_DIM];
     logic                         context_pass [SA_DIM];
     logic signed [DATA_WIDTH-1:0] context_row_max;
@@ -55,20 +56,13 @@ module softmax_chunked_engine #(
     logic [ROW_LEN_W-1:0]         datapath_context_row;
     logic [ROW_LEN_W-1:0]         datapath_context_col;
     logic [DRAINED_ROW_COUNT_W-1:0] drained_row_count_q;
-    logic                         any_row_ready;
 
     assign capture_fire = chunk_valid_i && chunk_ready_o;
     assign context_read_row = datapath_busy ? datapath_context_row : launch_row;
     assign context_read_col = datapath_context_col;
-
-    always_comb begin
-        any_row_ready = 1'b0;
-        for (int row = 0; row < VECTOR_DIM; row++) begin
-            any_row_ready = any_row_ready || row_ready[row];
-        end
-    end
-
-    assign busy_window_o = datapath_busy || launch_valid || any_row_ready;
+    assign launch_valid = row_ready_valid && !datapath_busy;
+    assign launch_row   = launch_valid ? row_ready_row : '0;
+    assign busy_window_o = datapath_busy || row_ready_valid;
 
     softmax_chunk_mask_stage #(
         .DATA_WIDTH    (DATA_WIDTH),
@@ -107,7 +101,8 @@ module softmax_chunked_engine #(
         .capture_pass_i   (masked_chunk_pass),
         .capture_chunk_max_i(masked_chunk_max),
         .capture_ready_o  (chunk_ready_o),
-        .row_ready_o      (row_ready),
+        .row_ready_valid_o(row_ready_valid),
+        .row_ready_row_o  (row_ready_row),
         .read_row_i       (context_read_row),
         .read_col_i       (context_read_col),
         .read_data_o      (context_data),
@@ -115,16 +110,6 @@ module softmax_chunked_engine #(
         .read_row_max_o   (context_row_max),
         .release_valid_i  (datapath_done),
         .release_row_i    (out_row_o)
-    );
-
-    softmax_row_scheduler #(
-        .VECTOR_DIM (VECTOR_DIM),
-        .ROW_LEN_W  (ROW_LEN_W)
-    ) u_row_scheduler (
-        .row_ready_i   (row_ready),
-        .engine_busy_i (datapath_busy),
-        .launch_valid_o(launch_valid),
-        .launch_row_o  (launch_row)
     );
 
     softmax_chunk_datapath #(

@@ -29,16 +29,22 @@ module softmax_chunk_datapath #(
     output logic signed [DATA_WIDTH-1:0] out_data_o [SA_DIM]
 );
 
-    localparam logic [1:0] PROC_IDLE  = 2'd0;
-    localparam logic [1:0] PROC_SUM   = 2'd1;
-    localparam logic [1:0] PROC_DRAIN = 2'd2;
+    typedef enum logic [1:0] {
+        SM_IDLE  = 2'd0,
+        SM_SUM   = 2'd1,
+        SM_DRAIN = 2'd2
+    } sm_state_e;
+
     localparam logic [ROW_LEN_W-1:0] LAST_COL =
         (VECTOR_DIM > SA_DIM) ? ROW_LEN_W'(VECTOR_DIM - SA_DIM) : '0;
     localparam int MAX_CODE = (1 << DATA_WIDTH) - 1;
     localparam int DIFF_WIDTH = DATA_WIDTH + 1;
     localparam int PRODUCT_WIDTH = DIFF_WIDTH + 32;
+    localparam int PRODUCT_EXT_WIDTH = PRODUCT_WIDTH + 1;
+    localparam int SHIFT_LIMIT = PRODUCT_EXT_WIDTH;
+    localparam int SHIFT_AMT_WIDTH = $clog2(SHIFT_LIMIT + 1);
 
-    logic [1:0]                   proc_state_q;
+    sm_state_e                    proc_state_q;
     logic [ROW_LEN_W-1:0]         proc_row_q;
     logic [ROW_LEN_W-1:0]         proc_col_q;
     logic signed [DATA_WIDTH-1:0] proc_row_max_q;
@@ -62,9 +68,11 @@ module softmax_chunk_datapath #(
     logic                         scale_prod_drain_q;
     logic                         scale_prod_last_q;
     logic [ROW_LEN_W-1:0]         scale_prod_col_q;
-    logic signed [7:0]            scale_prod_shift_q;
     logic signed [PRODUCT_WIDTH-1:0] scale_product_q [SA_DIM];
     logic                         scale_prod_pass_q [SA_DIM];
+    logic                         scale_prod_shift_right_q [SA_DIM];
+    logic                         scale_prod_shift_left_q [SA_DIM];
+    logic [SHIFT_AMT_WIDTH-1:0]   scale_prod_shift_amt_q [SA_DIM];
     logic [DATA_WIDTH-1:0]        scale_out_chunk [SA_DIM];
     logic                         scale_out_sum_valid;
     logic                         scale_out_drain_valid;
@@ -80,38 +88,78 @@ module softmax_chunk_datapath #(
     logic                         drain_pipe_valid_q;
     logic                         drain_pipe_last_q;
     logic [ROW_LEN_W-1:0]         drain_out_col_q;
+    logic                         sum_result_fire;
+    logic                         sum_result_last;
+    logic                         drain_result_fire;
+    logic                         drain_result_last;
 
     function automatic logic [DATA_WIDTH-1:0] scale_product_to_lut_domain(
         input logic signed [PRODUCT_WIDTH-1:0] product,
+        input logic                         shift_right,
+        input logic                         shift_left,
+        input logic [SHIFT_AMT_WIDTH-1:0]   shift_amt
+    );
+        logic [PRODUCT_EXT_WIDTH-1:0] product_u;
+        logic [PRODUCT_EXT_WIDTH-1:0] bias_u;
+        logic [PRODUCT_EXT_WIDTH-1:0] rounded_u;
+        logic [PRODUCT_EXT_WIDTH-1:0] shifted_u;
+        logic [PRODUCT_EXT_WIDTH-1:0] threshold_u;
+        begin
+            product_u = PRODUCT_EXT_WIDTH'(product);
+            bias_u = '0;
+            rounded_u = '0;
+            shifted_u = '0;
+            threshold_u = PRODUCT_EXT_WIDTH'(MAX_CODE);
+
+            if (product <= '0) begin
+                scale_product_to_lut_domain = '0;
+            end else if (shift_right) begin
+                if (shift_amt >= SHIFT_AMT_WIDTH'(SHIFT_LIMIT)) begin
+                    scale_product_to_lut_domain = '0;
+                end else begin
+                    if (shift_amt != '0)
+                        bias_u[shift_amt - 1'b1] = 1'b1;
+                    rounded_u = product_u + bias_u;
+                    shifted_u = rounded_u >> shift_amt;
+                    if (shifted_u > PRODUCT_EXT_WIDTH'(MAX_CODE))
+                        scale_product_to_lut_domain = DATA_WIDTH'(MAX_CODE);
+                    else
+                        scale_product_to_lut_domain = shifted_u[DATA_WIDTH-1:0];
+                end
+            end else if (shift_left) begin
+                if (shift_amt >= SHIFT_AMT_WIDTH'(DATA_WIDTH)) begin
+                    scale_product_to_lut_domain = DATA_WIDTH'(MAX_CODE);
+                end else begin
+                    threshold_u = PRODUCT_EXT_WIDTH'(MAX_CODE) >> shift_amt;
+                    if (product_u > threshold_u)
+                        scale_product_to_lut_domain = DATA_WIDTH'(MAX_CODE);
+                    else
+                        scale_product_to_lut_domain = DATA_WIDTH'(product_u << shift_amt);
+                end
+            end else if (product_u > PRODUCT_EXT_WIDTH'(MAX_CODE)) begin
+                scale_product_to_lut_domain = DATA_WIDTH'(MAX_CODE);
+            end else begin
+                scale_product_to_lut_domain = product_u[DATA_WIDTH-1:0];
+            end
+        end
+    endfunction
+
+    function automatic logic [SHIFT_AMT_WIDTH-1:0] bounded_shift_amt(
         input logic signed [7:0] shift
     );
-        longint signed scaled;
-        longint signed half;
-        int signed shift_amt;
+        int signed shift_int;
+        int unsigned abs_shift;
         begin
-            scaled = longint'(product);
-            shift_amt = int'(shift);
-            if (shift_amt > 0) begin
-                if (shift_amt >= 63) begin
-                    scaled = '0;
-                end else begin
-                    half = 64'sd1 <<< (shift_amt - 1);
-                    scaled = (scaled + half) >>> shift_amt;
-                end
-            end else if (shift_amt < 0) begin
-                if ((-shift_amt) >= 63) begin
-                    scaled = (scaled > 0) ? longint'(MAX_CODE + 1) : '0;
-                end else begin
-                    scaled = scaled <<< (-shift_amt);
-                end
-            end
-
-            if (scaled < 0)
-                scale_product_to_lut_domain = '0;
-            else if (scaled > longint'(MAX_CODE))
-                scale_product_to_lut_domain = DATA_WIDTH'(MAX_CODE);
+            shift_int = int'(shift);
+            if (shift_int < 0)
+                abs_shift = unsigned'(-shift_int);
             else
-                scale_product_to_lut_domain = DATA_WIDTH'(scaled);
+                abs_shift = unsigned'(shift_int);
+
+            if (abs_shift >= SHIFT_LIMIT)
+                bounded_shift_amt = SHIFT_AMT_WIDTH'(SHIFT_LIMIT);
+            else
+                bounded_shift_amt = SHIFT_AMT_WIDTH'(abs_shift);
         end
     endfunction
 
@@ -134,13 +182,17 @@ module softmax_chunk_datapath #(
         end
     endfunction
 
-    assign busy_o        = (proc_state_q != PROC_IDLE);
-    assign out_valid_o   = (proc_state_q == PROC_DRAIN) && drain_pipe_valid_q;
+    assign busy_o        = (proc_state_q != SM_IDLE);
+    assign out_valid_o   = (proc_state_q == SM_DRAIN) && drain_pipe_valid_q;
     assign done_o        = out_valid_o && drain_pipe_last_q;
     assign context_row_o = proc_row_q;
     assign context_col_o = scale_req_col;
     assign out_row_o     = proc_row_q;
     assign out_col_o     = drain_out_col_q;
+    assign sum_result_fire = sum_pipe_valid_q;
+    assign sum_result_last = sum_pipe_valid_q && sum_pipe_last_q;
+    assign drain_result_fire = drain_pipe_valid_q;
+    assign drain_result_last = drain_pipe_valid_q && drain_pipe_last_q;
 
     exp_lut #(
         .DATA_WIDTH  (DATA_WIDTH),
@@ -165,7 +217,7 @@ module softmax_chunk_datapath #(
         .out_vector (drain_sigma_chunk)
     );
 
-    assign scale_req_row_max = ((proc_state_q == PROC_IDLE) && start_i) ? start_row_max_i : proc_row_max_q;
+    assign scale_req_row_max = ((proc_state_q == SM_IDLE) && start_i) ? start_row_max_i : proc_row_max_q;
     assign scale_out_sum_valid = scale_prod_valid_q && !scale_prod_drain_q;
     assign scale_out_drain_valid = scale_prod_valid_q && scale_prod_drain_q;
 
@@ -175,7 +227,7 @@ module softmax_chunk_datapath #(
         scale_req_col   = proc_col_q;
 
         unique case (proc_state_q)
-            PROC_IDLE: begin
+            SM_IDLE: begin
                 if (start_i) begin
                     scale_req_valid = 1'b1;
                     scale_req_drain = 1'b0;
@@ -183,8 +235,8 @@ module softmax_chunk_datapath #(
                 end
             end
 
-            PROC_SUM: begin
-                if (sum_pipe_valid_q && sum_pipe_last_q) begin
+            SM_SUM: begin
+                if (sum_result_last) begin
                     scale_req_valid = 1'b1;
                     scale_req_drain = 1'b1;
                     scale_req_col   = '0;
@@ -195,7 +247,7 @@ module softmax_chunk_datapath #(
                 end
             end
 
-            PROC_DRAIN: begin
+            SM_DRAIN: begin
                 if (!drain_req_done_q) begin
                     scale_req_valid = 1'b1;
                     scale_req_drain = 1'b1;
@@ -214,7 +266,12 @@ module softmax_chunk_datapath #(
     always_comb begin
         for (int i = 0; i < SA_DIM; i++) begin
             if (scale_prod_pass_q[i])
-                scale_out_chunk[i] = scale_product_to_lut_domain(scale_product_q[i], scale_prod_shift_q);
+                scale_out_chunk[i] = scale_product_to_lut_domain(
+                    scale_product_q[i],
+                    scale_prod_shift_right_q[i],
+                    scale_prod_shift_left_q[i],
+                    scale_prod_shift_amt_q[i]
+                );
             else
                 scale_out_chunk[i] = '0;
         end
@@ -239,7 +296,7 @@ module softmax_chunk_datapath #(
 
     always_ff @(posedge clk) begin
         if (!rst_n) begin
-            proc_state_q   <= PROC_IDLE;
+            proc_state_q   <= SM_IDLE;
             proc_row_q     <= '0;
             proc_col_q     <= '0;
             proc_row_max_q <= '0;
@@ -256,7 +313,6 @@ module softmax_chunk_datapath #(
             scale_prod_drain_q <= 1'b0;
             scale_prod_last_q  <= 1'b0;
             scale_prod_col_q   <= '0;
-            scale_prod_shift_q <= '0;
             sum_pipe_valid_q   <= 1'b0;
             sum_pipe_last_q    <= 1'b0;
             drain_pipe_valid_q <= 1'b0;
@@ -267,6 +323,9 @@ module softmax_chunk_datapath #(
                 scale_ctx_pass_q[i]     <= 1'b0;
                 scale_product_q[i]      <= '0;
                 scale_prod_pass_q[i]    <= 1'b0;
+                scale_prod_shift_right_q[i] <= 1'b0;
+                scale_prod_shift_left_q[i]  <= 1'b0;
+                scale_prod_shift_amt_q[i]   <= '0;
                 sum_scaled_chunk_q[i]   <= '0;
                 sum_pass_q[i]           <= 1'b0;
                 drain_scaled_chunk_q[i] <= '0;
@@ -291,14 +350,16 @@ module softmax_chunk_datapath #(
             scale_prod_drain_q <= scale_ctx_drain_q;
             scale_prod_last_q  <= scale_ctx_last_q;
             scale_prod_col_q   <= scale_ctx_col_q;
-            scale_prod_shift_q <= scale_ctx_shift_q;
             for (int i = 0; i < SA_DIM; i++) begin
                 scale_product_q[i]   <= scale_ctx_diff_q[i] * scale_ctx_m_q;
                 scale_prod_pass_q[i] <= scale_ctx_pass_q[i];
+                scale_prod_shift_right_q[i] <= (scale_ctx_shift_q > 0);
+                scale_prod_shift_left_q[i]  <= (scale_ctx_shift_q < 0);
+                scale_prod_shift_amt_q[i]   <= bounded_shift_amt(scale_ctx_shift_q);
             end
 
             unique case (proc_state_q)
-                PROC_IDLE: begin
+                SM_IDLE: begin
                     proc_col_q          <= '0;
                     proc_sum_q          <= '0;
                     sum_req_done_q      <= 1'b1;
@@ -309,7 +370,7 @@ module softmax_chunk_datapath #(
                     drain_pipe_last_q   <= 1'b0;
                     drain_out_col_q     <= '0;
                     if (start_i) begin
-                        proc_state_q      <= PROC_SUM;
+                        proc_state_q      <= SM_SUM;
                         proc_row_q        <= start_row_i;
                         proc_row_max_q    <= start_row_max_i;
                         proc_col_q        <= next_col('0);
@@ -318,12 +379,12 @@ module softmax_chunk_datapath #(
                     end
                 end
 
-                PROC_SUM: begin
-                    if (sum_pipe_valid_q)
+                SM_SUM: begin
+                    if (sum_result_fire)
                         proc_sum_q <= proc_sum_q + sum_chunk_sum;
 
-                    if (sum_pipe_valid_q && sum_pipe_last_q) begin
-                        proc_state_q         <= PROC_DRAIN;
+                    if (sum_result_last) begin
+                        proc_state_q         <= SM_DRAIN;
                         proc_col_q           <= next_col('0);
                         sum_req_done_q       <= 1'b1;
                         drain_req_done_q     <= last_col('0);
@@ -352,9 +413,9 @@ module softmax_chunk_datapath #(
                     end
                 end
 
-                PROC_DRAIN: begin
-                    if (drain_pipe_valid_q && drain_pipe_last_q) begin
-                        proc_state_q        <= PROC_IDLE;
+                SM_DRAIN: begin
+                    if (drain_result_last) begin
+                        proc_state_q        <= SM_IDLE;
                         proc_col_q          <= '0;
                         sum_req_done_q      <= 1'b1;
                         drain_req_done_q    <= 1'b1;
@@ -383,7 +444,7 @@ module softmax_chunk_datapath #(
                 end
 
                 default: begin
-                    proc_state_q        <= PROC_IDLE;
+                    proc_state_q        <= SM_IDLE;
                     sum_req_done_q      <= 1'b1;
                     drain_req_done_q    <= 1'b1;
                     sum_pipe_valid_q    <= 1'b0;
