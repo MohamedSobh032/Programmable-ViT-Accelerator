@@ -342,9 +342,12 @@ module processing_core #(
     logic                          wt_rd_slot1_hit;
     logic                          wt_feed_valid;
     logic                          requant_phase_active;
-    logic                          requant_req_slot0_ready;
-    logic                          requant_req_slot1_ready;
-    logic                          requant_req_ready;
+    logic                          requant_req_slot0_ready_comb;
+    logic                          requant_req_slot1_ready_comb;
+    logic                          requant_req_ready_comb;
+    logic                          requant_req_slot0_ready_q;
+    logic                          requant_req_slot1_ready_q;
+    logic                          requant_req_ready_q;
     logic                          requant_feed_valid;
     logic signed [DATA_WIDTH-1:0]  nl_out_data       [SA_DIM];
     logic                          nl_out_valid_raw;
@@ -409,6 +412,12 @@ module processing_core #(
     logic                          ab_wr_use_h_layout;
     logic                          ab_rd_a_use_h_layout;
     logic                          ab_rd_b_use_h_layout;
+    logic                          phase_is_idle_q;
+    logic                          phase_is_s_q;
+    logic                          phase_is_v_q;
+    logic                          phase_is_proj_q;
+    logic                          phase_is_mlp_gemm1_q;
+    logic                          phase_is_mlp_gemm2_q;
     logic                          nl_ln_mode;
     logic signed [DATA_WIDTH-1:0]  twa_requant_data  [SA_DIM];
     logic signed [DATA_WIDTH-1:0]  post_requant_data [SA_DIM];
@@ -598,9 +607,27 @@ module processing_core #(
         end
     end
 
-    assign ab_wr_use_h_layout   = (ctrl_phase_id == P_MLP_GEMM1);
-    assign ab_rd_a_use_h_layout = (ctrl_phase_id == P_MLP_GEMM2);
-    assign ab_rd_b_use_h_layout = (ctrl_phase_id == P_MLP_GEMM2) && (ctrl_si_mode == 2'b01);
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset) begin
+            phase_is_idle_q      <= 1'b1;
+            phase_is_s_q         <= 1'b0;
+            phase_is_v_q         <= 1'b0;
+            phase_is_proj_q      <= 1'b0;
+            phase_is_mlp_gemm1_q <= 1'b0;
+            phase_is_mlp_gemm2_q <= 1'b0;
+        end else begin
+            phase_is_idle_q      <= (ctrl_phase_id == P_IDLE);
+            phase_is_s_q         <= (ctrl_phase_id == P_S);
+            phase_is_v_q         <= (ctrl_phase_id == P_V);
+            phase_is_proj_q      <= (ctrl_phase_id == P_PROJ);
+            phase_is_mlp_gemm1_q <= (ctrl_phase_id == P_MLP_GEMM1);
+            phase_is_mlp_gemm2_q <= (ctrl_phase_id == P_MLP_GEMM2);
+        end
+    end
+
+    assign ab_wr_use_h_layout   = phase_is_mlp_gemm1_q;
+    assign ab_rd_a_use_h_layout = phase_is_mlp_gemm2_q;
+    assign ab_rd_b_use_h_layout = phase_is_mlp_gemm2_q && (ctrl_si_mode == 2'b01);
 
     assign wt_phase_active    = (ctrl_si_mode == 2'b01) && !ctrl_sm_buf_read_a;
     assign wt_req_slot0_ready = ctrl_wt_slot_valid[0] && (ctrl_wt_slot0_col == sa_b_req_col_addr);
@@ -613,14 +640,26 @@ module processing_core #(
     assign wt_read_active     = sa_busy && wt_phase_active;
     assign requant_read_active = sa_busy;
     assign requant_phase_active = (ctrl_si_mode != 2'b00);
-    assign requant_req_slot0_ready = ctrl_requant_slot_valid[0]
+    assign requant_req_slot0_ready_comb = ctrl_requant_slot_valid[0]
                                   && (ctrl_requant_slot0_phase == ctrl_phase_id)
                                   && (ctrl_requant_slot0_row_base == requant_req_row_base);
-    assign requant_req_slot1_ready = ctrl_requant_slot_valid[1]
+    assign requant_req_slot1_ready_comb = ctrl_requant_slot_valid[1]
                                   && (ctrl_requant_slot1_phase == ctrl_phase_id)
                                   && (ctrl_requant_slot1_row_base == requant_req_row_base);
-    assign requant_req_ready       = requant_req_slot0_ready || requant_req_slot1_ready;
-    assign requant_feed_valid      = !requant_phase_active || requant_req_ready;
+    assign requant_req_ready_comb       = requant_req_slot0_ready_comb || requant_req_slot1_ready_comb;
+    assign requant_feed_valid           = !requant_phase_active || requant_req_ready_q;
+
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset) begin
+            requant_req_slot0_ready_q <= 1'b0;
+            requant_req_slot1_ready_q <= 1'b0;
+            requant_req_ready_q       <= 1'b0;
+        end else begin
+            requant_req_slot0_ready_q <= requant_req_slot0_ready_comb;
+            requant_req_slot1_ready_q <= requant_req_slot1_ready_comb;
+            requant_req_ready_q       <= requant_req_ready_comb;
+        end
+    end
 
     ln_param_buf #(
         .DATA_W     (DATA_WIDTH),
@@ -737,9 +776,9 @@ module processing_core #(
         .rd_b_data       (fmib_resid_rd_data)
     );
 
-    assign bias_rd_row_addr_sel = (ctrl_phase_id == P_S) ? BIAS_ADDR_W'(sa_res_row_addr_q)
+    assign bias_rd_row_addr_sel = phase_is_s_q ? BIAS_ADDR_W'(sa_res_row_addr_q)
                                                          : agu_rd_bias_row_addr;
-    assign bias_rd_col_addr_sel = (ctrl_phase_id == P_S) ? BIAS_ADDR_W'(sa_res_col_addr)
+    assign bias_rd_col_addr_sel = phase_is_s_q ? BIAS_ADDR_W'(sa_res_col_addr)
                                                          : BIAS_ADDR_W'(sa_res_col_addr);
 
     assign wt_wr_slot_sel = (wt_wr_base_addr == WT_ADDR_W'(WT_SLOT_DEPTH));
@@ -872,7 +911,7 @@ module processing_core #(
                 post_bias_data_qqq[i] <= '0;
             end
         end else begin
-            sa_pipe_valid_q    <= sa_res_valid_raw && (ctrl_phase_id != P_IDLE);
+            sa_pipe_valid_q    <= sa_res_valid_raw && !phase_is_idle_q;
             sa_pipe_last_q     <= sa_res_last_raw;
             ctrl_phase_id_q    <= ctrl_phase_id;
             sa_res_row_addr_q  <= sa_res_row_addr;
@@ -907,7 +946,7 @@ module processing_core #(
                 twa_result_requant_shift_q[i] <= requant_shift_row[i];
                 twa_result_requant_zero_point_q[i] <= requant_zero_point_row[i];
                 twa_result_requant_use_dyadic_q[i] <= requant_use_dyadic_row[i];
-                residual_a_data_q[i] <= ((ctrl_phase_id == P_PROJ) || (ctrl_phase_id == P_MLP_GEMM2))
+                residual_a_data_q[i] <= (phase_is_proj_q || phase_is_mlp_gemm2_q)
                                       ? fmib_resid_rd_data[i] : ob_rd_b_data[i];
                 residual_a_data_qq[i] <= residual_a_data_q[i];
                 residual_a_data_qqq[i] <= residual_a_data_qq[i];

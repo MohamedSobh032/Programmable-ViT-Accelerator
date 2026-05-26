@@ -48,6 +48,7 @@ module systolic_pe #(
     assign product   = a_mac * b_mac;
     assign mac_addend = ACC_WIDTH'(product);
     assign mac_sum   = acc_live + mac_addend;
+    assign tile_done = !clear_acc && local_last && local_valid;
 
     always_ff @(posedge clk) begin
         if (clear_acc) begin
@@ -60,14 +61,12 @@ module systolic_pe #(
             acc_bank0   <= '0;
             acc_bank1   <= '0;
             active_bank <= 1'b0;
-            tile_done   <= 1'b0;
         end else begin
             a_out         <= a_in;
             b_out         <= b_in;
             a_valid_out   <= a_valid_in;
             b_valid_out   <= b_valid_in;
             tile_last_out <= tile_last_in;
-            tile_done     <= 1'b0;
 
             if (a_valid_in) begin
                 if (local_last) begin
@@ -78,7 +77,6 @@ module systolic_pe #(
 
                     acc_live    <= '0;
                     active_bank <= ~active_bank;
-                    tile_done   <= local_valid;
                 end else if (local_valid) begin
                     acc_live <= mac_sum;
                 end

@@ -91,6 +91,11 @@ module non_linear_block #(
     logic [SM_ROW_LEN_W-1:0]         softmax_out_row;
     logic [SM_ROW_LEN_W-1:0]         softmax_out_col;
     logic signed [DATA_WIDTH-1:0]    softmax_out_data [SA_DIM];
+    logic                            softmax_use_shift_win_q;
+    logic                            softmax_is_last_row_win_q;
+    logic                            softmax_is_last_col_win_q;
+    logic signed [31:0]              softmax_input_scale_m_q;
+    logic signed [7:0]               softmax_input_scale_shift_q;
 
     function automatic logic softmax_query_row_shift_region(
         input logic [SM_ROW_LEN_W-1:0] token_idx
@@ -152,6 +157,22 @@ module non_linear_block #(
                 nl_pipe_data_q[i] <= nl_src_data[i];
         end else if (nl_pipe_consume) begin
             nl_pipe_valid_q <= 1'b0;
+        end
+    end
+
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset) begin
+            softmax_use_shift_win_q     <= 1'b0;
+            softmax_is_last_row_win_q   <= 1'b0;
+            softmax_is_last_col_win_q   <= 1'b0;
+            softmax_input_scale_m_q     <= '0;
+            softmax_input_scale_shift_q <= '0;
+        end else if (ctrl_am_start_mat) begin
+            softmax_use_shift_win_q     <= ctrl_am_use_shift_win;
+            softmax_is_last_row_win_q   <= ctrl_am_is_last_row_win;
+            softmax_is_last_col_win_q   <= ctrl_am_is_last_col_win;
+            softmax_input_scale_m_q     <= ctrl_softmax_input_scale_m;
+            softmax_input_scale_shift_q <= ctrl_softmax_input_scale_shift;
         end
     end
 
@@ -228,17 +249,17 @@ module non_linear_block #(
         .clk                  (clk),
         .rst_n                (rst_n),
         .start_mat_i          (ctrl_am_start_mat),
-        .use_shift_win_i      (ctrl_am_use_shift_win),
-        .is_last_row_win_i    (ctrl_am_is_last_row_win),
-        .is_last_col_win_i    (ctrl_am_is_last_col_win),
+        .use_shift_win_i      (softmax_use_shift_win_q),
+        .is_last_row_win_i    (softmax_is_last_row_win_q),
+        .is_last_col_win_i    (softmax_is_last_col_win_q),
         .query_row_shift_i    (nl_pipe_query_row_shift_q),
         .query_col_shift_i    (nl_pipe_query_col_shift_q),
         .chunk_valid_i        (softmax_consume),
         .chunk_row_i          (nl_pipe_row_q),
         .chunk_col_i          (nl_pipe_col_q),
         .chunk_data_i         (nl_pipe_data_q),
-        .input_scale_m_i      (ctrl_softmax_input_scale_m),
-        .input_scale_shift_i  (ctrl_softmax_input_scale_shift),
+        .input_scale_m_i      (softmax_input_scale_m_q),
+        .input_scale_shift_i  (softmax_input_scale_shift_q),
         .chunk_ready_o        (softmax_chunk_ready),
         .busy_window_o        (softmax_busy_window),
         .matrix_done_o        (softmax_matrix_done),

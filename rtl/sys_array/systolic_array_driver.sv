@@ -68,10 +68,18 @@ module systolic_array_driver #(
     logic [COL-1:0]                    col_active_q;
     logic signed [DATA_WIDTH-1:0]      a_feed [ROW];
     logic signed [DATA_WIDTH-1:0]      b_feed [COL];
+    logic signed [DATA_WIDTH-1:0]      a_feed_pipe [ROW];
+    logic signed [DATA_WIDTH-1:0]      b_feed_pipe [COL];
+    logic                              feed_valid_pipe;
+    logic                              feed_last_pipe;
+    logic [COL-1:0]                    col_active_pipe;
     logic                              clear_acc;
     logic                              tile_done;
     logic                              sa_start_req;
     logic                              a_unsigned_run;
+    logic [DIM_WIDTH-1:0]              M_size_run;
+    logic [DIM_WIDTH-1:0]              N_size_run;
+    logic [DIM_WIDTH-1:0]              K_size_run;
     logic signed [ACC_WIDTH-1:0]       acc_bank0 [ROW][COL];
     logic signed [ACC_WIDTH-1:0]       acc_bank1 [ROW][COL];
     localparam int ROW_IDX_W = (ROW > 1) ? $clog2(ROW) : 1;
@@ -123,9 +131,9 @@ module systolic_array_driver #(
         .rst_n           (rst_n),
         .soft_reset      (soft_reset),
         .start_mul       (sa_start_req),
-        .M_size          (M_size),
-        .N_size          (N_size),
-        .K_size          (K_size),
+        .M_size          (M_size_run),
+        .N_size          (N_size_run),
+        .K_size          (K_size_run),
         .tile_done       (tile_done),
         .feed_ready      (feed_valid),
         .n_major_order   (n_major_order),
@@ -155,14 +163,35 @@ module systolic_array_driver #(
             feed_last_q <= '0;
             row_active_q <= '0;
             col_active_q <= '0;
+            feed_valid_pipe <= '0;
+            feed_last_pipe <= '0;
+            col_active_pipe <= '0;
+            for (int r = 0; r < ROW; r++)
+                a_feed_pipe[r] <= '0;
+            for (int c = 0; c < COL; c++)
+                b_feed_pipe[c] <= '0;
             a_unsigned_run <= 1'b0;
+            M_size_run <= '0;
+            N_size_run <= '0;
+            K_size_run <= '0;
         end else begin
             feed_valid_q <= feed_issue_valid;
             feed_last_q <= feed_last_issue;
             row_active_q <= row_active_issue;
             col_active_q <= col_active_issue;
-            if (sa_start_req && !busy)
+            feed_valid_pipe <= feed_valid_q;
+            feed_last_pipe <= feed_last_q;
+            col_active_pipe <= col_active_q;
+            for (int r = 0; r < ROW; r++)
+                a_feed_pipe[r] <= a_feed[r];
+            for (int c = 0; c < COL; c++)
+                b_feed_pipe[c] <= b_feed[c];
+            if (sa_start_req && !busy) begin
                 a_unsigned_run <= a_unsigned;
+                M_size_run <= M_size;
+                N_size_run <= N_size;
+                K_size_run <= K_size;
+            end
         end
     end
 
@@ -177,13 +206,13 @@ module systolic_array_driver #(
         .rst_n           (rst_n),
         .clear_acc       (clear_acc),
         .a_unsigned      (a_unsigned_run),
-        .feed_valid      (feed_valid_q),
-        .feed_last       (feed_last_q),
-        .col_active      (col_active_q),
+        .feed_valid      (feed_valid_pipe),
+        .feed_last       (feed_last_pipe),
+        .col_active      (col_active_pipe),
         .done_row_index  (done_row_index),
         .done_col_index  (done_col_index),
-        .a_feed          (a_feed),
-        .b_feed          (b_feed),
+        .a_feed          (a_feed_pipe),
+        .b_feed          (b_feed_pipe),
         .acc_bank0       (acc_bank0),
         .acc_bank1       (acc_bank1),
         .tile_done       (tile_done)

@@ -58,6 +58,8 @@ module systolic_array_controller #(
     tile_meta_t           feed_tile;
     logic                 retire_wait_valid;
     tile_meta_t           retire_wait_tile;
+    logic                 retire_pending_valid;
+    tile_meta_t           retire_pending_tile;
     logic                 ready_queue_valid;
     tile_meta_t           ready_queue_tile;
     logic                 drain_active;
@@ -72,6 +74,8 @@ module systolic_array_controller #(
     logic                 retire_wait_done;
     logic                 feed_step;
     logic                 feed_last_beat;
+    logic                 feed_retire_request;
+    logic                 feed_retire_pending;
     logic                 drain_last_row;
     logic                 core_overlap_safe;
     logic                 launch_path_available;
@@ -81,6 +85,7 @@ module systolic_array_controller #(
     logic                 feed_active_after_run;
     logic                 next_issue_valid_after_run;
     logic                 retire_wait_valid_after_run;
+    logic                 retire_pending_valid_after_run;
     logic                 ready_queue_valid_after_run;
     logic                 drain_active_after_run;
     logic                 run_complete_after_step;
@@ -140,13 +145,17 @@ module systolic_array_controller #(
     assign start_accept          = start_mul && !clear_active && !run_active;
     assign feed_step             = run_active && feed_active && feed_ready;
     assign feed_last_beat        = feed_step && (K_size != '0) && (feed_count == K_size - 1'b1);
+    assign feed_retire_request   = feed_active && feed_step && feed_last_beat;
+    assign feed_retire_pending   = feed_retire_request && retire_wait_valid;
     assign drain_last_row        = drain_active && (write_row == DIM_WIDTH'(drain_tile.last_row));
     assign core_overlap_safe     = (K_size > DIM_WIDTH'(COL));
     assign launch_path_available = !drain_active || drain_last_row || core_overlap_safe;
     assign can_launch_idle       = run_active && !feed_active && next_issue_valid
-                                 && !retire_wait_valid && !ready_queue_valid && launch_path_available
+                                 && !retire_wait_valid && !retire_pending_valid
+                                 && !ready_queue_valid && launch_path_available
                                  && feed_ready;
-    assign can_launch_follow     = next_issue_valid && !retire_wait_valid && !ready_queue_valid
+    assign can_launch_follow     = next_issue_valid && !retire_wait_valid
+                                 && !retire_pending_valid && !ready_queue_valid
                                  && core_overlap_safe && launch_path_available && feed_ready;
     assign retire_done_row       = b_stationary_run ? retire_wait_tile.last_row : '0;
     assign retire_wait_done      = retire_wait_valid && tile_done;
@@ -166,13 +175,17 @@ module systolic_array_controller #(
         feed_active_after_run       = feed_active;
         next_issue_valid_after_run  = next_issue_valid;
         retire_wait_valid_after_run = retire_wait_valid;
+        retire_pending_valid_after_run = retire_pending_valid;
         ready_queue_valid_after_run = ready_queue_valid;
         drain_active_after_run      = drain_active;
 
         if (run_active) begin
             if (feed_active) begin
                 if (feed_step && feed_last_beat) begin
-                    retire_wait_valid_after_run = 1'b1;
+                    if (retire_wait_valid)
+                        retire_pending_valid_after_run = 1'b1;
+                    else
+                        retire_wait_valid_after_run = 1'b1;
 
                     if (can_launch_follow) begin
                         feed_active_after_run      = 1'b1;
@@ -196,7 +209,12 @@ module systolic_array_controller #(
                     ready_queue_valid_after_run = 1'b1;
                 end
 
-                retire_wait_valid_after_run = 1'b0;
+                if (retire_pending_valid_after_run) begin
+                    retire_wait_valid_after_run = 1'b1;
+                    retire_pending_valid_after_run = 1'b0;
+                end else begin
+                    retire_wait_valid_after_run = 1'b0;
+                end
             end else if ((!drain_active || drain_last_row) && ready_queue_valid) begin
                 drain_active_after_run      = 1'b1;
                 ready_queue_valid_after_run = 1'b0;
@@ -207,6 +225,7 @@ module systolic_array_controller #(
                                && !feed_active_after_run
                                && !next_issue_valid_after_run
                                && !retire_wait_valid_after_run
+                               && !retire_pending_valid_after_run
                                && !ready_queue_valid_after_run
                                && !drain_active_after_run;
     end
@@ -227,6 +246,8 @@ module systolic_array_controller #(
             feed_tile           <= '0;
             retire_wait_valid   <= 1'b0;
             retire_wait_tile    <= '0;
+            retire_pending_valid <= 1'b0;
+            retire_pending_tile  <= '0;
             ready_queue_valid   <= 1'b0;
             ready_queue_tile    <= '0;
             drain_active        <= 1'b0;
@@ -249,8 +270,13 @@ module systolic_array_controller #(
             if (feed_active) begin
                 if (feed_step) begin
                     if (feed_last_beat) begin
-                        retire_wait_valid <= 1'b1;
-                        retire_wait_tile  <= feed_tile;
+                        if (retire_wait_valid) begin
+                            retire_pending_valid <= 1'b1;
+                            retire_pending_tile  <= feed_tile;
+                        end else begin
+                            retire_wait_valid <= 1'b1;
+                            retire_wait_tile  <= feed_tile;
+                        end
 
                         if (can_launch_follow) begin
                             feed_active         <= 1'b1;
@@ -304,7 +330,17 @@ module systolic_array_controller #(
                     ready_queue_tile  <= retire_wait_tile;
                 end
 
-                retire_wait_valid <= 1'b0;
+                if (feed_retire_pending) begin
+                    retire_wait_valid   <= 1'b1;
+                    retire_wait_tile    <= feed_tile;
+                    retire_pending_valid <= 1'b0;
+                end else if (retire_pending_valid) begin
+                    retire_wait_valid   <= 1'b1;
+                    retire_wait_tile    <= retire_pending_tile;
+                    retire_pending_valid <= 1'b0;
+                end else begin
+                    retire_wait_valid <= 1'b0;
+                end
             end else if ((!drain_active || drain_last_row) && ready_queue_valid) begin
                 drain_active      <= 1'b1;
                 drain_tile        <= ready_queue_tile;

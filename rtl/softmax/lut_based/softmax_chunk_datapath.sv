@@ -43,6 +43,8 @@ module softmax_chunk_datapath #(
     localparam int PRODUCT_EXT_WIDTH = PRODUCT_WIDTH + 1;
     localparam int SHIFT_LIMIT = PRODUCT_EXT_WIDTH;
     localparam int SHIFT_AMT_WIDTH = $clog2(SHIFT_LIMIT + 1);
+    localparam int SUM_TREE_LEVELS = $clog2(SA_DIM);
+    localparam int SUM_TREE_SIZE = 1 << SUM_TREE_LEVELS;
 
     sm_state_e                    proc_state_q;
     logic [ROW_LEN_W-1:0]         proc_row_q;
@@ -79,6 +81,7 @@ module softmax_chunk_datapath #(
     logic [DATA_WIDTH-1:0]        sum_scaled_chunk_q [SA_DIM];
     logic                         sum_pass_q [SA_DIM];
     logic [DATA_WIDTH-1:0]        sum_exp_chunk [SA_DIM];
+    logic [SUM_WIDTH-1:0]         sum_tree [0:SUM_TREE_LEVELS][0:SUM_TREE_SIZE-1];
     logic [SUM_WIDTH-1:0]         sum_chunk_sum;
     logic [DATA_WIDTH-1:0]        drain_scaled_chunk_q [SA_DIM];
     logic                         drain_pass_q [SA_DIM];
@@ -278,11 +281,23 @@ module softmax_chunk_datapath #(
     end
 
     always_comb begin
-        sum_chunk_sum = '0;
-        for (int i = 0; i < SA_DIM; i++) begin
-            if (sum_pass_q[i])
-                sum_chunk_sum = sum_chunk_sum + SUM_WIDTH'(sum_exp_chunk[i]);
+        for (int i = 0; i < SUM_TREE_SIZE; i++) begin
+            if ((i < SA_DIM) && sum_pass_q[i])
+                sum_tree[0][i] = SUM_WIDTH'(sum_exp_chunk[i]);
+            else
+                sum_tree[0][i] = '0;
         end
+
+        for (int level = 0; level < SUM_TREE_LEVELS; level++) begin
+            for (int i = 0; i < SUM_TREE_SIZE; i++) begin
+                if (i < (SUM_TREE_SIZE >> (level + 1)))
+                    sum_tree[level + 1][i] = sum_tree[level][2*i] + sum_tree[level][2*i + 1];
+                else
+                    sum_tree[level + 1][i] = '0;
+            end
+        end
+
+        sum_chunk_sum = sum_tree[SUM_TREE_LEVELS][0];
     end
 
     always_comb begin
