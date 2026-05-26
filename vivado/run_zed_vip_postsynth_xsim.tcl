@@ -244,7 +244,7 @@ if {[file exists $compile_bat]} {
 set elaborate_bat "$xsim_dir/elaborate.bat"
 if {[file exists $elaborate_bat]} {
     set xelab_bat [string map {/ \\} [file normalize "$vivado_bin/xelab.bat"]]
-    set xelab_libs "-L xil_defaultlib -L uvm -L smartconnect_v1_0 -L axi_vip_v1_1_22 -L processing_system7_vip_v1_0_24 -L xilinx_vip -L unisims_ver"
+    set xelab_libs "-L xil_defaultlib -L uvm -L smartconnect_v1_0 -L axi_vip_v1_1_22 -L processing_system7_vip_v1_0_24 -L xilinx_vip -L unisims_ver -L xpm"
     set fp [open $elaborate_bat r]
     set elaborate_text [read $fp]
     close $fp

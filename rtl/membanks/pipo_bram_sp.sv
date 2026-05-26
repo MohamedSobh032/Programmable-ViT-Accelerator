@@ -32,32 +32,27 @@ module pipo_bram_sp #(
         logic signed [DATA_WIDTH-1:0] mem [2 * SLOT_DEPTH];
 `endif
 
-        logic [ADDR_WIDTH-1:0] slot0_addr;
-        logic [ADDR_WIDTH-1:0] slot1_addr;
         logic signed [DATA_WIDTH-1:0] slot0_rd_q;
         logic signed [DATA_WIDTH-1:0] slot1_rd_q;
 
-        assign slot0_addr = (wr_en && !wr_slot) ? wr_row_addr : rd_row_addr;
-        assign slot1_addr = (wr_en &&  wr_slot) ? wr_row_addr : rd_row_addr;
-
         always_ff @(posedge clk) begin
             if (wr_en && !wr_slot) begin
-                slot0_mem[slot0_addr] <= wr_data[bank];
+                slot0_mem[wr_row_addr] <= wr_data[bank];
 `ifndef SYNTHESIS
-                mem[slot0_addr] <= wr_data[bank];
+                mem[wr_row_addr] <= wr_data[bank];
 `endif
             end
-            slot0_rd_q <= slot0_mem[slot0_addr];
+            slot0_rd_q <= slot0_mem[rd_row_addr];
         end
 
         always_ff @(posedge clk) begin
             if (wr_en && wr_slot) begin
-                slot1_mem[slot1_addr] <= wr_data[bank];
+                slot1_mem[wr_row_addr] <= wr_data[bank];
 `ifndef SYNTHESIS
-                mem[SLOT_DEPTH + slot1_addr] <= wr_data[bank];
+                mem[SLOT_DEPTH + wr_row_addr] <= wr_data[bank];
 `endif
             end
-            slot1_rd_q <= slot1_mem[slot1_addr];
+            slot1_rd_q <= slot1_mem[rd_row_addr];
         end
 
         assign rd_data[bank] = rd_slot_q ? slot1_rd_q : slot0_rd_q;

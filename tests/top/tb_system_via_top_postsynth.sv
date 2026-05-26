@@ -50,15 +50,15 @@ module tb_system_via_top_postsynth;
     localparam int SA_DIM          = 8;
 
     localparam int M_DIM           = 49;
-    localparam int C_DIM           = 96;
-    localparam int C_MLP_DIM       = 384;
-    localparam int NUM_HEADS       = 3;
+    localparam int C_DIM           = 768;
+    localparam int C_MLP_DIM       = 3072;
+    localparam int NUM_HEADS       = 24;
     localparam int HEAD_DIM        = 32;
-    localparam int MAX_C_DIM       = 192;
-    localparam int MAX_C_MLP_DIM   = 768;
-    localparam int MAX_NUM_HEADS   = 6;
-    localparam int C_CHUNKS        = C_DIM / SA_DIM;          // 12
-    localparam int C_MLP_CHUNKS    = C_MLP_DIM / SA_DIM;      // 48
+    localparam int MAX_C_DIM       = 768;
+    localparam int MAX_C_MLP_DIM   = 3072;
+    localparam int MAX_NUM_HEADS   = 24;
+    localparam int C_CHUNKS        = C_DIM / SA_DIM;
+    localparam int C_MLP_CHUNKS    = C_MLP_DIM / SA_DIM;
     localparam int MAX_C_CHUNKS     = MAX_C_DIM / SA_DIM;
     localparam int MAX_C_MLP_CHUNKS = MAX_C_MLP_DIM / SA_DIM;
     localparam int M_TILES         = (M_DIM + SA_DIM - 1) / SA_DIM; // 7
@@ -157,9 +157,9 @@ module tb_system_via_top_postsynth;
 
     // Swin-T config
     localparam logic [15:0] T_M        = 16'd49;
-    localparam logic [15:0] T_C        = 16'd96;
-    localparam logic [15:0] T_C_MLP    = 16'd384;
-    localparam logic [15:0] T_HEADS    = 16'd3;
+    localparam logic [15:0] T_C        = 16'd768;
+    localparam logic [15:0] T_C_MLP    = 16'd3072;
+    localparam logic [15:0] T_HEADS    = 16'd24;
     localparam logic [15:0] T_HEAD_DIM = 16'd32;
     localparam logic [6:0]  T_LN_CHUNKS= T_C / SA_DIM;
     localparam logic [31:0] T_LN_CFG   = 32'h0000_0000;
@@ -192,262 +192,6 @@ module tb_system_via_top_postsynth;
             wb_beat_cnt++;
         end
     end
-
-    // -------------------------------------------------------------------------
-    // MRU/MWU boundary monitor (lightweight, useful for triage)
-    // -------------------------------------------------------------------------
-    `define PS_SYS_PATH DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top
-    `define PS_VIA_PATH `PS_SYS_PATH.u_via_top
-
-    logic [63:0] dbg_ab_rd_word;
-`ifdef PS_DEEP_PROBES
-    assign dbg_ab_rd_word = {
-        `PS_SYS_PATH.\ab_rd_data[7]_779 ,
-        `PS_SYS_PATH.\ab_rd_data[6]_775 ,
-        `PS_SYS_PATH.\ab_rd_data[5]_781 ,
-        `PS_SYS_PATH.\ab_rd_data[4]_777 ,
-        `PS_SYS_PATH.\ab_rd_data[3]_780 ,
-        `PS_SYS_PATH.\ab_rd_data[2]_776 ,
-        `PS_SYS_PATH.\ab_rd_data[1]_782 ,
-        `PS_SYS_PATH.\ab_rd_data[0]_778
-    };
-`else
-    assign dbg_ab_rd_word = 64'h0;
-`endif
-
-    int mru_ar_cnt = 0, mru_r_cnt = 0;
-    int mwu_aw_cnt = 0, mwu_w_dbg_cnt = 0;
-    localparam int AB_OUT_BASE_WORD = 7056;
-    localparam int AB_ROW_WORDS     = C_MLP_CHUNKS;
-    int          dbg_wb_exp_row;
-    int          dbg_wb_exp_chunk;
-    int          dbg_wb_exp_word_addr;
-    logic [13:0] dbg_ab_pa0_addr;
-    logic [13:0] dbg_ab_pb0_addr;
-    logic [13:0] dbg_ab_pa7_addr;
-    logic [13:0] dbg_ab_pb7_addr;
-
-    always @(posedge clk) begin
-        if (DUT.zedboard_via_bd_i.system_top_0_m_axi_mru_ARVALID &&
-            DUT.zedboard_via_bd_i.system_top_0_m_axi_mru_ARREADY) begin
-            if (mru_ar_cnt < 8)
-                $display("[TB][MRU AR #%0d @%0t] addr=0x%08h len=%0d size=%0d burst=%0d",
-                    mru_ar_cnt, $time,
-                    DUT.zedboard_via_bd_i.system_top_0_m_axi_mru_ARADDR,
-                    DUT.zedboard_via_bd_i.system_top_0_m_axi_mru_ARLEN,
-                    DUT.zedboard_via_bd_i.system_top_0_m_axi_mru_ARSIZE,
-                    DUT.zedboard_via_bd_i.system_top_0_m_axi_mru_ARBURST);
-            mru_ar_cnt++;
-        end
-        if (DUT.zedboard_via_bd_i.system_top_0_m_axi_mru_RVALID &&
-            DUT.zedboard_via_bd_i.system_top_0_m_axi_mru_RREADY) begin
-            if (mru_r_cnt < 8)
-                $display("[TB][MRU R  #%0d @%0t] data=%016h rlast=%0b rresp=%0b",
-                    mru_r_cnt, $time,
-                    DUT.zedboard_via_bd_i.system_top_0_m_axi_mru_RDATA,
-                    DUT.zedboard_via_bd_i.system_top_0_m_axi_mru_RLAST,
-                    DUT.zedboard_via_bd_i.system_top_0_m_axi_mru_RRESP);
-            mru_r_cnt++;
-        end
-        if (DUT.zedboard_via_bd_i.system_top_0_m_axi_mwu_AWVALID &&
-            DUT.zedboard_via_bd_i.system_top_0_m_axi_mwu_AWREADY &&
-            mwu_aw_cnt < 4) begin
-            $display("[DBG] MWU AW#%0d @%0t addr=0x%08h len=%0d",
-                mwu_aw_cnt, $time,
-                DUT.zedboard_via_bd_i.system_top_0_m_axi_mwu_AWADDR,
-                DUT.zedboard_via_bd_i.system_top_0_m_axi_mwu_AWLEN);
-            mwu_aw_cnt++;
-        end
-        if (DUT.zedboard_via_bd_i.system_top_0_m_axi_mwu_WVALID &&
-            DUT.zedboard_via_bd_i.system_top_0_m_axi_mwu_WREADY &&
-            mwu_w_dbg_cnt < 8) begin
-            dbg_wb_exp_row       = mwu_w_dbg_cnt / C_CHUNKS;
-            dbg_wb_exp_chunk     = mwu_w_dbg_cnt % C_CHUNKS;
-            dbg_wb_exp_word_addr = AB_OUT_BASE_WORD + (dbg_wb_exp_row * AB_ROW_WORDS) + dbg_wb_exp_chunk;
-            $display("[DBG] MWU W#%0d @%0t wdata=%016h wlast=%0b wstrb=%02h exp_ab_word=%0d exp_row=%0d exp_chunk=%0d mwu_cmd=%0d ab_row=%0d ab_col=%0d ab_data=%016h b0_pa=%0d b0_pb=%0d b7_pa=%0d b7_pb=%0d",
-                mwu_w_dbg_cnt, $time,
-                DUT.zedboard_via_bd_i.system_top_0_m_axi_mwu_WDATA,
-                DUT.zedboard_via_bd_i.system_top_0_m_axi_mwu_WLAST,
-                DUT.zedboard_via_bd_i.system_top_0_m_axi_mwu_WSTRB,
-                dbg_wb_exp_word_addr,
-                dbg_wb_exp_row,
-                dbg_wb_exp_chunk,
-                `PS_SYS_PATH.mwu_cmd,
-                `PS_SYS_PATH.ab_rd_row,
-                `PS_SYS_PATH.ab_rd_col,
-                dbg_ab_rd_word,
-                dbg_ab_pa0_addr,
-                dbg_ab_pb0_addr,
-                dbg_ab_pa7_addr,
-                dbg_ab_pb7_addr);
-            mwu_w_dbg_cnt++;
-        end
-    end
-
-    final begin
-        $display("[DBG] FINAL counts: mru_ar=%0d mru_r=%0d mwu_aw=%0d mwu_w=%0d",
-            mru_ar_cnt, mru_r_cnt, mwu_aw_cnt, wb_beat_cnt);
-    end
-
-    // -------------------------------------------------------------------------
-    // Synthesized-internal monitor.
-    //
-    // The post-synth netlist still preserves the module instances below even
-    // though many signal names are flattened. These probes stay inside the TB:
-    // they do not change the synthesized design or the board bitstream.
-    // -------------------------------------------------------------------------
-    `define PS_PC_PATH  `PS_VIA_PATH.u_processing_core
-    `define PS_NLB_PATH `PS_PC_PATH.u_nl_block
-    `define PS_ACT_PATH `PS_PC_PATH.u_act_buf
-
-`ifdef PS_DEEP_PROBES
-    logic [63:0] dbg_nlb_word;
-    logic [63:0] dbg_ab_wr_word;
-    logic        dbg_nlb_word_x;
-    logic        dbg_ab_wr_word_x;
-    logic        dbg_ab_we0;
-    logic        dbg_ab_we7;
-    int          dbg_sm_wr_cnt = 0;
-    int          dbg_sm_nonzero_cnt = 0;
-    int          dbg_sm_x_cnt = 0;
-    int          dbg_ab_wr_cnt = 0;
-    int          dbg_ab_nonzero_cnt = 0;
-    int          dbg_ab_x_cnt = 0;
-    localparam int DBG_AB_LAST_N = 32;
-    time         dbg_ab_last_time [0:DBG_AB_LAST_N-1];
-    logic [3:0]  dbg_ab_last_mode [0:DBG_AB_LAST_N-1];
-    logic [63:0] dbg_ab_last_word [0:DBG_AB_LAST_N-1];
-    logic        dbg_ab_last_x    [0:DBG_AB_LAST_N-1];
-    logic [13:0] dbg_ab_last_pa0  [0:DBG_AB_LAST_N-1];
-    logic [13:0] dbg_ab_last_pb0  [0:DBG_AB_LAST_N-1];
-    logic [13:0] dbg_ab_last_pa7  [0:DBG_AB_LAST_N-1];
-    logic [13:0] dbg_ab_last_pb7  [0:DBG_AB_LAST_N-1];
-    logic        dbg_ab_last_we0  [0:DBG_AB_LAST_N-1];
-    logic        dbg_ab_last_we7  [0:DBG_AB_LAST_N-1];
-    int          dbg_ab_last_slot;
-    int          dbg_ab_last_n;
-    int          dbg_ab_last_idx;
-
-    assign dbg_nlb_word = {
-        `PS_NLB_PATH.\g_bank[7].bank_wr_data ,
-        `PS_NLB_PATH.\g_bank[6].bank_wr_data ,
-        `PS_NLB_PATH.\g_bank[5].bank_wr_data ,
-        `PS_NLB_PATH.\g_bank[4].bank_wr_data ,
-        `PS_NLB_PATH.\g_bank[3].bank_wr_data ,
-        `PS_NLB_PATH.\g_bank[2].bank_wr_data ,
-        `PS_NLB_PATH.\g_bank[1].bank_wr_data ,
-        `PS_NLB_PATH.\g_bank[0].bank_wr_data
-    };
-
-    assign dbg_ab_wr_word = {
-        `PS_ACT_PATH.\g_bank[7].bank_wr_data ,
-        `PS_ACT_PATH.\g_bank[6].bank_wr_data ,
-        `PS_ACT_PATH.\g_bank[5].bank_wr_data ,
-        `PS_ACT_PATH.\g_bank[4].bank_wr_data ,
-        `PS_ACT_PATH.\g_bank[3].bank_wr_data ,
-        `PS_ACT_PATH.\g_bank[2].bank_wr_data ,
-        `PS_ACT_PATH.\g_bank[1].bank_wr_data ,
-        `PS_ACT_PATH.\g_bank[0].bank_wr_data
-    };
-
-    assign dbg_nlb_word_x   = (^dbg_nlb_word   === 1'bx);
-    assign dbg_ab_wr_word_x = (^dbg_ab_wr_word === 1'bx);
-
-    assign dbg_ab_pa0_addr = `PS_ACT_PATH.u_bram_dp.ADDRARDADDR;
-    assign dbg_ab_pb0_addr = `PS_ACT_PATH.u_bram_dp.\g_bank[0].mem_reg_0_0 ;
-    assign dbg_ab_pa7_addr = `PS_ACT_PATH.u_bram_dp.\g_bank[7].mem_reg_3_0 ;
-    assign dbg_ab_pb7_addr = `PS_ACT_PATH.u_bram_dp.\g_bank[7].mem_reg_0_0 ;
-    assign dbg_ab_we0      = `PS_ACT_PATH.u_bram_dp.\g_bank[0].mem_reg_3_0 ;
-    assign dbg_ab_we7      = `PS_ACT_PATH.u_bram_dp.\g_bank[7].mem_reg_0_1 ;
-
-    always @(posedge clk) begin
-        if (`PS_PC_PATH.sm_score_wr_en) begin
-            if (dbg_nlb_word_x) begin
-                dbg_sm_x_cnt++;
-            end else if (dbg_nlb_word != 64'h0) begin
-                dbg_sm_nonzero_cnt++;
-            end
-
-            if (dbg_sm_wr_cnt < 24 ||
-                (dbg_nlb_word_x && dbg_sm_x_cnt <= 8) ||
-                (!dbg_nlb_word_x && dbg_nlb_word != 64'h0 && dbg_sm_nonzero_cnt <= 24)) begin
-                $display("[DBG][SM WR  #%0d @%0t] mode=%0d word=%016h x=%0b",
-                    dbg_sm_wr_cnt, $time,
-                    `PS_PC_PATH.ctrl_nl_mode_q,
-                    dbg_nlb_word,
-                    dbg_nlb_word_x);
-            end
-
-            dbg_sm_wr_cnt++;
-        end
-
-        if (`PS_ACT_PATH.WEA) begin
-            dbg_ab_last_slot = dbg_ab_wr_cnt % DBG_AB_LAST_N;
-            dbg_ab_last_time[dbg_ab_last_slot] = $time;
-            dbg_ab_last_mode[dbg_ab_last_slot] = `PS_PC_PATH.ctrl_nl_mode_q;
-            dbg_ab_last_word[dbg_ab_last_slot] = dbg_ab_wr_word;
-            dbg_ab_last_x[dbg_ab_last_slot] = dbg_ab_wr_word_x;
-            dbg_ab_last_pa0[dbg_ab_last_slot] = dbg_ab_pa0_addr;
-            dbg_ab_last_pb0[dbg_ab_last_slot] = dbg_ab_pb0_addr;
-            dbg_ab_last_pa7[dbg_ab_last_slot] = dbg_ab_pa7_addr;
-            dbg_ab_last_pb7[dbg_ab_last_slot] = dbg_ab_pb7_addr;
-            dbg_ab_last_we0[dbg_ab_last_slot] = dbg_ab_we0;
-            dbg_ab_last_we7[dbg_ab_last_slot] = dbg_ab_we7;
-
-            if (dbg_ab_wr_word_x) begin
-                dbg_ab_x_cnt++;
-            end else if (dbg_ab_wr_word != 64'h0) begin
-                dbg_ab_nonzero_cnt++;
-            end
-
-            if (dbg_ab_wr_cnt < 24 ||
-                (dbg_ab_wr_word_x && dbg_ab_x_cnt <= 8) ||
-                (!dbg_ab_wr_word_x && dbg_ab_wr_word != 64'h0 && dbg_ab_nonzero_cnt <= 24)) begin
-                $display("[DBG][AB WR  #%0d @%0t] mode=%0d word=%016h x=%0b we0=%0b we7=%0b b0_pa=%0d b0_pb=%0d b7_pa=%0d b7_pb=%0d",
-                    dbg_ab_wr_cnt, $time,
-                    `PS_PC_PATH.ctrl_nl_mode_q,
-                    dbg_ab_wr_word,
-                    dbg_ab_wr_word_x,
-                    dbg_ab_we0,
-                    dbg_ab_we7,
-                    dbg_ab_pa0_addr,
-                    dbg_ab_pb0_addr,
-                    dbg_ab_pa7_addr,
-                    dbg_ab_pb7_addr);
-            end
-
-            dbg_ab_wr_cnt++;
-        end
-    end
-
-    final begin
-        $display("[DBG][DEEP] FINAL sm_wr=%0d sm_nonzero=%0d sm_x=%0d ab_wr=%0d ab_nonzero=%0d ab_x=%0d",
-            dbg_sm_wr_cnt, dbg_sm_nonzero_cnt, dbg_sm_x_cnt,
-            dbg_ab_wr_cnt, dbg_ab_nonzero_cnt, dbg_ab_x_cnt);
-        dbg_ab_last_n = (dbg_ab_wr_cnt < DBG_AB_LAST_N) ? dbg_ab_wr_cnt : DBG_AB_LAST_N;
-        $display("[DBG][DEEP] Last %0d AB writes before finish:", dbg_ab_last_n);
-        for (int j = 0; j < dbg_ab_last_n; j++) begin
-            dbg_ab_last_idx = (dbg_ab_wr_cnt - dbg_ab_last_n + j) % DBG_AB_LAST_N;
-            $display("[DBG][AB LAST #%0d/%0d @%0t] mode=%0d word=%016h x=%0b we0=%0b we7=%0b b0_pa=%0d b0_pb=%0d b7_pa=%0d b7_pb=%0d",
-                j, dbg_ab_wr_cnt,
-                dbg_ab_last_time[dbg_ab_last_idx],
-                dbg_ab_last_mode[dbg_ab_last_idx],
-                dbg_ab_last_word[dbg_ab_last_idx],
-                dbg_ab_last_x[dbg_ab_last_idx],
-                dbg_ab_last_we0[dbg_ab_last_idx],
-                dbg_ab_last_we7[dbg_ab_last_idx],
-                dbg_ab_last_pa0[dbg_ab_last_idx],
-                dbg_ab_last_pb0[dbg_ab_last_idx],
-                dbg_ab_last_pa7[dbg_ab_last_idx],
-                dbg_ab_last_pb7[dbg_ab_last_idx]);
-        end
-    end
-`else
-    assign dbg_ab_pa0_addr = '0;
-    assign dbg_ab_pb0_addr = '0;
-    assign dbg_ab_pa7_addr = '0;
-    assign dbg_ab_pb7_addr = '0;
-`endif
 
     // =========================================================================
     // Source vector storage
@@ -777,15 +521,6 @@ module tb_system_via_top_postsynth;
 
         $display("[TB] Packed GELU LUT: %0d beats at 0x%08h from %s", beat_idx, base_addr, lut_path);
     endtask
-
-    // =========================================================================
-    // Reset / handshake observability (boundary signal only)
-    // =========================================================================
-    initial begin
-        @(posedge DUT.zedboard_via_bd_i.rst_zynq_ps_100M_peripheral_aresetn);
-        $display("[DBG] peripheral_aresetn rose @%0t  FCLK_RESET0_N=%b",
-            $time, DUT.zedboard_via_bd_i.zynq_ps_FCLK_RESET0_N);
-    end
 
     // =========================================================================
     // Main stimulus

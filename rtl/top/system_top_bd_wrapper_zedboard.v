@@ -110,7 +110,7 @@ module system_top_bd_wrapper_zedboard (
         .AXI_LITE_DATA_W (32),
         .AXI_DATA_W      (64),      // ← Zedboard S_AXI_HP is 64-bit
         .AXI_ADDR_W      (32),
-        .BUF_ADDR_W      (12),
+        .BUF_ADDR_W      (16),
         
         // Z-7000 PS7 HP slave is AXI3 (4-bit AWLEN/ARLEN, 16-beat max).
         // Cap DMA bursts at 16 beats so SmartConnect doesn't have to split.

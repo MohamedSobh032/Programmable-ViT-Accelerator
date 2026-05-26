@@ -21,15 +21,15 @@ module tb_system_via_top_vip;
     localparam int SA_DIM          = 8;
 
     localparam int M_DIM           = 49;
-    localparam int C_DIM           = 96;
-    localparam int C_MLP_DIM       = 384;
-    localparam int NUM_HEADS       = 3;
+    localparam int C_DIM           = 768;
+    localparam int C_MLP_DIM       = 3072;
+    localparam int NUM_HEADS       = 24;
     localparam int HEAD_DIM        = 32;
-    localparam int MAX_C_DIM       = 192;
-    localparam int MAX_C_MLP_DIM   = 768;
-    localparam int MAX_NUM_HEADS   = 6;
-    localparam int C_CHUNKS        = C_DIM / SA_DIM;          // 12
-    localparam int C_MLP_CHUNKS    = C_MLP_DIM / SA_DIM;      // 48
+    localparam int MAX_C_DIM       = 768;
+    localparam int MAX_C_MLP_DIM   = 3072;
+    localparam int MAX_NUM_HEADS   = 24;
+    localparam int C_CHUNKS        = C_DIM / SA_DIM;
+    localparam int C_MLP_CHUNKS    = C_MLP_DIM / SA_DIM;
     localparam int MAX_C_CHUNKS     = MAX_C_DIM / SA_DIM;
     localparam int MAX_C_MLP_CHUNKS = MAX_C_MLP_DIM / SA_DIM;
     localparam int M_TILES         = (M_DIM + SA_DIM - 1) / SA_DIM; // 7
@@ -140,11 +140,11 @@ module tb_system_via_top_vip;
 
     // Swin-T config
     localparam logic [15:0] T_M        = 16'd49;
-    localparam logic [15:0] T_C        = 16'd96;
-    localparam logic [15:0] T_C_MLP    = 16'd384;
-    localparam logic [15:0] T_HEADS    = 16'd3;
+    localparam logic [15:0] T_C        = 16'd768;
+    localparam logic [15:0] T_C_MLP    = 16'd3072;
+    localparam logic [15:0] T_HEADS    = 16'd24;
     localparam logic [15:0] T_HEAD_DIM = 16'd32;
-    localparam logic [6:0]  T_LN_CHUNKS= T_C / SA_DIM;  // 12
+    localparam logic [6:0]  T_LN_CHUNKS= T_C / SA_DIM;
     localparam logic [31:0] T_LN_CFG   = 32'h0000_0000; // C2 LN packed cfg (z_x=0, z_y=0, n_gamma=0)
 
     localparam string VEC_DIR_DEFAULT = "software_verifications/top/full_swin_vectors/s0_b0/w000";
@@ -581,81 +581,6 @@ module tb_system_via_top_vip;
         end
     end
 
-    // Phase monitor
-    string phase_names[14] = '{"IDLE","QKV_Q","QKV_K","QKV_V","S","ATTN_SM","V","PROJ",
-                               "NORM1","MLP_GEMM1","MLP_ACT","MLP_GEMM2","NORM2","DONE"};
-    logic monitor_enable = 1'b0;
-    logic [3:0] last_phase_printed = 4'hF;
-    always @(posedge clk) begin : phase_mon
-        automatic logic [3:0] ph;
-        if (monitor_enable) begin
-            ph = DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.u_via_top.u_controller.state;
-            if (^ph === 1'bx) ph = 4'd0;
-            if (ph !== last_phase_printed) begin
-                $display("[MON] @%0t Phase -> %s  mem_state=%0d",
-                    $time, phase_names[ph],
-                    DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.u_via_top.u_controller.mem_state);
-                last_phase_printed = ph;
-            end
-        end
-    end
-
-    // First few MWU beats (timestamped)
-    int mwu_dbg_cnt = 0;
-    int mwu_aw_cnt = 0;
-    always @(posedge clk) begin
-        if (DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.m_axi_mwu_awvalid &&
-            DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.m_axi_mwu_awready &&
-            mwu_aw_cnt < 4) begin
-            $display("[DBG] MWU AW#%0d @%0t addr=0x%08h len=%0d",
-                mwu_aw_cnt, $time,
-                DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.m_axi_mwu_awaddr,
-                DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.m_axi_mwu_awlen);
-            mwu_aw_cnt++;
-        end
-        if (DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.m_axi_mwu_wvalid &&
-            DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.m_axi_mwu_wready &&
-            mwu_dbg_cnt < 8) begin
-            $display("[DBG] MWU W#%0d @%0t wdata=%016h wlast=%0b wstrb=%02h",
-                mwu_dbg_cnt, $time,
-                DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.m_axi_mwu_wdata,
-                DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.m_axi_mwu_wlast,
-                DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.m_axi_mwu_wstrb);
-            mwu_dbg_cnt++;
-        end
-    end
-
-    // Reset / handshake observability
-    initial begin
-        // Wait for first rise of peripheral_aresetn
-        @(posedge DUT.zedboard_via_bd_i.rst_zynq_ps_100M_peripheral_aresetn);
-        $display("[DBG] peripheral_aresetn rose @%0t  FCLK_RESET0_N=%b",
-            $time, DUT.zedboard_via_bd_i.zynq_ps.FCLK_RESET0_N);
-    end
-
-    // Per-phase nl_out_valid counter (lightweight monitor for diagnostics)
-    int nl_count_per_phase [16];
-    logic [3:0] prev_phase_dbg = 4'hF;
-    always @(posedge clk) begin
-        automatic logic [3:0] cs;
-        cs = DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.u_via_top.u_controller.state;
-        if (^cs !== 1'bx) begin
-            if (DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.u_via_top.u_processing_core.nl_out_valid)
-                nl_count_per_phase[cs]++;
-            if (cs != prev_phase_dbg) begin
-                $display("[DBG] PHASE %0d -> %0d  (nl_count_prev_phase=%0d) @%0t",
-                    prev_phase_dbg, cs, (prev_phase_dbg < 16) ? nl_count_per_phase[prev_phase_dbg] : 0, $time);
-                prev_phase_dbg = cs;
-            end
-        end
-    end
-
-    // Probe MRU R count and MWU AW count totals at end
-    final begin
-        $display("[DBG] FINAL counts: mru_ar=%0d mru_r=%0d mwu_aw=%0d mwu_w=%0d",
-            mru_ar_cnt, mru_r_cnt, mwu_aw_cnt, wb_beat_cnt);
-    end
-
     // =========================================================================
     // Main stimulus
     // =========================================================================
@@ -863,27 +788,13 @@ module tb_system_via_top_vip;
         axi_write(AXI_LITE_ADDR_W'(W_DRAM_LN_NORM1),DRAM_LN_NORM1);
         axi_write(AXI_LITE_ADDR_W'(W_DRAM_LN_NORM2),DRAM_LN_NORM2);
         $display("[TB] CRF programmed");
-
-        // CRF dump
         repeat (4) @(posedge clk);
-        $display("[TB][CRF] cfg_m_dim=%0d cfg_c_dim=%0d cfg_c_mlp=%0d heads=%0d head_dim=%0d ln_chunks=%0d",
-            DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.u_crf.cfg_m_dim,
-            DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.u_crf.cfg_c_dim,
-            DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.u_crf.cfg_c_mlp_dim,
-            DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.u_crf.cfg_num_heads,
-            DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.u_crf.cfg_head_dim,
-            DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.u_crf.cfg_ln_num_chunks);
-        $display("[TB][CRF] act=0x%08h out=0x%08h ln1=0x%08h",
-            DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.u_crf.cfg_dram_addr_act,
-            DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.u_crf.cfg_dram_addr_out,
-            DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.u_crf.cfg_dram_ln_norm1);
 
         // -----------------------------------------------------------
         // Step 5: START
         // -----------------------------------------------------------
         $display("[TB] Sending START");
         axi_write(AXI_LITE_ADDR_W'(W_CTRL), 32'h0000_0009); // START=1, IRQ_EN=1
-        monitor_enable = 1'b1;
 
         // -----------------------------------------------------------
         // Step 6: Wait for IRQ or timeout

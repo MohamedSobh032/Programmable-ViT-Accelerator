@@ -42,7 +42,16 @@ module requant_param_buf #(
     localparam int ZP_BASE      = SHIFT_BASE + SA_DIM * 8;
     localparam int DYADIC_BASE  = ZP_BASE + SA_DIM * DATA_WIDTH;
 
-    (* ram_style = "block" *) logic [ROW_W-1:0] mem [0:DEPTH-1];
+    // NOTE: Use distributed RAM. The original block-RAM inference produced a
+    // TDP RAMB36 with WRITE_MODE conflicts that caused cross-port read-during-
+    // write divergence between behavioral (XSim) and post-synth functional sim.
+    // Distributed RAM gives well-defined asynchronous-read semantics matching
+    // RTL and is sized (32 rows x 392 bits) such that LUT-RAM resource cost is
+    // negligible. Also initialize to 0 so reads of un-loaded entries are well-
+    // defined in BOTH behavioral and post-synth sim (otherwise behavioral RTL
+    // returns X for unwritten entries while synthesis primes BRAM/LUT-RAM to
+    // 0 by default; the mismatch can mask real bugs).
+    (* ram_style = "distributed" *) logic [ROW_W-1:0] mem [0:DEPTH-1] = '{default:'0};
 
     logic [ROW_W-1:0]   rd_row_q;
     logic [DEPTH_W-1:0] wr_index;
