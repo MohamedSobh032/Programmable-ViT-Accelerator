@@ -553,11 +553,11 @@ module tb_system_via_top_vip;
     int requant_miss_count = 0;
 
     always @(posedge clk) begin
-        if (DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.xfer_start) begin
+        if (DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.via_xfer_start) begin
             if (first_xfer_type < 0)
-                first_xfer_type = DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.xfer_type;
+                first_xfer_type = DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.via_xfer_type;
             xfer_start_count++;
-            case (DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.xfer_type)
+            case (DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.via_xfer_type)
                 3'b000: xfer_count_fmib++;
                 3'b001: xfer_count_wt++;
                 3'b010: xfer_count_bias++;
@@ -570,9 +570,9 @@ module tb_system_via_top_vip;
         if (DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.fmib_wr_en) fmib_wr_en_count++;
         if (DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.wt_wr_en)   wt_wr_en_count++;
         if (DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.bias_wr_en) bias_wr_en_count++;
-        if (DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.u_buffer_subsystem.ln_param_wr_en) ln_wr_en_count++;
-        if (DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.u_buffer_subsystem.requant_param_wr_en) requant_wr_en_count++;
-        if (DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.u_buffer_subsystem.gelu_lut_wr_en) gelu_wr_en_count++;
+        if (DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.u_interface_top.u_buffer_subsystem.ln_param_wr_en) ln_wr_en_count++;
+        if (DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.u_interface_top.u_buffer_subsystem.requant_param_wr_en) requant_wr_en_count++;
+        if (DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.u_interface_top.u_buffer_subsystem.gelu_lut_wr_en) gelu_wr_en_count++;
         if (DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.u_via_top.u_processing_core.sa_res_valid_raw &&
             (DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.u_via_top.u_processing_core.ctrl_phase_id != 4'd0) &&
             !(DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.u_via_top.u_processing_core.requant_rd_slot0_hit ||

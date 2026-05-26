@@ -830,11 +830,11 @@ module tb_system_via_top;
     int bias_wr_en_count = 0, ln_wr_en_count = 0;
 
     always @(posedge clk) begin
-        if (dut.xfer_start) begin
+        if (dut.u_interface_top.xfer_start) begin
             if (first_xfer_type < 0)
-                first_xfer_type = dut.xfer_type;
+                first_xfer_type = dut.u_interface_top.xfer_type;
             xfer_start_count++;
-            case (dut.xfer_type)
+            case (dut.u_interface_top.xfer_type)
                 3'b000: xfer_count_fmib++;
                 3'b001: xfer_count_wt++;
                 3'b010: xfer_count_bias++;
@@ -1008,7 +1008,7 @@ module tb_system_via_top;
         if (dut.fmib_wr_en)                                fmib_wr_en_count++;
         if (dut.wt_wr_en)                                  wt_wr_en_count++;
         if (dut.bias_wr_en)                                bias_wr_en_count++;
-        if (dut.u_buffer_subsystem.ln_param_wr_en)          ln_wr_en_count++;
+        if (dut.u_interface_top.u_buffer_subsystem.ln_param_wr_en)          ln_wr_en_count++;
     end
 
     // =========================================================================

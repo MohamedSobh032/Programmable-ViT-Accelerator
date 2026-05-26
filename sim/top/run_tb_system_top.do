@@ -37,7 +37,6 @@ vlog -sv ./rtl/softmax/lut_based/exp_lut.sv
 vlog -sv ./rtl/softmax/lut_based/sigma_lut.sv
 vlog -sv ./rtl/softmax/lut_based/softmax_chunk_mask_stage.sv
 vlog -sv ./rtl/softmax/lut_based/softmax_row_context_store.sv
-vlog -sv ./rtl/softmax/lut_based/softmax_row_scheduler.sv
 vlog -sv ./rtl/softmax/lut_based/softmax_chunk_datapath.sv
 vlog -sv ./rtl/softmax/lut_based/softmax_chunked_engine.sv
 
@@ -66,6 +65,7 @@ vlog -sv ./rtl/top/requant_param_buf.sv
 vlog -sv ./rtl/top/softmax_score_buffer_contract.sv
 vlog -sv ./rtl/top/processing_core.sv
 vlog -sv ./rtl/top/via_top.sv
+vlog -sv ./rtl/top/interface_top.sv
 vlog -sv ./rtl/top/system_top.sv
 
 # ── Testbench ─────────────────────────────────────────────────────────────────
@@ -92,18 +92,18 @@ add wave sim:/tb_system_top/s_axi_bvalid
 add wave -radix binary sim:/tb_system_top/s_axi_bresp
 
 add wave -divider "DMA control"
-add wave sim:/tb_system_top/dut/xfer_start
-add wave -radix binary sim:/tb_system_top/dut/xfer_type
-add wave -radix hexadecimal sim:/tb_system_top/dut/xfer_addr
-add wave -radix unsigned sim:/tb_system_top/dut/xfer_len
+add wave sim:/tb_system_top/dut/u_interface_top/xfer_start
+add wave -radix binary sim:/tb_system_top/dut/u_interface_top/xfer_type
+add wave -radix hexadecimal sim:/tb_system_top/dut/u_interface_top/xfer_addr
+add wave -radix unsigned sim:/tb_system_top/dut/u_interface_top/xfer_len
 add wave sim:/tb_system_top/dut/xfer_done
 add wave sim:/tb_system_top/dut/xfer_busy
 
 add wave -divider "via_top controller-driven DMA"
 add wave sim:/tb_system_top/dut/via_xfer_start
 add wave -radix binary sim:/tb_system_top/dut/via_xfer_type
-add wave -radix hexadecimal sim:/tb_system_top/dut/via_xfer_addr
-add wave -radix unsigned sim:/tb_system_top/dut/via_xfer_len
+add wave -radix hexadecimal sim:/tb_system_top/dut/u_interface_top/xfer_addr
+add wave -radix unsigned sim:/tb_system_top/dut/u_interface_top/xfer_len
 
 add wave -divider "Accelerator status"
 add wave sim:/tb_system_top/dut/acc_busy
@@ -143,7 +143,7 @@ add wave -divider "Buffer preload write-enables"
 add wave sim:/tb_system_top/dut/fmib_wr_en
 add wave sim:/tb_system_top/dut/wt_wr_en
 add wave sim:/tb_system_top/dut/bias_wr_en
-add wave sim:/tb_system_top/dut/u_buffer_subsystem/ln_param_wr_en
+add wave sim:/tb_system_top/dut/u_interface_top/u_buffer_subsystem/ln_param_wr_en
 
 add wave -divider "CRF: Dimensions"
 add wave -radix unsigned sim:/tb_system_top/dut/cfg_m_dim

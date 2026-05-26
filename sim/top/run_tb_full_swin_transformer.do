@@ -33,7 +33,6 @@ vlog -sv ./rtl/softmax/lut_based/exp_lut.sv
 vlog -sv ./rtl/softmax/lut_based/sigma_lut.sv
 vlog -sv ./rtl/softmax/lut_based/softmax_chunk_mask_stage.sv
 vlog -sv ./rtl/softmax/lut_based/softmax_row_context_store.sv
-vlog -sv ./rtl/softmax/lut_based/softmax_row_scheduler.sv
 vlog -sv ./rtl/softmax/lut_based/softmax_chunk_datapath.sv
 vlog -sv ./rtl/softmax/lut_based/softmax_chunked_engine.sv
 
@@ -59,6 +58,7 @@ vlog -sv ./rtl/top/requant_param_buf.sv
 vlog -sv ./rtl/top/softmax_score_buffer_contract.sv
 vlog -sv ./rtl/top/processing_core.sv
 vlog -sv ./rtl/top/via_top.sv
+vlog -sv ./rtl/top/interface_top.sv
 vlog -sv ./rtl/top/system_top.sv
 
 vlog -sv ./tests/top/tb_full_swin_transformer.sv
