@@ -285,8 +285,8 @@ def _precision_summary_lines(mod_type: str) -> list:
     if mod_type == "QIntGELU":
         return [
             "  Input  : int8   asymmetric per-tensor",
-            "  LUT    : 256-entry int8 table (exact GELU at every INT8 input)",
-            "  Lookup : idx = (x + 128).clamp(0, 255) — zero float ops",
+            "  LUT    : 64-entry int8 table",
+            "  Lookup : idx = (((x + 128).clamp(0, 255) * 64) // 256).clamp(0, 63) — zero float ops",
             "  Output : int8   clamped to [-128..127]",
         ]
     if mod_type == "QIntSoftmax":
@@ -710,8 +710,8 @@ def write_module_summary_log(entry: dict, mod_name: str,
     elif mod_type == "QIntGELU":
         lines.append(f"  Input : asymmetric per-tensor  scale_in={_fmt_scale(s_in)}  zp_in={zp_in}")
         lines.append(f"  Output: asymmetric per-tensor  scale_out={_fmt_scale(s_out)}  zp_out={zp_out}")
-        lines.append(f"  LUT   : 256-entry int8 table (exact true GELU)")
-        lines.append(f"  Lookup: idx = (x_int + 128).clamp(0, 255)  →  lut[idx]")
+        lines.append(f"  LUT   : 64-entry int8 table")
+        lines.append(f"  Lookup: idx = (((x_int + 128).clamp(0, 255) * 64) // 256).clamp(0, 63)  →  lut[idx]")
     elif mod_type == "QIntSoftmax":
         lines.append(f"  Input : signed int8 logits  scale_in={_fmt_scale(s_in)}")
         lines.append(f"  Output: (q_exp int64, S int64) — NOT a standard quant output")
@@ -746,7 +746,7 @@ def write_module_summary_log(entry: dict, mod_name: str,
         lines.append("  8. y = ((prod_g + 2^(n_gamma+15)) >> (n_gamma+16)) * sign_gamma + b_int")
         lines.append("  9. y = y + zp_out; clamp(INT8_MIN, INT8_MAX)")
     elif mod_type == "QIntGELU":
-        lines.append("  1. idx = (x_int + 128).clamp(0, 255)    (index into LUT)")
+        lines.append("  1. idx = (((x_int + 128).clamp(0, 255) * 64) // 256).clamp(0, 63)    (index into LUT)")
         lines.append("  2. y   = lut_gelu[idx]                   (int8 table lookup)")
         lines.append("  LUT built from exact GELU evaluation at freeze() time.")
     elif mod_type == "QIntSoftmax":
