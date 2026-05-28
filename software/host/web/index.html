@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>ViA2 Classifier</title>
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <main class="app-shell">
+      <header class="topbar">
+        <div>
+          <h1>ViA2 Classifier</h1>
+          <p id="backendStatus">Checking backend...</p>
+        </div>
+        <button id="refreshStatus" class="icon-button" type="button" title="Refresh backend status" aria-label="Refresh backend status">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.7-4.4L3 9m0 0h6M3 9V3m1 10a8 8 0 0 0 14.7 4.4L21 15m0 0h-6m6 0v6"/></svg>
+        </button>
+      </header>
+
+      <section class="workspace" aria-label="Classification workspace">
+        <form id="classifyForm" class="panel control-panel">
+          <div class="field-row">
+            <label for="profileSelect">Profile</label>
+            <select id="profileSelect" name="profile"></select>
+          </div>
+
+          <div class="field-row">
+            <label for="topkInput">Top-k</label>
+            <input id="topkInput" name="topk" type="number" min="1" max="10" value="5">
+          </div>
+
+          <fieldset class="segmented" aria-label="Image source">
+            <label>
+              <input type="radio" name="sourceMode" value="upload" checked>
+              <span>Upload</span>
+            </label>
+            <label>
+              <input type="radio" name="sourceMode" value="path">
+              <span>Path</span>
+            </label>
+          </fieldset>
+
+          <div id="uploadPane" class="input-pane">
+            <label class="drop-zone" for="imageFile">
+              <input id="imageFile" name="image" type="file" accept="image/*">
+              <span class="drop-title">Choose image</span>
+              <span class="drop-detail">PNG or JPG, CIFAR test exports work well</span>
+            </label>
+          </div>
+
+          <div id="pathPane" class="input-pane is-hidden">
+            <label for="imagePath">Image path</label>
+            <input id="imagePath" name="image_path" type="text" placeholder="build/cifar10_test_images/00001_ship.png">
+          </div>
+
+          <details class="advanced">
+            <summary>Backend Options</summary>
+            <div class="field-row">
+              <label for="backendSelect">Backend</label>
+              <select id="backendSelect" name="backend">
+                <option value="">Server default</option>
+                <option value="command">Command board</option>
+                <option value="golden">Golden smoke</option>
+                <option value="mock">Mock protocol</option>
+              </select>
+            </div>
+            <div class="field-row">
+              <label for="portInput">UART port</label>
+              <input id="portInput" name="port" type="text" placeholder="COM3">
+            </div>
+            <label class="checkbox-row">
+              <input id="keepPayloads" name="keep_board_payloads" type="checkbox">
+              <span>Keep board payloads</span>
+            </label>
+          </details>
+
+          <button id="runButton" class="primary-button" type="submit">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+            <span>Run Classification</span>
+          </button>
+        </form>
+
+        <section class="panel preview-panel" aria-label="Preview and results">
+          <div class="preview-box">
+            <img id="previewImage" alt="Selected image preview">
+            <div id="previewEmpty" class="preview-empty">No image selected</div>
+          </div>
+
+          <div id="runState" class="run-state">
+            <span class="status-dot"></span>
+            <span id="runStateText">Idle</span>
+          </div>
+
+          <section id="resultSummary" class="result-summary is-empty">
+            <span class="eyebrow">Prediction</span>
+            <h2 id="predictedLabel">Waiting for run</h2>
+            <p id="predictedMeta">Upload an image or enter a path.</p>
+          </section>
+
+          <section class="rank-section">
+            <h3>Top-k</h3>
+            <div id="topkList" class="topk-list"></div>
+          </section>
+
+          <section class="timing-section">
+            <h3>Timings</h3>
+            <dl id="timingGrid" class="timing-grid"></dl>
+          </section>
+
+          <pre id="messageLog" class="message-log" aria-live="polite"></pre>
+        </section>
+      </section>
+    </main>
+
+    <script src="/app.js"></script>
+  </body>
+</html>

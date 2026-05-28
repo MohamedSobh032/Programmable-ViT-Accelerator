@@ -25,14 +25,14 @@
 // -----------------------------------------------------------------------------
 #define VIA2_REG_CTRL 0x00  // [0]=START [1]=SOFT_RST [2]=ERR_CLR [3]=IRQ_EN
 #define VIA2_REG_STATUS \
-    0x04  // [0]=BUSY  [1]=DONE_LATCH [3:2]=MRU_RRESP [5:4]=MWU_BRESP
+    0x04  // [0]=BUSY  [1]=DONE_LATCH [17:16]=MRU_RRESP [19:18]=MWU_BRESP
 #define VIA2_REG_M_DIM 0x08
 #define VIA2_REG_C_DIM 0x0C
 #define VIA2_REG_C_MLP_DIM 0x10
 #define VIA2_REG_NUM_HEADS 0x14
 #define VIA2_REG_HEAD_DIM 0x18
 #define VIA2_REG_USE_RELU 0x1C
-#define VIA2_REG_REQUANT_SHIFT 0x20
+#define VIA2_REG_DRAM_REQUANT 0x20
 #define VIA2_REG_GELU_Q_SCALE 0x24
 #define VIA2_REG_DRAM_ACT 0x34
 #define VIA2_REG_DRAM_OUT 0x40
@@ -54,6 +54,19 @@
 #define VIA2_REG_DRAM_LN_NORM1 0x90
 #define VIA2_REG_DRAM_LN_NORM2 0x94
 #define VIA2_REG_USE_SHIFT_WIN 0x98
+#define VIA2_REG_SOFTMAX_SCALE_M 0x9C
+#define VIA2_REG_SOFTMAX_SCALE_SHIFT 0xA0
+#define VIA2_REG_NEW_BLOCK 0xA4
+#define VIA2_REG_RESIDUAL_SEL 0xA8
+#define VIA2_REG_RESIDUAL_A_MULT 0xAC
+#define VIA2_REG_RESIDUAL_A_CFG 0xB0
+#define VIA2_REG_RESIDUAL_B_MULT 0xB4
+#define VIA2_REG_RESIDUAL_B_CFG 0xB8
+#define VIA2_REG_RESIDUAL_OUT_CFG 0xBC
+#define VIA2_REG_LN2_CFG 0xC0
+#define VIA2_REG_DRAM_BIAS_PROJ 0xC4
+#define VIA2_REG_DRAM_BIAS_RPB 0xC8
+#define VIA2_REG_DRAM_GELU_LUT 0xCC
 
 // -----------------------------------------------------------------------------
 // CTRL/STATUS bit fields
@@ -65,8 +78,10 @@
 
 #define VIA2_STATUS_BUSY (1U << 0)
 #define VIA2_STATUS_DONE (1U << 1)
-#define VIA2_STATUS_MRU_RRESP_MASK (0x3U << 2)
-#define VIA2_STATUS_MWU_BRESP_MASK (0x3U << 4)
+#define VIA2_STATUS_MRU_RRESP_SHIFT 16U
+#define VIA2_STATUS_MWU_BRESP_SHIFT 18U
+#define VIA2_STATUS_MRU_RRESP_MASK (0x3U << VIA2_STATUS_MRU_RRESP_SHIFT)
+#define VIA2_STATUS_MWU_BRESP_MASK (0x3U << VIA2_STATUS_MWU_BRESP_SHIFT)
 
 // -----------------------------------------------------------------------------
 // IRQ_F2P[0] -> Zynq-7000 GIC SPI #29 -> interrupt ID 61.
