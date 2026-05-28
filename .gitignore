@@ -25,8 +25,19 @@ via_zcu104_system
 via_zedboard_system
 vivado*.log
 vivado*.jou
+run_sim*
+standalone_xsim
 *.xpr
 project_1*
+
+# Ignore Vitis generated files
+_ide
+accel_platform
+accel_app
+.rigel_lopper
+
+# Ignore build artifacts
+build
 
 # Ignore log files and memory dumps
 *.mem
