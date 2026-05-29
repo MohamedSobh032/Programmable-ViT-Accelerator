@@ -8,6 +8,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 
 DEFAULT_VECTOR_ROOT = Path("software_verifications") / "top" / "full_swin_vectors"
 DEFAULT_CHECKPOINT = Path("sw_simulation_final") / "swin_cifar10_best.pth"
@@ -52,15 +54,15 @@ def load_labels(path: Path | None) -> list[str]:
 
 
 def load_checkpoint_state(path: Path) -> dict[str, Any]:
-    import torch
+    import numpy as np
 
-    obj = torch.load(path, map_location="cpu")
-    if isinstance(obj, dict):
-        if "model" in obj and isinstance(obj["model"], dict):
-            return obj["model"]
-        if "state_dict" in obj and isinstance(obj["state_dict"], dict):
-            return obj["state_dict"]
-    return obj
+    npz_path = path.with_suffix(".npz")
+    if not npz_path.exists():
+        raise FileNotFoundError(
+            f"NumPy weights not found at {npz_path}. "
+            f"Run convert_weights.py first to convert the .pth checkpoint."
+        )
+    return dict(np.load(str(npz_path), allow_pickle=False))
 
 
 def final_block_manifest(vector_root: Path) -> dict[str, Any]:
@@ -92,14 +94,11 @@ def final_block_manifest(vector_root: Path) -> dict[str, Any]:
 def classify_activation(
     activation: bytes,
     manifest: dict[str, Any],
-    checkpoint_path: Path,
+    state: dict[str, np.ndarray],
     labels: list[str],
     topk: int,
 ) -> dict[str, Any]:
-    import torch
-    import torch.nn.functional as F
-
-    state = load_checkpoint_state(checkpoint_path)
+    import numpy as np
     height = int(manifest["h_dim"])
     width = int(manifest["w_dim"])
     c_dim = int(manifest["c_dim"])
@@ -112,24 +111,32 @@ def classify_activation(
 
     scale = float(manifest["global_output_scale"])
     zero_point = int(manifest["global_output_zero_point"])
-    signed = [value if value < 128 else value - 256 for value in activation]
-    x_q = torch.tensor(signed, dtype=torch.float32).view(1, height * width, c_dim)
+    
+    raw = np.frombuffer(activation, dtype=np.uint8).astype(np.int16)
+    raw[raw >= 128] -= 256
+    x_q = raw.astype(np.float32).reshape(1, height * width, c_dim)
     x = (x_q - zero_point) * scale
 
-    norm_weight = state["norm.weight"].float()
-    norm_bias = state["norm.bias"].float()
-    head_weight = state["head.weight"].float()
-    head_bias = state["head.bias"].float()
+    norm_weight = state["norm.weight"].astype(np.float32)
+    norm_bias = state["norm.bias"].astype(np.float32)
+    head_weight = state["head.weight"].astype(np.float32)
+    head_bias = state["head.bias"].astype(np.float32)
 
-    x = F.layer_norm(x, (c_dim,), norm_weight, norm_bias)
-    pooled = x.transpose(1, 2).mean(dim=-1)
-    logits = F.linear(pooled, head_weight, head_bias).reshape(-1)
-    probs = F.softmax(logits, dim=0)
+    mean = x.mean(axis=-1, keepdims=True)
+    var = x.var(axis=-1, keepdims=True)
+    x = (x - mean) / np.sqrt(var + 1e-5) * norm_weight + norm_bias
 
-    k = min(max(1, topk), logits.numel())
-    values, indices = torch.topk(probs, k=k)
+    pooled = x.transpose(0, 2, 1).mean(axis=-1)
+    logits = (pooled @ head_weight.T + head_bias).ravel()
+
+    e = np.exp(logits - logits.max())
+    probs = e / e.sum()
+
+    k = min(max(1, topk), logits.size)
+    indices = np.argsort(probs)[::-1][:k]
     top = []
-    for rank, (prob, idx) in enumerate(zip(values.tolist(), indices.tolist()), start=1):
+    for rank, idx in enumerate(indices.tolist(), start=1):
+        prob = probs[idx]
         label = labels[idx] if idx < len(labels) else f"class_{idx}"
         top.append(
             {
@@ -137,11 +144,11 @@ def classify_activation(
                 "class_index": int(idx),
                 "label": label,
                 "probability": float(prob),
-                "logit": float(logits[idx].item()),
+                "logit": float(logits[idx]),
             }
         )
 
-    pred_idx = int(indices[0].item())
+    pred_idx = int(indices[0])
     return {
         "shape": [height, width, c_dim],
         "scale": scale,
@@ -178,10 +185,11 @@ def main() -> int:
     args = parser.parse_args()
 
     labels = load_labels(args.labels)
+    state = load_checkpoint_state(args.checkpoint.resolve())
     result = classify_activation(
         activation=read_activation(args.activation),
         manifest=final_block_manifest(args.vector_root.resolve()),
-        checkpoint_path=args.checkpoint.resolve(),
+        state=state,
         labels=labels,
         topk=args.topk,
     )

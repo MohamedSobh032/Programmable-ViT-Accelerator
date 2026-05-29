@@ -18,11 +18,7 @@ from pathlib import Path
 from typing import Any
 
 
-TOOLS_DIR = Path(__file__).resolve().parents[1] / "baremetal" / "tools"
-if str(TOOLS_DIR) not in sys.path:
-    sys.path.insert(0, str(TOOLS_DIR))
-
-import mem_to_payload_h as payload_h  # noqa: E402
+import via2_payload_helper as payload_h
 
 
 FORMAT_NAME = "via2-runtime-payload"

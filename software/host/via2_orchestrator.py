@@ -18,15 +18,18 @@ from __future__ import annotations
 
 import argparse
 import json
-import pickle
+import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Callable, Protocol
+
+import numpy as np
 
 
 HOST_DIR = Path(__file__).resolve().parent
@@ -34,7 +37,7 @@ TOOLS_DIR = HOST_DIR.parents[0] / "baremetal" / "tools"
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
-import boundary_to_payload_h as boundary_h  # noqa: E402
+import via2_boundary  # noqa: E402
 import via2_classify  # noqa: E402
 import via2_payload_pack as payload_pack  # noqa: E402
 import via2_preprocess  # noqa: E402
@@ -47,7 +50,7 @@ WINDOW_RE = re.compile(r"w(\d+)$")
 DEFAULT_VECTOR_ROOT = (
     Path("software_verifications") / "top" / "full_swin_vectors"
 )
-DEFAULT_TRACE = Path("sw_simulation_final") / "quant_trace.pkl"
+DEFAULT_TRACE = Path("sw_simulation_final") / "quant_trace.json"
 DEFAULT_CHECKPOINT = Path("sw_simulation_final") / "swin_cifar10_best.pth"
 
 
@@ -349,17 +352,14 @@ def write_json(path: Path, data: dict[str, Any]) -> None:
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
-def signed_bytes_to_tensor(raw: bytes):
-    import torch
-
-    return torch.tensor(
-        [value if value < 128 else value - 256 for value in raw],
-        dtype=torch.int8,
-    )
+def signed_bytes_to_array(raw: bytes) -> np.ndarray:
+    arr = np.frombuffer(raw, dtype=np.uint8).astype(np.int16)
+    arr[arr >= 128] -= 256
+    return arr.astype(np.int8)
 
 
-def tensor_to_u8_bytes(values) -> bytes:
-    return bytes((int(value.item()) & 0xFF) for value in values.reshape(-1))
+def array_to_u8_bytes(values: np.ndarray) -> bytes:
+    return values.ravel().astype(np.uint8).tobytes()
 
 
 def compare_or_raise(label: str, got: bytes, expected: bytes, max_print: int = 8) -> None:
@@ -548,6 +548,7 @@ def run_block(
     verify_expected: bool,
     stop_window: int | None = None,
     progress_every: int = 0,
+    progress_callback: Callable[[dict[str, Any]], None] | None = None,
 ) -> bytes:
     if len(input_global) != block.token_bytes:
         raise ValueError(
@@ -588,12 +589,22 @@ def run_block(
                 read_mem_bytes(job.window_dir / "expected_final.mem"),
             )
         scatter_window_output(output_global, output, indices, block.c_dim)
+        
+        elapsed = time.monotonic() - start
+        if progress_callback is not None:
+            progress_callback({
+                "stage": block.stage,
+                "block": block.block,
+                "window": window_index,
+                "last_window": last_window,
+                "elapsed": elapsed,
+            })
+
         if progress_every > 0 and (
             window_index == 0
             or window_index == last_window
             or ((window_index + 1) % progress_every) == 0
         ):
-            elapsed = time.monotonic() - start
             status_text = "PASS" if verify_expected else "DONE"
             print(
                 f"[via2_orchestrator] s{block.stage}_b{block.block} "
@@ -618,18 +629,17 @@ class BoundaryRunner:
         mode: str,
         vector_root: Path,
         trace_path: Path,
-        checkpoint_path: Path,
-        apply_fixups: bool,
-        verify_expected: bool,
-    ) -> None:
+        state: dict[str, np.ndarray],
+        apply_fixups: bool = False,
+        verify_expected: bool = False,
+    ):
         self.mode = mode
         self.vector_root = vector_root
         self.trace_path = trace_path
-        self.checkpoint_path = checkpoint_path
+        self._state = state
         self.apply_fixups = apply_fixups
         self.verify_expected = verify_expected
         self._trace: dict[str, object] | None = None
-        self._state: dict[str, object] | None = None
 
     def run(self, from_stage: int, activation: bytes) -> bytes:
         to_stage = from_stage + 1
@@ -674,12 +684,10 @@ class BoundaryRunner:
 
     def _load_trace(self) -> dict[str, object]:
         if self._trace is None:
-            self._trace = pickle.loads(self.trace_path.read_bytes())["trace"]
+            self._trace = json.loads(self.trace_path.read_text())["trace"]
         return self._trace
 
-    def _load_state(self) -> dict[str, object]:
-        if self._state is None:
-            self._state = boundary_h.load_state_dict(self.checkpoint_path)
+    def _load_state(self) -> dict[str, np.ndarray]:
         return self._state
 
     def _run_torch(self, from_stage: int, to_stage: int, activation: bytes) -> bytes:
@@ -703,14 +711,14 @@ class BoundaryRunner:
                 f"{out_h}x{out_w}x{out_c}"
             )
 
-        norm_weight = state[f"layers.{from_stage}.downsample.norm.weight"].float()
-        norm_bias = state[f"layers.{from_stage}.downsample.norm.bias"].float()
+        norm_weight = state[f"layers.{from_stage}.downsample.norm.weight"].astype(np.float32)
+        norm_bias = state[f"layers.{from_stage}.downsample.norm.bias"].astype(np.float32)
         reduction_weight = state[
             f"layers.{from_stage}.downsample.reduction.weight"
-        ].float()
+        ].astype(np.float32)
 
-        result = boundary_h.transition_output(
-            signed_bytes_to_tensor(activation),
+        result = via2_boundary.transition_output(
+            signed_bytes_to_array(activation),
             in_h,
             in_w,
             in_c,
@@ -722,7 +730,7 @@ class BoundaryRunner:
             norm_bias,
             reduction_weight,
         )
-        return tensor_to_u8_bytes(result)
+        return array_to_u8_bytes(result)
 
 
 def run_model(
@@ -736,6 +744,7 @@ def run_model(
     verify_expected: bool,
     progress_every: int,
     initial_activation: bytes | None = None,
+    progress_callback: Callable[[dict[str, Any]], None] | None = None,
 ) -> bytes:
     stages = stage_ids(vector_root)
     if stop_stage is not None:
@@ -773,6 +782,7 @@ def run_model(
                 verify_expected,
                 stop_window=stop_window if is_stop_block else None,
                 progress_every=progress_every,
+                progress_callback=progress_callback,
             )
             status_text = "PASS" if verify_expected else "DONE"
             print(
@@ -867,7 +877,7 @@ def main() -> int:
             "without expected-output checks."
         ),
     )
-    parser.add_argument("--backend", choices=("golden", "command"), default="golden")
+    parser.add_argument("--backend", choices=("golden", "command", "local"), default="golden")
     parser.add_argument(
         "--board-command",
         help=(
@@ -931,6 +941,7 @@ def main() -> int:
     parser.add_argument("--no-strict-vectors", action="store_true")
     parser.add_argument("--no-boundary-fixups", action="store_true")
     parser.add_argument("--print-ddr-fit", action="store_true")
+    parser.add_argument("--mock-mmap", action="store_true")
     args = parser.parse_args()
 
     if args.stop_window is not None and args.stop_block is None:
@@ -973,14 +984,17 @@ def main() -> int:
             timeout_s=args.board_timeout,
         )
         print(f"[via2_orchestrator] command backend session: {backend.session_dir}")
+    elif args.backend == "local":
+        import via2_local_backend
+        backend = via2_local_backend.LocalLinuxBackend(mock_mmap=args.mock_mmap)
     else:
         backend = GoldenVectorBackend(validate_inputs=strict_vectors)
     boundary = BoundaryRunner(
         mode=boundary_mode,
         vector_root=vector_root,
         trace_path=args.trace.resolve(),
-        checkpoint_path=args.checkpoint.resolve(),
-        apply_fixups=verify_expected and not args.no_boundary_fixups,
+        state=via2_boundary.load_state_dict(args.checkpoint.resolve()),
+        apply_fixups=args.mode == "infer" and not args.no_boundary_fixups,
         verify_expected=verify_expected,
     )
     final = run_model(

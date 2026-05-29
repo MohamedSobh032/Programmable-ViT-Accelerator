@@ -5,12 +5,13 @@ from __future__ import annotations
 
 import argparse
 import json
-import pickle
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 
-DEFAULT_TRACE = Path("sw_simulation_final") / "quant_trace.pkl"
+
+DEFAULT_TRACE = Path("sw_simulation_final") / "quant_trace.json"
 DEFAULT_CHECKPOINT = Path("sw_simulation_final") / "swin_cifar10_best.pth"
 DEFAULT_VECTOR_ROOT = Path("software_verifications") / "top" / "full_swin_vectors"
 DEFAULT_MEAN = (0.4914, 0.4822, 0.4465)
@@ -39,15 +40,15 @@ def write_mem_bytes(path: Path, data: bytes) -> None:
 
 
 def load_checkpoint_state(path: Path) -> dict[str, Any]:
-    import torch
+    import numpy as np
 
-    obj = torch.load(path, map_location="cpu")
-    if isinstance(obj, dict):
-        if "model" in obj and isinstance(obj["model"], dict):
-            return obj["model"]
-        if "state_dict" in obj and isinstance(obj["state_dict"], dict):
-            return obj["state_dict"]
-    return obj
+    npz_path = path.with_suffix(".npz")
+    if not npz_path.exists():
+        raise FileNotFoundError(
+            f"NumPy weights not found at {npz_path}. "
+            "Run convert_weights.py first to convert the .pth checkpoint."
+        )
+    return dict(np.load(str(npz_path), allow_pickle=False))
 
 
 def resize_shorter_edge(image, size: int):
@@ -79,55 +80,64 @@ def image_to_tensor(
     mean_values: tuple[float, float, float] = DEFAULT_MEAN,
     std_values: tuple[float, float, float] = DEFAULT_STD,
 ):
-    import torch
+    import numpy as np
     from PIL import Image
 
     image = Image.open(path).convert("RGB")
     image = center_crop(resize_shorter_edge(image, img_size), img_size)
-    raw = torch.tensor(list(image.tobytes()), dtype=torch.uint8)
-    raw = raw.view(img_size, img_size, 3).permute(2, 0, 1).float() / 255.0
-    mean = torch.tensor(mean_values, dtype=torch.float32).view(3, 1, 1)
-    std = torch.tensor(std_values, dtype=torch.float32).view(3, 1, 1)
-    return ((raw - mean) / std).unsqueeze(0)
+    raw = np.frombuffer(image.tobytes(), dtype=np.uint8).reshape(img_size, img_size, 3)
+    raw = raw.transpose(2, 0, 1).astype(np.float32) / 255.0
+    mean = np.array(mean_values, dtype=np.float32).reshape(3, 1, 1)
+    std = np.array(std_values, dtype=np.float32).reshape(3, 1, 1)
+    return ((raw - mean) / std)[np.newaxis, ...]
 
 
 def trace_input_tensor(trace_path: Path = DEFAULT_TRACE):
-    payload = pickle.loads(trace_path.read_bytes())
-    return payload["input_image"].float()
+    """Load the original PyTorch input tensor (before PatchEmbed) from the trace."""
+    payload = json.loads(trace_path.read_text())
+    val = payload["input_image"]
+    if hasattr(val, "numpy"):
+        val = val.numpy()
+    return np.array(val, dtype=np.float32)
 
 
 def stage0_quant_params(trace_path: Path = DEFAULT_TRACE) -> tuple[float, int]:
-    payload = pickle.loads(trace_path.read_bytes())
+    payload = json.loads(trace_path.read_text())
     info = payload["trace"]["layers.0.blocks.0.norm1"]
     return float(info["scale_in"]), int(info["zp_in"])
 
 
 def patch_embed_activation(
     image_tensor,
-    checkpoint_path: Path = DEFAULT_CHECKPOINT,
+    state: dict[str, np.ndarray],
     trace_path: Path = DEFAULT_TRACE,
 ) -> bytes:
-    import torch
-    import torch.nn.functional as F
+    import numpy as np
 
-    state = load_checkpoint_state(checkpoint_path)
-    x = F.conv2d(
-        image_tensor.float(),
-        state["patch_embed.proj.weight"].float(),
-        state["patch_embed.proj.bias"].float(),
-        stride=PATCH_SIZE,
-    )
-    x = x.flatten(2).transpose(1, 2)
-    x = F.layer_norm(
-        x,
-        (EMBED_DIM,),
-        state["patch_embed.norm.weight"].float(),
-        state["patch_embed.norm.bias"].float(),
-    )
+    weight = state["patch_embed.proj.weight"].astype(np.float32)
+    bias = state["patch_embed.proj.bias"].astype(np.float32)
+    norm_weight = state["patch_embed.norm.weight"].astype(np.float32)
+    norm_bias = state["patch_embed.norm.bias"].astype(np.float32)
 
+    B, C_in, H, W = image_tensor.shape
+    H_out, W_out = H // PATCH_SIZE, W // PATCH_SIZE
+    
+    patches = image_tensor.reshape(B, C_in, H_out, PATCH_SIZE, W_out, PATCH_SIZE)
+    patches = patches.transpose(0, 2, 4, 1, 3, 5)
+    patches = patches.reshape(B, H_out * W_out, C_in * PATCH_SIZE * PATCH_SIZE)
+
+    weight_2d = weight.reshape(EMBED_DIM, -1)                # (96, 48)
+    x = patches @ weight_2d.T + bias                         # (1, 3136, 96)
+
+    # LayerNorm over embed_dim
+    mean = x.mean(axis=-1, keepdims=True)
+    var = x.var(axis=-1, keepdims=True)
+    x = (x - mean) / np.sqrt(var + 1e-5) * norm_weight + norm_bias
+
+    # Quantize
     scale, zero_point = stage0_quant_params(trace_path)
-    q = (torch.round(x / scale) + zero_point).clamp(-128, 127).to(torch.int8)
-    return bytes((int(value) & 0xFF) for value in q.reshape(-1).tolist())
+    q = np.clip(np.round(x / scale) + zero_point, -128, 127).astype(np.int8)
+    return bytes((int(v) & 0xFF) for v in q.ravel())
 
 
 def compare_bytes(got: bytes, expected: bytes, max_print: int = 8) -> int:
@@ -150,7 +160,7 @@ def main() -> int:
     source.add_argument(
         "--trace-input",
         action="store_true",
-        help="Use the saved quant_trace.pkl input image for reproducibility checks.",
+        help="Use the saved quant_trace.json input image for reproducibility checks.",
     )
     parser.add_argument("--checkpoint", type=Path, default=DEFAULT_CHECKPOINT)
     parser.add_argument("--trace", type=Path, default=DEFAULT_TRACE)
@@ -179,9 +189,10 @@ def main() -> int:
         if args.trace_input
         else image_to_tensor(args.image.resolve())
     )
+    state = load_checkpoint_state(args.checkpoint.resolve())
     activation = patch_embed_activation(
         image_tensor=image_tensor,
-        checkpoint_path=args.checkpoint.resolve(),
+        state=state,
         trace_path=args.trace.resolve(),
     )
     args.output.parent.mkdir(parents=True, exist_ok=True)

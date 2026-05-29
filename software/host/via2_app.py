@@ -14,7 +14,7 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import via2_classify
 import via2_orchestrator
@@ -45,6 +45,7 @@ class ClassifyRequest:
     checkpoint: Path | None = None
     trace: Path | None = None
     output_final: Path | None = None
+    mock_mmap: bool = False
 
 
 def _quote(path: Path) -> str:
@@ -91,6 +92,9 @@ def _make_backend(request: ClassifyRequest):
             )
         else:
             raise ValueError("--backend command requires --port or --board-command")
+    elif backend_name == "local":
+        import via2_local_backend
+        return via2_local_backend.LocalLinuxBackend(mock_mmap=request.mock_mmap)
     else:
         raise ValueError(f"unsupported backend: {request.backend}")
 
@@ -112,7 +116,10 @@ def _profile_paths(
     return vector_root, checkpoint, trace
 
 
-def classify_image(request: ClassifyRequest) -> dict[str, Any]:
+def classify_image(
+    request: ClassifyRequest,
+    progress_callback: Callable[[dict[str, Any]], None] | None = None,
+) -> dict[str, Any]:
     profile = get_profile(request.profile_name)
     vector_root, checkpoint, trace = _profile_paths(profile, request)
     image = request.image.resolve()
@@ -128,6 +135,11 @@ def classify_image(request: ClassifyRequest) -> dict[str, Any]:
     start_total = time.monotonic()
 
     start = time.monotonic()
+    
+    print("[via2_app] Loading weights...")
+    import via2_boundary
+    state = via2_boundary.load_state_dict(checkpoint)
+
     image_tensor = via2_preprocess.image_to_tensor(
         image,
         img_size=profile.image_size,
@@ -136,7 +148,7 @@ def classify_image(request: ClassifyRequest) -> dict[str, Any]:
     )
     initial_activation = via2_preprocess.patch_embed_activation(
         image_tensor=image_tensor,
-        checkpoint_path=checkpoint,
+        state=state,
         trace_path=trace,
     )
     timings["preprocess_s"] = time.monotonic() - start
@@ -151,7 +163,7 @@ def classify_image(request: ClassifyRequest) -> dict[str, Any]:
         mode="torch",
         vector_root=vector_root,
         trace_path=trace,
-        checkpoint_path=checkpoint,
+        state=state,
         apply_fixups=False,
         verify_expected=False,
     )
@@ -168,6 +180,7 @@ def classify_image(request: ClassifyRequest) -> dict[str, Any]:
         verify_expected=False,
         progress_every=request.progress_every,
         initial_activation=initial_activation,
+        progress_callback=progress_callback,
     )
     timings["orchestrate_s"] = time.monotonic() - start
 
@@ -185,7 +198,7 @@ def classify_image(request: ClassifyRequest) -> dict[str, Any]:
     classification = via2_classify.classify_activation(
         activation=final,
         manifest=via2_classify.final_block_manifest(vector_root),
-        checkpoint_path=checkpoint,
+        state=state,
         labels=labels,
         topk=request.topk,
     )
@@ -234,9 +247,9 @@ def _add_classify_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--profile", choices=profile_names(), default="cifar10")
     parser.add_argument(
         "--backend",
-        choices=("command", "mock", "golden"),
+        choices=("command", "mock", "golden", "local"),
         default="command",
-        help="Use command/port for real FPGA runs. mock/golden are protocol checks only.",
+        help="Use command/port for real FPGA runs. mock/golden are protocol checks only. local runs directly on the Zedboard.",
     )
     parser.add_argument("--port", help="UART port for the default Zedboard runner.")
     parser.add_argument(
@@ -257,6 +270,7 @@ def _add_classify_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--trace", type=Path)
     parser.add_argument("--output-final", type=Path)
     parser.add_argument("--json-out", type=Path)
+    parser.add_argument("--mock-mmap", action="store_true", help="Use mock memory mapping for local testing")
 
 
 def main() -> int:
@@ -302,6 +316,7 @@ def main() -> int:
         checkpoint=args.checkpoint,
         trace=args.trace,
         output_final=args.output_final,
+        mock_mmap=args.mock_mmap,
     )
     result = classify_image(request)
     print_app_result(result)

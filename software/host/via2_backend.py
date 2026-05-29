@@ -14,6 +14,7 @@ import mimetypes
 import re
 import threading
 import time
+import uuid
 from dataclasses import asdict, dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -29,6 +30,16 @@ DEFAULT_UPLOAD_DIR = Path("build") / "via2_uploads"
 DEFAULT_STATIC_DIR = Path(__file__).resolve().parent / "web"
 TOKEN_RE = re.compile(r'([^=;\s]+)(?:="([^"]*)"|=([^;]*))?')
 FILENAME_SAFE_RE = re.compile(r"[^A-Za-z0-9_.-]+")
+
+
+@dataclass
+class JobState:
+    id: str
+    status: str = "queued"
+    request: via2_app.ClassifyRequest | None = None
+    result: dict[str, Any] | None = None
+    error: str | None = None
+    progress: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -165,7 +176,36 @@ class Via2BackendServer(ThreadingHTTPServer):
     ) -> None:
         super().__init__(server_address, handler_class)
         self.defaults = defaults
-        self.inference_lock = threading.Lock()
+        self.jobs_lock = threading.Lock()
+        self.jobs: dict[str, JobState] = {}
+        self.job_queue: list[str] = []
+        self.worker_cond = threading.Condition(self.jobs_lock)
+        
+        self.worker_thread = threading.Thread(target=self._worker_loop, daemon=True)
+        self.worker_thread.start()
+
+    def _worker_loop(self) -> None:
+        while True:
+            with self.jobs_lock:
+                while not self.job_queue:
+                    self.worker_cond.wait()
+                job_id = self.job_queue.pop(0)
+                job = self.jobs[job_id]
+                job.status = "running"
+            
+            try:
+                def progress_cb(update: dict[str, Any]) -> None:
+                    with self.jobs_lock:
+                        job.progress = update
+
+                result = via2_app.classify_image(job.request, progress_callback=progress_cb)  # type: ignore
+                with self.jobs_lock:
+                    job.result = result
+                    job.status = "completed"
+            except Exception as e:
+                with self.jobs_lock:
+                    job.error = str(e)
+                    job.status = "error"
 
 
 class Via2Handler(BaseHTTPRequestHandler):
@@ -199,34 +239,60 @@ class Via2Handler(BaseHTTPRequestHandler):
                 {"profiles": [profile_to_json(name) for name in profile_names()]},
             )
             return
+        if parsed.path.startswith("/api/jobs/"):
+            job_id = parsed.path.split("/")[-1]
+            with self.server.jobs_lock:
+                if job_id not in self.server.jobs:
+                    self.send_json(404, {"status": "error", "error": "job not found"})
+                    return
+                job = self.server.jobs[job_id]
+                position = -1
+                if job.status == "queued" and job_id in self.server.job_queue:
+                    position = self.server.job_queue.index(job_id)
+                
+                pct = 0
+                if job.status == "running" and job.progress:
+                    p = job.progress
+                    last = p.get("last_window", 1)
+                    last = last if last > 0 else 1
+                    pct = (p.get("window", 0) / last) * 100
+                
+                resp = {
+                    "id": job.id,
+                    "status": job.status,
+                    "position": position,
+                    "progress_percent": pct,
+                    "progress": job.progress,
+                    "result": job.result,
+                    "error": job.error,
+                }
+            self.send_json(200, resp)
+            return
         if self.try_send_static(parsed.path):
             return
         self.send_json(404, {"status": "error", "error": "not found"})
 
     def do_POST(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API.
         parsed = urlparse(self.path)
-        if parsed.path != "/api/classify":
-            self.send_json(404, {"status": "error", "error": "not found"})
+        if parsed.path == "/api/classify":
+            self.send_json(400, {"status": "error", "error": "use /api/classify/jobs instead"})
             return
-
-        if not self.server.inference_lock.acquire(blocking=False):
-            self.send_json(
-                409,
-                {
-                    "status": "busy",
-                    "error": "another inference request is already running",
-                },
-            )
+            
+        if parsed.path != "/api/classify/jobs":
+            self.send_json(404, {"status": "error", "error": "not found"})
             return
 
         try:
             request = self.read_classify_request()
-            result = via2_app.classify_image(request)
-            self.send_json(200, result)
+            job_id = str(uuid.uuid4())
+            job = JobState(id=job_id, request=request)
+            with self.server.jobs_lock:
+                self.server.jobs[job_id] = job
+                self.server.job_queue.append(job_id)
+                self.server.worker_cond.notify()
+            self.send_json(200, {"status": "ok", "job_id": job_id})
         except Exception as exc:  # noqa: BLE001 - HTTP API should return JSON.
             self.send_json(500, {"status": "error", "error": str(exc)})
-        finally:
-            self.server.inference_lock.release()
 
     def read_body(self) -> bytes:
         content_length = int(self.headers.get("Content-Length", "0"))
@@ -292,6 +358,7 @@ class Via2Handler(BaseHTTPRequestHandler):
             board_timeout=parse_float(fields.get("board_timeout"), defaults.board_timeout),
             progress_every=parse_int(fields.get("progress_every"), defaults.progress_every),
             topk=parse_int(fields.get("topk"), defaults.topk),
+            mock_mmap=parse_bool(fields.get("mock_mmap"), False),
         )
 
     def send_json(self, status: int, payload: dict[str, Any]) -> None:
@@ -335,7 +402,7 @@ def main() -> int:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--profile", choices=profile_names(), default="cifar10")
-    parser.add_argument("--backend", choices=("command", "mock", "golden"), default="command")
+    parser.add_argument("--backend", choices=("command", "mock", "golden", "local"), default="command")
     parser.add_argument("--board-port", help="Default UART port for command backend.")
     parser.add_argument("--board-command")
     parser.add_argument("--response-timeout", type=float, default=600.0)
