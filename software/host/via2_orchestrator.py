@@ -48,7 +48,7 @@ SA_DIM = 8
 BLOCK_RE = re.compile(r"s(\d+)_b(\d+)$")
 WINDOW_RE = re.compile(r"w(\d+)$")
 DEFAULT_VECTOR_ROOT = (
-    Path("software_verifications") / "top" / "full_swin_vectors"
+    Path("software_verifications") / "top" / "full_swin_packed"
 )
 DEFAULT_TRACE = Path("sw_simulation_final") / "quant_trace.json"
 DEFAULT_CHECKPOINT = Path("sw_simulation_final") / "swin_cifar10_best.pth"
@@ -465,11 +465,8 @@ def partition_token_indices(height: int, width: int, shift: int) -> list[list[in
 
 
 def window_from_global(global_bytes: bytes, indices: list[int], c_dim: int) -> bytes:
-    out = bytearray()
-    for token_idx in indices:
-        start = token_idx * c_dim
-        out.extend(global_bytes[start : start + c_dim])
-    return bytes(out)
+    arr = np.frombuffer(global_bytes, dtype=np.uint8).reshape(-1, c_dim)
+    return arr[indices].tobytes()
 
 
 def fmib_col_image(window_bytes: bytes, c_dim: int) -> bytes:
@@ -478,13 +475,13 @@ def fmib_col_image(window_bytes: bytes, c_dim: int) -> bytes:
             f"Window byte count {len(window_bytes)} is not divisible by C={c_dim}"
         )
     m_dim = len(window_bytes) // c_dim
-    out = bytearray()
-    for col in range(c_dim):
-        for m_tile in range((m_dim + SA_DIM - 1) // SA_DIM):
-            for lane in range(SA_DIM):
-                row = m_tile * SA_DIM + lane
-                out.append(window_bytes[row * c_dim + col] if row < m_dim else 0)
-    return bytes(out)
+    m_tiles = (m_dim + SA_DIM - 1) // SA_DIM
+    padded_m = m_tiles * SA_DIM
+    arr = np.frombuffer(window_bytes, dtype=np.uint8).reshape(m_dim, c_dim)
+    if padded_m > m_dim:
+        arr = np.pad(arr, ((0, padded_m - m_dim), (0, 0)))
+    # Reshape to (m_tiles, SA_DIM, c_dim), transpose to (c_dim, m_tiles, SA_DIM)
+    return arr.reshape(m_tiles, SA_DIM, c_dim).transpose(2, 0, 1).tobytes()
 
 
 def pack_raw_fmib(raw: bytes, c_dim: int, m_dim: int) -> bytes:
@@ -516,14 +513,27 @@ def scatter_window_output(
         global_out[dst : dst + c_dim] = output[src : src + c_dim]
 
 
+def _load_config_words(window_dir: Path) -> list[int]:
+    """Load config words from binary .bin (fast) or .mem (fallback)."""
+    import struct
+    bin_path = window_dir / "config_words.bin"
+    if bin_path.exists():
+        raw = bin_path.read_bytes()
+        return list(struct.unpack(f"<{len(raw) // 4}I", raw))[:64]
+    return read_mem_words(window_dir / "config_words.mem")[:64]
+
+
 def make_window_job(
     block: BlockContext,
     window_index: int,
     input_global: bytes,
     token_indices: list[int],
+    preloaded_config: list[int] | None = None,
 ) -> WindowJob:
-    window_dir = block.window_dirs[window_index]
-    config_words = read_mem_words(window_dir / "config_words.mem")[:64]
+    if preloaded_config is not None:
+        config_words = list(preloaded_config)
+    else:
+        config_words = _load_config_words(block.window_dirs[window_index])
     while len(config_words) < 64:
         config_words.append(0)
     new_block = 1 if window_index == 0 else 0
@@ -532,7 +542,7 @@ def make_window_job(
     return WindowJob(
         block=block,
         window_index=window_index,
-        window_dir=window_dir,
+        window_dir=block.window_dirs[window_index],
         config_words=tuple(config_words),
         fmib_x_col=fmib_col_image(window_bytes, block.c_dim),
         output_bytes=len(token_indices) * block.c_dim,
@@ -578,9 +588,15 @@ def run_block(
             )
         last_window = stop_window
 
+    # Pre-load all window configs in one batch to avoid per-window disk I/O
+    preloaded_configs = [
+        _load_config_words(block.window_dirs[i])
+        for i in range(last_window + 1)
+    ]
+
     for window_index, indices in enumerate(indices_by_window[: last_window + 1]):
         start = time.monotonic()
-        job = make_window_job(block, window_index, input_global, indices)
+        job = make_window_job(block, window_index, input_global, indices, preloaded_configs[window_index])
         output = backend.run_window(job)
         if strict_vectors:
             compare_or_raise(
@@ -757,11 +773,14 @@ def run_model(
     for stage in stages:
         blocks = [load_block_context(path, stage) for path in sorted_stage_blocks(vector_root, stage)]
         if activation is None:
-            activation = (
-                initial_activation
-                if initial_activation is not None
-                else read_mem_bytes(blocks[0].block_dir / "global_input.mem")
-            )
+            if initial_activation is not None:
+                activation = initial_activation
+            else:
+                global_input_path = blocks[0].block_dir / "global_input.mem"
+                if global_input_path.exists():
+                    activation = read_mem_bytes(global_input_path)
+                else:
+                    activation = b"\x00" * blocks[0].token_bytes
         print(
             f"[via2_orchestrator] stage {stage}: "
             f"{len(blocks)} block(s), {len(blocks[0].window_dirs)} window(s)/block, "
@@ -987,6 +1006,7 @@ def main() -> int:
     elif args.backend == "local":
         import via2_local_backend
         backend = via2_local_backend.LocalLinuxBackend(mock_mmap=args.mock_mmap)
+        backend.preload_all_blocks(vector_root)
     else:
         backend = GoldenVectorBackend(validate_inputs=strict_vectors)
     boundary = BoundaryRunner(

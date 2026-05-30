@@ -1,4 +1,5 @@
 import struct
+import json
 import mmap
 import os
 import time
@@ -94,6 +95,7 @@ class LocalLinuxBackend(AcceleratorBackend):
         self.mock_mmap = mock_mmap
         self.current_block: BlockContext | None = None
         self.residual_arrays: list[dict[str, Any]] = []
+        self._cached_stage: int | None = None
 
         if self.mock_mmap:
             print("[via2_local_backend] Using mock mmaps (RAM arrays)")
@@ -114,20 +116,84 @@ class LocalLinuxBackend(AcceleratorBackend):
     def _read_uio(self, offset: int) -> int:
         return struct.unpack_from("<I", self.uio_mem, offset)[0]
 
+    def preload_all_blocks(self, vector_root: Path) -> None:
+        """Read all blocks' packed binaries from disk into RAM at startup.
+        
+        This avoids repeated SD card reads during inference. Total ~6 MB for
+        12 blocks, easily fits in the 512 MB RAM.
+        """
+        import re
+        t0 = time.time()
+        self._block_cache: dict[str, dict[str, bytes]] = {}
+        self._residual_cache: dict[str, list[dict[str, Any]]] = {}
+        total_bytes = 0
+        
+        block_dirs = sorted(
+            [d for d in vector_root.iterdir() if d.is_dir() and re.match(r"s\d+_b\d+", d.name)],
+            key=lambda p: p.name,
+        )
+        for block_dir in block_dirs:
+            packed_dir = block_dir / "packed"
+            if not packed_dir.exists():
+                continue
+            blobs: dict[str, bytes] = {}
+            for ddr_slot in VIA2_DDR_OFFSETS:
+                bin_path = packed_dir / f"{ddr_slot}.bin"
+                if bin_path.exists():
+                    blobs[ddr_slot] = bin_path.read_bytes()
+                    total_bytes += len(blobs[ddr_slot])
+            self._block_cache[block_dir.name] = blobs
+            
+            residual_path = packed_dir / "residual.json"
+            if residual_path.exists():
+                self._residual_cache[block_dir.name] = json.loads(residual_path.read_text())
+
+        elapsed = time.time() - t0
+        print(
+            f"[via2_local_backend] Preloaded {len(self._block_cache)} blocks "
+            f"({total_bytes / 1024 / 1024:.1f} MB) in {elapsed:.2f}s"
+        )
+
     def load_block(self, block: BlockContext) -> None:
         self.current_block = block
-        payload = payload_pack.pack_payload(block.window_dirs[0], new_block=1)
-        self.residual_arrays = payload_pack.residual_slots(payload.residual_arrays)
-        
-        # Write shared blobs to DDR memory
-        for blob in payload.iter_blobs(include_shared=True):
-            if blob.group != "shared":
-                continue
-            if blob.ddr_slot not in VIA2_DDR_OFFSETS:
-                continue
-            offset = VIA2_DDR_OFFSETS[blob.ddr_slot]
-            # Write data to memory map
-            self.ddr_mem[offset:offset+len(blob.data)] = blob.data
+        block_name = block.block_dir.name
+
+        # Fast path: use preloaded RAM cache (no SD card I/O)
+        if hasattr(self, '_block_cache') and block_name in self._block_cache:
+            t0 = time.time()
+            for ddr_slot, data in self._block_cache[block_name].items():
+                offset = VIA2_DDR_OFFSETS[ddr_slot]
+                self.ddr_mem[offset:offset + len(data)] = data
+            if block_name in self._residual_cache:
+                self.residual_arrays = self._residual_cache[block_name]
+            elapsed = time.time() - t0
+            print(f"[via2_local_backend] Loaded {block_name} from cache ({elapsed:.3f}s)")
+            return
+
+        # Fallback: read from disk
+        packed_dir = block.block_dir / "packed"
+        if packed_dir.exists():
+            t0 = time.time()
+            for ddr_slot, offset in VIA2_DDR_OFFSETS.items():
+                bin_path = packed_dir / f"{ddr_slot}.bin"
+                if bin_path.exists():
+                    data = bin_path.read_bytes()
+                    self.ddr_mem[offset:offset + len(data)] = data
+            residual_path = packed_dir / "residual.json"
+            if residual_path.exists():
+                self.residual_arrays = json.loads(residual_path.read_text())
+            elapsed = time.time() - t0
+            print(f"[via2_local_backend] Loaded packed binaries for {block_name} ({elapsed:.3f}s)")
+        else:
+            payload = payload_pack.pack_payload(block.window_dirs[0], new_block=1)
+            self.residual_arrays = payload_pack.residual_slots(payload.residual_arrays)
+            for blob in payload.iter_blobs(include_shared=True):
+                if blob.group != "shared":
+                    continue
+                if blob.ddr_slot not in VIA2_DDR_OFFSETS:
+                    continue
+                offset = VIA2_DDR_OFFSETS[blob.ddr_slot]
+                self.ddr_mem[offset:offset + len(blob.data)] = blob.data
 
     def run_window(self, job: WindowJob) -> bytes:
         if self.current_block is None:
@@ -174,25 +240,32 @@ class LocalLinuxBackend(AcceleratorBackend):
                 reg_addr = globals()[reg_name]
                 self._write_uio(reg_addr, VIA2_DDR_BASE + off)
 
-        # Clear errors and start
+        # Start the FPGA
         self._write_uio(VIA2_REG_CTRL, VIA2_CTRL_ERR_CLR)
-        self._write_uio(VIA2_REG_CTRL, VIA2_CTRL_START)
+        self._write_uio(VIA2_REG_CTRL, 0)
 
         # Poll for done
         if not self.mock_mmap:
+            self._write_uio(VIA2_REG_CTRL, VIA2_CTRL_START)
             start_time = time.time()
             while True:
                 status = self._read_uio(VIA2_REG_STATUS)
                 if status & VIA2_STATUS_DONE:
                     break
-                if time.time() - start_time > 5.0:
-                    raise TimeoutError("FPGA timeout waiting for DONE")
+                if time.time() - start_time > 10.0:
+                    ctrl = self._read_uio(VIA2_REG_CTRL)
+                    raise TimeoutError(
+                        f"FPGA timeout (STATUS=0x{status:08X}, CTRL=0x{ctrl:08X})"
+                    )
+        else:
+            self._write_uio(VIA2_REG_CTRL, VIA2_CTRL_START)
         
         # Read output
         out_off = VIA2_DDR_OFFSETS["out"]
-        output = self.ddr_mem[out_off:out_off+job.output_bytes]
+        output = bytes(self.ddr_mem[out_off:out_off+job.output_bytes])
         
-        # Clear error again
+        # Clear done/error for next window
         self._write_uio(VIA2_REG_CTRL, VIA2_CTRL_ERR_CLR)
+        self._write_uio(VIA2_REG_CTRL, 0)
         
-        return bytes(output)
+        return output

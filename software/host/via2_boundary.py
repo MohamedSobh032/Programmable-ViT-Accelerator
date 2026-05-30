@@ -26,8 +26,8 @@ from typing import Any
 # Checkpoint loading
 # ---------------------------------------------------------------------------
 
-def load_state_dict(checkpoint_path: Path) -> dict[str, np.ndarray]:
-    """Load a pre-converted ``.npz`` checkpoint into a dict of arrays.
+def load_state_dict(checkpoint_path: Path):
+    """Load a pre-converted ``.npz`` checkpoint (lazy).
 
     Parameters
     ----------
@@ -38,9 +38,10 @@ def load_state_dict(checkpoint_path: Path) -> dict[str, np.ndarray]:
 
     Returns
     -------
-    dict[str, np.ndarray]
-        Mapping of parameter names to NumPy arrays, exactly mirroring
-        the original PyTorch ``state_dict`` keys.
+    NpzFile
+        Lazy dict-like mapping of parameter names to NumPy arrays.
+        Arrays are only read from disk when first accessed, so initial
+        load is near-instant even for large checkpoints.
 
     Raises
     ------
@@ -54,8 +55,7 @@ def load_state_dict(checkpoint_path: Path) -> dict[str, np.ndarray]:
             f"NumPy weights not found at {npz_path}. "
             f"Run convert_weights.py first to convert the .pth checkpoint."
         )
-    data = np.load(str(npz_path), allow_pickle=False)
-    return dict(data)
+    return np.load(str(npz_path), allow_pickle=False)
 
 
 # ---------------------------------------------------------------------------
