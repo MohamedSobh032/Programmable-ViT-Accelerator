@@ -193,17 +193,18 @@ module memory_write_unit #(
                         busy         <= 1'b1;
                         err_bresp    <= 2'b00;
                         skid_valid <= 1'b0;
-                        if (num_beats == '0)
-                            state <= S_DONE;
-                        else
-                            state <= S_CALC;
+                        state        <= S_CALC;
                     end
                 end
 
                 S_CALC: begin
-                    burst_len_reg <= burst_len_next;
-                    beat_count    <= '0;
-                    state         <= S_AW_SEND;
+                    if (beats_total == '0) begin
+                        state <= S_DONE;
+                    end else begin
+                        burst_len_reg <= burst_len_next;
+                        beat_count    <= '0;
+                        state         <= S_AW_SEND;
+                    end
                 end
 
                 S_AW_SEND: begin

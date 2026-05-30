@@ -186,8 +186,6 @@ module system_top #(
     logic signed [DATA_WIDTH-1:0] cfg_residual_b_zero_point [0:1];
     logic signed [DATA_WIDTH-1:0] cfg_residual_out_zero_point [0:1];
     logic [31:0]                cfg_dram_addr_act;
-    logic [31:0]                cfg_dram_addr_weight;   // CRF output (currently unused downstream)
-    logic [31:0]                cfg_dram_addr_bias;     // CRF output (currently unused downstream)
     logic [31:0]                cfg_dram_addr_out;
     logic [31:0]                cfg_dram_requant;
     logic [6:0]                 cfg_ln_num_chunks_raw;
@@ -204,6 +202,37 @@ module system_top #(
     logic signed [31:0]         cfg_softmax_input_scale_m;
     logic signed [7:0]          cfg_softmax_input_scale_shift;
     logic                       cfg_new_block;
+
+    logic [DIM_WIDTH-1:0]       cfg_m_dim_q;
+    logic [DIM_WIDTH-1:0]       cfg_c_dim_q;
+    logic [DIM_WIDTH-1:0]       cfg_c_mlp_dim_q;
+    logic [DIM_WIDTH-1:0]       cfg_num_heads_q;
+    logic [DIM_WIDTH-1:0]       cfg_head_dim_q;
+    logic                       cfg_use_relu_q;
+    logic                       cfg_residual_enable_q [0:1];
+    logic signed [31:0]         cfg_residual_a_multiplier_q [0:1];
+    logic [7:0]                 cfg_residual_a_shift_q [0:1];
+    logic signed [DATA_WIDTH-1:0] cfg_residual_a_zero_point_q [0:1];
+    logic signed [31:0]         cfg_residual_b_multiplier_q [0:1];
+    logic [7:0]                 cfg_residual_b_shift_q [0:1];
+    logic signed [DATA_WIDTH-1:0] cfg_residual_b_zero_point_q [0:1];
+    logic signed [DATA_WIDTH-1:0] cfg_residual_out_zero_point_q [0:1];
+    logic [31:0]                cfg_dram_addr_act_q;
+    logic [31:0]                cfg_dram_addr_out_q;
+    logic [31:0]                cfg_dram_requant_q;
+    logic [LN_CHUNK_CNT_W-1:0]  cfg_ln_num_chunks_q;
+    logic signed [7:0]          cfg_ln1_z_x_q;
+    logic signed [7:0]          cfg_ln1_z_y_q;
+    logic        [4:0]          cfg_ln1_n_gamma_q;
+    logic signed [7:0]          cfg_ln2_z_x_q;
+    logic signed [7:0]          cfg_ln2_z_y_q;
+    logic        [4:0]          cfg_ln2_n_gamma_q;
+    logic                       cfg_am_use_shift_win_q;
+    logic                       cfg_am_is_last_row_win_q;
+    logic                       cfg_am_is_last_col_win_q;
+    logic signed [31:0]         cfg_softmax_input_scale_m_q;
+    logic signed [7:0]          cfg_softmax_input_scale_shift_q;
+    logic                       cfg_new_block_q;
 
     // Per-phase DRAM bases (CRF words 25..37)
     logic [31:0]                cfg_dram_wt_q;
@@ -222,6 +251,22 @@ module system_top #(
     logic [31:0]                cfg_dram_ln_norm1;
     logic [31:0]                cfg_dram_ln_norm2;
     logic [31:0]                cfg_dram_gelu_lut;
+    logic [31:0]                cfg_dram_wt_q_q;
+    logic [31:0]                cfg_dram_wt_k_q;
+    logic [31:0]                cfg_dram_wt_v_q;
+    logic [31:0]                cfg_dram_wt_proj_q;
+    logic [31:0]                cfg_dram_wt_m1_q;
+    logic [31:0]                cfg_dram_wt_m2_q;
+    logic [31:0]                cfg_dram_bias_q_q;
+    logic [31:0]                cfg_dram_bias_k_q;
+    logic [31:0]                cfg_dram_bias_v_q;
+    logic [31:0]                cfg_dram_bias_proj_q;
+    logic [31:0]                cfg_dram_bias_m1_q;
+    logic [31:0]                cfg_dram_bias_m2_q;
+    logic [31:0]                cfg_dram_bias_rpb_q;
+    logic [31:0]                cfg_dram_ln_norm1_q;
+    logic [31:0]                cfg_dram_ln_norm2_q;
+    logic [31:0]                cfg_dram_gelu_lut_q;
 
     // Derived widths (used by via_top instantiation below)
     localparam int REQUANT_SLOT_DEPTH   = SA_DIM;
@@ -236,7 +281,6 @@ module system_top #(
 
     logic                                 wt_wr_en;
     logic [WT_ADDR_W-1:0]                 wt_wr_row_addr;
-    logic [WT_ADDR_W-1:0]                 wt_wr_col_addr;
     logic signed [DATA_WIDTH-1:0]         wt_wr_data [SA_DIM];
 
     logic                                 bias_wr_en;
@@ -301,6 +345,108 @@ module system_top #(
     // CRF stores num_chunks as 7-bit; via_top expects LN_CHUNK_CNT_W bits.
     assign cfg_ln_num_chunks = LN_CHUNK_CNT_W'(cfg_ln_num_chunks_raw);
 
+    always_ff @(posedge clk) begin
+        if (!rst_n_cfg || soft_reset_cfg) begin
+            cfg_m_dim_q                    <= '0;
+            cfg_c_dim_q                    <= '0;
+            cfg_c_mlp_dim_q                <= '0;
+            cfg_num_heads_q                <= '0;
+            cfg_head_dim_q                 <= '0;
+            cfg_use_relu_q                 <= 1'b0;
+            cfg_dram_addr_act_q            <= '0;
+            cfg_dram_addr_out_q            <= '0;
+            cfg_dram_requant_q             <= '0;
+            cfg_ln_num_chunks_q            <= '0;
+            cfg_ln1_z_x_q                  <= '0;
+            cfg_ln1_z_y_q                  <= '0;
+            cfg_ln1_n_gamma_q              <= '0;
+            cfg_ln2_z_x_q                  <= '0;
+            cfg_ln2_z_y_q                  <= '0;
+            cfg_ln2_n_gamma_q              <= '0;
+            cfg_am_use_shift_win_q         <= 1'b0;
+            cfg_am_is_last_row_win_q       <= 1'b0;
+            cfg_am_is_last_col_win_q       <= 1'b0;
+            cfg_softmax_input_scale_m_q    <= 32'sd1073741824;
+            cfg_softmax_input_scale_shift_q <= 8'sd30;
+            cfg_new_block_q                <= 1'b0;
+            cfg_dram_wt_q_q                <= '0;
+            cfg_dram_wt_k_q                <= '0;
+            cfg_dram_wt_v_q                <= '0;
+            cfg_dram_wt_proj_q             <= '0;
+            cfg_dram_wt_m1_q               <= '0;
+            cfg_dram_wt_m2_q               <= '0;
+            cfg_dram_bias_q_q              <= '0;
+            cfg_dram_bias_k_q              <= '0;
+            cfg_dram_bias_v_q              <= '0;
+            cfg_dram_bias_proj_q           <= '0;
+            cfg_dram_bias_m1_q             <= '0;
+            cfg_dram_bias_m2_q             <= '0;
+            cfg_dram_bias_rpb_q            <= '0;
+            cfg_dram_ln_norm1_q            <= '0;
+            cfg_dram_ln_norm2_q            <= '0;
+            cfg_dram_gelu_lut_q            <= '0;
+            for (int slot = 0; slot < 2; slot++) begin
+                cfg_residual_enable_q[slot]          <= 1'b0;
+                cfg_residual_a_multiplier_q[slot]    <= 32'sd1;
+                cfg_residual_a_shift_q[slot]         <= '0;
+                cfg_residual_a_zero_point_q[slot]    <= '0;
+                cfg_residual_b_multiplier_q[slot]    <= 32'sd1;
+                cfg_residual_b_shift_q[slot]         <= '0;
+                cfg_residual_b_zero_point_q[slot]    <= '0;
+                cfg_residual_out_zero_point_q[slot]  <= '0;
+            end
+        end else begin
+            cfg_m_dim_q                    <= cfg_m_dim;
+            cfg_c_dim_q                    <= cfg_c_dim;
+            cfg_c_mlp_dim_q                <= cfg_c_mlp_dim;
+            cfg_num_heads_q                <= cfg_num_heads;
+            cfg_head_dim_q                 <= cfg_head_dim;
+            cfg_use_relu_q                 <= cfg_use_relu;
+            cfg_dram_addr_act_q            <= cfg_dram_addr_act;
+            cfg_dram_addr_out_q            <= cfg_dram_addr_out;
+            cfg_dram_requant_q             <= cfg_dram_requant;
+            cfg_ln_num_chunks_q            <= cfg_ln_num_chunks;
+            cfg_ln1_z_x_q                  <= cfg_ln1_z_x;
+            cfg_ln1_z_y_q                  <= cfg_ln1_z_y;
+            cfg_ln1_n_gamma_q              <= cfg_ln1_n_gamma;
+            cfg_ln2_z_x_q                  <= cfg_ln2_z_x;
+            cfg_ln2_z_y_q                  <= cfg_ln2_z_y;
+            cfg_ln2_n_gamma_q              <= cfg_ln2_n_gamma;
+            cfg_am_use_shift_win_q         <= cfg_am_use_shift_win;
+            cfg_am_is_last_row_win_q       <= cfg_am_is_last_row_win;
+            cfg_am_is_last_col_win_q       <= cfg_am_is_last_col_win;
+            cfg_softmax_input_scale_m_q    <= cfg_softmax_input_scale_m;
+            cfg_softmax_input_scale_shift_q <= cfg_softmax_input_scale_shift;
+            cfg_new_block_q                <= cfg_new_block;
+            cfg_dram_wt_q_q                <= cfg_dram_wt_q;
+            cfg_dram_wt_k_q                <= cfg_dram_wt_k;
+            cfg_dram_wt_v_q                <= cfg_dram_wt_v;
+            cfg_dram_wt_proj_q             <= cfg_dram_wt_proj;
+            cfg_dram_wt_m1_q               <= cfg_dram_wt_m1;
+            cfg_dram_wt_m2_q               <= cfg_dram_wt_m2;
+            cfg_dram_bias_q_q              <= cfg_dram_bias_q;
+            cfg_dram_bias_k_q              <= cfg_dram_bias_k;
+            cfg_dram_bias_v_q              <= cfg_dram_bias_v;
+            cfg_dram_bias_proj_q           <= cfg_dram_bias_proj;
+            cfg_dram_bias_m1_q             <= cfg_dram_bias_m1;
+            cfg_dram_bias_m2_q             <= cfg_dram_bias_m2;
+            cfg_dram_bias_rpb_q            <= cfg_dram_bias_rpb;
+            cfg_dram_ln_norm1_q            <= cfg_dram_ln_norm1;
+            cfg_dram_ln_norm2_q            <= cfg_dram_ln_norm2;
+            cfg_dram_gelu_lut_q            <= cfg_dram_gelu_lut;
+            for (int slot = 0; slot < 2; slot++) begin
+                cfg_residual_enable_q[slot]          <= cfg_residual_enable[slot];
+                cfg_residual_a_multiplier_q[slot]    <= cfg_residual_a_multiplier[slot];
+                cfg_residual_a_shift_q[slot]         <= cfg_residual_a_shift[slot];
+                cfg_residual_a_zero_point_q[slot]    <= cfg_residual_a_zero_point[slot];
+                cfg_residual_b_multiplier_q[slot]    <= cfg_residual_b_multiplier[slot];
+                cfg_residual_b_shift_q[slot]         <= cfg_residual_b_shift[slot];
+                cfg_residual_b_zero_point_q[slot]    <= cfg_residual_b_zero_point[slot];
+                cfg_residual_out_zero_point_q[slot]  <= cfg_residual_out_zero_point[slot];
+            end
+        end
+    end
+
     // =========================================================================
     // ── control_register_file ───────────────────────────────────────────────
     // =========================================================================
@@ -335,8 +481,8 @@ module system_top #(
         .cfg_residual_b_zero_point(cfg_residual_b_zero_point),
         .cfg_residual_out_zero_point(cfg_residual_out_zero_point),
         .cfg_dram_addr_act      (cfg_dram_addr_act),
-        .cfg_dram_addr_weight   (cfg_dram_addr_weight),
-        .cfg_dram_addr_bias     (cfg_dram_addr_bias),
+        .cfg_dram_addr_weight   (),
+        .cfg_dram_addr_bias     (),
         .cfg_dram_addr_out      (cfg_dram_addr_out),
         .cfg_dram_requant       (cfg_dram_requant),
         .cfg_ln_num_chunks      (cfg_ln_num_chunks_raw),
@@ -439,33 +585,33 @@ module system_top #(
         .done   (acc_done),
 
         // Runtime configuration (from system_top CRF)
-        .cfg_M                  (cfg_m_dim),
-        .cfg_C                  (cfg_c_dim),
-        .cfg_C_mlp              (cfg_c_mlp_dim),
-        .cfg_num_heads          (cfg_num_heads),
-        .cfg_head_dim           (cfg_head_dim),
-        .cfg_use_relu           (cfg_use_relu),
-        .cfg_new_block          (cfg_new_block),
-        .cfg_residual_enable    (cfg_residual_enable),
-        .cfg_residual_a_multiplier(cfg_residual_a_multiplier),
-        .cfg_residual_a_shift   (cfg_residual_a_shift),
-        .cfg_residual_a_zero_point(cfg_residual_a_zero_point),
-        .cfg_residual_b_multiplier(cfg_residual_b_multiplier),
-        .cfg_residual_b_shift   (cfg_residual_b_shift),
-        .cfg_residual_b_zero_point(cfg_residual_b_zero_point),
-        .cfg_residual_out_zero_point(cfg_residual_out_zero_point),
-        .cfg_ln_num_chunks      (cfg_ln_num_chunks),
-        .cfg_ln1_z_x            (cfg_ln1_z_x),
-        .cfg_ln1_z_y            (cfg_ln1_z_y),
-        .cfg_ln1_n_gamma        (cfg_ln1_n_gamma),
-        .cfg_ln2_z_x            (cfg_ln2_z_x),
-        .cfg_ln2_z_y            (cfg_ln2_z_y),
-        .cfg_ln2_n_gamma        (cfg_ln2_n_gamma),
-        .cfg_am_use_shift_win   (cfg_am_use_shift_win),
-        .cfg_am_is_last_row_win (cfg_am_is_last_row_win),
-        .cfg_am_is_last_col_win (cfg_am_is_last_col_win),
-        .cfg_softmax_input_scale_m(cfg_softmax_input_scale_m),
-        .cfg_softmax_input_scale_shift(cfg_softmax_input_scale_shift),
+    .cfg_M                  (cfg_m_dim_q),
+    .cfg_C                  (cfg_c_dim_q),
+    .cfg_C_mlp              (cfg_c_mlp_dim_q),
+    .cfg_num_heads          (cfg_num_heads_q),
+    .cfg_head_dim           (cfg_head_dim_q),
+    .cfg_use_relu           (cfg_use_relu_q),
+    .cfg_new_block          (cfg_new_block_q),
+    .cfg_residual_enable    (cfg_residual_enable_q),
+    .cfg_residual_a_multiplier(cfg_residual_a_multiplier_q),
+    .cfg_residual_a_shift   (cfg_residual_a_shift_q),
+    .cfg_residual_a_zero_point(cfg_residual_a_zero_point_q),
+    .cfg_residual_b_multiplier(cfg_residual_b_multiplier_q),
+    .cfg_residual_b_shift   (cfg_residual_b_shift_q),
+    .cfg_residual_b_zero_point(cfg_residual_b_zero_point_q),
+    .cfg_residual_out_zero_point(cfg_residual_out_zero_point_q),
+    .cfg_ln_num_chunks      (cfg_ln_num_chunks_q),
+    .cfg_ln1_z_x            (cfg_ln1_z_x_q),
+    .cfg_ln1_z_y            (cfg_ln1_z_y_q),
+    .cfg_ln1_n_gamma        (cfg_ln1_n_gamma_q),
+    .cfg_ln2_z_x            (cfg_ln2_z_x_q),
+    .cfg_ln2_z_y            (cfg_ln2_z_y_q),
+    .cfg_ln2_n_gamma        (cfg_ln2_n_gamma_q),
+    .cfg_am_use_shift_win   (cfg_am_use_shift_win_q),
+    .cfg_am_is_last_row_win (cfg_am_is_last_row_win_q),
+    .cfg_am_is_last_col_win (cfg_am_is_last_col_win_q),
+    .cfg_softmax_input_scale_m(cfg_softmax_input_scale_m_q),
+    .cfg_softmax_input_scale_shift(cfg_softmax_input_scale_shift_q),
 
         // FMIB preload (from buffer_subsystem)
         .fmib_wr_en        (fmib_wr_en),
@@ -476,7 +622,6 @@ module system_top #(
         // WT preload
         .wt_wr_en        (wt_wr_en),
         .wt_wr_row_addr  (wt_wr_row_addr),
-        .wt_wr_col_addr  (wt_wr_col_addr),
         .wt_wr_data      (wt_wr_data),
 
         // BIAS preload
@@ -621,30 +766,30 @@ module system_top #(
         .acc_done      (acc_done),
 
         // CFG values from CRF → dram_address_handler & buffer_subsystem
-        .cfg_m_dim          (cfg_m_dim),
-        .cfg_c_dim          (cfg_c_dim),
-        .cfg_c_mlp_dim      (cfg_c_mlp_dim),
-        .cfg_head_dim       (cfg_head_dim),
-        .cfg_ln_num_chunks  (cfg_ln_num_chunks),
-        .cfg_dram_addr_act  (cfg_dram_addr_act),
-        .cfg_dram_addr_out  (cfg_dram_addr_out),
-        .cfg_dram_requant   (cfg_dram_requant),
-        .cfg_dram_gelu_lut  (cfg_dram_gelu_lut),
-        .cfg_dram_wt_q      (cfg_dram_wt_q),
-        .cfg_dram_wt_k      (cfg_dram_wt_k),
-        .cfg_dram_wt_v      (cfg_dram_wt_v),
-        .cfg_dram_wt_proj   (cfg_dram_wt_proj),
-        .cfg_dram_wt_m1     (cfg_dram_wt_m1),
-        .cfg_dram_wt_m2     (cfg_dram_wt_m2),
-        .cfg_dram_bias_q    (cfg_dram_bias_q),
-        .cfg_dram_bias_k    (cfg_dram_bias_k),
-        .cfg_dram_bias_v    (cfg_dram_bias_v),
-        .cfg_dram_bias_proj (cfg_dram_bias_proj),
-        .cfg_dram_bias_m1   (cfg_dram_bias_m1),
-        .cfg_dram_bias_m2   (cfg_dram_bias_m2),
-        .cfg_dram_bias_rpb  (cfg_dram_bias_rpb),
-        .cfg_dram_ln_norm1  (cfg_dram_ln_norm1),
-        .cfg_dram_ln_norm2  (cfg_dram_ln_norm2),
+        .cfg_m_dim          (cfg_m_dim_q),
+        .cfg_c_dim          (cfg_c_dim_q),
+        .cfg_c_mlp_dim      (cfg_c_mlp_dim_q),
+        .cfg_head_dim       (cfg_head_dim_q),
+        .cfg_ln_num_chunks  (cfg_ln_num_chunks_q),
+        .cfg_dram_addr_act  (cfg_dram_addr_act_q),
+        .cfg_dram_addr_out  (cfg_dram_addr_out_q),
+        .cfg_dram_requant   (cfg_dram_requant_q),
+        .cfg_dram_gelu_lut  (cfg_dram_gelu_lut_q),
+        .cfg_dram_wt_q      (cfg_dram_wt_q_q),
+        .cfg_dram_wt_k      (cfg_dram_wt_k_q),
+        .cfg_dram_wt_v      (cfg_dram_wt_v_q),
+        .cfg_dram_wt_proj   (cfg_dram_wt_proj_q),
+        .cfg_dram_wt_m1     (cfg_dram_wt_m1_q),
+        .cfg_dram_wt_m2     (cfg_dram_wt_m2_q),
+        .cfg_dram_bias_q    (cfg_dram_bias_q_q),
+        .cfg_dram_bias_k    (cfg_dram_bias_k_q),
+        .cfg_dram_bias_v    (cfg_dram_bias_v_q),
+        .cfg_dram_bias_proj (cfg_dram_bias_proj_q),
+        .cfg_dram_bias_m1   (cfg_dram_bias_m1_q),
+        .cfg_dram_bias_m2   (cfg_dram_bias_m2_q),
+        .cfg_dram_bias_rpb  (cfg_dram_bias_rpb_q),
+        .cfg_dram_ln_norm1  (cfg_dram_ln_norm1_q),
+        .cfg_dram_ln_norm2  (cfg_dram_ln_norm2_q),
 
         // DMA control from via_top
         .via_xfer_start           (via_xfer_start),
@@ -667,7 +812,6 @@ module system_top #(
 
         .wt_wr_en       (wt_wr_en),
         .wt_wr_row_addr (wt_wr_row_addr),
-        .wt_wr_col_addr (wt_wr_col_addr),
         .wt_wr_data     (wt_wr_data),
 
         .bias_wr_en       (bias_wr_en),

@@ -9,14 +9,10 @@ module bias_active_cache #(
     input  logic                            clk,
 
     input  logic                            wr_en,
-    input  logic                            wr_mode,
-    input  logic [COORD_ADDR_W-1:0]         base_wr_addr,
     input  logic [COORD_ADDR_W-1:0]         row_wr_addr,
     input  logic [COORD_ADDR_W-1:0]         col_wr_addr,
     input  logic signed [DATA_WIDTH-1:0]    wr_data [WIDTH_ELEMENTS],
 
-    input  logic                            rd_mode,
-    input  logic [COORD_ADDR_W-1:0]         base_rd_addr,
     input  logic [COORD_ADDR_W-1:0]         row_rd_addr,
     input  logic [COORD_ADDR_W-1:0]         col_rd_addr,
     output logic signed [DATA_WIDTH-1:0]    rd_data [WIDTH_ELEMENTS]

@@ -175,11 +175,7 @@ module memory_read_unit #(
                         beats_done    <= '0;
                         busy          <= 1'b1;
                         err_rresp     <= 2'b00;  // clear sticky error on new transfer
-                        // Zero-length guard: skip straight to DONE.
-                        if (num_beats == '0)
-                            state <= S_DONE;
-                        else
-                            state <= S_CALC;
+                        state         <= S_CALC;
                     end
                 end
 
@@ -187,8 +183,12 @@ module memory_read_unit #(
                 // CALC: Compute burst length for next burst
                 // ─────────────────────────────────────────────
                 S_CALC: begin
-                    burst_len_reg <= burst_len_next;
-                    state         <= S_AR_SEND;
+                    if (beats_total == '0) begin
+                        state <= S_DONE;
+                    end else begin
+                        burst_len_reg <= burst_len_next;
+                        state         <= S_AR_SEND;
+                    end
                 end
 
                 // ─────────────────────────────────────────────

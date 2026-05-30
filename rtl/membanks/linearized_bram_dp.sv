@@ -13,15 +13,10 @@ module linearized_bram_dp #(
     input  logic [ADDR_WIDTH-1:0]           col_wr_addr,
     input  logic signed [DATA_WIDTH-1:0]    wr_data [WIDTH_ELEMENTS],
 
-    input  logic [ADDR_WIDTH-1:0]           base_rd_a_addr,
-    input  logic [ADDR_WIDTH-1:0]           row_rd_a_addr,
-    input  logic [ADDR_WIDTH-1:0]           col_rd_a_addr,
-    output logic signed [DATA_WIDTH-1:0]    rd_a_data [WIDTH_ELEMENTS],
-
-    input  logic [ADDR_WIDTH-1:0]           base_rd_b_addr,
-    input  logic [ADDR_WIDTH-1:0]           row_rd_b_addr,
-    input  logic [ADDR_WIDTH-1:0]           col_rd_b_addr,
-    output logic signed [DATA_WIDTH-1:0]    rd_b_data [WIDTH_ELEMENTS]
+    input  logic [ADDR_WIDTH-1:0]           base_rd_addr,
+    input  logic [ADDR_WIDTH-1:0]           row_rd_addr,
+    input  logic [ADDR_WIDTH-1:0]           col_rd_addr,
+    output logic signed [DATA_WIDTH-1:0]    rd_data [WIDTH_ELEMENTS]
 );
 
     localparam int WORD_SHIFT = (WIDTH_ELEMENTS > 1) ? $clog2(WIDTH_ELEMENTS) : 0;
@@ -29,9 +24,7 @@ module linearized_bram_dp #(
     localparam int ELEM_ADDR_W = 2 * ADDR_WIDTH + 1;
 
     logic [ADDR_WIDTH-1:0] wr_word_addr;
-    logic [ADDR_WIDTH-1:0] rd_a_word_addr;
-    logic [ADDR_WIDTH-1:0] rd_b_word_addr;
-    logic [ADDR_WIDTH-1:0] port_a_addr;
+    logic [ADDR_WIDTH-1:0] rd_word_addr;
 
     function automatic logic [ELEM_ADDR_W-1:0] mul_const_words(
         input logic [ELEM_ADDR_W-1:0] value,
@@ -62,44 +55,35 @@ module linearized_bram_dp #(
     endfunction
 
     logic [ELEM_ADDR_W-1:0] wr_row_word_base;
-    logic [ELEM_ADDR_W-1:0] rd_a_row_word_base;
-    logic [ELEM_ADDR_W-1:0] rd_b_row_word_base;
+    logic [ELEM_ADDR_W-1:0] rd_row_word_base;
     logic [ELEM_ADDR_W-1:0] wr_col_word_addr;
-    logic [ELEM_ADDR_W-1:0] rd_a_col_word_addr;
-    logic [ELEM_ADDR_W-1:0] rd_b_col_word_addr;
+    logic [ELEM_ADDR_W-1:0] rd_col_word_addr;
 
     always_comb begin
-        wr_row_word_base   = mul_const_words(ELEM_ADDR_W'(row_wr_addr),   ROW_WORDS);
-        rd_a_row_word_base = mul_const_words(ELEM_ADDR_W'(row_rd_a_addr), ROW_WORDS);
-        rd_b_row_word_base = mul_const_words(ELEM_ADDR_W'(row_rd_b_addr), ROW_WORDS);
+        wr_row_word_base = mul_const_words(ELEM_ADDR_W'(row_wr_addr), ROW_WORDS);
+        rd_row_word_base = mul_const_words(ELEM_ADDR_W'(row_rd_addr), ROW_WORDS);
 
-        wr_col_word_addr   = ELEM_ADDR_W'(col_wr_addr)   >> WORD_SHIFT;
-        rd_a_col_word_addr = ELEM_ADDR_W'(col_rd_a_addr) >> WORD_SHIFT;
-        rd_b_col_word_addr = ELEM_ADDR_W'(col_rd_b_addr) >> WORD_SHIFT;
+        wr_col_word_addr = ELEM_ADDR_W'(col_wr_addr) >> WORD_SHIFT;
+        rd_col_word_addr = ELEM_ADDR_W'(col_rd_addr) >> WORD_SHIFT;
 
-        wr_word_addr   = row_word_addr(base_wr_addr,   wr_row_word_base,   wr_col_word_addr);
-        rd_a_word_addr = row_word_addr(base_rd_a_addr, rd_a_row_word_base, rd_a_col_word_addr);
-        rd_b_word_addr = row_word_addr(base_rd_b_addr, rd_b_row_word_base, rd_b_col_word_addr);
-        port_a_addr    = wr_en ? wr_word_addr : rd_a_word_addr;
+        wr_word_addr = row_word_addr(base_wr_addr, wr_row_word_base, wr_col_word_addr);
+        rd_word_addr = row_word_addr(base_rd_addr, rd_row_word_base, rd_col_word_addr);
     end
 
     for (genvar bank = 0; bank < WIDTH_ELEMENTS; bank++) begin : g_bank
         (* ram_style = "block" *) logic signed [DATA_WIDTH-1:0] mem [DEPTH];
-        logic signed [DATA_WIDTH-1:0] a_rd_q;
-        logic signed [DATA_WIDTH-1:0] b_rd_q;
+        logic signed [DATA_WIDTH-1:0] rd_q;
 
         always_ff @(posedge clk) begin
             if (wr_en)
-                mem[port_a_addr] <= wr_data[bank];
-            a_rd_q <= mem[port_a_addr];
+                mem[wr_word_addr] <= wr_data[bank];
         end
 
         always_ff @(posedge clk) begin
-            b_rd_q <= mem[rd_b_word_addr];
+            rd_q <= mem[rd_word_addr];
         end
 
-        assign rd_a_data[bank] = a_rd_q;
-        assign rd_b_data[bank] = b_rd_q;
+        assign rd_data[bank] = rd_q;
     end
 
 endmodule

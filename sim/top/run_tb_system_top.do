@@ -36,8 +36,7 @@ vlog -sv ./rtl/attnmask/attnmask.sv
 vlog -sv ./rtl/softmax/lut_based/exp_lut.sv
 vlog -sv ./rtl/softmax/lut_based/sigma_lut.sv
 vlog -sv ./rtl/softmax/lut_based/softmax_chunk_mask_stage.sv
-vlog -sv ./rtl/softmax/lut_based/softmax_row_context_store.sv
-vlog -sv ./rtl/softmax/lut_based/softmax_chunk_datapath.sv
+vlog -sv ./rtl/softmax/lut_based/softmax_scale_pipeline.sv
 vlog -sv ./rtl/softmax/lut_based/softmax_chunked_engine.sv
 
 # ── Memory subsystem ──────────────────────────────────────────────────────────
@@ -60,9 +59,11 @@ vlog -sv ./rtl/control/controller_core.sv
 vlog -sv ./rtl/control/agu_core.sv
 
 # ── Processing core + top ─────────────────────────────────────────────────────
+vlog -sv ./rtl/top/pc_datapath_pkg.sv
 vlog -sv ./rtl/top/non_linear_block.sv
 vlog -sv ./rtl/top/requant_param_buf.sv
-vlog -sv ./rtl/top/softmax_score_buffer_contract.sv
+vlog -sv ./rtl/top/matmul_epilogue_pipeline.sv
+vlog -sv ./rtl/top/matrix_multiply_unit.sv
 vlog -sv ./rtl/top/processing_core.sv
 vlog -sv ./rtl/top/via_top.sv
 vlog -sv ./rtl/top/interface_top.sv

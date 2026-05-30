@@ -27,7 +27,7 @@ module tb_attnmask_chunk_smoke;
         .use_shift_win(use_shift_win),
         .is_last_row_win(is_last_row_win),
         .is_last_col_win(is_last_col_win),
-        .row_idx_i(row_idx),
+        .query_idx_i(row_idx),
         .col_base_i(col_base),
         .lane_active_i(lane_active),
         .data_in(data_in),

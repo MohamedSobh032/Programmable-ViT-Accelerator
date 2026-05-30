@@ -132,16 +132,10 @@ module requantizer_vector #(
         end
     endfunction
 
+    // Payload flops stay resetless; valid_q/valid_shift_q/valid_out flush the pipeline.
     always_ff @(posedge clk) begin
         if (!rst_n) begin
             valid_q <= 1'b0;
-            for (int i = 0; i < NUM_ELEMENTS; i++) begin
-                product_q[i]     <= '0;
-                passthrough_q[i] <= '0;
-                right_shift_q[i] <= '0;
-                zero_point_q[i]  <= '0;
-                use_dyadic_q[i]  <= 1'b0;
-            end
         end else begin
             valid_q <= valid_in;
             for (int i = 0; i < NUM_ELEMENTS; i++) begin
@@ -157,11 +151,6 @@ module requantizer_vector #(
     always_ff @(posedge clk) begin
         if (!rst_n) begin
             valid_shift_q <= 1'b0;
-            for (int i = 0; i < NUM_ELEMENTS; i++) begin
-                rounded_q[i]     <= '0;
-                zero_point_qq[i] <= '0;
-                use_dyadic_qq[i] <= 1'b0;
-            end
         end else begin
             valid_shift_q <= valid_q;
             for (int i = 0; i < NUM_ELEMENTS; i++) begin
@@ -197,8 +186,6 @@ module requantizer_vector #(
     always_ff @(posedge clk) begin
         if (!rst_n) begin
             valid_out <= 1'b0;
-            for (int i = 0; i < NUM_ELEMENTS; i++)
-                data_out[i] <= '0;
         end else begin
             valid_out <= valid_shift_q;
             for (int i = 0; i < NUM_ELEMENTS; i++) begin

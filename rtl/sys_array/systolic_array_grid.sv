@@ -8,11 +8,11 @@ module systolic_array_grid #(
     parameter int COL_IDX_W = (COL > 1) ? $clog2(COL) : 1
 ) (
     input  logic                         clk,
+    input  logic                         rst_n,
     input  logic                         clear_acc,
-    input  logic                         a_unsigned,
     input  logic [ROW_IDX_W-1:0]         done_row_index,
     input  logic [COL_IDX_W-1:0]         done_col_index,
-    input  logic signed [DATA_WIDTH-1:0] a_in      [ROW],
+    input  logic signed [DATA_WIDTH:0]   a_in      [ROW],
     input  logic signed [DATA_WIDTH-1:0] b_in      [COL],
     input  logic [ROW-1:0]               a_valid_in,
     input  logic [ROW-1:0]               a_last_in,
@@ -22,12 +22,29 @@ module systolic_array_grid #(
     output logic                         tile_done
 );
 
-    logic signed [DATA_WIDTH-1:0] a_bus   [ROW][COL+1];
+    logic signed [DATA_WIDTH:0]   a_bus   [ROW][COL+1];
     logic signed [DATA_WIDTH-1:0] b_bus   [ROW+1][COL];
     logic                         a_vld   [ROW][COL+1];
     logic                         a_last  [ROW][COL+1];
     logic                         b_vld   [ROW+1][COL];
     logic                         pe_done [ROW][COL];
+    (* dont_touch = "true" *) logic clear_acc_pe_q [ROW][COL];
+
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            for (int r = 0; r < ROW; r++) begin
+                for (int c = 0; c < COL; c++) begin
+                    clear_acc_pe_q[r][c] <= 1'b0;
+                end
+            end
+        end else begin
+            for (int r = 0; r < ROW; r++) begin
+                for (int c = 0; c < COL; c++) begin
+                    clear_acc_pe_q[r][c] <= clear_acc;
+                end
+            end
+        end
+    end
 
     genvar gr;
     genvar gc;
@@ -53,8 +70,7 @@ module systolic_array_grid #(
                     .ACC_WIDTH  (ACC_WIDTH)
                 ) u_pe (
                     .clk         (clk),
-                    .clear_acc   (clear_acc),
-                    .a_unsigned  (a_unsigned),
+                    .clear_acc   (clear_acc_pe_q[gr][gc]),
                     .a_in        (a_bus[gr][gc]),
                     .b_in        (b_bus[gr][gc]),
                     .a_valid_in  (a_vld[gr][gc]),
