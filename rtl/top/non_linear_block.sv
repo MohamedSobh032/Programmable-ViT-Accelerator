@@ -1,3 +1,5 @@
+import pc_datapath_pkg::*;
+
 module non_linear_block #(
     parameter int DATA_WIDTH      = 8,
     parameter int SA_DIM          = 16,
@@ -10,55 +12,41 @@ module non_linear_block #(
     input  logic                             clk,
     input  logic                             rst_n,
     input  logic                             soft_reset,
-    input  logic signed [DATA_WIDTH-1:0]     nl_src_data [SA_DIM],
-    input  logic                             ctrl_nl_valid,
-    input  logic [2:0]                       ctrl_nl_mode,
-    input  logic                             ctrl_nl_direct,
-    input  logic [SM_ROW_LEN_W-1:0]          ctrl_nl_row,
-    input  logic [SM_ROW_LEN_W-1:0]          ctrl_nl_col,
-    input  logic [LN_CHUNK_CNT_W-1:0]        ctrl_ln_num_chunks,
-    input  logic signed [7:0]                ctrl_ln_z_x,
-    input  logic signed [7:0]                ctrl_ln_z_y,
-    input  logic        [4:0]                ctrl_ln_n_gamma,
-    output logic [LN_CHUNK_CNT_W-1:0]        ln_param_rd_addr,
-    input  logic signed [DATA_WIDTH-1:0]     ln_param_gamma [SA_DIM],
-    input  logic signed [15:0]               ln_param_beta  [SA_DIM],
+
+    // Non-linear configurations
+    input  softmax_cfg_t                     softmax_cfg,
+    input  layer_norm_cfg_t                  layer_norm_cfg,
+
+    // Non-linear operation interface
+    input  logic                             nl_in_valid,
+    input  pc_meta_t                         nl_meta,
+    input  nl_op_e                           nl_op,
+    input  logic                             nl_direct,
+
+    // Data inputs
+    input  logic signed [DATA_WIDTH-1:0]     post_data [SA_DIM],
+    input  logic signed [DATA_WIDTH-1:0]     fmib_data [SA_DIM],
+    input  logic signed [DATA_WIDTH-1:0]     ob_data [SA_DIM],
+
+    // Layer norm parameter read interface
+    output ln_param_rd_req_t                 ln_param_rd_req,
+    input  ln_param_rd_rsp_t                 ln_param_rd_rsp,
+
+    // GELU LUT write interface
     input  logic                             gelu_lut_wr_en,
     input  logic [DATA_WIDTH-1:0]            gelu_lut_wr_beat_idx,
     input  logic [GELU_LUT_LOAD_W-1:0]       gelu_lut_wr_data,
-    input  logic                             ctrl_am_start_mat,
-    input  logic                             ctrl_am_use_shift_win,
-    input  logic                             ctrl_am_is_last_row_win,
-    input  logic                             ctrl_am_is_last_col_win,
-    input  logic signed [31:0]               ctrl_softmax_input_scale_m,
-    input  logic signed [7:0]                ctrl_softmax_input_scale_shift,
+
+    input  logic                             softmax_start,
     output logic                             nl_busy,
     output logic                             nl_out_valid,
-    output logic signed [DATA_WIDTH-1:0]     nl_out_data [SA_DIM],
-    output logic                             softmax_stream_active_o,
-    output logic                             softmax_out_valid_o,
-    output logic [SM_ROW_LEN_W-1:0]          softmax_out_row_o,
-    output logic [SM_ROW_LEN_W-1:0]          softmax_out_col_o
+    output logic                             nl_out_addr_valid,
+    output pc_meta_t                         nl_out_meta,
+    output logic signed [DATA_WIDTH-1:0]     nl_out_data [SA_DIM]
 );
 
-    localparam logic [2:0] NL_MODE_PASSTHROUGH = 3'd0;
-    localparam logic [2:0] NL_MODE_LAYER_NORM  = 3'd1;
-    localparam logic [2:0] NL_MODE_RELU        = 3'd2;
-    localparam logic [2:0] NL_MODE_GELU        = 3'd3;
-    localparam logic [2:0] NL_MODE_SOFTMAX     = 3'd4;
-    localparam int SM_WINDOW_SIZE = 7;
-    localparam int SM_SHIFT_SIZE  = 3;
-    localparam int SM_SHIFT_BOUNDARY = SM_WINDOW_SIZE - SM_SHIFT_SIZE;
-    localparam int SM_ROW_SHIFT_BASE = SM_WINDOW_SIZE * SM_SHIFT_BOUNDARY;
-
-    logic signed [DATA_WIDTH-1:0]    nl_pipe_data_q [SA_DIM];
     logic                            nl_pipe_valid_q;
-    logic [2:0]                      nl_pipe_mode_q;
-    logic                            nl_pipe_direct_q;
-    logic [SM_ROW_LEN_W-1:0]         nl_pipe_row_q;
-    logic [SM_ROW_LEN_W-1:0]         nl_pipe_col_q;
-    logic                            nl_pipe_query_row_shift_q;
-    logic                            nl_pipe_query_col_shift_q;
+    nl_op_e                          nl_pipe_op_q;
     logic                            nl_pipe_ready;
     logic                            nl_pipe_accept;
     logic                            nl_pipe_consume;
@@ -66,113 +54,95 @@ module non_linear_block #(
     logic                            pipe_is_ln;
     logic                            pipe_is_relu;
     logic                            pipe_is_gelu;
-    logic                            pipe_is_softmax;
 
     logic                            unary_consume;
     logic                            unary_valid_q;
     logic                            unary_relu_q;
+    logic signed [DATA_WIDTH-1:0]    unary_pipe_data_q [SA_DIM];
     logic signed [DATA_WIDTH-1:0]    unary_data_q [SA_DIM];
     logic signed [DATA_WIDTH-1:0]    relu_out [SA_DIM];
 
     logic                            gelu_consume;
+    logic signed [DATA_WIDTH-1:0]    gelu_data_q [SA_DIM];
     logic signed [DATA_WIDTH-1:0]    gelu_out [SA_DIM];
     logic                            gelu_valid;
 
     logic                            ln_consume;
     logic                            ln_ready;
     logic                            ln_valid_out;
+    logic signed [DATA_WIDTH-1:0]    ln_data_q [SA_DIM];
+    logic [LN_CHUNK_CNT_W-1:0]       ln_param_rd_addr;
+    logic signed [DATA_WIDTH-1:0]    ln_param_gamma [SA_DIM];
+    logic signed [15:0]              ln_param_beta  [SA_DIM];
     logic signed [DATA_WIDTH-1:0]    ln_out [SA_DIM];
 
-    logic                            softmax_consume;
-    logic                            softmax_chunk_ready;
     logic                            softmax_busy_window;
     logic                            softmax_matrix_done;
     logic                            softmax_out_valid;
     logic [SM_ROW_LEN_W-1:0]         softmax_out_row;
     logic [SM_ROW_LEN_W-1:0]         softmax_out_col;
     logic signed [DATA_WIDTH-1:0]    softmax_out_data [SA_DIM];
-    logic                            softmax_use_shift_win_q;
-    logic                            softmax_is_last_row_win_q;
-    logic                            softmax_is_last_col_win_q;
-    logic signed [31:0]              softmax_input_scale_m_q;
-    logic signed [7:0]               softmax_input_scale_shift_q;
+    logic                            softmax_input_valid;
+    logic signed [DATA_WIDTH-1:0]    passthrough_data_d [SA_DIM];
+    layer_norm_cfg_t                 layer_norm_cfg_q;
 
-    function automatic logic softmax_query_row_shift_region(
-        input logic [SM_ROW_LEN_W-1:0] token_idx
-    );
-        begin
-            softmax_query_row_shift_region = (int'(token_idx) >= SM_ROW_SHIFT_BASE);
-        end
-    endfunction
-
-    function automatic logic softmax_query_col_shift_region(
-        input logic [SM_ROW_LEN_W-1:0] token_idx
-    );
-        begin
-            softmax_query_col_shift_region = ((int'(token_idx) % SM_WINDOW_SIZE) >= SM_SHIFT_BOUNDARY);
-        end
-    endfunction
-
-    assign pipe_is_passthrough = (nl_pipe_mode_q == NL_MODE_PASSTHROUGH);
-    assign pipe_is_ln          = (nl_pipe_mode_q == NL_MODE_LAYER_NORM);
-    assign pipe_is_relu        = (nl_pipe_mode_q == NL_MODE_RELU);
-    assign pipe_is_gelu        = (nl_pipe_mode_q == NL_MODE_GELU);
-    assign pipe_is_softmax     = (nl_pipe_mode_q == NL_MODE_SOFTMAX);
+    assign pipe_is_passthrough = (nl_pipe_op_q == NL_OP_PASS);
+    assign pipe_is_ln          = (nl_pipe_op_q == NL_OP_LAYER_NORM);
+    assign pipe_is_relu        = (nl_pipe_op_q == NL_OP_RELU);
+    assign pipe_is_gelu        = (nl_pipe_op_q == NL_OP_GELU);
+    assign softmax_input_valid = nl_in_valid && (nl_op == NL_OP_SOFTMAX);
 
     assign unary_consume       = nl_pipe_valid_q && (pipe_is_passthrough || pipe_is_relu);
     assign gelu_consume        = nl_pipe_valid_q && pipe_is_gelu;
     assign ln_consume          = nl_pipe_valid_q && pipe_is_ln && ln_ready;
 
-    assign softmax_consume           = nl_pipe_valid_q && pipe_is_softmax && softmax_chunk_ready;
-    assign nl_pipe_consume           = unary_consume || gelu_consume || ln_consume || softmax_consume;
-    assign nl_pipe_ready             = !nl_pipe_valid_q || nl_pipe_consume;
-    assign nl_pipe_accept            = ctrl_nl_valid && !soft_reset && nl_pipe_ready;
-    assign nl_busy                   = !soft_reset && (!nl_pipe_ready || softmax_busy_window);
+    assign nl_pipe_consume     = unary_consume || gelu_consume || ln_consume;
+    assign nl_pipe_ready       = !nl_pipe_valid_q || nl_pipe_consume;
+    assign nl_pipe_accept      = nl_in_valid && !soft_reset && !softmax_input_valid && nl_pipe_ready;
+    assign nl_busy             = !soft_reset && (!nl_pipe_ready || softmax_busy_window);
 
-    assign softmax_stream_active_o    = softmax_out_valid && !soft_reset;
-    assign softmax_out_valid_o        = softmax_out_valid && !soft_reset;
-    assign softmax_out_row_o          = softmax_out_row;
-    assign softmax_out_col_o          = softmax_out_col;
+    assign ln_param_rd_req.addr    = PC_ADDR_W'(ln_param_rd_addr);
+    assign ln_param_rd_req.meta    = '0;
 
-    always_ff @(posedge clk) begin
-        if (!rst_n || soft_reset) begin
-            nl_pipe_valid_q  <= 1'b0;
-            nl_pipe_mode_q   <= NL_MODE_PASSTHROUGH;
-            nl_pipe_direct_q <= 1'b0;
-            nl_pipe_row_q    <= '0;
-            nl_pipe_col_q    <= '0;
-            nl_pipe_query_row_shift_q <= 1'b0;
-            nl_pipe_query_col_shift_q <= 1'b0;
-            for (int i = 0; i < SA_DIM; i++)
-                nl_pipe_data_q[i] <= '0;
-        end else if (nl_pipe_accept) begin
-            nl_pipe_valid_q  <= 1'b1;
-            nl_pipe_mode_q   <= ctrl_nl_mode;
-            nl_pipe_direct_q <= ctrl_nl_direct;
-            nl_pipe_row_q    <= ctrl_nl_row;
-            nl_pipe_col_q    <= ctrl_nl_col;
-            nl_pipe_query_row_shift_q <= softmax_query_row_shift_region(ctrl_nl_row);
-            nl_pipe_query_col_shift_q <= softmax_query_col_shift_region(ctrl_nl_row);
-            for (int i = 0; i < SA_DIM; i++)
-                nl_pipe_data_q[i] <= nl_src_data[i];
-        end else if (nl_pipe_consume) begin
-            nl_pipe_valid_q <= 1'b0;
+    always_comb begin
+        for (int i = 0; i < SA_DIM; i++) begin
+            if (nl_direct)
+                passthrough_data_d[i] = post_data[i];
+            else
+                passthrough_data_d[i] = ob_data[i];
+        end
+    end
+
+    always_comb begin
+        for (int i = 0; i < SA_DIM; i++) begin
+            ln_param_gamma[i] = ln_param_rd_rsp.gamma[i];
+            ln_param_beta[i]  = ln_param_rd_rsp.beta[i];
         end
     end
 
     always_ff @(posedge clk) begin
         if (!rst_n || soft_reset) begin
-            softmax_use_shift_win_q     <= 1'b0;
-            softmax_is_last_row_win_q   <= 1'b0;
-            softmax_is_last_col_win_q   <= 1'b0;
-            softmax_input_scale_m_q     <= '0;
-            softmax_input_scale_shift_q <= '0;
-        end else if (ctrl_am_start_mat) begin
-            softmax_use_shift_win_q     <= ctrl_am_use_shift_win;
-            softmax_is_last_row_win_q   <= ctrl_am_is_last_row_win;
-            softmax_is_last_col_win_q   <= ctrl_am_is_last_col_win;
-            softmax_input_scale_m_q     <= ctrl_softmax_input_scale_m;
-            softmax_input_scale_shift_q <= ctrl_softmax_input_scale_shift;
+            nl_pipe_valid_q  <= 1'b0;
+            nl_pipe_op_q     <= nl_op_e'('0);
+            layer_norm_cfg_q <= '0;
+            for (int i = 0; i < SA_DIM; i++) begin
+                unary_pipe_data_q[i] <= '0;
+                gelu_data_q[i] <= '0;
+                ln_data_q[i] <= '0;
+            end
+        end else begin
+            if (nl_pipe_accept) begin
+                nl_pipe_valid_q  <= 1'b1;
+                nl_pipe_op_q     <= nl_op;
+                layer_norm_cfg_q <= layer_norm_cfg;
+                for (int i = 0; i < SA_DIM; i++) begin
+                    unary_pipe_data_q[i] <= passthrough_data_d[i];
+                    gelu_data_q[i] <= post_data[i];
+                    ln_data_q[i] <= fmib_data[i];
+                end
+            end else if (nl_pipe_consume) begin
+                nl_pipe_valid_q <= 1'b0;
+            end
         end
     end
 
@@ -187,7 +157,7 @@ module non_linear_block #(
             if (unary_consume) begin
                 unary_relu_q <= pipe_is_relu;
                 for (int i = 0; i < SA_DIM; i++)
-                    unary_data_q[i] <= nl_pipe_data_q[i];
+                    unary_data_q[i] <= unary_pipe_data_q[i];
             end
         end
     end
@@ -211,7 +181,7 @@ module non_linear_block #(
         .gelu_lut_wr_en       (gelu_lut_wr_en),
         .gelu_lut_wr_beat_idx (gelu_lut_wr_beat_idx),
         .gelu_lut_wr_data     (gelu_lut_wr_data),
-        .data_in              (nl_pipe_data_q),
+        .data_in              (gelu_data_q),
         .data_out             (gelu_out),
         .valid_out            (gelu_valid)
     );
@@ -224,13 +194,13 @@ module non_linear_block #(
     ) u_ln (
         .clk             (clk),
         .rst_n           (rst_n),
-        .num_chunks      (ctrl_ln_num_chunks),
-        .cfg_z_x         (ctrl_ln_z_x),
-        .cfg_z_y         (ctrl_ln_z_y),
-        .cfg_n_gamma     (ctrl_ln_n_gamma),
+        .num_chunks      (LN_CHUNK_CNT_W'(layer_norm_cfg.ln_num_chunks)),
+        .cfg_z_x         (layer_norm_cfg.ln_z_x),
+        .cfg_z_y         (layer_norm_cfg.ln_z_y),
+        .cfg_n_gamma     (layer_norm_cfg.ln_n_gamma),
         .chunk_valid     (ln_consume),
         .ready           (ln_ready),
-        .chunk_in        (nl_pipe_data_q),
+        .chunk_in        (ln_data_q),
         .valid_out       (ln_valid_out),
         .data_out        (ln_out),
         .param_rd_addr   (ln_param_rd_addr),
@@ -243,24 +213,21 @@ module non_linear_block #(
         .SA_DIM        (SA_DIM),
         .VECTOR_DIM    (SM_VECTOR_DIM),
         .ROW_LEN_W     (SM_ROW_LEN_W),
-        .WINDOW_SIZE_M (SM_WINDOW_SIZE),
-        .SHIFT_SIZE_S  (SM_SHIFT_SIZE)
+        .WINDOW_SIZE_M (7),
+        .SHIFT_SIZE_S  (3)
     ) u_softmax_engine (
         .clk                  (clk),
         .rst_n                (rst_n),
-        .start_mat_i          (ctrl_am_start_mat),
-        .use_shift_win_i      (softmax_use_shift_win_q),
-        .is_last_row_win_i    (softmax_is_last_row_win_q),
-        .is_last_col_win_i    (softmax_is_last_col_win_q),
-        .query_row_shift_i    (nl_pipe_query_row_shift_q),
-        .query_col_shift_i    (nl_pipe_query_col_shift_q),
-        .chunk_valid_i        (softmax_consume),
-        .chunk_row_i          (nl_pipe_row_q),
-        .chunk_col_i          (nl_pipe_col_q),
-        .chunk_data_i         (nl_pipe_data_q),
-        .input_scale_m_i      (softmax_input_scale_m_q),
-        .input_scale_shift_i  (softmax_input_scale_shift_q),
-        .chunk_ready_o        (softmax_chunk_ready),
+        .start_mat_i          (softmax_start),
+        .use_shift_win_i      (softmax_cfg.use_shift_win),
+        .is_last_row_win_i    (softmax_cfg.is_last_row_win),
+        .is_last_col_win_i    (softmax_cfg.is_last_col_win),
+        .score_valid_i        (softmax_input_valid),
+        .score_row_i          (SM_ROW_LEN_W'(nl_meta.row)),
+        .score_col_i          (SM_ROW_LEN_W'(nl_meta.col)),
+        .score_data_i         (ob_data),
+        .input_scale_m_i      (softmax_cfg.input_scale_m),
+        .input_scale_shift_i  (softmax_cfg.input_scale_shift),
         .busy_window_o        (softmax_busy_window),
         .matrix_done_o        (softmax_matrix_done),
         .out_valid_o          (softmax_out_valid),
@@ -271,11 +238,14 @@ module non_linear_block #(
 
     always_comb begin
         nl_out_valid = 1'b0;
+        nl_out_addr_valid = 1'b0;
+        nl_out_meta = '0;
         for (int i = 0; i < SA_DIM; i++)
             nl_out_data[i] = '0;
 
         if (soft_reset) begin
             nl_out_valid = 1'b0;
+
         end else if (unary_valid_q) begin
             nl_out_valid = 1'b1;
             for (int i = 0; i < SA_DIM; i++) begin
@@ -284,19 +254,26 @@ module non_linear_block #(
                 else
                     nl_out_data[i] = unary_data_q[i];
             end
+
         end else if (ln_valid_out) begin
             nl_out_valid = 1'b1;
             for (int i = 0; i < SA_DIM; i++)
                 nl_out_data[i] = ln_out[i];
+
         end else if (gelu_valid) begin
             nl_out_valid = 1'b1;
             for (int i = 0; i < SA_DIM; i++)
                 nl_out_data[i] = gelu_out[i];
+
         end else if (softmax_out_valid) begin
             nl_out_valid = 1'b1;
+            nl_out_addr_valid = 1'b1;
+            nl_out_meta.row = PC_DIM_WIDTH'(softmax_out_row);
+            nl_out_meta.col = PC_DIM_WIDTH'(softmax_out_col);
             for (int i = 0; i < SA_DIM; i++)
                 nl_out_data[i] = softmax_out_data[i];
         end
+
     end
 
 endmodule

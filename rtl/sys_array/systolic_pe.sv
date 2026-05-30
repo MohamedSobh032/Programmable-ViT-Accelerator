@@ -4,17 +4,16 @@ module systolic_pe #(
 ) (
     input  logic                         clk,
     input  logic                         clear_acc,
-    input  logic                         a_unsigned,
 
     // Input operands and valid signals
-    input  logic signed [DATA_WIDTH-1:0] a_in,
+    input  logic signed [DATA_WIDTH:0]   a_in,
     input  logic signed [DATA_WIDTH-1:0] b_in,
     input  logic                         a_valid_in,
     input  logic                         b_valid_in,
     input  logic                         tile_last_in,
 
     // Forwarded outputs (for systolic dataflow)
-    output logic signed [DATA_WIDTH-1:0] a_out,
+    output logic signed [DATA_WIDTH:0]   a_out,
     output logic signed [DATA_WIDTH-1:0] b_out,
     output logic                         a_valid_out,
     output logic                         b_valid_out,
@@ -31,7 +30,6 @@ module systolic_pe #(
     logic                           local_last;
     logic                           bank0_we;
     logic                           bank1_we;
-    logic signed [DATA_WIDTH:0]     a_mac;
     logic signed [DATA_WIDTH:0]     b_mac;
     (* use_dsp = "yes" *) logic signed [2*DATA_WIDTH+1:0] product;
     logic signed [ACC_WIDTH-1:0]    mac_addend;
@@ -43,9 +41,8 @@ module systolic_pe #(
     assign bank0_we    = local_last && local_valid && !active_bank;
     assign bank1_we    = local_last && local_valid &&  active_bank;
 
-    assign a_mac     = a_unsigned ? $signed({1'b0, a_in}) : $signed({a_in[DATA_WIDTH-1], a_in});
     assign b_mac     = $signed({b_in[DATA_WIDTH-1], b_in});
-    assign product   = a_mac * b_mac;
+    assign product   = a_in * b_mac;
     assign mac_addend = ACC_WIDTH'(product);
     assign mac_sum   = acc_live + mac_addend;
     assign tile_done = !clear_acc && local_last && local_valid;

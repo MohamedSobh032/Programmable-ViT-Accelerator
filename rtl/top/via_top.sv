@@ -132,7 +132,6 @@ module via_top #(
     // ==== Weights pre-load ====
     input  logic                              wt_wr_en,
     input  logic [WT_ADDR_W-1:0]              wt_wr_row_addr,
-    input  logic [WT_ADDR_W-1:0]              wt_wr_col_addr,
     input  logic signed [DATA_WIDTH-1:0]      wt_wr_data [SA_DIM],
 
     // ==== Bias pre-load ====
@@ -182,8 +181,7 @@ module via_top #(
     logic [DIM_WIDTH-1:0]             ctrl_sa_n;
     logic [DIM_WIDTH-1:0]             ctrl_sa_k;
     logic [1:0]                       ctrl_si_mode;
-    logic [1:0]                       ctrl_twa_mode;
-    logic                             ctrl_ob_load_valid;
+    logic                             ctrl_twa_add_bias;
     logic                             ctrl_norm_stage_is_mlp;
     logic [2:0]                       ctrl_nl_mode;
     logic                             ctrl_nl_valid;
@@ -200,20 +198,16 @@ module via_top #(
     logic [FMIB_ADDR_W-1:0]           agu_rd_fmib_resid_base;
     logic                             agu_rd_fmib_mode;
     logic                             agu_rd_fmib_resid_mode;
-    logic [WT_ADDR_W-1:0]             agu_rd_wt_base;
-    logic                             agu_rd_wt_mode;
     logic [BIAS_ADDR_W-1:0]           agu_rd_bias_base;
     logic [BIAS_ADDR_W-1:0]           agu_rd_bias_row_addr;
-    logic                             agu_rd_bias_mode;
     logic [OB_ADDR_W-1:0]             agu_wr_ob_base;
     logic [OB_ADDR_W-1:0]             agu_rd_ob_base_addr;
-    logic [OB_ADDR_W-1:0]             agu_rd_ob_base_addr_b;
     logic [OB_ADDR_W-1:0]             agu_rd_ob_row_addr;
     logic [OB_ADDR_W-1:0]             agu_rd_ob_col_addr;
-    logic                             agu_rd_ob_mode;
     logic [AB_ADDR_W-1:0]             agu_wr_ab_base;
     logic [AB_ADDR_W-1:0]             agu_wr_ab_row;
     logic [AB_ADDR_W-1:0]             agu_wr_ab_col;
+    logic [AB_ADDR_W-1:0]             agu_wr_ab_col_offset;
     logic [AB_ADDR_W-1:0]             agu_rd_ab_base_a;
     logic [AB_ADDR_W-1:0]             agu_rd_ab_base_b;
     logic [AB_ADDR_W-1:0]             agu_rd_ab_a_col_offset;
@@ -235,15 +229,55 @@ module via_top #(
     logic [DIM_WIDTH-1:0]             ctrl_nl_out_col;
     logic [DIM_WIDTH-1:0]             active_head_id;
     logic [DIM_WIDTH-1:0]             active_head_col;
-    logic                             ctrl_sm_buf_write;
-    logic                             ctrl_sm_buf_read_a;
-    logic                             sm_buf_first_tile_ready;
-    logic                             sm_buf_full;
+    logic                             ctrl_pv_read_softmax_a;
+    logic                             ctrl_sa_output_enable;
+    logic                             ctrl_sa_a_unsigned;
+    logic                             ctrl_bias_row_from_sa;
+    logic                             ctrl_ab_wr_use_h_layout;
+    logic                             ctrl_ab_rd_a_use_h_layout;
+    logic                             ctrl_ab_rd_b_use_h_layout;
+    logic                             ctrl_epilogue_post_bias_add;
+    logic [1:0]                       ctrl_epilogue_residual_sel;
+    logic                             ctrl_sa_out_write_ob;
+    logic                             ctrl_sa_out_write_fmib;
+    logic [DIM_WIDTH-1:0]             pc_ctrl_sa_m_q;
+    logic [DIM_WIDTH-1:0]             pc_ctrl_sa_n_q;
+    logic [DIM_WIDTH-1:0]             pc_ctrl_sa_k_q;
+    logic [1:0]                       pc_ctrl_si_mode_q;
+    logic                             pc_ctrl_twa_add_bias_q;
+    logic                             pc_ctrl_sa_output_enable_q;
+    logic                             pc_ctrl_sa_a_unsigned_q;
+    logic                             pc_ctrl_bias_row_from_sa_q;
+    logic                             pc_ctrl_epilogue_post_bias_add_q;
+    logic [1:0]                       pc_ctrl_epilogue_residual_sel_q;
+    logic                             pc_ctrl_sa_out_write_ob_q;
+    logic                             pc_ctrl_sa_out_write_fmib_q;
+    logic                             pc_ctrl_pv_read_softmax_a_q;
+    logic                             pc_ctrl_ab_wr_use_h_layout_q;
+    logic                             pc_ctrl_ab_rd_a_use_h_layout_q;
+    logic                             pc_ctrl_ab_rd_b_use_h_layout_q;
+    logic [AB_ADDR_W-1:0]             pc_agu_rd_ab_base_a_q;
+    logic [AB_ADDR_W-1:0]             pc_agu_rd_ab_base_b_q;
+    logic [AB_ADDR_W-1:0]             pc_agu_rd_ab_a_col_offset_q;
+    logic [AB_ADDR_W-1:0]             pc_agu_rd_ab_b_col_offset_q;
+    logic [AB_ADDR_W-1:0]             pc_agu_wr_ab_base_q;
+    logic [AB_ADDR_W-1:0]             pc_agu_wr_ab_col_offset_q;
+    logic                             pc_agu_rd_ab_b_transpose_q;
+    logic                             pc_agu_rd_ab_mode_a_q;
+    logic                             pc_agu_rd_ab_mode_b_q;
+    logic [1:0]                       pc_ctrl_wt_slot_valid_q;
+    logic [DIM_WIDTH-1:0]             pc_ctrl_wt_slot0_col_q;
+    logic [DIM_WIDTH-1:0]             pc_ctrl_wt_slot1_col_q;
+    logic [1:0]                       pc_ctrl_requant_slot_valid_q;
+    logic [1:0]                       pc_ctrl_requant_slot_active_q;
+    logic [DIM_WIDTH-1:0]             pc_ctrl_requant_slot0_row_base_q;
+    logic [DIM_WIDTH-1:0]             pc_ctrl_requant_slot1_row_base_q;
     logic [1:0]                       ctrl_wt_slot_valid;
     logic [DIM_WIDTH-1:0]             ctrl_wt_slot0_col;
     logic [DIM_WIDTH-1:0]             ctrl_wt_slot1_col;
     logic                             ctrl_wt_wr_slot;
     logic [1:0]                       ctrl_requant_slot_valid;
+    logic [1:0]                       ctrl_requant_slot_active;
     logic [3:0]                       ctrl_requant_slot0_phase;
     logic [3:0]                       ctrl_requant_slot1_phase;
     logic [DIM_WIDTH-1:0]             ctrl_requant_slot0_row_base;
@@ -255,9 +289,9 @@ module via_top #(
     logic                             requant_read_slot;
     logic                             requant_read_active;
 
-    assign ctrl_sm_buf_write = (ctrl_nl_mode == 3'd4);
-    assign ctrl_sm_buf_read_a = (phase_id == controller_core_pkg::P_V);
     assign ctrl_active_head_id = active_head_id;
+    assign agu_rd_bias_base = '0;
+    assign agu_wr_bias_base = '0;
 
     // ------------------------------- controller -------------------------------
     controller_core #(
@@ -267,108 +301,184 @@ module via_top #(
         .SM_VECTOR_DIM  (SM_VECTOR_DIM),
         .SM_ROW_LEN_W   (SM_ROW_LEN_W)
     ) u_controller (
-        .clk                     (clk),
-        .rst_n                   (rst_n),
-        .soft_reset              (soft_reset),
-        .start                   (start),
-        .busy                    (busy),
-        .done                    (done),
-        .cfg_M                   (cfg_M),
-        .cfg_C                   (cfg_C),
-        .cfg_C_mlp               (cfg_C_mlp),
-        .cfg_num_heads           (cfg_num_heads),
-        .cfg_head_dim            (cfg_head_dim),
-        .cfg_use_relu            (cfg_use_relu),
-        .cfg_ln_num_chunks       (cfg_ln_num_chunks),
-        .cfg_new_block           (cfg_new_block),
-        .sa_busy                 (sa_busy),
-        .sa_res_valid            (sa_res_valid),
-        .sa_res_last             (sa_res_last),
-        .nl_busy                 (nl_busy),
-        .nl_out_valid            (nl_out_valid),
-        .sm_buf_first_tile_ready (sm_buf_first_tile_ready),
-        .sm_buf_full             (sm_buf_full),
-        .wt_read_slot            (wt_read_slot),
-        .wt_read_active          (wt_read_active),
-        .requant_req_row_base    (requant_req_row_base),
-        .requant_read_slot       (requant_read_slot),
-        .requant_read_active     (requant_read_active),
-        .phase_id                (phase_id),
-        .active_head_id          (active_head_id),
-        .active_head_col         (active_head_col),
-        .ctrl_norm_stage_is_mlp  (ctrl_norm_stage_is_mlp),
-        .ctrl_nl_in_row          (ctrl_nl_in_row),
-        .ctrl_nl_in_col          (ctrl_nl_in_col),
-        .ctrl_nl_out_row         (ctrl_nl_out_row),
-        .ctrl_nl_out_col         (ctrl_nl_out_col),
-        .ctrl_sa_start           (ctrl_sa_start),
-        .ctrl_sa_m               (ctrl_sa_m),
-        .ctrl_sa_n               (ctrl_sa_n),
-        .ctrl_sa_k               (ctrl_sa_k),
-        .ctrl_si_mode            (ctrl_si_mode),
-        .ctrl_twa_mode           (ctrl_twa_mode),
-        .ctrl_ob_load_valid      (ctrl_ob_load_valid),
-        .ctrl_nl_mode            (ctrl_nl_mode),
-        .ctrl_nl_valid           (ctrl_nl_valid),
-        .ctrl_am_start_mat       (ctrl_am_start_mat),
-        .ctrl_wt_slot_valid      (ctrl_wt_slot_valid),
-        .ctrl_wt_slot0_col       (ctrl_wt_slot0_col),
-        .ctrl_wt_slot1_col       (ctrl_wt_slot1_col),
-        .ctrl_wt_wr_slot         (ctrl_wt_wr_slot),
-        .ctrl_requant_slot_valid (ctrl_requant_slot_valid),
-        .ctrl_requant_slot0_phase(ctrl_requant_slot0_phase),
-        .ctrl_requant_slot1_phase(ctrl_requant_slot1_phase),
-        .ctrl_requant_slot0_row_base(ctrl_requant_slot0_row_base),
-        .ctrl_requant_slot1_row_base(ctrl_requant_slot1_row_base),
-        .ctrl_requant_wr_slot    (ctrl_requant_wr_slot),
-        .ctrl_mem_wt_tile_col    (ctrl_mem_wt_tile_col),
-        .ctrl_mem_requant_row_base(ctrl_mem_requant_row_base),
-        .xfer_start              (xfer_start),
-        .xfer_type               (xfer_type),
-        .xfer_done               (xfer_done),
-        .xfer_busy               (xfer_busy),
-        .mem_target_phase_out    (ctrl_mem_target_phase)
+        .clk                         (clk),
+        .rst_n                       (rst_n),
+        .soft_reset                  (soft_reset),
+        .start                       (start),
+        .busy                        (busy),
+        .done                        (done),
+        .cfg_M                       (cfg_M),
+        .cfg_C                       (cfg_C),
+        .cfg_C_mlp                   (cfg_C_mlp),
+        .cfg_num_heads               (cfg_num_heads),
+        .cfg_head_dim                (cfg_head_dim),
+        .cfg_use_relu                (cfg_use_relu),
+        .cfg_ln_num_chunks           (cfg_ln_num_chunks),
+        .cfg_new_block               (cfg_new_block),
+        .sa_busy                     (sa_busy),
+        .sa_res_valid                (sa_res_valid),
+        .sa_res_last                 (sa_res_last),
+        .nl_busy                     (nl_busy),
+        .nl_out_valid                (nl_out_valid),
+        .wt_read_slot                (wt_read_slot),
+        .wt_read_active              (wt_read_active),
+        .requant_req_row_base        (requant_req_row_base),
+        .requant_read_slot           (requant_read_slot),
+        .requant_read_active         (requant_read_active),
+        .phase_id                    (phase_id),
+        .active_head_id              (active_head_id),
+        .active_head_col             (active_head_col),
+        .ctrl_norm_stage_is_mlp      (ctrl_norm_stage_is_mlp),
+        .ctrl_nl_in_row              (ctrl_nl_in_row),
+        .ctrl_nl_in_col              (ctrl_nl_in_col),
+        .ctrl_nl_out_row             (ctrl_nl_out_row),
+        .ctrl_nl_out_col             (ctrl_nl_out_col),
+        .ctrl_sa_start               (ctrl_sa_start),
+        .ctrl_sa_m                   (ctrl_sa_m),
+        .ctrl_sa_n                   (ctrl_sa_n),
+        .ctrl_sa_k                   (ctrl_sa_k),
+        .ctrl_si_mode                (ctrl_si_mode),
+        .ctrl_twa_add_bias           (ctrl_twa_add_bias),
+        .ctrl_nl_mode                (ctrl_nl_mode),
+        .ctrl_nl_valid               (ctrl_nl_valid),
+        .ctrl_pv_read_softmax_a      (ctrl_pv_read_softmax_a),
+        .ctrl_sa_output_enable       (ctrl_sa_output_enable),
+        .ctrl_sa_a_unsigned          (ctrl_sa_a_unsigned),
+        .ctrl_bias_row_from_sa       (ctrl_bias_row_from_sa),
+        .ctrl_ab_wr_use_h_layout     (ctrl_ab_wr_use_h_layout),
+        .ctrl_ab_rd_a_use_h_layout   (ctrl_ab_rd_a_use_h_layout),
+        .ctrl_ab_rd_b_use_h_layout   (ctrl_ab_rd_b_use_h_layout),
+        .ctrl_epilogue_post_bias_add (ctrl_epilogue_post_bias_add),
+        .ctrl_epilogue_residual_sel  (ctrl_epilogue_residual_sel),
+        .ctrl_sa_out_write_ob        (ctrl_sa_out_write_ob),
+        .ctrl_sa_out_write_fmib      (ctrl_sa_out_write_fmib),
+        .ctrl_am_start_mat           (ctrl_am_start_mat),
+        .ctrl_wt_slot_valid          (ctrl_wt_slot_valid),
+        .ctrl_wt_slot0_col           (ctrl_wt_slot0_col),
+        .ctrl_wt_slot1_col           (ctrl_wt_slot1_col),
+        .ctrl_wt_wr_slot             (ctrl_wt_wr_slot),
+        .ctrl_requant_slot_valid     (ctrl_requant_slot_valid),
+        .ctrl_requant_slot_active    (ctrl_requant_slot_active),
+        .ctrl_requant_slot0_phase    (ctrl_requant_slot0_phase),
+        .ctrl_requant_slot1_phase    (ctrl_requant_slot1_phase),
+        .ctrl_requant_slot0_row_base (ctrl_requant_slot0_row_base),
+        .ctrl_requant_slot1_row_base (ctrl_requant_slot1_row_base),
+        .ctrl_requant_wr_slot        (ctrl_requant_wr_slot),
+        .ctrl_mem_wt_tile_col        (ctrl_mem_wt_tile_col),
+        .ctrl_mem_requant_row_base   (ctrl_mem_requant_row_base),
+        .xfer_start                  (xfer_start),
+        .xfer_type                   (xfer_type),
+        .xfer_done                   (xfer_done),
+        .xfer_busy                   (xfer_busy),
+        .mem_target_phase_out        (ctrl_mem_target_phase)
     );
 
     assign ctrl_mem_requant_wr_slot = ctrl_requant_wr_slot;
 
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset) begin
+            pc_ctrl_sa_m_q                  <= '0;
+            pc_ctrl_sa_n_q                  <= '0;
+            pc_ctrl_sa_k_q                  <= '0;
+            pc_ctrl_si_mode_q               <= '0;
+            pc_ctrl_twa_add_bias_q          <= 1'b0;
+            pc_ctrl_sa_output_enable_q      <= 1'b0;
+            pc_ctrl_sa_a_unsigned_q         <= 1'b0;
+            pc_ctrl_bias_row_from_sa_q      <= 1'b0;
+            pc_ctrl_epilogue_post_bias_add_q <= 1'b0;
+            pc_ctrl_epilogue_residual_sel_q <= '0;
+            pc_ctrl_sa_out_write_ob_q       <= 1'b0;
+            pc_ctrl_sa_out_write_fmib_q     <= 1'b0;
+            pc_ctrl_pv_read_softmax_a_q     <= 1'b0;
+            pc_ctrl_ab_wr_use_h_layout_q    <= 1'b0;
+            pc_ctrl_ab_rd_a_use_h_layout_q  <= 1'b0;
+            pc_ctrl_ab_rd_b_use_h_layout_q  <= 1'b0;
+            pc_agu_rd_ab_base_a_q           <= '0;
+            pc_agu_rd_ab_base_b_q           <= '0;
+            pc_agu_rd_ab_a_col_offset_q     <= '0;
+            pc_agu_rd_ab_b_col_offset_q     <= '0;
+            pc_agu_wr_ab_base_q             <= '0;
+            pc_agu_wr_ab_col_offset_q       <= '0;
+            pc_agu_rd_ab_b_transpose_q      <= 1'b0;
+            pc_agu_rd_ab_mode_a_q           <= 1'b0;
+            pc_agu_rd_ab_mode_b_q           <= 1'b0;
+            pc_ctrl_wt_slot_valid_q         <= '0;
+            pc_ctrl_wt_slot0_col_q          <= '0;
+            pc_ctrl_wt_slot1_col_q          <= '0;
+            pc_ctrl_requant_slot_valid_q    <= '0;
+            pc_ctrl_requant_slot_active_q   <= '0;
+            pc_ctrl_requant_slot0_row_base_q <= '0;
+            pc_ctrl_requant_slot1_row_base_q <= '0;
+        end else begin
+            pc_ctrl_sa_m_q                  <= ctrl_sa_m;
+            pc_ctrl_sa_n_q                  <= ctrl_sa_n;
+            pc_ctrl_sa_k_q                  <= ctrl_sa_k;
+            pc_ctrl_si_mode_q               <= ctrl_si_mode;
+            pc_ctrl_twa_add_bias_q          <= ctrl_twa_add_bias;
+            pc_ctrl_sa_output_enable_q      <= ctrl_sa_output_enable;
+            pc_ctrl_sa_a_unsigned_q         <= ctrl_sa_a_unsigned;
+            pc_ctrl_bias_row_from_sa_q      <= ctrl_bias_row_from_sa;
+            pc_ctrl_epilogue_post_bias_add_q <= ctrl_epilogue_post_bias_add;
+            pc_ctrl_epilogue_residual_sel_q <= ctrl_epilogue_residual_sel;
+            pc_ctrl_sa_out_write_ob_q       <= ctrl_sa_out_write_ob;
+            pc_ctrl_sa_out_write_fmib_q     <= ctrl_sa_out_write_fmib;
+            pc_ctrl_pv_read_softmax_a_q     <= ctrl_pv_read_softmax_a;
+            pc_ctrl_ab_wr_use_h_layout_q    <= ctrl_ab_wr_use_h_layout;
+            pc_ctrl_ab_rd_a_use_h_layout_q  <= ctrl_ab_rd_a_use_h_layout;
+            pc_ctrl_ab_rd_b_use_h_layout_q  <= ctrl_ab_rd_b_use_h_layout;
+            pc_agu_rd_ab_base_a_q           <= agu_rd_ab_base_a;
+            pc_agu_rd_ab_base_b_q           <= agu_rd_ab_base_b;
+            pc_agu_rd_ab_a_col_offset_q     <= agu_rd_ab_a_col_offset;
+            pc_agu_rd_ab_b_col_offset_q     <= agu_rd_ab_b_col_offset;
+            pc_agu_wr_ab_base_q             <= agu_wr_ab_base;
+            pc_agu_wr_ab_col_offset_q       <= agu_wr_ab_col_offset;
+            pc_agu_rd_ab_b_transpose_q      <= agu_rd_ab_b_transpose;
+            pc_agu_rd_ab_mode_a_q           <= agu_rd_ab_mode_a;
+            pc_agu_rd_ab_mode_b_q           <= agu_rd_ab_mode_b;
+            pc_ctrl_wt_slot_valid_q         <= ctrl_wt_slot_valid;
+            pc_ctrl_wt_slot0_col_q          <= ctrl_wt_slot0_col;
+            pc_ctrl_wt_slot1_col_q          <= ctrl_wt_slot1_col;
+            pc_ctrl_requant_slot_valid_q    <= ctrl_requant_slot_valid;
+            pc_ctrl_requant_slot_active_q   <= ctrl_requant_slot_active;
+            pc_ctrl_requant_slot0_row_base_q <= ctrl_requant_slot0_row_base;
+            pc_ctrl_requant_slot1_row_base_q <= ctrl_requant_slot1_row_base;
+        end
+    end
+
     // ------------------------------- AGU -------------------------------
     agu_core #(
-        .FMIB_ADDR_W (FMIB_ADDR_W),
-        .WT_ADDR_W   (WT_ADDR_W),
-        .BIAS_ADDR_W (BIAS_ADDR_W),
-        .OB_ADDR_W   (OB_ADDR_W),
-        .AB_ADDR_W   (AB_ADDR_W),
-        .DIM_WIDTH   (DIM_WIDTH),
-        .SA_DIM      (SA_DIM),
-        .FMIB_X_BASE (FMIB_X_BASE),
-        .WT_SLOT_DEPTH(WT_DEPTH / 2),
-        .BIAS_Q_BASE (BIAS_Q_BASE),
-        .BIAS_K_BASE (BIAS_K_BASE),
-        .BIAS_V_BASE (BIAS_V_BASE),
-        .BIAS_PROJ_BASE(BIAS_PROJ_BASE),
-        .BIAS_M1_BASE(BIAS_M1_BASE),
-        .BIAS_M2_BASE(BIAS_M2_BASE),
-        .BIAS_RPB_BASE(BIAS_RPB_BASE),
-        .SM_VECTOR_DIM(SM_VECTOR_DIM),
-        .OB_BASE     (OB_BASE),
-        .OB_ATTN_BASE(OB_ATTN_BASE),
-        .AB_Q_BASE   (AB_Q_BASE),
-        .AB_K_BASE   (AB_K_BASE),
-        .AB_V_BASE   (AB_V_BASE),
-        .AB_S_BASE   (AB_S_BASE),
-        .AB_Z_BASE   (AB_Z_BASE),
-        .AB_N1_BASE  (AB_N1_BASE),
-        .AB_H_BASE   (AB_H_BASE),
-        .AB_OUT_BASE (AB_OUT_BASE)
+        .FMIB_ADDR_W    (FMIB_ADDR_W),
+        .WT_ADDR_W      (WT_ADDR_W),
+        .BIAS_ADDR_W    (BIAS_ADDR_W),
+        .OB_ADDR_W      (OB_ADDR_W),
+        .AB_ADDR_W      (AB_ADDR_W),
+        .AB_ROW_STRIDE  (AB_ROW_STRIDE),
+        .DIM_WIDTH      (DIM_WIDTH),
+        .SA_DIM         (SA_DIM),
+        .FMIB_X_BASE    (FMIB_X_BASE),
+        .WT_SLOT_DEPTH  (WT_DEPTH / 2),
+        .BIAS_Q_BASE    (BIAS_Q_BASE),
+        .BIAS_K_BASE    (BIAS_K_BASE),
+        .BIAS_V_BASE    (BIAS_V_BASE),
+        .BIAS_PROJ_BASE (BIAS_PROJ_BASE),
+        .BIAS_M1_BASE   (BIAS_M1_BASE),
+        .BIAS_M2_BASE   (BIAS_M2_BASE),
+        .BIAS_RPB_BASE  (BIAS_RPB_BASE),
+        .SM_VECTOR_DIM  (SM_VECTOR_DIM),
+        .OB_BASE        (OB_BASE),
+        .OB_ATTN_BASE   (OB_ATTN_BASE),
+        .AB_Q_BASE      (AB_Q_BASE),
+        .AB_K_BASE      (AB_K_BASE),
+        .AB_V_BASE      (AB_V_BASE),
+        .AB_S_BASE      (AB_S_BASE),
+        .AB_Z_BASE      (AB_Z_BASE),
+        .AB_N1_BASE     (AB_N1_BASE),
+        .AB_H_BASE      (AB_H_BASE),
+        .AB_OUT_BASE    (AB_OUT_BASE)
     ) u_agu (
         .phase_id               (phase_id),
-        .mem_target_phase       (ctrl_mem_target_phase),
-        .wt_rd_slot             (wt_read_slot),
         .wt_wr_slot             (ctrl_wt_wr_slot),
         .active_head_col        (active_head_col),
-        .active_head_id         (active_head_id),
-        .norm_stage_is_mlp      (ctrl_norm_stage_is_mlp),
         .nl_in_row              (ctrl_nl_in_row),
         .nl_in_col              (ctrl_nl_in_col),
         .nl_out_row             (ctrl_nl_out_row),
@@ -377,20 +487,15 @@ module via_top #(
         .agu_rd_fmib_resid_base (agu_rd_fmib_resid_base),
         .agu_rd_fmib_mode       (agu_rd_fmib_mode),
         .agu_rd_fmib_resid_mode (agu_rd_fmib_resid_mode),
-        .agu_rd_wt_base         (agu_rd_wt_base),
-        .agu_rd_wt_mode         (agu_rd_wt_mode),
-        .agu_rd_bias_base       (agu_rd_bias_base),
         .agu_rd_bias_row_addr   (agu_rd_bias_row_addr),
-        .agu_rd_bias_mode       (agu_rd_bias_mode),
         .agu_wr_ob_base         (agu_wr_ob_base),
         .agu_rd_ob_base_addr    (agu_rd_ob_base_addr),
-        .agu_rd_ob_base_addr_b  (agu_rd_ob_base_addr_b),
         .agu_rd_ob_row_addr     (agu_rd_ob_row_addr),
         .agu_rd_ob_col_addr     (agu_rd_ob_col_addr),
-        .agu_rd_ob_mode         (agu_rd_ob_mode),
         .agu_wr_ab_base         (agu_wr_ab_base),
         .agu_wr_ab_row          (agu_wr_ab_row),
         .agu_wr_ab_col          (agu_wr_ab_col),
+        .agu_wr_ab_col_offset   (agu_wr_ab_col_offset),
         .agu_rd_ab_base_a       (agu_rd_ab_base_a),
         .agu_rd_ab_base_b       (agu_rd_ab_base_b),
         .agu_rd_ab_a_col_offset (agu_rd_ab_a_col_offset),
@@ -399,41 +504,56 @@ module via_top #(
         .agu_rd_ab_mode_a       (agu_rd_ab_mode_a),
         .agu_rd_ab_mode_b       (agu_rd_ab_mode_b),
         .agu_wr_wt_base         (agu_wr_wt_base),
-        .agu_wr_bias_base       (agu_wr_bias_base),
         .agu_wr_fmib_base       (agu_wr_fmib_base),
         .agu_rd_ab_out_base     (agu_rd_ab_out_base)
     );
 
     // ------------------------------- Processing core -------------------------------
+    logic signed [7:0] ln_z_x_sel;
+    logic signed [7:0] ln_z_y_sel;
+    logic        [4:0] ln_n_gamma_sel;
+    
+    always_comb begin
+        if (ctrl_norm_stage_is_mlp) begin
+            ln_z_x_sel     = cfg_ln2_z_x;
+            ln_z_y_sel     = cfg_ln2_z_y;
+            ln_n_gamma_sel = cfg_ln2_n_gamma;
+        end else begin
+            ln_z_x_sel     = cfg_ln1_z_x;
+            ln_z_y_sel     = cfg_ln1_z_y;
+            ln_n_gamma_sel = cfg_ln1_n_gamma;
+        end
+    end
+
     processing_core #(
-        .DATA_WIDTH     (DATA_WIDTH),
-        .ACC_WIDTH      (ACC_WIDTH),
-        .DIM_WIDTH      (DIM_WIDTH),
-        .BIAS_WIDTH     (BIAS_WIDTH),
-        .REQUANT_CHANNELS(REQUANT_CHANNELS),
-        .SA_DIM         (SA_DIM),
-        .LN_MAX_CHUNKS  (LN_MAX_CHUNKS),
-        .LN_PARAM_DEPTH (LN_PARAM_DEPTH),
-        .LN_CHUNK_CNT_W (LN_CHUNK_CNT_W),
-        .SM_VECTOR_DIM  (SM_VECTOR_DIM),
-        .SM_ROW_LEN_W   (SM_ROW_LEN_W),
-        .FMIB_DEPTH     (FMIB_DEPTH),
-        .FMIB_ADDR_W    (FMIB_ADDR_W),
-        .FMIB_ROW_STRIDE(FMIB_ROW_STRIDE),
-        .WT_DEPTH       (WT_DEPTH),
-        .WT_ADDR_W      (WT_ADDR_W),
-        .WT_ROW_STRIDE  (WT_ROW_STRIDE),
-        .BIAS_DEPTH     (BIAS_DEPTH),
-        .BIAS_ADDR_W    (BIAS_ADDR_W),
-        .BIAS_ROW_STRIDE(BIAS_ROW_STRIDE),
-        .OB_DEPTH       (OB_DEPTH),
-        .OB_ADDR_W      (OB_ADDR_W),
-        .OB_ROW_STRIDE  (OB_ROW_STRIDE),
-        .AB_DEPTH       (AB_DEPTH),
-        .AB_ADDR_W      (AB_ADDR_W),
-        .AB_ROW_STRIDE  (AB_ROW_STRIDE),
-        .AB_H_ROW_STRIDE(AB_H_ROW_STRIDE),
-        .GELU_LUT_LOAD_W(GELU_LUT_LOAD_W)
+        .DATA_WIDTH       (DATA_WIDTH),
+        .ACC_WIDTH        (ACC_WIDTH),
+        .DIM_WIDTH        (DIM_WIDTH),
+        .BIAS_WIDTH       (BIAS_WIDTH),
+        .REQUANT_CHANNELS (REQUANT_CHANNELS),
+        .SA_DIM           (SA_DIM),
+        .LN_MAX_CHUNKS    (LN_MAX_CHUNKS),
+        .LN_PARAM_DEPTH   (LN_PARAM_DEPTH),
+        .LN_CHUNK_CNT_W   (LN_CHUNK_CNT_W),
+        .SM_VECTOR_DIM    (SM_VECTOR_DIM),
+        .SM_ROW_LEN_W     (SM_ROW_LEN_W),
+        .FMIB_DEPTH       (FMIB_DEPTH),
+        .FMIB_ADDR_W      (FMIB_ADDR_W),
+        .FMIB_ROW_STRIDE  (FMIB_ROW_STRIDE),
+        .WT_DEPTH         (WT_DEPTH),
+        .WT_ADDR_W        (WT_ADDR_W),
+        .WT_ROW_STRIDE    (WT_ROW_STRIDE),
+        .BIAS_DEPTH       (BIAS_DEPTH),
+        .BIAS_ADDR_W      (BIAS_ADDR_W),
+        .BIAS_ROW_STRIDE  (BIAS_ROW_STRIDE),
+        .OB_DEPTH         (OB_DEPTH),
+        .OB_ADDR_W        (OB_ADDR_W),
+        .OB_ROW_STRIDE    (OB_ROW_STRIDE),
+        .AB_DEPTH         (AB_DEPTH),
+        .AB_ADDR_W        (AB_ADDR_W),
+        .AB_ROW_STRIDE    (AB_ROW_STRIDE),
+        .AB_H_ROW_STRIDE  (AB_H_ROW_STRIDE),
+        .GELU_LUT_LOAD_W  (GELU_LUT_LOAD_W)
     ) u_processing_core (
         .clk                     (clk),
         .rst_n                   (rst_n),
@@ -445,23 +565,17 @@ module via_top #(
         .fmib_wr_row_addr        (fmib_wr_row_addr),
         .fmib_wr_col_addr        (fmib_wr_col_addr),
         .fmib_wr_data            (fmib_wr_data),
-
         .wt_wr_en                (wt_wr_en),
         .wt_wr_base_addr         (agu_wr_wt_base),
         .wt_wr_row_addr          (wt_wr_row_addr),
-        .wt_wr_col_addr          (wt_wr_col_addr),
         .wt_wr_data              (wt_wr_data),
-
         .bias_wr_en              (bias_wr_en),
-        .bias_wr_base_addr       (agu_wr_bias_base),
         .bias_wr_row_addr        (bias_wr_row_addr),
         .bias_wr_col_addr        (bias_wr_col_addr),
         .bias_wr_data            (bias_wr_data),
-
         .ln_param_wr_en          (ln_param_wr_en),
         .ln_param_wr_addr        (ln_param_wr_addr),
         .ln_param_wr_data        (ln_param_wr_data),
-
         .requant_param_wr_en     (requant_param_wr_en),
         .requant_param_wr_slot   (requant_param_wr_slot),
         .requant_param_wr_addr   (requant_param_wr_addr),
@@ -475,54 +589,54 @@ module via_top #(
         .agu_rd_fmib_resid_base  (agu_rd_fmib_resid_base),
         .agu_rd_fmib_mode        (agu_rd_fmib_mode),
         .agu_rd_fmib_resid_mode  (agu_rd_fmib_resid_mode),
-        .agu_rd_wt_base          (agu_rd_wt_base),
-        .agu_rd_wt_mode          (agu_rd_wt_mode),
-        .agu_rd_bias_base        (agu_rd_bias_base),
         .agu_rd_bias_row_addr    (agu_rd_bias_row_addr),
-        .agu_rd_bias_mode        (agu_rd_bias_mode),
         .agu_wr_ob_base          (agu_wr_ob_base),
         .agu_rd_ob_base_addr     (agu_rd_ob_base_addr),
-        .agu_rd_ob_base_addr_b   (agu_rd_ob_base_addr_b),
         .agu_rd_ob_row_addr      (agu_rd_ob_row_addr),
         .agu_rd_ob_col_addr      (agu_rd_ob_col_addr),
-        .agu_rd_ob_mode          (agu_rd_ob_mode),
-        .agu_wr_ab_base          (agu_wr_ab_base),
+        .agu_wr_ab_base          (pc_agu_wr_ab_base_q),
         .agu_wr_ab_row           (agu_wr_ab_row),
         .agu_wr_ab_col           (agu_wr_ab_col),
-        .agu_rd_ab_base_a        (agu_rd_ab_base_a),
-        .agu_rd_ab_base_b        (agu_rd_ab_base_b),
-        .agu_rd_ab_a_col_offset  (agu_rd_ab_a_col_offset),
-        .agu_rd_ab_b_col_offset  (agu_rd_ab_b_col_offset),
-        .agu_rd_ab_b_transpose   (agu_rd_ab_b_transpose),
+        .agu_wr_ab_col_offset    (pc_agu_wr_ab_col_offset_q),
+        .agu_rd_ab_base_a        (pc_agu_rd_ab_base_a_q),
+        .agu_rd_ab_base_b        (pc_agu_rd_ab_base_b_q),
+        .agu_rd_ab_a_col_offset  (pc_agu_rd_ab_a_col_offset_q),
+        .agu_rd_ab_b_col_offset  (pc_agu_rd_ab_b_col_offset_q),
+        .agu_rd_ab_b_transpose   (pc_agu_rd_ab_b_transpose_q),
         .agu_rd_ab_out_base      (agu_rd_ab_out_base),
         .agu_rd_ab_out_row       (ab_rd_row),
         .agu_rd_ab_out_col       (ab_rd_col),
-        .agu_rd_ab_mode_a        (agu_rd_ab_mode_a),
-        .agu_rd_ab_mode_b        (agu_rd_ab_mode_b),
+        .agu_rd_ab_mode_a        (pc_agu_rd_ab_mode_a_q),
+        .agu_rd_ab_mode_b        (pc_agu_rd_ab_mode_b_q),
         .agu_rd_ab_out_mode      (1'b0),
         .ab_out_data             (ab_rd_data),
 
         // Controller commands
-        .ctrl_sa_start           (ctrl_sa_start),
-        .ctrl_sa_m               (ctrl_sa_m),
-        .ctrl_sa_n               (ctrl_sa_n),
-        .ctrl_sa_k               (ctrl_sa_k),
-        .ctrl_si_mode            (ctrl_si_mode),
-        .ctrl_twa_mode           (ctrl_twa_mode),
-        .ctrl_ob_load_valid      (ctrl_ob_load_valid),
-        .ctrl_phase_id           (phase_id),
-        .ctrl_norm_stage_is_mlp  (ctrl_norm_stage_is_mlp),
-        .ctrl_nl_mode            (ctrl_nl_mode),
-        .ctrl_nl_valid           (ctrl_nl_valid),
-        .ctrl_sm_buf_write       (ctrl_sm_buf_write),
-        .ctrl_sm_buf_read_a      (ctrl_sm_buf_read_a),
-        .ctrl_wt_slot_valid      (ctrl_wt_slot_valid),
-        .ctrl_wt_slot0_col       (ctrl_wt_slot0_col),
-        .ctrl_wt_slot1_col       (ctrl_wt_slot1_col),
-        .wt_read_slot            (wt_read_slot),
-        .wt_read_active          (wt_read_active),
-        .sm_buf_first_tile_ready (sm_buf_first_tile_ready),
-        .sm_buf_full             (sm_buf_full),
+        .ctrl_sa_start                (ctrl_sa_start),
+        .ctrl_sa_m                    (pc_ctrl_sa_m_q),
+        .ctrl_sa_n                    (pc_ctrl_sa_n_q),
+        .ctrl_sa_k                    (pc_ctrl_sa_k_q),
+        .ctrl_si_mode                 (pc_ctrl_si_mode_q),
+        .ctrl_twa_add_bias            (pc_ctrl_twa_add_bias_q),
+        .ctrl_sa_output_enable        (pc_ctrl_sa_output_enable_q),
+        .ctrl_sa_a_unsigned           (pc_ctrl_sa_a_unsigned_q),
+        .ctrl_bias_row_from_sa        (pc_ctrl_bias_row_from_sa_q),
+        .ctrl_epilogue_post_bias_add  (pc_ctrl_epilogue_post_bias_add_q),
+        .ctrl_epilogue_residual_sel   (pc_ctrl_epilogue_residual_sel_q),
+        .ctrl_sa_out_write_ob         (pc_ctrl_sa_out_write_ob_q),
+        .ctrl_sa_out_write_fmib       (pc_ctrl_sa_out_write_fmib_q),
+        .ctrl_nl_mode                 (ctrl_nl_mode),
+        .ctrl_nl_valid                (ctrl_nl_valid),
+        .ctrl_pv_read_softmax_a       (ctrl_pv_read_softmax_a),
+        .ctrl_mmu_pv_read_softmax_a   (pc_ctrl_pv_read_softmax_a_q),
+        .ctrl_ab_wr_use_h_layout      (pc_ctrl_ab_wr_use_h_layout_q),
+        .ctrl_ab_rd_a_use_h_layout    (pc_ctrl_ab_rd_a_use_h_layout_q),
+        .ctrl_ab_rd_b_use_h_layout    (pc_ctrl_ab_rd_b_use_h_layout_q),
+        .ctrl_wt_slot_valid           (pc_ctrl_wt_slot_valid_q),
+        .ctrl_wt_slot0_col            (pc_ctrl_wt_slot0_col_q),
+        .ctrl_wt_slot1_col            (pc_ctrl_wt_slot1_col_q),
+        .wt_read_slot                 (wt_read_slot),
+        .wt_read_active               (wt_read_active),
 
         // Status back to controller
         .sa_busy                 (sa_busy),
@@ -532,35 +646,31 @@ module via_top #(
         .nl_out_valid            (nl_out_valid),
 
         // NL configuration
-        .ctrl_requant_slot_valid (ctrl_requant_slot_valid),
-        .ctrl_requant_slot0_phase(ctrl_requant_slot0_phase),
-        .ctrl_requant_slot1_phase(ctrl_requant_slot1_phase),
-        .ctrl_requant_slot0_row_base(ctrl_requant_slot0_row_base),
-        .ctrl_requant_slot1_row_base(ctrl_requant_slot1_row_base),
-        .requant_req_row_base    (requant_req_row_base),
-        .requant_read_slot       (requant_read_slot),
-        .requant_read_active     (requant_read_active),
-        .ctrl_residual_enable    (cfg_residual_enable),
-        .ctrl_residual_a_multiplier(cfg_residual_a_multiplier),
-        .ctrl_residual_a_shift   (cfg_residual_a_shift),
-        .ctrl_residual_a_zero_point(cfg_residual_a_zero_point),
-        .ctrl_residual_b_multiplier(cfg_residual_b_multiplier),
-        .ctrl_residual_b_shift   (cfg_residual_b_shift),
-        .ctrl_residual_b_zero_point(cfg_residual_b_zero_point),
-        .ctrl_residual_out_zero_point(cfg_residual_out_zero_point),
-        .ctrl_ln_num_chunks      (cfg_ln_num_chunks),
-        .ctrl_ln1_z_x            (cfg_ln1_z_x),
-        .ctrl_ln1_z_y            (cfg_ln1_z_y),
-        .ctrl_ln1_n_gamma        (cfg_ln1_n_gamma),
-        .ctrl_ln2_z_x            (cfg_ln2_z_x),
-        .ctrl_ln2_z_y            (cfg_ln2_z_y),
-        .ctrl_ln2_n_gamma        (cfg_ln2_n_gamma),
-        .ctrl_am_start_mat       (ctrl_am_start_mat),
-        .ctrl_am_use_shift_win   (cfg_am_use_shift_win),
-        .ctrl_am_is_last_row_win (cfg_am_is_last_row_win),
-        .ctrl_am_is_last_col_win (cfg_am_is_last_col_win),
-        .ctrl_softmax_input_scale_m(cfg_softmax_input_scale_m),
-        .ctrl_softmax_input_scale_shift(cfg_softmax_input_scale_shift)
+        .ctrl_requant_slot_valid        (pc_ctrl_requant_slot_valid_q),
+        .ctrl_requant_slot_active       (pc_ctrl_requant_slot_active_q),
+        .ctrl_requant_slot0_row_base    (pc_ctrl_requant_slot0_row_base_q),
+        .ctrl_requant_slot1_row_base    (pc_ctrl_requant_slot1_row_base_q),
+        .requant_req_row_base           (requant_req_row_base),
+        .requant_read_slot              (requant_read_slot),
+        .requant_read_active            (requant_read_active),
+        .ctrl_residual_enable           (cfg_residual_enable),
+        .ctrl_residual_a_multiplier     (cfg_residual_a_multiplier),
+        .ctrl_residual_a_shift          (cfg_residual_a_shift),
+        .ctrl_residual_a_zero_point     (cfg_residual_a_zero_point),
+        .ctrl_residual_b_multiplier     (cfg_residual_b_multiplier),
+        .ctrl_residual_b_shift          (cfg_residual_b_shift),
+        .ctrl_residual_b_zero_point     (cfg_residual_b_zero_point),
+        .ctrl_residual_out_zero_point   (cfg_residual_out_zero_point),
+        .ctrl_ln_num_chunks             (cfg_ln_num_chunks),
+        .ctrl_ln_z_x                    (ln_z_x_sel),
+        .ctrl_ln_z_y                    (ln_z_y_sel),
+        .ctrl_ln_n_gamma                (ln_n_gamma_sel),
+        .ctrl_am_start_mat              (ctrl_am_start_mat),
+        .ctrl_am_use_shift_win          (cfg_am_use_shift_win),
+        .ctrl_am_is_last_row_win        (cfg_am_is_last_row_win),
+        .ctrl_am_is_last_col_win        (cfg_am_is_last_col_win),
+        .ctrl_softmax_input_scale_m     (cfg_softmax_input_scale_m),
+        .ctrl_softmax_input_scale_shift (cfg_softmax_input_scale_shift)
     );
 
 endmodule

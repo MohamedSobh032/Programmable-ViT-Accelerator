@@ -89,7 +89,7 @@ class Config:
     data_width: int = 8
     acc_width: int = 32
     bias_width: int = 32
-    sa_dim: int = 16
+    sa_dim: int = 8
     window_size: int = WINDOW_SIZE
     m_dim: int = WINDOW_SIZE * WINDOW_SIZE
     c_dim: int = 96

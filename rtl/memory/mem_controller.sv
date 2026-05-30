@@ -137,8 +137,6 @@ module mem_controller #(
     logic                       mru_buf_wr_en;
     logic [BUF_ADDR_W-1:0]     mru_buf_wr_addr;
     logic [AXI_DATA_W-1:0]     mru_buf_wr_data;
-    logic                       mru_buf_wr_en_q;
-    logic [AXI_DATA_W-1:0]     mru_buf_wr_data_q;
     logic [1:0]                mru_err_rresp;
 
     // =========================================================================
@@ -193,17 +191,6 @@ module mem_controller #(
     assign xfer_busy = mru_busy | mwu_busy;
     assign xfer_err  = {mwu_err_bresp, mru_err_rresp};
 
-    always_ff @(posedge clk) begin
-        if (!rst_n || soft_reset) begin
-            mru_buf_wr_en_q   <= 1'b0;
-            mru_buf_wr_data_q <= '0;
-        end else begin
-            mru_buf_wr_en_q <= mru_buf_wr_en;
-            if (mru_buf_wr_en)
-                mru_buf_wr_data_q <= mru_buf_wr_data;
-        end
-    end
-
     // ── Strap pulses to buffer_subsystem ────────────────────────────────────
     // unpack_start fires when an MRU xfer launches (DMA→compute: unpack AXI
     // beats into SA_DIM-wide BRAM rows).
@@ -226,21 +213,21 @@ module mem_controller #(
     always_comb begin
         // Default: all buffer writes disabled
         buf_act_a_wr_en   = 1'b0;
-        buf_act_a_wr_data = mru_buf_wr_data_q;
+        buf_act_a_wr_data = mru_buf_wr_data;
 
         buf_wt_a_wr_en    = 1'b0;
-        buf_wt_a_wr_data  = mru_buf_wr_data_q;
+        buf_wt_a_wr_data  = mru_buf_wr_data;
 
         buf_bias_a_wr_en  = 1'b0;
-        buf_bias_a_wr_data= mru_buf_wr_data_q;
+        buf_bias_a_wr_data= mru_buf_wr_data;
 
         case (xfer_type_r)
-            3'b000:  buf_act_a_wr_en  = mru_buf_wr_en_q;  // MRU → FMIB
-            3'b001:  buf_wt_a_wr_en   = mru_buf_wr_en_q;  // MRU → WT
-            3'b010:  buf_bias_a_wr_en = mru_buf_wr_en_q;  // MRU → BIAS
-            3'b011:  buf_wt_a_wr_en   = mru_buf_wr_en_q;  // MRU → LN params (via WT channel)
-            3'b101:  buf_wt_a_wr_en   = mru_buf_wr_en_q;  // MRU → requant params (via WT channel)
-            3'b110:  buf_wt_a_wr_en   = mru_buf_wr_en_q;  // MRU → GELU LUT (via WT channel)
+            3'b000:  buf_act_a_wr_en  = mru_buf_wr_en;  // MRU → FMIB
+            3'b001:  buf_wt_a_wr_en   = mru_buf_wr_en;  // MRU → WT
+            3'b010:  buf_bias_a_wr_en = mru_buf_wr_en;  // MRU → BIAS
+            3'b011:  buf_wt_a_wr_en   = mru_buf_wr_en;  // MRU → LN params (via WT channel)
+            3'b101:  buf_wt_a_wr_en   = mru_buf_wr_en;  // MRU → requant params (via WT channel)
+            3'b110:  buf_wt_a_wr_en   = mru_buf_wr_en;  // MRU → GELU LUT (via WT channel)
             default: ;  // 3'b100 = MWU write transfer, MRU not used
         endcase
     end

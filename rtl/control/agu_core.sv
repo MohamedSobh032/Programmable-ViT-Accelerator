@@ -1,4 +1,4 @@
-module agu_core #(
+(* keep_hierarchy = "soft" *) module agu_core #(
     parameter int FMIB_ADDR_W,
     parameter int WT_ADDR_W,
     parameter int BIAS_ADDR_W,
@@ -7,6 +7,7 @@ module agu_core #(
 
     parameter int DIM_WIDTH      = 16,
     parameter int SA_DIM         = 16,
+    parameter int AB_ROW_STRIDE  = SA_DIM,
 
     // ---- Memory map ---- //
     // Feature Map Input Buffer : holds the original input X
@@ -41,12 +42,8 @@ module agu_core #(
 ) (
     // Phase id (mirrors controller_core encoding)
     input  logic [3:0]                 phase_id,
-    input  logic [3:0]                 mem_target_phase,
-    input  logic                       wt_rd_slot,
     input  logic                       wt_wr_slot,
     input  logic [DIM_WIDTH-1:0]       active_head_col,
-    input  logic [DIM_WIDTH-1:0]       active_head_id,
-    input  logic                       norm_stage_is_mlp,
 
     // NL row/col addresses sourced from controller_core. Element units;
     // column counters are multiples of SA_DIM. The AGU is a pure
@@ -62,22 +59,17 @@ module agu_core #(
     output logic [FMIB_ADDR_W-1:0]     agu_rd_fmib_resid_base,
     output logic                       agu_rd_fmib_mode,
     output logic                       agu_rd_fmib_resid_mode,
-    output logic [WT_ADDR_W-1:0]       agu_rd_wt_base,
-    output logic                       agu_rd_wt_mode,
-    output logic [BIAS_ADDR_W-1:0]     agu_rd_bias_base,
     output logic [BIAS_ADDR_W-1:0]     agu_rd_bias_row_addr,
-    output logic                       agu_rd_bias_mode,
 
     output logic [OB_ADDR_W-1:0]       agu_wr_ob_base,
     output logic [OB_ADDR_W-1:0]       agu_rd_ob_base_addr,
-    output logic [OB_ADDR_W-1:0]       agu_rd_ob_base_addr_b,
     output logic [OB_ADDR_W-1:0]       agu_rd_ob_row_addr,
     output logic [OB_ADDR_W-1:0]       agu_rd_ob_col_addr,
-    output logic                       agu_rd_ob_mode,
 
     output logic [AB_ADDR_W-1:0]       agu_wr_ab_base,
     output logic [AB_ADDR_W-1:0]       agu_wr_ab_row,
     output logic [AB_ADDR_W-1:0]       agu_wr_ab_col,
+    output logic [AB_ADDR_W-1:0]       agu_wr_ab_col_offset,
 
     output logic [AB_ADDR_W-1:0]       agu_rd_ab_base_a,
     output logic [AB_ADDR_W-1:0]       agu_rd_ab_base_b,
@@ -90,7 +82,6 @@ module agu_core #(
     // ---- Write base addresses (DMA destination) ----
     // Driven by phase_id so the DMA engine writes into the correct buffer slot.
     output logic [WT_ADDR_W-1:0]       agu_wr_wt_base,
-    output logic [BIAS_ADDR_W-1:0]     agu_wr_bias_base,
     // FMIB write base : always the single X slot.
     output logic [FMIB_ADDR_W-1:0]     agu_wr_fmib_base,
     // AB read base for host readback : always the final output slot.
@@ -103,6 +94,9 @@ module agu_core #(
     localparam logic MODE_COL = 1'b1;
     localparam int RPB_ROW_WORDS = (SM_VECTOR_DIM + SA_DIM - 1) / SA_DIM;
     localparam int RPB_HEAD_WORDS = SM_VECTOR_DIM * RPB_ROW_WORDS;
+    localparam int SCORE_ROW_WORDS = (SM_VECTOR_DIM + SA_DIM - 1) / SA_DIM;
+    localparam int SCORE_COL_SPAN  = SCORE_ROW_WORDS * SA_DIM;
+    localparam int SCORE_COL_BASE  = (AB_ROW_STRIDE > SCORE_COL_SPAN) ? (AB_ROW_STRIDE - SCORE_COL_SPAN) : 0;
 
     always_comb begin
         // FMIB read base : original X (used by the pre-attention OB prefill)
@@ -112,25 +106,18 @@ module agu_core #(
         agu_rd_fmib_mode       = MODE_ROW;
         agu_rd_fmib_resid_mode = MODE_ROW;
 
-        agu_rd_wt_base          = wt_rd_slot ? WT_ADDR_W'(WT_SLOT_DEPTH) : '0;
-        agu_rd_wt_mode          = MODE_ROW;
-        agu_rd_bias_base        = '0;
         agu_rd_bias_row_addr    = '0;
-        agu_rd_bias_mode        = MODE_ROW;
 
         // OB write/read : scratch slot at OB_BASE. Post-PROJ retained
         // attention output is kept in FMIB, so OB_ATTN_BASE is unused.
         agu_wr_ob_base       = OB_ADDR_W'(OB_BASE);
         agu_rd_ob_base_addr  = OB_ADDR_W'(OB_BASE);
-        agu_rd_ob_base_addr_b = OB_ADDR_W'(OB_BASE);
         agu_rd_ob_row_addr   = OB_ADDR_W'(nl_in_row);
         agu_rd_ob_col_addr   = OB_ADDR_W'(nl_in_col);
-        agu_rd_ob_mode       = MODE_ROW;
 
         // WT / BIAS write bases : mirror read bases so the DMA engine
         // writes the incoming matrix into the same slot the SA will read from.
         agu_wr_wt_base   = wt_wr_slot ? WT_ADDR_W'(WT_SLOT_DEPTH) : '0;
-        agu_wr_bias_base = '0;
         // FMIB write base : X is always stored at the single FMIB_X_BASE slot.
         agu_wr_fmib_base = FMIB_ADDR_W'(FMIB_X_BASE);
         // AB host-readback base : final block output always lives at AB_OUT_BASE.
@@ -140,6 +127,7 @@ module agu_core #(
         agu_wr_ab_base = '0;
         agu_wr_ab_row  = AB_ADDR_W'(nl_out_row);
         agu_wr_ab_col  = AB_ADDR_W'(nl_out_col);
+        agu_wr_ab_col_offset = '0;
 
         // AB read ports A/B : SA-fed with narrow head/transpose modifiers.
         agu_rd_ab_base_a          = '0;
@@ -166,6 +154,7 @@ module agu_core #(
             P_S : begin
                 agu_rd_bias_row_addr  = BIAS_ADDR_W'(nl_in_row);
                 agu_wr_ab_base        = AB_ADDR_W'(AB_S_BASE);
+                agu_wr_ab_col_offset  = AB_ADDR_W'(SCORE_COL_BASE);
                 agu_rd_ab_base_a      = AB_ADDR_W'(AB_Q_BASE);
                 agu_rd_ab_base_b      = AB_ADDR_W'(AB_K_BASE);
                 agu_rd_ab_a_col_offset = AB_ADDR_W'(active_head_col);
@@ -175,9 +164,10 @@ module agu_core #(
             end
             P_V : begin
                 agu_wr_ab_base        = AB_ADDR_W'(AB_Z_BASE);
-                agu_wr_ab_col         = AB_ADDR_W'(active_head_col + nl_out_col);
+                agu_wr_ab_col_offset  = AB_ADDR_W'(active_head_col);
                 agu_rd_ab_base_a      = AB_ADDR_W'(AB_S_BASE);
                 agu_rd_ab_base_b      = AB_ADDR_W'(AB_V_BASE);
+                agu_rd_ab_a_col_offset = AB_ADDR_W'(SCORE_COL_BASE);
                 agu_rd_ab_b_col_offset = AB_ADDR_W'(active_head_col);
             end
             P_PROJ : begin
@@ -197,8 +187,6 @@ module agu_core #(
             default : begin
             end
         endcase
-
-        agu_wr_bias_base = '0;
     end
 
 endmodule

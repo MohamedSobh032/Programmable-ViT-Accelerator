@@ -30,8 +30,6 @@ module controller_core #(
     input  logic                          sa_res_last,
     input  logic                          nl_busy,
     input  logic                          nl_out_valid,
-    input  logic                          sm_buf_first_tile_ready,
-    input  logic                          sm_buf_full,
     input  logic                          wt_read_slot,
     input  logic                          wt_read_active,
     input  logic [DIM_WIDTH-1:0]          requant_req_row_base,
@@ -58,16 +56,27 @@ module controller_core #(
     output logic [DIM_WIDTH-1:0]          ctrl_sa_n,
     output logic [DIM_WIDTH-1:0]          ctrl_sa_k,
     output logic [1:0]                    ctrl_si_mode,
-    output logic [1:0]                    ctrl_twa_mode,
-    output logic                          ctrl_ob_load_valid,
+    output logic                          ctrl_twa_add_bias,
     output logic [2:0]                    ctrl_nl_mode,
     output logic                          ctrl_nl_valid,
+    output logic                          ctrl_pv_read_softmax_a,
+    output logic                          ctrl_sa_output_enable,
+    output logic                          ctrl_sa_a_unsigned,
+    output logic                          ctrl_bias_row_from_sa,
+    output logic                          ctrl_ab_wr_use_h_layout,
+    output logic                          ctrl_ab_rd_a_use_h_layout,
+    output logic                          ctrl_ab_rd_b_use_h_layout,
+    output logic                          ctrl_epilogue_post_bias_add,
+    output logic [1:0]                    ctrl_epilogue_residual_sel,
+    output logic                          ctrl_sa_out_write_ob,
+    output logic                          ctrl_sa_out_write_fmib,
     output logic                          ctrl_am_start_mat,
     output logic [1:0]                    ctrl_wt_slot_valid,
     output logic [DIM_WIDTH-1:0]          ctrl_wt_slot0_col,
     output logic [DIM_WIDTH-1:0]          ctrl_wt_slot1_col,
     output logic                          ctrl_wt_wr_slot,
     output logic [1:0]                    ctrl_requant_slot_valid,
+    output logic [1:0]                    ctrl_requant_slot_active,
     output logic [3:0]                    ctrl_requant_slot0_phase,
     output logic [3:0]                    ctrl_requant_slot1_phase,
     output logic [DIM_WIDTH-1:0]          ctrl_requant_slot0_row_base,
@@ -89,9 +98,13 @@ module controller_core #(
 
     import controller_core_pkg::*;
 
+    localparam logic [DIM_WIDTH-1:0] PS_SM_LAST_COL = DIM_WIDTH'((SM_VECTOR_DIM > SA_DIM) ? (((SM_VECTOR_DIM - 1) / SA_DIM) * SA_DIM) : 0);
+    localparam logic [DIM_WIDTH-1:0] PS_SA_DIM_MASK = DIM_WIDTH'(SA_DIM - 1);
+
     logic [3:0] state, next_state;
     assign phase_id = state;
     logic       phase_change;
+    logic       nl_tracker_phase_clear;
     logic       sa_phase_done;
 
     logic       wt_load_done;      // 1-cycle pulse: WT matrix load finished
@@ -104,24 +117,61 @@ module controller_core #(
     logic       nl_phase_done;
     logic       sa_writeback_done;
     logic [3:0] prefetched_ln_phase;
+    logic [DIM_WIDTH-1:0] ps_score_write_m_base_q;
+    logic [DIM_WIDTH-1:0] ps_score_write_col_q;
+    logic [DIM_WIDTH-1:0] ps_score_write_local_row_q;
+    logic [DIM_WIDTH-1:0] ps_query_m_base;
+    logic [DIM_WIDTH-1:0] ps_query_local_row;
+    logic                 ps_score_write_last_row;
+    logic                 softmax_score_available;
 
     logic [DIM_WIDTH-1:0] cfg_num_heads_eff;
     logic [DIM_WIDTH-1:0] cfg_head_dim_eff;
     logic                 last_head;
     logic                 norm_stage_is_mlp;
-    logic                 pre_attn_ob_fill_active;
-    logic [1:0]           pre_attn_ob_fill_settle_ctr;
 
     assign ctrl_norm_stage_is_mlp = norm_stage_is_mlp;
+    assign ctrl_requant_slot_active[0] = ctrl_requant_slot_valid[0] && (ctrl_requant_slot0_phase == state);
+    assign ctrl_requant_slot_active[1] = ctrl_requant_slot_valid[1] && (ctrl_requant_slot1_phase == state);
 
     assign cfg_num_heads_eff = (cfg_num_heads == '0) ? DIM_WIDTH'(1) : cfg_num_heads;
     assign cfg_head_dim_eff  = (cfg_head_dim  == '0) ? cfg_C         : cfg_head_dim;
     assign last_head         = ((active_head_id + DIM_WIDTH'(1)) >= cfg_num_heads_eff);
+    assign ps_query_m_base = ctrl_nl_in_row & ~PS_SA_DIM_MASK;
+    assign ps_query_local_row = ctrl_nl_in_row & PS_SA_DIM_MASK;
+    assign ps_score_write_last_row = ((ps_score_write_m_base_q + ps_score_write_local_row_q + DIM_WIDTH'(1)) >= cfg_M)
+                                  || (ps_score_write_local_row_q == PS_SA_DIM_MASK);
+    assign softmax_score_available = (state == P_S) && ((ps_query_m_base < ps_score_write_m_base_q)
+                                   || ((ps_query_m_base == ps_score_write_m_base_q)
+                                    && ((ctrl_nl_in_col < ps_score_write_col_q)
+                                     || ((ctrl_nl_in_col == ps_score_write_col_q)
+                                      && (ps_query_local_row < ps_score_write_local_row_q)))));
+
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset || phase_change) begin
+            ps_score_write_m_base_q <= '0;
+            ps_score_write_col_q <= '0;
+            ps_score_write_local_row_q <= '0;
+        end else if (state == P_S) begin
+            if (sa_res_valid) begin
+                if (ps_score_write_last_row) begin
+                    ps_score_write_local_row_q <= '0;
+                    if (ps_score_write_col_q >= PS_SM_LAST_COL) begin
+                        ps_score_write_col_q <= '0;
+                        ps_score_write_m_base_q <= ps_score_write_m_base_q + DIM_WIDTH'(SA_DIM);
+                    end else begin
+                        ps_score_write_col_q <= ps_score_write_col_q + DIM_WIDTH'(SA_DIM);
+                    end
+                end else begin
+                    ps_score_write_local_row_q <= ps_score_write_local_row_q + 1'b1;
+                end
+            end
+        end
+    end
 
     logic                      nl_in_done;
     logic                      nl_out_done;
     logic [3:0]                mem_state;
-    logic pre_attn_ob_fill_last;
 
     controller_phase_fsm u_phase_fsm (
         .clk               (clk),
@@ -134,13 +184,13 @@ module controller_core #(
         .sa_phase_done     (sa_phase_done),
         .sa_writeback_done (sa_writeback_done),
         .nl_phase_done     (nl_phase_done),
-        .sm_buf_first_tile_ready(sm_buf_first_tile_ready),
         .last_head         (last_head),
         .norm_stage_is_mlp (norm_stage_is_mlp),
         .writeback_done    (writeback_done),
         .state             (state),
         .next_state        (next_state),
         .phase_change      (phase_change),
+        .nl_tracker_phase_clear(nl_tracker_phase_clear),
         .busy              (busy),
         .done              (done)
     );
@@ -171,13 +221,10 @@ module controller_core #(
         .requant_slot1_row_base   (ctrl_requant_slot1_row_base),
         .prefetched_ln_phase      (prefetched_ln_phase),
         .cfg_head_dim_eff         (cfg_head_dim_eff),
-        .pre_attn_ob_fill_last    (pre_attn_ob_fill_last),
         .sa_phase_done            (sa_phase_done),
         .active_head_id           (active_head_id),
         .active_head_col          (active_head_col),
         .norm_stage_is_mlp        (norm_stage_is_mlp),
-        .pre_attn_ob_fill_active  (pre_attn_ob_fill_active),
-        .pre_attn_ob_fill_settle_ctr(pre_attn_ob_fill_settle_ctr),
         .ln_load_pending          (ln_load_pending),
         .ctrl_sa_start            (ctrl_sa_start),
         .ctrl_am_start_mat        (ctrl_am_start_mat)
@@ -192,18 +239,15 @@ module controller_core #(
         .clk                     (clk),
         .rst_n                   (rst_n),
         .soft_reset              (soft_reset),
-        .phase_id                (state),
-        .phase_change            (phase_change),
+        .next_phase_id           (next_state),
+        .nl_tracker_phase_clear  (nl_tracker_phase_clear),
         .cfg_M                   (cfg_M),
         .cfg_C                   (cfg_C),
         .cfg_C_mlp               (cfg_C_mlp),
         .cfg_head_dim_eff        (cfg_head_dim_eff),
         .cfg_ln_num_chunks       (cfg_ln_num_chunks),
-        .pre_attn_ob_fill_active (pre_attn_ob_fill_active),
         .ctrl_nl_valid           (ctrl_nl_valid),
-        .ctrl_ob_load_valid      (ctrl_ob_load_valid),
         .nl_out_valid            (nl_out_valid),
-        .pre_attn_ob_fill_last   (pre_attn_ob_fill_last),
         .nl_in_done              (nl_in_done),
         .nl_out_done             (nl_out_done),
         .nl_in_row               (ctrl_nl_in_row),
@@ -215,83 +259,89 @@ module controller_core #(
     // NL phase fully complete : all expected output beats captured AND the
     // NL block is no longer busy (drains stale work even after the last beat).
     assign nl_phase_done      = is_nl_phase(state) && nl_out_done && !nl_busy;
-    assign sa_writeback_done  = (is_sa_stream_nl_phase(state) || (state == P_S))
-                              && nl_out_done && !nl_busy;
+    assign sa_writeback_done  = (is_sa_stream_nl_phase(state) || (state == P_S)) && nl_out_done && !nl_busy;
 
     controller_phase_decode #(
         .DIM_WIDTH (DIM_WIDTH)
     ) u_phase_decode (
-        .state                    (state),
-        .cfg_M                    (cfg_M),
-        .cfg_C                    (cfg_C),
-        .cfg_C_mlp                (cfg_C_mlp),
-        .cfg_head_dim_eff         (cfg_head_dim_eff),
-        .cfg_use_relu             (cfg_use_relu),
-        .sa_phase_done            (sa_phase_done),
-        .sa_res_last              (sa_res_last),
-        .sa_busy                  (sa_busy),
-        .sa_res_valid             (sa_res_valid),
-        .nl_busy                  (nl_busy),
-        .sm_buf_full              (sm_buf_full),
-        .nl_in_done               (nl_in_done),
-        .pre_attn_ob_fill_active  (pre_attn_ob_fill_active),
-        .pre_attn_ob_fill_settle_ctr(pre_attn_ob_fill_settle_ctr),
-        .ln_load_pending          (ln_load_pending),
-        .ctrl_ob_load_valid       (ctrl_ob_load_valid),
-        .ctrl_nl_valid            (ctrl_nl_valid),
-        .ctrl_sa_m                (ctrl_sa_m),
-        .ctrl_sa_n                (ctrl_sa_n),
-        .ctrl_sa_k                (ctrl_sa_k),
-        .ctrl_si_mode             (ctrl_si_mode),
-        .ctrl_twa_mode            (ctrl_twa_mode),
-        .ctrl_nl_mode             (ctrl_nl_mode)
+        .state                       (state),
+        .cfg_M                       (cfg_M),
+        .cfg_C                       (cfg_C),
+        .cfg_C_mlp                   (cfg_C_mlp),
+        .cfg_head_dim_eff            (cfg_head_dim_eff),
+        .cfg_use_relu                (cfg_use_relu),
+        .sa_phase_done               (sa_phase_done),
+        .sa_res_last                 (sa_res_last),
+        .sa_res_valid                (sa_res_valid),
+        .softmax_score_available     (softmax_score_available),
+        .nl_busy                     (nl_busy),
+        .nl_in_done                  (nl_in_done),
+        .ln_load_pending             (ln_load_pending),
+        .ctrl_nl_valid               (ctrl_nl_valid),
+        .ctrl_sa_m                   (ctrl_sa_m),
+        .ctrl_sa_n                   (ctrl_sa_n),
+        .ctrl_sa_k                   (ctrl_sa_k),
+        .ctrl_si_mode                (ctrl_si_mode),
+        .ctrl_twa_add_bias           (ctrl_twa_add_bias),
+        .ctrl_nl_mode                (ctrl_nl_mode),
+        .ctrl_pv_read_softmax_a      (ctrl_pv_read_softmax_a),
+        .ctrl_sa_output_enable       (ctrl_sa_output_enable),
+        .ctrl_sa_a_unsigned          (ctrl_sa_a_unsigned),
+        .ctrl_bias_row_from_sa       (ctrl_bias_row_from_sa),
+        .ctrl_ab_wr_use_h_layout     (ctrl_ab_wr_use_h_layout),
+        .ctrl_ab_rd_a_use_h_layout   (ctrl_ab_rd_a_use_h_layout),
+        .ctrl_ab_rd_b_use_h_layout   (ctrl_ab_rd_b_use_h_layout),
+        .ctrl_epilogue_post_bias_add (ctrl_epilogue_post_bias_add),
+        .ctrl_epilogue_residual_sel  (ctrl_epilogue_residual_sel),
+        .ctrl_sa_out_write_ob        (ctrl_sa_out_write_ob),
+        .ctrl_sa_out_write_fmib      (ctrl_sa_out_write_fmib)
     );
 
     controller_dma_sequencer #(
         .DIM_WIDTH (DIM_WIDTH),
         .SA_DIM    (SA_DIM)
     ) u_dma_sequencer (
-        .clk                  (clk),
-        .rst_n                (rst_n),
-        .soft_reset           (soft_reset),
-        .phase_change         (phase_change),
-        .state                (state),
-        .next_state           (next_state),
-        .cfg_M                (cfg_M),
-        .cfg_C                (cfg_C),
-        .cfg_C_mlp            (cfg_C_mlp),
-        .cfg_head_dim         (cfg_head_dim_eff),
-        .cfg_new_block        (cfg_new_block),
-        .wt_read_slot         (wt_read_slot),
-        .wt_read_active       (wt_read_active),
-        .requant_req_row_base (requant_req_row_base),
-        .requant_read_slot    (requant_read_slot),
-        .requant_read_active  (requant_read_active),
-        .xfer_done            (xfer_done),
-        .xfer_busy            (xfer_busy),
-        .xfer_start           (xfer_start),
-        .xfer_type            (xfer_type),
-        .wt_load_done         (wt_load_done),
-        .bias_load_done       (bias_load_done),
-        .ln_load_done         (ln_load_done),
-        .requant_load_done    (requant_load_done),
-        .fmib_load_done       (fmib_load_done),
-        .writeback_done       (writeback_done),
-        .prefetched_ln_phase  (prefetched_ln_phase),
-        .wt_slot_valid        (ctrl_wt_slot_valid),
-        .wt_slot0_col         (ctrl_wt_slot0_col),
-        .wt_slot1_col         (ctrl_wt_slot1_col),
-        .wt_wr_slot           (ctrl_wt_wr_slot),
-        .requant_slot_valid   (ctrl_requant_slot_valid),
-        .requant_slot0_phase  (ctrl_requant_slot0_phase),
-        .requant_slot1_phase  (ctrl_requant_slot1_phase),
-        .requant_slot0_row_base(ctrl_requant_slot0_row_base),
-        .requant_slot1_row_base(ctrl_requant_slot1_row_base),
-        .requant_wr_slot      (ctrl_requant_wr_slot),
-        .mem_wt_tile_col      (ctrl_mem_wt_tile_col),
-        .mem_requant_row_base (ctrl_mem_requant_row_base),
-        .mem_state_dbg        (mem_state),
-        .mem_target_phase_out (mem_target_phase_out)
+        .clk                    (clk),
+        .rst_n                  (rst_n),
+        .soft_reset             (soft_reset),
+        .phase_change           (phase_change),
+        .state                  (state),
+        .next_state             (next_state),
+        .cfg_M                  (cfg_M),
+        .cfg_C                  (cfg_C),
+        .cfg_C_mlp              (cfg_C_mlp),
+        .cfg_head_dim           (cfg_head_dim_eff),
+        .cfg_new_block          (cfg_new_block),
+        .wt_read_slot           (wt_read_slot),
+        .wt_read_active         (wt_read_active),
+        .requant_req_row_base   (requant_req_row_base),
+        .requant_read_slot      (requant_read_slot),
+        .requant_read_active    (requant_read_active),
+        .xfer_done              (xfer_done),
+        .xfer_busy              (xfer_busy),
+        .xfer_start             (xfer_start),
+        .xfer_type              (xfer_type),
+        .wt_load_done           (wt_load_done),
+        .bias_load_done         (bias_load_done),
+        .ln_load_done           (ln_load_done),
+        .requant_load_done      (requant_load_done),
+        .fmib_load_done         (fmib_load_done),
+        .writeback_done         (writeback_done),
+        .prefetched_ln_phase    (prefetched_ln_phase),
+        .wt_slot_valid          (ctrl_wt_slot_valid),
+        .wt_slot0_col           (ctrl_wt_slot0_col),
+        .wt_slot1_col           (ctrl_wt_slot1_col),
+        .wt_wr_slot             (ctrl_wt_wr_slot),
+        .requant_slot_valid     (ctrl_requant_slot_valid),
+        .requant_slot0_phase    (ctrl_requant_slot0_phase),
+        .requant_slot1_phase    (ctrl_requant_slot1_phase),
+        .requant_slot0_row_base (ctrl_requant_slot0_row_base),
+        .requant_slot1_row_base (ctrl_requant_slot1_row_base),
+        .requant_wr_slot        (ctrl_requant_wr_slot),
+        .mem_wt_tile_col        (ctrl_mem_wt_tile_col),
+        .mem_requant_row_base   (ctrl_mem_requant_row_base),
+        .mem_state_dbg          (mem_state),
+        .mem_target_phase_out   (mem_target_phase_out)
     );
 
 endmodule

@@ -70,7 +70,6 @@ module tb_processing_core;
     logic                          wt_wr_en;
     logic [WT_ADDR_W-1:0]          wt_wr_base_addr;
     logic [WT_ADDR_W-1:0]          wt_wr_row_addr;
-    logic [WT_ADDR_W-1:0]          wt_wr_col_addr;
     logic signed [DATA_WIDTH-1:0]  wt_wr_data [SA_DIM];
 
     // Bias write
@@ -183,7 +182,6 @@ module tb_processing_core;
         .wt_wr_en               (wt_wr_en),
         .wt_wr_base_addr        (wt_wr_base_addr),
         .wt_wr_row_addr         (wt_wr_row_addr),
-        .wt_wr_col_addr         (wt_wr_col_addr),
         .wt_wr_data             (wt_wr_data),
         .bias_wr_en             (bias_wr_en),
         .bias_wr_base_addr      (bias_wr_base_addr),
@@ -312,7 +310,6 @@ module tb_processing_core;
         wt_wr_en                = 0;
         wt_wr_base_addr         = 0;
         wt_wr_row_addr          = 0;
-        wt_wr_col_addr          = 0;
         bias_wr_en              = 0;
         bias_wr_base_addr       = 0;
         bias_wr_row_addr        = 0;
@@ -399,7 +396,6 @@ module tb_processing_core;
                 wt_wr_en        <= 1'b1;
                 wt_wr_base_addr <= '0;
                 wt_wr_row_addr  <= WT_ADDR_W'(r);
-                wt_wr_col_addr  <= WT_ADDR_W'(cw * SA_DIM);
                 for (int i = 0; i < SA_DIM; i++)
                     wt_wr_data[i] <= signed'(mem_b[r*N_DIM + cw*SA_DIM + i]);
                 @(posedge clk);

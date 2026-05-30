@@ -31,8 +31,6 @@ module controller_phase_context #(
     output logic [DIM_WIDTH-1:0]      active_head_id,
     output logic [DIM_WIDTH-1:0]      active_head_col,
     output logic                      norm_stage_is_mlp,
-    output logic                      pre_attn_ob_fill_active,
-    output logic [1:0]                pre_attn_ob_fill_settle_ctr,
     output logic                      ln_load_pending,
     output logic                      ctrl_sa_start,
     output logic                      ctrl_am_start_mat
@@ -169,26 +167,6 @@ module controller_phase_context #(
             norm_stage_is_mlp <= 1'b0;
         end else if (entering_norm1_from_proj) begin
             norm_stage_is_mlp <= 1'b1;
-        end
-    end
-
-    always_ff @(posedge clk) begin
-        if (!rst_n || soft_reset) begin
-            pre_attn_ob_fill_active <= 1'b0;
-        end else if (entering_norm1_from_fmib) begin
-            pre_attn_ob_fill_active <= 1'b1;
-        end else if (pre_attn_ob_fill_last || phase_change) begin
-            pre_attn_ob_fill_active <= 1'b0;
-        end
-    end
-
-    always_ff @(posedge clk) begin
-        if (!rst_n || soft_reset) begin
-            pre_attn_ob_fill_settle_ctr <= '0;
-        end else if (pre_attn_ob_fill_last) begin
-            pre_attn_ob_fill_settle_ctr <= 2'd2;
-        end else if (pre_attn_ob_fill_settle_ctr != 2'd0) begin
-            pre_attn_ob_fill_settle_ctr <= pre_attn_ob_fill_settle_ctr - 2'd1;
         end
     end
 

@@ -84,7 +84,7 @@ set_property -dict [list \
     CONFIG.PCW_USE_FABRIC_INTERRUPT   {1} \
     CONFIG.PCW_IRQ_F2P_INTR           {1} \
     CONFIG.PCW_EN_CLK0_PORT           {1} \
-    CONFIG.PCW_FPGA0_PERIPHERAL_FREQMHZ {100} \
+    CONFIG.PCW_FPGA0_PERIPHERAL_FREQMHZ {60} \
 ] [get_bd_cells zynq_ps]
 
 # 5. Add ViA-Squared Top-Level Module (64-bit wrapper)
