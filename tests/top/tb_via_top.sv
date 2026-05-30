@@ -113,7 +113,6 @@ module tb_via_top;
     int dbg_softmax_centered_fd;
     int dbg_softmax_max_fd;
     int dbg_softmax_sum_fd;
-    int dbg_softmax_capture_fd;
     int dbg_scores_fd;
     int dbg_scores_base_fd;
     int dbg_scores_corr_fd;
@@ -203,7 +202,6 @@ module tb_via_top;
 
     logic wt_wr_en;
     logic [WT_ADDR_W-1:0] wt_wr_row_addr;
-    logic [WT_ADDR_W-1:0] wt_wr_col_addr;
     logic signed [DATA_WIDTH-1:0] wt_wr_data [SA_DIM];
 
     logic bias_wr_en;
@@ -324,7 +322,6 @@ module tb_via_top;
         .fmib_wr_data(fmib_wr_data),
         .wt_wr_en(wt_wr_en),
         .wt_wr_row_addr(wt_wr_row_addr),
-        .wt_wr_col_addr(wt_wr_col_addr),
         .wt_wr_data(wt_wr_data),
         .bias_wr_en(bias_wr_en),
         .bias_wr_row_addr(bias_wr_row_addr),
@@ -457,13 +454,6 @@ module tb_via_top;
                  dut.ctrl_nl_in_col,
                  dut.ctrl_nl_out_row,
                  dut.ctrl_nl_out_col);
-        $display("[%0t] WATCHDOG DEBUG: sm_score_valid=%0b sm_score_row=%0d sm_score_col=%0d sm_buf_ready=%0b sm_buf_full=%0b",
-                 $time,
-             dut.u_processing_core.softmax_score_out_valid,
-             dut.u_processing_core.softmax_score_out_row,
-             dut.u_processing_core.softmax_score_out_col,
-             dut.sm_buf_first_tile_ready,
-             dut.sm_buf_full);
     endtask
 
     function automatic logic signed [7:0] wt_byte(input int sel, input int index);
@@ -546,7 +536,6 @@ module tb_via_top;
         fmib_wr_col_addr = '0;
         wt_wr_en = 1'b0;
         wt_wr_row_addr = '0;
-        wt_wr_col_addr = '0;
         bias_wr_en = 1'b0;
         bias_wr_row_addr = '0;
         bias_wr_col_addr = '0;
@@ -653,7 +642,6 @@ module tb_via_top;
         dbg_softmax_centered_fd = $fopen({vec_dir, "/actual_softmax_centered.mem"}, "w");
         dbg_softmax_max_fd = $fopen({vec_dir, "/actual_softmax_max.mem"}, "w");
         dbg_softmax_sum_fd = $fopen({vec_dir, "/actual_softmax_sum.mem"}, "w");
-        dbg_softmax_capture_fd = $fopen({vec_dir, "/actual_softmax_capture.mem"}, "w");
         dbg_scores_fd     = $fopen({vec_dir, "/actual_scores.mem"}, "w");
         dbg_scores_base_fd = $fopen({vec_dir, "/actual_scores_base.mem"}, "w");
         dbg_scores_corr_fd = $fopen({vec_dir, "/actual_scores_corr.mem"}, "w");
@@ -723,22 +711,21 @@ module tb_via_top;
                  dut.u_processing_core.ob_result_row_q == 16 ||
                  dut.u_processing_core.ob_result_row_q == 17) &&
                 dbg_score_src_count < 4) begin
-                $display("[DBG] SCORE_SRC#%0d row=%0d col=%0d post0=%0d twa0=%0d bias_post0=%0d bias_now0=%0d phase_post=%0d sm_rd_a=%0b sm_wr=%0b cycle=%0d",
+                $display("[DBG] SCORE_SRC#%0d row=%0d col=%0d post0=%0d twa0=%0d bias_post0=%0d bias_now0=%0d phase_post=%0d pv_sm_a=%0b cycle=%0d",
                          dbg_score_src_count,
                          dut.u_processing_core.ob_result_row_q,
                          dut.u_processing_core.ob_result_col_q,
                          dut.u_processing_core.post_requant_data[0],
-                         dut.u_processing_core.post_pipe_twa_data_q[0],
-                         dut.u_processing_core.post_pipe_bias_data_q[0],
+                         dut.u_processing_core.u_matmul.u_epilogue.post_pipe_twa_data_q[0],
+                         dut.u_processing_core.u_matmul.u_epilogue.post_pipe_bias_data_q[0],
                          dut.u_processing_core.bias_rd_data[0],
-                         dut.u_processing_core.post_pipe_phase_q,
-                         dut.ctrl_sm_buf_read_a,
-                         dut.ctrl_sm_buf_write,
+                         dut.u_processing_core.u_matmul.u_epilogue.post_pipe_phase_q,
+                         dut.ctrl_pv_read_softmax_a,
                          cycle_count);
                 dbg_score_src_count <= dbg_score_src_count + 1;
             end
 
-            if (dut.u_processing_core.sa_res_valid_raw &&
+            if (dut.u_processing_core.u_matmul.sa_res_valid_raw &&
                 dut.u_processing_core.ctrl_phase_id == 4'd6 &&
                 (dut.u_processing_core.sa_res_col_addr == '0 || dut.u_processing_core.sa_res_col_addr == 16) &&
                 (dut.u_processing_core.sa_res_row_addr == '0 || dut.u_processing_core.sa_res_row_addr == 1 || dut.u_processing_core.sa_res_row_addr == 2) &&
@@ -753,7 +740,7 @@ module tb_via_top;
                 dbg_z_raw_count <= dbg_z_raw_count + 1;
             end
 
-            if (dut.u_processing_core.sa_res_valid_raw &&
+            if (dut.u_processing_core.u_matmul.sa_res_valid_raw &&
                 dut.u_processing_core.ctrl_phase_id == 4'd4 &&
                 dut.u_processing_core.sa_res_col_addr == '0 &&
                 (dut.u_processing_core.sa_res_row_addr == '0 ||
@@ -770,33 +757,33 @@ module tb_via_top;
                 dbg_score_raw_count <= dbg_score_raw_count + 1;
             end
 
-            if (dut.u_processing_core.twa_requant_valid &&
-                (dut.u_processing_core.requant_phase_q == 4'd4 ||
-                 dut.u_processing_core.requant_phase_qq == 4'd4) &&
-                dut.u_processing_core.requant_ob_col_qq == '0 &&
-                (dut.u_processing_core.requant_ob_row_q == '0 ||
-                 dut.u_processing_core.requant_ob_row_q == 1 ||
-                 dut.u_processing_core.requant_ob_row_q == 16 ||
-                 dut.u_processing_core.requant_ob_row_q == 17 ||
-                 dut.u_processing_core.requant_ob_row_qq == '0 ||
-                 dut.u_processing_core.requant_ob_row_qq == 1 ||
-                 dut.u_processing_core.requant_ob_row_qq == 16 ||
-                 dut.u_processing_core.requant_ob_row_qq == 17) &&
+            if (dut.u_processing_core.u_matmul.u_epilogue.twa_requant_valid &&
+                (dut.u_processing_core.u_matmul.u_epilogue.requant_phase_q == 4'd4 ||
+                 dut.u_processing_core.u_matmul.u_epilogue.requant_phase_qq == 4'd4) &&
+                dut.u_processing_core.u_matmul.u_epilogue.requant_ob_col_qq == '0 &&
+                (dut.u_processing_core.u_matmul.u_epilogue.requant_ob_row_q == '0 ||
+                 dut.u_processing_core.u_matmul.u_epilogue.requant_ob_row_q == 1 ||
+                 dut.u_processing_core.u_matmul.u_epilogue.requant_ob_row_q == 16 ||
+                 dut.u_processing_core.u_matmul.u_epilogue.requant_ob_row_q == 17 ||
+                 dut.u_processing_core.u_matmul.u_epilogue.requant_ob_row_qq == '0 ||
+                 dut.u_processing_core.u_matmul.u_epilogue.requant_ob_row_qq == 1 ||
+                 dut.u_processing_core.u_matmul.u_epilogue.requant_ob_row_qq == 16 ||
+                 dut.u_processing_core.u_matmul.u_epilogue.requant_ob_row_qq == 17) &&
                 dbg_score_requant_count < 6) begin
                 $display("[DBG] SCORE_REQUANT#%0d phase_q=%0d phase_qq=%0d row_q=%0d row_qq=%0d col_qq=%0d data0=%0d cycle=%0d",
                          dbg_score_requant_count,
-                         dut.u_processing_core.requant_phase_q,
-                         dut.u_processing_core.requant_phase_qq,
-                         dut.u_processing_core.requant_ob_row_q,
-                         dut.u_processing_core.requant_ob_row_qq,
-                         dut.u_processing_core.requant_ob_col_qq,
-                         dut.u_processing_core.twa_requant_data[0],
+                         dut.u_processing_core.u_matmul.u_epilogue.requant_phase_q,
+                         dut.u_processing_core.u_matmul.u_epilogue.requant_phase_qq,
+                         dut.u_processing_core.u_matmul.u_epilogue.requant_ob_row_q,
+                         dut.u_processing_core.u_matmul.u_epilogue.requant_ob_row_qq,
+                         dut.u_processing_core.u_matmul.u_epilogue.requant_ob_col_qq,
+                         dut.u_processing_core.u_matmul.u_epilogue.twa_requant_data[0],
                          cycle_count);
                 dbg_score_requant_count <= dbg_score_requant_count + 1;
             end
 
             if (dut.u_processing_core.sa_res_valid &&
-                dut.u_processing_core.post_pipe_phase_q == 4'd6 &&
+                dut.u_processing_core.u_matmul.u_epilogue.post_pipe_phase_q == 4'd6 &&
                 dut.u_processing_core.ob_result_row_q == '0 &&
                 (dut.u_processing_core.ob_result_col_q == '0 ||
                  dut.u_processing_core.ob_result_col_q == 16) &&
@@ -815,7 +802,7 @@ module tb_via_top;
             if (dut.u_processing_core.sa_res_valid &&
                 !dbg_z_vec_done &&
                 dut.active_head_id == '0 &&
-                dut.u_processing_core.post_pipe_phase_q == 4'd6 &&
+                dut.u_processing_core.u_matmul.u_epilogue.post_pipe_phase_q == 4'd6 &&
                 dut.u_processing_core.ob_result_row_q == '0 &&
                 dut.u_processing_core.ob_result_col_q == '0) begin
                 $display("[DBG] Z_VEC row=0 col=0 d=%0d,%0d,%0d,%0d,%0d,%0d,%0d,%0d",
@@ -831,7 +818,7 @@ module tb_via_top;
             end
 
             if (dut.u_processing_core.sa_res_valid &&
-                dut.u_processing_core.post_pipe_phase_q == 4'd9 &&
+                dut.u_processing_core.u_matmul.u_epilogue.post_pipe_phase_q == 4'd9 &&
                 dut.u_processing_core.ob_result_row_q == '0 &&
                 (dut.u_processing_core.ob_result_col_q == '0 ||
                  dut.u_processing_core.ob_result_col_q == 16 ||
@@ -847,19 +834,19 @@ module tb_via_top;
                 dbg_mlp1_post_count <= dbg_mlp1_post_count + 1;
             end
 
-            if (dut.u_processing_core.sa_pipe_valid_q &&
-                dut.u_processing_core.ctrl_phase_id_q == 4'd9 &&
-                dut.u_processing_core.sa_res_row_addr_q == '0 &&
-                (dut.u_processing_core.sa_res_col_addr_q == '0 ||
-                 dut.u_processing_core.sa_res_col_addr_q == 16 ||
-                 dut.u_processing_core.sa_res_col_addr_q == 32 ||
-                 dut.u_processing_core.sa_res_col_addr_q == 48) &&
+            if (dut.u_processing_core.u_matmul.u_epilogue.sa_pipe_valid_q &&
+                dut.u_processing_core.u_matmul.u_epilogue.ctrl_phase_id_q == 4'd9 &&
+                dut.u_processing_core.u_matmul.u_epilogue.sa_res_row_addr_q == '0 &&
+                (dut.u_processing_core.u_matmul.u_epilogue.sa_res_col_addr_q == '0 ||
+                 dut.u_processing_core.u_matmul.u_epilogue.sa_res_col_addr_q == 16 ||
+                 dut.u_processing_core.u_matmul.u_epilogue.sa_res_col_addr_q == 32 ||
+                 dut.u_processing_core.u_matmul.u_epilogue.sa_res_col_addr_q == 48) &&
                 dbg_mlp1_raw_count < 4) begin
                 $display("[DBG] MLP1_RAW#%0d row=%0d col=%0d sa0=%0d bias0=%0d twa0=%0d cycle=%0d",
                          dbg_mlp1_raw_count,
-                         dut.u_processing_core.sa_res_row_addr_q,
-                         dut.u_processing_core.sa_res_col_addr_q,
-                         dut.u_processing_core.sa_res_data_q[0],
+                         dut.u_processing_core.u_matmul.u_epilogue.sa_res_row_addr_q,
+                         dut.u_processing_core.u_matmul.u_epilogue.sa_res_col_addr_q,
+                         dut.u_processing_core.u_matmul.u_epilogue.sa_res_data_q[0],
                          dut.u_processing_core.bias_rd_data[0],
                          dut.u_processing_core.twa_res_data[0],
                          cycle_count);
@@ -884,13 +871,13 @@ module tb_via_top;
             end
 
             if (dut.u_processing_core.ctrl_phase_id == 4'd9 &&
-                dut.u_processing_core.u_sa_driver.feed_valid_q &&
-                dut.u_processing_core.u_sa_driver.b_col_addr == '0 &&
+                dut.u_processing_core.u_matmul.u_sa_driver.feed_valid_q &&
+                dut.u_processing_core.u_matmul.u_sa_driver.b_col_addr == '0 &&
                 dbg_mlp1_core_feed_count < 20) begin
                 $display("[DBG] MLP1_CORE#%0d a0=%0d b0=%0d cycle=%0d",
                          dbg_mlp1_core_feed_count,
-                         dut.u_processing_core.u_sa_driver.a_feed[0],
-                         dut.u_processing_core.u_sa_driver.b_feed[0],
+                         dut.u_processing_core.u_matmul.u_sa_driver.a_feed[0],
+                         dut.u_processing_core.u_matmul.u_sa_driver.b_feed[0],
                          cycle_count);
                 dbg_mlp1_core_feed_count <= dbg_mlp1_core_feed_count + 1;
             end
@@ -914,20 +901,20 @@ module tb_via_top;
             end
 
             if (dut.u_processing_core.ctrl_phase_id == 4'd7 &&
-                dut.u_processing_core.u_sa_driver.feed_valid_q &&
-                dut.u_processing_core.u_sa_driver.b_col_addr == '0 &&
+                dut.u_processing_core.u_matmul.u_sa_driver.feed_valid_q &&
+                dut.u_processing_core.u_matmul.u_sa_driver.b_col_addr == '0 &&
                 dbg_proj_core_feed_count < 40) begin
                 $display("[DBG] PROJ_CORE#%0d a0=%0d b0=%0d cycle=%0d",
                          dbg_proj_core_feed_count,
-                         dut.u_processing_core.u_sa_driver.a_feed[0],
-                         dut.u_processing_core.u_sa_driver.b_feed[0],
+                         dut.u_processing_core.u_matmul.u_sa_driver.a_feed[0],
+                         dut.u_processing_core.u_matmul.u_sa_driver.b_feed[0],
                          cycle_count);
                 dbg_proj_core_feed_count <= dbg_proj_core_feed_count + 1;
             end
 
             if (dut.u_processing_core.ctrl_phase_id == 4'd7 &&
-                dut.u_processing_core.u_sa_driver.feed_valid_q &&
-                dut.u_processing_core.u_sa_driver.b_col_addr == '0 &&
+                dut.u_processing_core.u_matmul.u_sa_driver.feed_valid_q &&
+                dut.u_processing_core.u_matmul.u_sa_driver.b_col_addr == '0 &&
                 dbg_proj_abrd_count < 40) begin
                 $display("[DBG] PROJ_ABRD#%0d sa_row=%0d sa_col=%0d ab_row=%0d ab_col=%0d ab0=%0d a0=%0d cycle=%0d",
                          dbg_proj_abrd_count,
@@ -936,7 +923,7 @@ module tb_via_top;
                          dut.u_processing_core.ab_rd_a_row_addr,
                          dut.u_processing_core.ab_rd_a_col_addr,
                          dut.u_processing_core.ab_rd_a_data[0],
-                         dut.u_processing_core.u_sa_driver.a_feed[0],
+                         dut.u_processing_core.u_matmul.u_sa_driver.a_feed[0],
                          cycle_count);
                 dbg_proj_abrd_count <= dbg_proj_abrd_count + 1;
             end
@@ -969,7 +956,7 @@ module tb_via_top;
             end
 
             if (dut.u_processing_core.sa_res_valid &&
-                dut.u_processing_core.post_pipe_phase_q == 4'd7 &&
+                dut.u_processing_core.u_matmul.u_epilogue.post_pipe_phase_q == 4'd7 &&
                 dut.u_processing_core.ob_result_row_q == '0 &&
                 (dut.u_processing_core.ob_result_col_q == '0 ||
                  dut.u_processing_core.ob_result_col_q == 16 ||
@@ -980,16 +967,16 @@ module tb_via_top;
                          dbg_proj_post_count,
                          dut.u_processing_core.ob_result_row_q,
                          dut.u_processing_core.ob_result_col_q,
-                         dut.u_processing_core.post_pipe_twa_data_q[0],
+                         dut.u_processing_core.u_matmul.u_epilogue.post_pipe_twa_data_q[0],
                          dut.u_processing_core.post_requant_data[0],
-                         dut.u_processing_core.residual_a_data_q[0],
-                         dut.u_processing_core.residual_a_data_qq[0],
+                         dut.u_processing_core.u_matmul.u_epilogue.residual_a_data_q[0],
+                         dut.u_processing_core.u_matmul.u_epilogue.residual_a_data_qq[0],
                          cycle_count);
                 dbg_proj_post_count <= dbg_proj_post_count + 1;
             end
 
             if (dut.u_processing_core.sa_res_valid &&
-                dut.u_processing_core.post_pipe_phase_q == 4'd11 &&
+                dut.u_processing_core.u_matmul.u_epilogue.post_pipe_phase_q == 4'd11 &&
                 dut.u_processing_core.ob_result_row_q == '0 &&
                 (dut.u_processing_core.ob_result_col_q == '0 ||
                  dut.u_processing_core.ob_result_col_q == 16 ||
@@ -1000,16 +987,16 @@ module tb_via_top;
                          dbg_mlp2_post_count,
                          dut.u_processing_core.ob_result_row_q,
                          dut.u_processing_core.ob_result_col_q,
-                         dut.u_processing_core.post_pipe_twa_data_q[0],
+                         dut.u_processing_core.u_matmul.u_epilogue.post_pipe_twa_data_q[0],
                          dut.u_processing_core.post_requant_data[0],
-                         dut.u_processing_core.residual_a_data_q[0],
-                         dut.u_processing_core.residual_a_data_qq[0],
+                         dut.u_processing_core.u_matmul.u_epilogue.residual_a_data_q[0],
+                         dut.u_processing_core.u_matmul.u_epilogue.residual_a_data_qq[0],
                          cycle_count);
                 dbg_mlp2_post_count <= dbg_mlp2_post_count + 1;
             end
 
             if (dut.u_processing_core.sa_res_valid &&
-                dut.u_processing_core.post_pipe_phase_q == 4'd4 &&
+                dut.u_processing_core.u_matmul.u_epilogue.post_pipe_phase_q == 4'd4 &&
                 dut.u_processing_core.ob_result_col_q == '0 &&
                 (dut.u_processing_core.ob_result_row_q == '0 ||
                  dut.u_processing_core.ob_result_row_q == 1 ||
@@ -1021,8 +1008,8 @@ module tb_via_top;
                          dut.u_processing_core.ob_result_row_q,
                          dut.u_processing_core.ob_result_col_q,
                          dut.u_processing_core.post_requant_data[0],
-                         dut.u_processing_core.post_bias_data_q[0],
-                         dut.u_processing_core.post_pipe_bias_data_q[0],
+                         dut.u_processing_core.u_matmul.u_epilogue.post_bias_data_q[0],
+                         dut.u_processing_core.u_matmul.u_epilogue.post_pipe_bias_data_q[0],
                          dut.u_processing_core.bias_rd_data[0],
                          cycle_count);
                 dbg_score_post_count <= dbg_score_post_count + 1;
@@ -1030,7 +1017,6 @@ module tb_via_top;
 
             if (dut.u_processing_core.ab_wr_en) begin
                 if (dut.u_processing_core.ctrl_phase_id == 4'd6 &&
-                    !dut.ctrl_sm_buf_write &&
                     dbg_z_wr_count < 8) begin
                     $display("[DBG] Z_WR#%0d wr_row=%0d wr_col=%0d out0=%0d cycle=%0d",
                              dbg_z_wr_count,
@@ -1041,16 +1027,14 @@ module tb_via_top;
                     dbg_z_wr_count <= dbg_z_wr_count + 1;
                 end
                 if (dut.u_processing_core.ctrl_phase_id == 4'd6 && dbg_z_src_count < 2) begin
-                    $display("[DBG] Z_OUT#%0d data0=%0d mode=%0d sm_score_valid=%0b sm_score_row=%0d cycle=%0d",
+                    $display("[DBG] Z_OUT#%0d data0=%0d mode=%0d cycle=%0d",
                              dbg_z_src_count,
                              dut.u_processing_core.nl_out_data[0],
                              dut.ctrl_nl_mode,
-                             dut.u_processing_core.softmax_score_out_valid,
-                             dut.u_processing_core.softmax_score_out_row,
                              cycle_count);
                     dbg_z_src_count <= dbg_z_src_count + 1;
                 end
-                if (dut.u_processing_core.ctrl_phase_id == 4'd6 && !dut.ctrl_sm_buf_write && dbg_z_real_count < 4) begin
+                if (dut.u_processing_core.ctrl_phase_id == 4'd6 && dbg_z_real_count < 4) begin
                     $display("[DBG] Z_REAL#%0d row=%0d col=%0d src0=%0d post0=%0d obb0=%0d agu_row=%0d agu_col=%0d obb_row=%0d obb_col=%0d cycle=%0d",
                              dbg_z_real_count,
                              dut.u_processing_core.ob_result_row_q,
@@ -1095,11 +1079,11 @@ module tb_via_top;
             if (dut.u_processing_core.ctrl_phase_id == 4'd6 &&
                 dut.ctrl_nl_valid &&
                 dbg_pv_in_count < 8) begin
-                $display("[DBG] PV_IN#%0d in_row=%0d in_col=%0d sm_wr=%0b sa_last=%0b sa_busy=%0b cycle=%0d",
+                $display("[DBG] PV_IN#%0d in_row=%0d in_col=%0d pv_sm_a=%0b sa_last=%0b sa_busy=%0b cycle=%0d",
                          dbg_pv_in_count,
                          dut.ctrl_nl_in_row,
                          dut.ctrl_nl_in_col,
-                         dut.ctrl_sm_buf_write,
+                         dut.ctrl_pv_read_softmax_a,
                          dut.u_processing_core.sa_res_last,
                          dut.u_processing_core.sa_busy,
                          cycle_count);
@@ -1143,20 +1127,20 @@ module tb_via_top;
 
             if (dut.u_processing_core.ctrl_phase_id == 4'd4) begin
                 for (int lane = 0; lane < SA_DIM; lane++) begin
-                    dump_debug_lane(dbg_scores_base_fd, dut.u_processing_core.twa_requant_data[lane]);
+                    dump_debug_lane(dbg_scores_base_fd, dut.u_processing_core.u_matmul.u_epilogue.twa_requant_data[lane]);
                     dump_debug_lane(dbg_scores_fd, dut.u_processing_core.nl_src_data[lane]);
                 end
             end
 
-            if (dut.u_processing_core.twa_requant_valid &&
-                dut.u_processing_core.requant_phase_id_q == 4'd4 &&
+            if (dut.u_processing_core.u_matmul.u_epilogue.twa_requant_valid &&
+                dut.u_processing_core.post_result_phase_q == 4'd4 &&
                 dbg_score_chunk_count < 4) begin
                 $display("[DBG] SCORE_CHUNK#%0d raw_row=%0d raw_col=%0d q_row=%0d q_col=%0d bias_sel_row=%0d bias_base=%0d rd_addr0=%0d rd_bank0=%0d rd_bankq0=%0d bank2_addr=%0d bank2_rdq=%0d bank2_mem72=%0d bias_now[0]=%0d bias_now[15]=%0d base[0]=%0d base[15]=%0d score[0]=%0d score[15]=%0d",
                          dbg_score_chunk_count,
                          dut.u_processing_core.sa_res_row_addr,
                          dut.u_processing_core.sa_res_col_addr,
-                         dut.u_processing_core.sa_res_row_addr_q,
-                         dut.u_processing_core.sa_res_col_addr_q,
+                         dut.u_processing_core.u_matmul.u_epilogue.sa_res_row_addr_q,
+                         dut.u_processing_core.u_matmul.u_epilogue.sa_res_col_addr_q,
                          dut.u_processing_core.bias_rd_row_addr_sel,
                          dut.agu_rd_bias_base,
                          dut.u_processing_core.u_bias_buf.rd_phys_addr,
@@ -1167,30 +1151,22 @@ module tb_via_top;
                          dut.u_processing_core.u_bias_buf.g_lane[2].mem[72],
                          dut.u_processing_core.bias_rd_data[0],
                          dut.u_processing_core.bias_rd_data[15],
-                         dut.u_processing_core.twa_requant_data[0],
-                         dut.u_processing_core.twa_requant_data[15],
+                         dut.u_processing_core.u_matmul.u_epilogue.twa_requant_data[0],
+                         dut.u_processing_core.u_matmul.u_epilogue.twa_requant_data[15],
                          dut.u_processing_core.nl_src_data[0],
                          dut.u_processing_core.nl_src_data[15]);
                 dbg_score_chunk_count <= dbg_score_chunk_count + 1;
             end
-            if (dut.u_processing_core.softmax_score_out_valid) begin
-                if (dbg_softmax_capture_fd)
-                    $fdisplay(dbg_softmax_capture_fd, "row=%0d col=%0d data0=%02h",
-                              dut.u_processing_core.softmax_score_out_row,
-                              dut.u_processing_core.softmax_score_out_col,
-                              dut.u_processing_core.nl_out_data[0]);
-            end
-
-            if (dut.u_processing_core.ob_wr_en && dut.u_processing_core.requant_phase_id_q == 4'd7) begin
+            if (dut.u_processing_core.ob_wr_en && dut.u_processing_core.post_result_phase_q == 4'd7) begin
                 for (int lane = 0; lane < SA_DIM; lane++) begin
-                    dump_debug_lane(dbg_proj_linear_fd, dut.u_processing_core.twa_requant_data[lane]);
+                    dump_debug_lane(dbg_proj_linear_fd, dut.u_processing_core.u_matmul.u_epilogue.twa_requant_data[lane]);
                     dump_debug_lane(dbg_proj_resid_fd, dut.u_processing_core.ob_wr_data[lane]);
                 end
             end
 
-            if (dut.u_processing_core.ob_wr_en && dut.u_processing_core.requant_phase_id_q == 4'd11) begin
+            if (dut.u_processing_core.ob_wr_en && dut.u_processing_core.post_result_phase_q == 4'd11) begin
                 for (int lane = 0; lane < SA_DIM; lane++)
-                    dump_debug_lane(dbg_mlp2_linear_fd, dut.u_processing_core.twa_requant_data[lane]);
+                    dump_debug_lane(dbg_mlp2_linear_fd, dut.u_processing_core.u_matmul.u_epilogue.twa_requant_data[lane]);
             end
 
         end
@@ -1364,7 +1340,6 @@ module tb_via_top;
             @(negedge clk);
             wt_wr_en = 1'b1;
             wt_wr_row_addr = WT_ADDR_W'(row);
-            wt_wr_col_addr = '0;
             for (int lane = 0; lane < SA_DIM; lane++) begin
                 int col;
                 col = tile_col + lane;
@@ -1374,7 +1349,6 @@ module tb_via_top;
         @(negedge clk);
         wt_wr_en = 1'b0;
         wt_wr_row_addr = '0;
-        wt_wr_col_addr = '0;
         for (int lane = 0; lane < SA_DIM; lane++)
             wt_wr_data[lane] = '0;
     endtask

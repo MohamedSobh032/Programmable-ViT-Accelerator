@@ -57,7 +57,7 @@ module systolic_array_driver #(
     logic [DIM_WIDTH-1:0]              drain_m_offset;
     logic [DIM_WIDTH-1:0]              drain_n_offset;
     logic [DIM_WIDTH-1:0]              write_row;
-    logic                              drain_bank;
+    logic [COL-1:0]                    drain_bank_lane;
     logic                              feed_issue_valid;
     logic                              feed_last_issue;
     logic                              feed_valid_q;
@@ -115,7 +115,7 @@ module systolic_array_driver #(
         res_row_addr = drain_m_offset + write_row;
         res_col_addr = drain_n_offset;
         for (int c = 0; c < COL; c++) begin
-            if (drain_bank)
+            if (drain_bank_lane[c])
                 res_data[c] = acc_bank1[write_row][c];
             else
                 res_data[c] = acc_bank0[write_row][c];
@@ -146,7 +146,7 @@ module systolic_array_driver #(
         .drain_m_offset  (drain_m_offset),
         .drain_n_offset  (drain_n_offset),
         .write_row       (write_row),
-        .drain_bank      (drain_bank),
+        .drain_bank_lane (drain_bank_lane),
         .done_row_index  (done_row_index),
         .done_col_index  (done_col_index),
         .feed_valid      (feed_issue_valid),

@@ -21,6 +21,10 @@ module dram_address_handler #(
     parameter int REQUANT_ROW_W  = SA_DIM * (32 + 8 + DATA_WIDTH + 1),
     parameter int REQUANT_BEATS_PER_ROW = (REQUANT_ROW_W + AXI_DATA_W - 1) / AXI_DATA_W
 )(
+    input logic                               clk,
+    input logic                               rst_n,
+    input logic                               soft_reset,
+
     // ==== Memory controller interface (controller-driven DMA) ====
     input logic  [2:0]                        xfer_type,
     output logic [AXI_ADDR_W-1:0]             xfer_addr,
@@ -72,10 +76,10 @@ module dram_address_handler #(
     // AXI_DATA_W (true for the ZCU104 build, false for the 64-bit Zedboard
     // port). The corrected expression is portable across AXI widths.
     logic [31:0]                      via_xfer_len_wide;
-    logic [31:0]                      wt_tile_idx;
     logic [31:0]                      wt_tile_byte_offset;
     logic [31:0]                      wt_c_tile_byte_offset;
     logic [31:0]                      wt_c_mlp_tile_byte_offset;
+    (* dont_touch = "true" *) logic [31:0] wt_tile_idx_q;
     logic [31:0]                      rpb_head_byte_offset;
     logic [31:0]                      requant_phase_byte_offset;
     logic [31:0]                      requant_phase_rows;
@@ -87,12 +91,29 @@ module dram_address_handler #(
     logic [31:0]                      cfg_head_dim_chunks;
     logic [31:0]                      cfg_m_padded_rows;
     logic [31:0]                      cfg_c_padded_cols;
+    logic [31:0]                      cfg_m_chunks_d;
+    logic [31:0]                      cfg_c_chunks_d;
+    logic [31:0]                      cfg_c_mlp_chunks_d;
+    logic [31:0]                      cfg_head_dim_chunks_d;
+    logic [31:0]                      cfg_m_padded_rows_d;
+    logic [31:0]                      cfg_c_padded_cols_d;
+    logic [31:0]                      wt_c_len_beats_d;
+    logic [31:0]                      wt_c_mlp_len_beats_d;
+    logic [31:0]                      bias_c_len_beats_d;
+    logic [31:0]                      bias_c_mlp_len_beats_d;
+    logic [31:0]                      fmib_len_beats_d;
+    logic [31:0]                      writeback_len_beats_d;
     logic [31:0]                      wt_c_len_beats;
     logic [31:0]                      wt_c_mlp_len_beats;
     logic [31:0]                      bias_c_len_beats;
     logic [31:0]                      bias_c_mlp_len_beats;
     logic [31:0]                      fmib_len_beats;
     logic [31:0]                      writeback_len_beats;
+    logic [2:0]                       xfer_type_q;
+    logic [3:0]                       mem_target_phase_q;
+    logic [DIM_WIDTH-1:0]             mem_wt_tile_col_q;
+    logic [DIM_WIDTH-1:0]             mem_requant_row_base_q;
+    logic [DIM_WIDTH-1:0]             active_head_id_q;
 
     localparam int BYTES_PER_BEAT = AXI_DATA_W / 8;
     localparam bit SA_DIM_IS_POW2 = ((SA_DIM & (SA_DIM - 1)) == 0);
@@ -123,23 +144,70 @@ module dram_address_handler #(
     endfunction
 
     assign xfer_len = BUF_ADDR_W'(via_xfer_len_wide);
-    assign wt_tile_idx = div_sa_dim(32'(mem_wt_tile_col));
-    assign cfg_m_chunks = ceil_div_sa_dim(32'(cfg_M));
-    assign cfg_c_chunks = ceil_div_sa_dim(32'(cfg_C));
-    assign cfg_c_mlp_chunks = ceil_div_sa_dim(32'(cfg_C_mlp));
-    assign cfg_head_dim_chunks = ceil_div_sa_dim(32'(cfg_head_dim));
-    assign cfg_m_padded_rows = cfg_m_chunks * 32'(SA_DIM);
-    assign cfg_c_padded_cols = cfg_c_chunks * 32'(SA_DIM);
-    assign wt_c_tile_byte_offset = wt_tile_idx * 32'(cfg_C) * 32'(SA_DIM);
-    assign wt_c_mlp_tile_byte_offset = wt_tile_idx * 32'(cfg_C_mlp) * 32'(SA_DIM);
-    assign wt_c_len_beats = 32'(cfg_C) * 32'(SA_DIM) / 32'(ELEMS_PER_BEAT);
-    assign wt_c_mlp_len_beats = 32'(cfg_C_mlp) * 32'(SA_DIM) / 32'(ELEMS_PER_BEAT);
-    assign bias_c_len_beats = cfg_c_chunks * 32'(BIAS_BEATS_PER_ROW);
-    assign bias_c_mlp_len_beats = cfg_c_mlp_chunks * 32'(BIAS_BEATS_PER_ROW);
-    assign fmib_len_beats = cfg_m_padded_rows * 32'(cfg_C) / 32'(ELEMS_PER_BEAT);
-    assign writeback_len_beats = 32'(cfg_M) * cfg_c_padded_cols / 32'(ELEMS_PER_BEAT);
-    assign rpb_head_byte_offset = 32'(active_head_id) * 32'(RPB_HEAD_BYTES);
-    assign requant_phase_byte_offset = 32'(mem_target_phase) * 32'(REQUANT_PHASE_SPAN_BYTES);
+    assign wt_c_tile_byte_offset = wt_tile_idx_q * 32'(cfg_C) * 32'(SA_DIM);
+    assign wt_c_mlp_tile_byte_offset = wt_tile_idx_q * 32'(cfg_C_mlp) * 32'(SA_DIM);
+    assign cfg_m_chunks_d = ceil_div_sa_dim(32'(cfg_M));
+    assign cfg_c_chunks_d = ceil_div_sa_dim(32'(cfg_C));
+    assign cfg_c_mlp_chunks_d = ceil_div_sa_dim(32'(cfg_C_mlp));
+    assign cfg_head_dim_chunks_d = ceil_div_sa_dim(32'(cfg_head_dim));
+    assign cfg_m_padded_rows_d = cfg_m_chunks_d * 32'(SA_DIM);
+    assign cfg_c_padded_cols_d = cfg_c_chunks_d * 32'(SA_DIM);
+    assign wt_c_len_beats_d = 32'(cfg_C) * 32'(SA_DIM) / 32'(ELEMS_PER_BEAT);
+    assign wt_c_mlp_len_beats_d = 32'(cfg_C_mlp) * 32'(SA_DIM) / 32'(ELEMS_PER_BEAT);
+    assign bias_c_len_beats_d = cfg_c_chunks_d * 32'(BIAS_BEATS_PER_ROW);
+    assign bias_c_mlp_len_beats_d = cfg_c_mlp_chunks_d * 32'(BIAS_BEATS_PER_ROW);
+    assign fmib_len_beats_d = cfg_m_padded_rows_d * 32'(cfg_C) / 32'(ELEMS_PER_BEAT);
+    assign writeback_len_beats_d = 32'(cfg_M) * cfg_c_padded_cols_d / 32'(ELEMS_PER_BEAT);
+    assign rpb_head_byte_offset = 32'(active_head_id_q) * 32'(RPB_HEAD_BYTES);
+    assign requant_phase_byte_offset = 32'(mem_target_phase_q) * 32'(REQUANT_PHASE_SPAN_BYTES);
+
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset) begin
+            xfer_type_q              <= '0;
+            mem_target_phase_q       <= '0;
+            mem_wt_tile_col_q        <= '0;
+            mem_requant_row_base_q   <= '0;
+            active_head_id_q         <= '0;
+            wt_tile_idx_q            <= '0;
+        end else begin
+            xfer_type_q              <= xfer_type;
+            mem_target_phase_q       <= mem_target_phase;
+            mem_wt_tile_col_q        <= mem_wt_tile_col;
+            mem_requant_row_base_q   <= mem_requant_row_base;
+            active_head_id_q         <= active_head_id;
+            wt_tile_idx_q            <= div_sa_dim(32'(mem_wt_tile_col));
+        end
+    end
+
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset) begin
+            cfg_m_chunks          <= '0;
+            cfg_c_chunks          <= '0;
+            cfg_c_mlp_chunks      <= '0;
+            cfg_head_dim_chunks   <= '0;
+            cfg_m_padded_rows     <= '0;
+            cfg_c_padded_cols     <= '0;
+            wt_c_len_beats        <= '0;
+            wt_c_mlp_len_beats    <= '0;
+            bias_c_len_beats      <= '0;
+            bias_c_mlp_len_beats  <= '0;
+            fmib_len_beats        <= '0;
+            writeback_len_beats   <= '0;
+        end else begin
+            cfg_m_chunks          <= cfg_m_chunks_d;
+            cfg_c_chunks          <= cfg_c_chunks_d;
+            cfg_c_mlp_chunks      <= cfg_c_mlp_chunks_d;
+            cfg_head_dim_chunks   <= cfg_head_dim_chunks_d;
+            cfg_m_padded_rows     <= cfg_m_padded_rows_d;
+            cfg_c_padded_cols     <= cfg_c_padded_cols_d;
+            wt_c_len_beats        <= wt_c_len_beats_d;
+            wt_c_mlp_len_beats    <= wt_c_mlp_len_beats_d;
+            bias_c_len_beats      <= bias_c_len_beats_d;
+            bias_c_mlp_len_beats  <= bias_c_mlp_len_beats_d;
+            fmib_len_beats        <= fmib_len_beats_d;
+            writeback_len_beats   <= writeback_len_beats_d;
+        end
+    end
 
     // Phase encoding — must match controller_core localparams exactly.
     localparam logic [3:0] VT_P_IDLE       = 4'd0;
@@ -152,7 +220,6 @@ module dram_address_handler #(
     localparam logic [3:0] VT_P_PROJ       = 4'd7;
     localparam logic [3:0] VT_P_NORM1      = 4'd8;
     localparam logic [3:0] VT_P_MLP_GEMM1  = 4'd9;
-    localparam logic [3:0] VT_P_MLP_ACT    = 4'd10;  // no DMA
     localparam logic [3:0] VT_P_MLP_GEMM2  = 4'd11;
     localparam logic [3:0] VT_P_NORM2      = 4'd12;
     localparam logic [3:0] VT_P_DONE       = 4'd13;  // no DMA
@@ -160,7 +227,7 @@ module dram_address_handler #(
     localparam logic [3:0] VT_P_WRITEBACK  = 4'd15;
 
     always_comb begin
-        unique case (mem_target_phase)
+        unique case (mem_target_phase_q)
             VT_P_S: begin
                 requant_phase_rows = cfg_m_chunks;
             end
@@ -176,12 +243,12 @@ module dram_address_handler #(
         endcase
     end
 
-    assign requant_window_rows = (32'(mem_requant_row_base) >= requant_phase_rows)
+        assign requant_window_rows = (32'(mem_requant_row_base_q) >= requant_phase_rows)
                                ? 32'd0
-                               : (((requant_phase_rows - 32'(mem_requant_row_base)) >= 32'(SA_DIM))
+                                                             : (((requant_phase_rows - 32'(mem_requant_row_base_q)) >= 32'(SA_DIM))
                                  ? 32'(SA_DIM)
-                                 : (requant_phase_rows - 32'(mem_requant_row_base)));
-    assign requant_row_byte_offset = 32'(mem_requant_row_base) * 32'(REQUANT_ROW_BYTES);
+                                                                 : (requant_phase_rows - 32'(mem_requant_row_base_q)));
+        assign requant_row_byte_offset = 32'(mem_requant_row_base_q) * 32'(REQUANT_ROW_BYTES);
 
     // ------------------------------- DMA address / length selector -------------------------------
     // Drives xfer_addr and via_xfer_len_wide based on xfer_type and mem_target_phase.
@@ -204,7 +271,7 @@ module dram_address_handler #(
         via_xfer_len_wide = '0;
         wt_tile_byte_offset = '0;
 
-        case (xfer_type)
+        case (xfer_type_q)
 
             // ---- FMIB: load input activation window from DRAM ---------------------------
             // Layout: M rows padded to SA_DIM boundary, C columns.
@@ -221,7 +288,7 @@ module dram_address_handler #(
             // Tile-major layout: for each output-column tile, K rows of one
             // SA_DIM-wide beat. Each WT transfer fetches one tile into a PIPO slot.
             3'b001: begin
-                case (mem_target_phase)
+                case (mem_target_phase_q)
                     VT_P_QKV_Q: begin
                         wt_tile_byte_offset = wt_c_tile_byte_offset;
                         xfer_addr         = cfg_dram_wt_q + AXI_ADDR_W'(wt_tile_byte_offset);
@@ -261,7 +328,7 @@ module dram_address_handler #(
 
             // ---- BIAS: load int32 bias vector or P_S per-head RPB correction matrix ------
             3'b010: begin
-                case (mem_target_phase)
+                case (mem_target_phase_q)
                     VT_P_S: begin
                         xfer_addr         = cfg_dram_bias_rpb + AXI_ADDR_W'(rpb_head_byte_offset);
                         via_xfer_len_wide = 32'(RPB_LEN_BEATS);
@@ -304,7 +371,7 @@ module dram_address_handler #(
             // Per-chunk beats = γ_beats + β_beats; total = num_chunks × per-chunk.
             // For AXI=128: 1 + 2 = 3 beats / chunk. For AXI=64: 2 + 4 = 6.
             3'b011: begin
-                case (mem_target_phase)
+                case (mem_target_phase_q)
                     VT_P_NORM1: begin
                         xfer_addr         = cfg_dram_ln_norm1;
                         via_xfer_len_wide = 32'(cfg_ln_num_chunks) * 32'(LN_BEATS_PER_CHUNK);

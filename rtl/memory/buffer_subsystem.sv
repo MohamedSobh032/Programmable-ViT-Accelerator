@@ -148,7 +148,6 @@ module buffer_subsystem #(
     // WT preload (xfer_type=001) — base wired externally by AGU
     output logic                              wt_wr_en,
     output logic [WT_ADDR_W-1:0]              wt_wr_row_addr,
-    output logic [WT_ADDR_W-1:0]              wt_wr_col_addr,
     output logic signed [DATA_WIDTH-1:0]      wt_wr_data [SA_DIM],
 
     // BIAS preload (xfer_type=010) — base wired externally by AGU
@@ -302,9 +301,10 @@ module buffer_subsystem #(
     endfunction
 
     logic signed [DATA_WIDTH-1:0] commit_row_elems_raw [SA_DIM];
-    logic signed [DATA_WIDTH-1:0] commit_row_elems     [SA_DIM];
-    logic signed [BIAS_WIDTH-1:0] bias_row_elems_raw [SA_DIM];
-    logic signed [BIAS_WIDTH-1:0] bias_row_elems     [SA_DIM];
+    logic signed [DATA_WIDTH-1:0] fmib_row_elems       [SA_DIM];
+    logic signed [DATA_WIDTH-1:0] wt_row_elems         [SA_DIM];
+    logic signed [BIAS_WIDTH-1:0] bias_row_elems_raw   [SA_DIM];
+    logic signed [BIAS_WIDTH-1:0] bias_row_elems       [SA_DIM];
 
     // Per-channel element-space row/col counters (declared early; updated
     // in the always_ff below). Needed up here so the tail-lane mask can
@@ -355,32 +355,39 @@ module buffer_subsystem #(
     //   FMIB  (MODE_COL): rows  → cfg_m_dim
     //   WT    (MODE_ROW): cols  → wt_n_out   (cfg_c_dim or cfg_c_mlp_dim)
     //   BIAS  (MODE_ROW): cols  → bias_n_out (cfg_c_dim or cfg_c_mlp_dim)
-    // wt_n_out / bias_n_out are declared further below; SV permits forward
-    // reference within the same module.
-    logic [DIM_W-1:0] commit_axis_off;
-    logic [DIM_W-1:0] commit_wrap_dim;
-    logic [DIM_W:0]   commit_valid_lanes;
+    logic [DIM_W:0]   fmib_valid_lanes;
+    logic [DIM_W:0]   wt_valid_lanes;
+    logic [DIM_W:0]   bias_valid_lanes;
     always_comb begin
-        unique case (commit_type)
-            3'b000:  begin commit_axis_off = DIM_W'(fmib_row_q); commit_wrap_dim = cfg_m_dim;    end
-            3'b001:  begin commit_axis_off = wt_tile_col_q;       commit_wrap_dim = wt_n_out;     end
-            3'b010:  begin commit_axis_off = DIM_W'(bias_col_q); commit_wrap_dim = bias_n_out;   end
-            default: begin commit_axis_off = '0;                 commit_wrap_dim = cfg_m_dim;    end
-        endcase
-
-        // valid_lanes = clamp(commit_wrap_dim - axis_off, 0, SA_DIM)
-        if (commit_axis_off >= commit_wrap_dim)
-            commit_valid_lanes = '0;
-        else if ((commit_wrap_dim - commit_axis_off) >= DIM_W'(SA_DIM))
-            commit_valid_lanes = (DIM_W+1)'(SA_DIM);
+        if (DIM_W'(fmib_row_q) >= cfg_m_dim)
+            fmib_valid_lanes = '0;
+        else if ((cfg_m_dim - DIM_W'(fmib_row_q)) >= DIM_W'(SA_DIM))
+            fmib_valid_lanes = (DIM_W+1)'(SA_DIM);
         else
-            commit_valid_lanes = (DIM_W+1)'(commit_wrap_dim - commit_axis_off);
+            fmib_valid_lanes = (DIM_W+1)'(cfg_m_dim - DIM_W'(fmib_row_q));
+
+        if (wt_tile_col_q >= wt_n_out)
+            wt_valid_lanes = '0;
+        else if ((wt_n_out - wt_tile_col_q) >= DIM_W'(SA_DIM))
+            wt_valid_lanes = (DIM_W+1)'(SA_DIM);
+        else
+            wt_valid_lanes = (DIM_W+1)'(wt_n_out - wt_tile_col_q);
+
+        if (DIM_W'(bias_col_q) >= bias_n_out)
+            bias_valid_lanes = '0;
+        else if ((bias_n_out - DIM_W'(bias_col_q)) >= DIM_W'(SA_DIM))
+            bias_valid_lanes = (DIM_W+1)'(SA_DIM);
+        else
+            bias_valid_lanes = (DIM_W+1)'(bias_n_out - DIM_W'(bias_col_q));
 
         for (int e = 0; e < SA_DIM; e++) begin
-            commit_row_elems[e] = (e < commit_valid_lanes)
-                                    ? commit_row_elems_raw[e]
-                                    : '0;
-            bias_row_elems[e] = (e < commit_valid_lanes)
+            fmib_row_elems[e] = (e < fmib_valid_lanes)
+                               ? commit_row_elems_raw[e]
+                               : '0;
+            wt_row_elems[e] = (e < wt_valid_lanes)
+                             ? commit_row_elems_raw[e]
+                             : '0;
+            bias_row_elems[e] = (e < bias_valid_lanes)
                               ? bias_row_elems_raw[e]
                               : '0;
         end
@@ -481,7 +488,6 @@ module buffer_subsystem #(
 
         wt_wr_en        = 1'b0;
         wt_wr_row_addr  = wt_row_q;
-        wt_wr_col_addr  = '0;
         for (int c = 0; c < SA_DIM; c++)
             wt_wr_data[c] = '0;
 
@@ -495,11 +501,11 @@ module buffer_subsystem #(
             unique case (commit_type)
                 3'b000: begin  // → FMIB (MODE_COL)
                     fmib_wr_en        = 1'b1;
-                    fmib_wr_data      = commit_row_elems;
+                    fmib_wr_data      = fmib_row_elems;
                 end
                 3'b001: begin  // → WT (MODE_ROW)
                     wt_wr_en        = 1'b1;
-                    wt_wr_data      = commit_row_elems;
+                    wt_wr_data      = wt_row_elems;
                 end
                 3'b010: begin  // → BIAS (MODE_ROW)
                     bias_wr_en        = 1'b1;

@@ -970,19 +970,6 @@ module tb_system_via_top;
         end
         
         if (dut.u_via_top.u_processing_core.sa_res_valid && sa_res_dbg[cs] < 1) begin
-            $display("[DBG] phase=%0d first SA result: [0]=%0d [1]=%0d [15]=%0d",
-                cs,
-                dut.u_via_top.u_processing_core.sa_res_data[0],
-                dut.u_via_top.u_processing_core.sa_res_data[1],
-                dut.u_via_top.u_processing_core.sa_res_data[15]);
-            $display("[DBG] phase=%0d first SA: bias[0]=%0d bias[15]=%0d twa[0]=%0d twa[15]=%0d ob_wr[0]=%0d ob_wr[15]=%0d",
-                cs,
-                dut.u_via_top.u_processing_core.bias_rd_data[0],
-                dut.u_via_top.u_processing_core.bias_rd_data[15],
-                dut.u_via_top.u_processing_core.twa_res_data[0],
-                dut.u_via_top.u_processing_core.twa_res_data[15],
-                dut.u_via_top.u_processing_core.ob_wr_data[0],
-                dut.u_via_top.u_processing_core.ob_wr_data[15]);
             $display("[DBG] phase=%0d bias addr: rd_base=%0d rd_row=%0d res_col=%0d wr_base=%0d wr_row=%0d wr_col=%0d wr_en=%0b",
                 cs,
                 dut.u_via_top.agu_rd_bias_base,
@@ -997,9 +984,9 @@ module tb_system_via_top;
         if (dut.u_via_top.u_processing_core.ctrl_nl_valid && ob_rd_dbg[cs] < 1) begin
             $display("[DBG] phase=%0d first NL src: ob_rd[0]=%0d [1]=%0d [15]=%0d",
                 cs,
-                dut.u_via_top.u_processing_core.ob_rd_a_data[0],
-                dut.u_via_top.u_processing_core.ob_rd_a_data[1],
-                dut.u_via_top.u_processing_core.ob_rd_a_data[15]);
+                dut.u_via_top.u_processing_core.ob_rd_data[0],
+                dut.u_via_top.u_processing_core.ob_rd_data[1],
+                dut.u_via_top.u_processing_core.ob_rd_data[15]);
             ob_rd_dbg[cs]++;
         end
     end
@@ -1063,10 +1050,10 @@ module tb_system_via_top;
                     dut.u_via_top.u_processing_core.nl_out_data[0],
                     dut.u_via_top.u_processing_core.nl_out_data[1],
                     dut.u_via_top.u_processing_core.nl_out_data[15]);
-                $display("[DBG]   ob_rd_a_data[0]=%0d [1]=%0d [15]=%0d",
-                    dut.u_via_top.u_processing_core.ob_rd_a_data[0],
-                    dut.u_via_top.u_processing_core.ob_rd_a_data[1],
-                    dut.u_via_top.u_processing_core.ob_rd_a_data[15]);
+                $display("[DBG]   ob_rd_data[0]=%0d [1]=%0d [15]=%0d",
+                    dut.u_via_top.u_processing_core.ob_rd_data[0],
+                    dut.u_via_top.u_processing_core.ob_rd_data[1],
+                    dut.u_via_top.u_processing_core.ob_rd_data[15]);
                 $display("[DBG]   ln_gamma[0]=%0d ln_beta[0]=%0d (rd_addr=%0d)",
                     dut.u_via_top.u_processing_core.ln_param_gamma[0],
                     dut.u_via_top.u_processing_core.ln_param_beta[0],

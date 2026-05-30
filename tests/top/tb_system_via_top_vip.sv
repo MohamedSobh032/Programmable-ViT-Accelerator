@@ -573,10 +573,10 @@ module tb_system_via_top_vip;
         if (DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.u_interface_top.u_buffer_subsystem.ln_param_wr_en) ln_wr_en_count++;
         if (DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.u_interface_top.u_buffer_subsystem.requant_param_wr_en) requant_wr_en_count++;
         if (DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.u_interface_top.u_buffer_subsystem.gelu_lut_wr_en) gelu_wr_en_count++;
-        if (DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.u_via_top.u_processing_core.sa_res_valid_raw &&
-            (DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.u_via_top.u_processing_core.ctrl_phase_id != 4'd0) &&
-            !(DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.u_via_top.u_processing_core.requant_rd_slot0_hit ||
-              DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.u_via_top.u_processing_core.requant_rd_slot1_hit)) begin
+        if (DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.u_via_top.u_processing_core.u_matmul.sa_res_valid_raw &&
+            (DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.u_via_top.phase_id != 4'd0) &&
+            !(DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.u_via_top.u_processing_core.u_matmul.requant_rd_slot0_hit ||
+              DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.u_via_top.u_processing_core.u_matmul.requant_rd_slot1_hit)) begin
             requant_miss_count++;
         end
     end

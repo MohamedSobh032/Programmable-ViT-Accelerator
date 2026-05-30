@@ -175,7 +175,6 @@ module interface_top #(
 
     output logic                                  wt_wr_en,
     output logic [WT_ADDR_W-1:0]                  wt_wr_row_addr,
-    output logic [WT_ADDR_W-1:0]                  wt_wr_col_addr,
     output logic signed [DATA_WIDTH-1:0]          wt_wr_data       [SA_DIM],
 
     output logic                                  bias_wr_en,
@@ -213,6 +212,12 @@ module interface_top #(
     // =========================================================================
 
     // mem_controller ↔ buffer_subsystem (DMA write fanout)
+    logic                       buf_act_a_wr_en_raw;
+    logic [AXI_DATA_W-1:0]      buf_act_a_wr_data_raw;
+    logic                       buf_wt_a_wr_en_raw;
+    logic [AXI_DATA_W-1:0]      buf_wt_a_wr_data_raw;
+    logic                       buf_bias_a_wr_en_raw;
+    logic [AXI_DATA_W-1:0]      buf_bias_a_wr_data_raw;
     logic                       buf_act_a_wr_en;
     logic [AXI_DATA_W-1:0]      buf_act_a_wr_data;
     logic                       buf_wt_a_wr_en;
@@ -242,6 +247,27 @@ module interface_top #(
 
     // Aggregate busy: acc_busy | xfer_busy → axilite_regs (internal)
     logic                       agg_busy;
+
+    always_ff @(posedge clk) begin
+        if (!rst_n_mem || soft_reset_mem) begin
+            buf_act_a_wr_en    <= 1'b0;
+            buf_act_a_wr_data  <= '0;
+            buf_wt_a_wr_en     <= 1'b0;
+            buf_wt_a_wr_data   <= '0;
+            buf_bias_a_wr_en   <= 1'b0;
+            buf_bias_a_wr_data <= '0;
+        end else begin
+            buf_act_a_wr_en   <= buf_act_a_wr_en_raw;
+            buf_wt_a_wr_en    <= buf_wt_a_wr_en_raw;
+            buf_bias_a_wr_en  <= buf_bias_a_wr_en_raw;
+            if (buf_act_a_wr_en_raw)
+                buf_act_a_wr_data <= buf_act_a_wr_data_raw;
+            if (buf_wt_a_wr_en_raw)
+                buf_wt_a_wr_data <= buf_wt_a_wr_data_raw;
+            if (buf_bias_a_wr_en_raw)
+                buf_bias_a_wr_data <= buf_bias_a_wr_data_raw;
+        end
+    end
 
     // =========================================================================
     // ── DMA strap ────────────────────────────────────────────────────────────
@@ -348,12 +374,12 @@ module interface_top #(
         .mwu_m_axi_bready   (m_axi_mwu_bready),
 
         // → buffer_subsystem (DMA write fanout)
-        .buf_act_a_wr_en   (buf_act_a_wr_en),
-        .buf_act_a_wr_data (buf_act_a_wr_data),
-        .buf_wt_a_wr_en    (buf_wt_a_wr_en),
-        .buf_wt_a_wr_data  (buf_wt_a_wr_data),
-        .buf_bias_a_wr_en  (buf_bias_a_wr_en),
-        .buf_bias_a_wr_data(buf_bias_a_wr_data),
+    .buf_act_a_wr_en   (buf_act_a_wr_en_raw),
+    .buf_act_a_wr_data (buf_act_a_wr_data_raw),
+    .buf_wt_a_wr_en    (buf_wt_a_wr_en_raw),
+    .buf_wt_a_wr_data  (buf_wt_a_wr_data_raw),
+    .buf_bias_a_wr_en  (buf_bias_a_wr_en_raw),
+    .buf_bias_a_wr_data(buf_bias_a_wr_data_raw),
 
         // ← buffer_subsystem (MWU read-back path)
         .mwu_beat_idx      (mwu_beat_idx),
@@ -425,7 +451,6 @@ module interface_top #(
 
         .wt_wr_en       (wt_wr_en),
         .wt_wr_row_addr (wt_wr_row_addr),
-        .wt_wr_col_addr (wt_wr_col_addr),
         .wt_wr_data     (wt_wr_data),
 
         .bias_wr_en       (bias_wr_en),
@@ -471,6 +496,10 @@ module interface_top #(
         .AXI_DATA_W       (AXI_DATA_W),
         .REQUANT_CHANNELS (REQUANT_CHANNELS)
     ) u_dram_address_handler (
+        .clk        (clk),
+        .rst_n      (rst_n_mem),
+        .soft_reset (soft_reset_mem),
+
         .xfer_type  (via_xfer_type),
         .xfer_addr  (xfer_addr),
         .xfer_len   (xfer_len),

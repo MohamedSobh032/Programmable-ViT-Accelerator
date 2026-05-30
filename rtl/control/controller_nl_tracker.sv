@@ -1,4 +1,4 @@
-module controller_nl_tracker #(
+(* keep_hierarchy = "soft" *) module controller_nl_tracker #(
     parameter int DIM_WIDTH      = 16,
     parameter int SA_DIM         = 16,
     parameter int LN_CHUNK_CNT_W = 8,
@@ -7,18 +7,15 @@ module controller_nl_tracker #(
     input  logic                          clk,
     input  logic                          rst_n,
     input  logic                          soft_reset,
-    input  logic [3:0]                    phase_id,
-    input  logic                          phase_change,
+    input  logic [3:0]                    next_phase_id,
+    input  logic                          nl_tracker_phase_clear,
     input  logic [DIM_WIDTH-1:0]          cfg_M,
     input  logic [DIM_WIDTH-1:0]          cfg_C,
     input  logic [DIM_WIDTH-1:0]          cfg_C_mlp,
     input  logic [DIM_WIDTH-1:0]          cfg_head_dim_eff,
     input  logic [LN_CHUNK_CNT_W-1:0]     cfg_ln_num_chunks,
-    input  logic                          pre_attn_ob_fill_active,
     input  logic                          ctrl_nl_valid,
-    input  logic                          ctrl_ob_load_valid,
     input  logic                          nl_out_valid,
-    output logic                          pre_attn_ob_fill_last,
     output logic                          nl_in_done,
     output logic                          nl_out_done,
     output logic [DIM_WIDTH-1:0]          nl_in_row,
@@ -29,177 +26,209 @@ module controller_nl_tracker #(
 
     import controller_core_pkg::*;
 
-    localparam logic [DIM_WIDTH-1:0] SM_STREAM_LAST_COL = (SM_VECTOR_DIM > SA_DIM) ? DIM_WIDTH'(SM_VECTOR_DIM - SA_DIM) : '0;
-    localparam logic [DIM_WIDTH-1:0] NEVER_WRAP_COL     = {DIM_WIDTH{1'b1}};
+    localparam int SA_DIM_SHIFT = $clog2(SA_DIM);
+    localparam logic [DIM_WIDTH-1:0] SM_STREAM_LAST_TILE = DIM_WIDTH'((SM_VECTOR_DIM > 0) ? ((SM_VECTOR_DIM - 1) >> SA_DIM_SHIFT) : 0);
+    localparam logic [DIM_WIDTH-1:0] NEVER_WRAP_TILE     = {DIM_WIDTH{1'b1}};
 
-    typedef struct packed {
-        logic [DIM_WIDTH-1:0] row;
-        logic [DIM_WIDTH-1:0] col;
-        logic                 done;
-    } stream_counter_t;
-
-    function automatic logic [DIM_WIDTH-1:0] last_col_start(input logic [DIM_WIDTH-1:0] width);
-        if (width > DIM_WIDTH'(SA_DIM)) begin
-            last_col_start = width - DIM_WIDTH'(SA_DIM);
+    function automatic logic [DIM_WIDTH-1:0] last_tile_from_width(input logic [DIM_WIDTH-1:0] width);
+        if (width == '0) begin
+            last_tile_from_width = '0;
         end else begin
-            last_col_start = '0;
+            last_tile_from_width = (width - DIM_WIDTH'(1)) >> SA_DIM_SHIFT;
         end
     endfunction
 
-    function automatic stream_counter_t stream_counter_advance(
-        input stream_counter_t        current,
-        input logic                   beat,
-        input logic                   row_first,
-        input logic [DIM_WIDTH-1:0]   last_row,
-        input logic [DIM_WIDTH-1:0]   last_col
-    );
-        stream_counter_t next;
-        logic at_last_row;
-        logic at_last_col;
-        begin
-            next        = current;
-            at_last_row = (current.row == last_row);
-            at_last_col = (current.col >= last_col);
-
-            if (beat && !current.done) begin
-                if (at_last_row && at_last_col) begin
-                    next.done = 1'b1;
-                end else if (row_first) begin
-                    if (at_last_row) begin
-                        next.row = '0;
-                        next.col = current.col + DIM_WIDTH'(SA_DIM);
-                    end else begin
-                        next.row = current.row + DIM_WIDTH'(1);
-                    end
-                end else if (at_last_col) begin
-                    next.col = '0;
-                    next.row = current.row + DIM_WIDTH'(1);
-                end else begin
-                    next.col = current.col + DIM_WIDTH'(SA_DIM);
-                end
-            end
-
-            stream_counter_advance = next;
+    function automatic logic [DIM_WIDTH-1:0] last_tile_from_chunk_count(input logic [LN_CHUNK_CNT_W-1:0] chunk_count);
+        if (chunk_count == '0) begin
+            last_tile_from_chunk_count = '0;
+        end else begin
+            last_tile_from_chunk_count = DIM_WIDTH'(chunk_count) - DIM_WIDTH'(1);
         end
     endfunction
 
-    stream_counter_t           prefill_ctr_q;
-    stream_counter_t           nl_in_ctr_q;
-    stream_counter_t           nl_out_ctr_q;
-    logic                      prefill_beat;
-    logic                      prefill_last_beat;
+    function automatic logic [DIM_WIDTH-1:0] tile_to_col(input logic [DIM_WIDTH-1:0] tile);
+        tile_to_col = tile << SA_DIM_SHIFT;
+    endfunction
+
+    logic [DIM_WIDTH-1:0]      nl_in_row_q;
+    logic [DIM_WIDTH-1:0]      nl_in_tile_q;
+    logic                      nl_in_done_q;
+    logic [DIM_WIDTH-1:0]      nl_out_row_q;
+    logic [DIM_WIDTH-1:0]      nl_out_tile_q;
+    logic                      nl_out_done_q;
     logic                      nl_in_beat;
     logic                      nl_out_beat;
-    logic                      nl_in_row_first;
-    logic                      nl_out_row_first;
-    logic [DIM_WIDTH-1:0]      m_last_row;
-    logic [DIM_WIDTH-1:0]      sa_stream_width;
-    logic [DIM_WIDTH-1:0]      ln_stream_width;
-    logic [DIM_WIDTH-1:0]      sa_stream_last_col;
-    logic [DIM_WIDTH-1:0]      ln_stream_last_col;
-    logic [DIM_WIDTH-1:0]      head_stream_last_col;
-    logic [DIM_WIDTH-1:0]      nl_in_last_col;
-    logic [DIM_WIDTH-1:0]      nl_out_last_col;
+    logic                      profile_nl_in_row_first_q;
+    logic                      profile_nl_out_row_first_q;
+    logic                      profile_nl_out_count_enable_q;
+    logic [DIM_WIDTH-1:0]      profile_m_last_row_q;
+    logic [DIM_WIDTH-1:0]      profile_nl_in_last_tile_q;
+    logic [DIM_WIDTH-1:0]      profile_nl_out_last_tile_q;
+    logic                      profile_nl_in_row_first_d;
+    logic                      profile_nl_out_row_first_d;
+    logic                      profile_nl_out_count_enable_d;
+    logic [DIM_WIDTH-1:0]      profile_m_last_row_d;
+    logic [DIM_WIDTH-1:0]      profile_nl_in_last_tile_d;
+    logic [DIM_WIDTH-1:0]      profile_nl_out_last_tile_d;
+    logic [DIM_WIDTH-1:0]      cfg_c_last_tile;
+    logic [DIM_WIDTH-1:0]      cfg_c_mlp_last_tile;
+    logic [DIM_WIDTH-1:0]      cfg_head_last_tile;
+    logic [DIM_WIDTH-1:0]      cfg_ln_last_tile;
+    logic [DIM_WIDTH-1:0]      phase_stream_last_tile;
+    (* max_fanout = 32 *) logic profile_phase_load;
+    (* max_fanout = 32 *) logic nl_in_phase_clear;
+    (* max_fanout = 32 *) logic nl_out_phase_clear;
 
-    assign m_last_row      = (cfg_M != '0) ? (cfg_M - DIM_WIDTH'(1)) : '0;
-    assign ln_stream_width = DIM_WIDTH'(cfg_ln_num_chunks) * DIM_WIDTH'(SA_DIM);
-    assign sa_stream_last_col   = last_col_start(sa_stream_width);
-    assign ln_stream_last_col   = last_col_start(ln_stream_width);
-    assign head_stream_last_col = last_col_start(cfg_head_dim_eff);
+    assign cfg_c_last_tile     = last_tile_from_width(cfg_C);
+    assign cfg_c_mlp_last_tile = last_tile_from_width(cfg_C_mlp);
+    assign cfg_head_last_tile  = last_tile_from_width(cfg_head_dim_eff);
+    assign cfg_ln_last_tile    = last_tile_from_chunk_count(cfg_ln_num_chunks);
+    assign profile_phase_load  = nl_tracker_phase_clear;
+    assign nl_in_phase_clear   = nl_tracker_phase_clear;
+    assign nl_out_phase_clear  = nl_tracker_phase_clear;
 
     always_comb begin
-        unique case (phase_id)
-            P_MLP_GEMM1 : sa_stream_width = cfg_C_mlp;
-            P_V         : sa_stream_width = cfg_head_dim_eff;
-            default     : sa_stream_width = cfg_C;
+        unique case (next_phase_id)
+            P_MLP_GEMM1 : phase_stream_last_tile = cfg_c_mlp_last_tile;
+            P_V         : phase_stream_last_tile = cfg_head_last_tile;
+            default     : phase_stream_last_tile = cfg_c_last_tile;
         endcase
     end
 
     always_comb begin
-        nl_in_row_first = is_sa_direct_nl_phase(phase_id);
-        nl_in_last_col  = nl_in_row_first ? sa_stream_last_col : NEVER_WRAP_COL;
+        profile_m_last_row_d        = (cfg_M != '0) ? (cfg_M - DIM_WIDTH'(1)) : '0;
+        profile_nl_in_row_first_d   = is_sa_direct_nl_phase(next_phase_id);
+        profile_nl_out_row_first_d  = is_sa_direct_nl_phase(next_phase_id);
+        profile_nl_out_count_enable_d = uses_nl_counters(next_phase_id) || (next_phase_id == P_S);
 
-        unique case (phase_id)
-            P_NORM1 : nl_in_last_col = ln_stream_last_col;
-            P_V     : nl_in_last_col = head_stream_last_col;
+        profile_nl_in_last_tile_d  = profile_nl_in_row_first_d ? phase_stream_last_tile : NEVER_WRAP_TILE;
+        profile_nl_out_last_tile_d = profile_nl_out_row_first_d ? phase_stream_last_tile : NEVER_WRAP_TILE;
+
+        unique case (next_phase_id)
+            P_S     : profile_nl_in_last_tile_d = SM_STREAM_LAST_TILE;
+            P_NORM1 : profile_nl_in_last_tile_d = cfg_ln_last_tile;
+            P_V     : profile_nl_in_last_tile_d = cfg_head_last_tile;
+            default : begin
+            end
+        endcase
+
+        unique case (next_phase_id)
+            P_S     : profile_nl_out_last_tile_d = SM_STREAM_LAST_TILE;
+            P_NORM1 : profile_nl_out_last_tile_d = cfg_ln_last_tile;
+            P_V     : profile_nl_out_last_tile_d = cfg_head_last_tile;
             default : begin
             end
         endcase
     end
 
-    always_comb begin
-        nl_out_row_first = is_sa_direct_nl_phase(phase_id);
-        nl_out_last_col  = nl_out_row_first ? sa_stream_last_col : NEVER_WRAP_COL;
-
-        unique case (phase_id)
-            P_S     : nl_out_last_col = SM_STREAM_LAST_COL;
-            P_NORM1 : nl_out_last_col = ln_stream_last_col;
-            P_V     : nl_out_last_col = head_stream_last_col;
-            default : begin
-            end
-        endcase
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset) begin
+            profile_m_last_row_q          <= '0;
+            profile_nl_in_row_first_q     <= 1'b0;
+            profile_nl_out_row_first_q    <= 1'b0;
+            profile_nl_out_count_enable_q <= 1'b0;
+            profile_nl_in_last_tile_q     <= '0;
+            profile_nl_out_last_tile_q    <= '0;
+        end else if (profile_phase_load) begin
+            profile_m_last_row_q          <= profile_m_last_row_d;
+            profile_nl_in_row_first_q     <= profile_nl_in_row_first_d;
+            profile_nl_out_row_first_q    <= profile_nl_out_row_first_d;
+            profile_nl_out_count_enable_q <= profile_nl_out_count_enable_d;
+            profile_nl_in_last_tile_q     <= profile_nl_in_last_tile_d;
+            profile_nl_out_last_tile_q    <= profile_nl_out_last_tile_d;
+        end
     end
 
-    assign prefill_beat          = pre_attn_ob_fill_active && ctrl_ob_load_valid;
-    assign prefill_last_beat     = prefill_beat
-                                && !prefill_ctr_q.done
-                                && (prefill_ctr_q.row == m_last_row)
-                                && (prefill_ctr_q.col >= ln_stream_last_col);
-    assign pre_attn_ob_fill_last = prefill_last_beat;
     assign nl_in_beat            = ctrl_nl_valid;
-    assign nl_out_beat           = nl_out_valid && (uses_nl_counters(phase_id) || (phase_id == P_S));
-    assign nl_in_done            = nl_in_ctr_q.done;
-    assign nl_out_done           = nl_out_ctr_q.done;
-    assign nl_in_row             = pre_attn_ob_fill_active ? prefill_ctr_q.row : nl_in_ctr_q.row;
-    assign nl_in_col             = pre_attn_ob_fill_active ? prefill_ctr_q.col : nl_in_ctr_q.col;
-    assign nl_out_row            = nl_out_ctr_q.row;
-    assign nl_out_col            = nl_out_ctr_q.col;
+    assign nl_out_beat           = nl_out_valid && profile_nl_out_count_enable_q;
+    assign nl_in_done            = nl_in_done_q;
+    assign nl_out_done           = nl_out_done_q;
+    assign nl_in_row             = nl_in_row_q;
+    assign nl_in_col             = tile_to_col(nl_in_tile_q);
+    assign nl_out_row            = nl_out_row_q;
+    assign nl_out_col            = tile_to_col(nl_out_tile_q);
+
+    controller_stream_counter #(
+        .DIM_WIDTH (DIM_WIDTH)
+    ) u_nl_in_counter (
+        .clk        (clk),
+        .rst_n      (rst_n),
+        .soft_reset (soft_reset),
+        .clear      (nl_in_phase_clear),
+        .beat       (nl_in_beat),
+        .row_first  (profile_nl_in_row_first_q),
+        .last_row   (profile_m_last_row_q),
+        .last_tile  (profile_nl_in_last_tile_q),
+        .row_q      (nl_in_row_q),
+        .tile_q     (nl_in_tile_q),
+        .done_q     (nl_in_done_q)
+    );
+
+    controller_stream_counter #(
+        .DIM_WIDTH (DIM_WIDTH)
+    ) u_nl_out_counter (
+        .clk        (clk),
+        .rst_n      (rst_n),
+        .soft_reset (soft_reset),
+        .clear      (nl_out_phase_clear),
+        .beat       (nl_out_beat),
+        .row_first  (profile_nl_out_row_first_q),
+        .last_row   (profile_m_last_row_q),
+        .last_tile  (profile_nl_out_last_tile_q),
+        .row_q      (nl_out_row_q),
+        .tile_q     (nl_out_tile_q),
+        .done_q     (nl_out_done_q)
+    );
+
+endmodule
+
+(* keep_hierarchy = "soft" *) module controller_stream_counter #(
+    parameter int DIM_WIDTH = 16
+) (
+    input  logic                     clk,
+    input  logic                     rst_n,
+    input  logic                     soft_reset,
+    input  logic                     clear,
+    input  logic                     beat,
+    input  logic                     row_first,
+    input  logic [DIM_WIDTH-1:0]     last_row,
+    input  logic [DIM_WIDTH-1:0]     last_tile,
+    output logic [DIM_WIDTH-1:0]     row_q,
+    output logic [DIM_WIDTH-1:0]     tile_q,
+    output logic                     done_q
+);
+
+    logic at_last_row;
+    logic at_last_tile;
+
+    assign at_last_row  = (row_q == last_row);
+    assign at_last_tile = (tile_q == last_tile);
 
     always_ff @(posedge clk) begin
         if (!rst_n || soft_reset) begin
-            prefill_ctr_q <= '0;
-        end else if (phase_change || prefill_last_beat) begin
-            prefill_ctr_q <= '0;
-        end else begin
-            prefill_ctr_q <= stream_counter_advance(
-                prefill_ctr_q,
-                prefill_beat,
-                1'b0,
-                m_last_row,
-                ln_stream_last_col
-            );
-        end
-    end
-
-    always_ff @(posedge clk) begin
-        if (!rst_n || soft_reset) begin
-            nl_in_ctr_q <= '0;
-        end else if (phase_change) begin
-            nl_in_ctr_q <= '0;
-        end else begin
-            nl_in_ctr_q <= stream_counter_advance(
-                nl_in_ctr_q,
-                nl_in_beat,
-                nl_in_row_first,
-                m_last_row,
-                nl_in_last_col
-            );
-        end
-    end
-
-    always_ff @(posedge clk) begin
-        if (!rst_n || soft_reset) begin
-            nl_out_ctr_q <= '0;
-        end else if (phase_change) begin
-            nl_out_ctr_q <= '0;
-        end else begin
-            nl_out_ctr_q <= stream_counter_advance(
-                nl_out_ctr_q,
-                nl_out_beat,
-                nl_out_row_first,
-                m_last_row,
-                nl_out_last_col
-            );
+            row_q  <= '0;
+            tile_q <= '0;
+            done_q <= 1'b0;
+        end else if (clear) begin
+            row_q  <= '0;
+            tile_q <= '0;
+            done_q <= 1'b0;
+        end else if (beat && !done_q) begin
+            if (at_last_row && at_last_tile) begin
+                done_q <= 1'b1;
+            end else if (row_first) begin
+                if (at_last_row) begin
+                    row_q  <= '0;
+                    tile_q <= tile_q + DIM_WIDTH'(1);
+                end else begin
+                    row_q <= row_q + DIM_WIDTH'(1);
+                end
+            end else if (at_last_tile) begin
+                tile_q <= '0;
+                row_q  <= row_q + DIM_WIDTH'(1);
+            end else begin
+                tile_q <= tile_q + DIM_WIDTH'(1);
+            end
         end
     end
 

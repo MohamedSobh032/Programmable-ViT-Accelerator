@@ -25,7 +25,7 @@ module systolic_array_controller #(
     output logic [DIM_WIDTH-1:0]    drain_m_offset,
     output logic [DIM_WIDTH-1:0]    drain_n_offset,
     output logic [DIM_WIDTH-1:0]    write_row,
-    output logic                    drain_bank,
+    output logic [COL-1:0]          drain_bank_lane,
     output logic [ROW_IDX_W-1:0]    done_row_index,
     output logic [COL_IDX_W-1:0]    done_col_index,
     output logic                    feed_valid,
@@ -81,6 +81,7 @@ module systolic_array_controller #(
     logic                 launch_path_available;
     logic                 can_launch_idle;
     logic                 can_launch_follow;
+    (* dont_touch = "true" *) logic [COL-1:0] drain_bank_lane_q;
 
     logic                 feed_active_after_run;
     logic                 next_issue_valid_after_run;
@@ -170,6 +171,7 @@ module systolic_array_controller #(
     assign res_valid       = busy && drain_active;
     assign res_last        = busy && drain_active && drain_last_row && drain_tile.last_tile;
     assign busy            = clear_active || run_active;
+    assign drain_bank_lane = drain_bank_lane_q;
 
     always_comb begin
         feed_active_after_run       = feed_active;
@@ -255,7 +257,7 @@ module systolic_array_controller #(
             drain_m_offset      <= '0;
             drain_n_offset      <= '0;
             write_row           <= '0;
-            drain_bank          <= 1'b0;
+            drain_bank_lane_q   <= '0;
         end else if (start_accept) begin
             clear_active        <= 1'b1;
             b_stationary_run    <= n_major_order;
@@ -323,7 +325,7 @@ module systolic_array_controller #(
                     drain_tile     <= retire_wait_tile;
                     drain_m_offset <= retire_wait_tile.m_offset;
                     drain_n_offset <= retire_wait_tile.n_offset;
-                    drain_bank     <= retire_wait_tile.bank;
+                    drain_bank_lane_q <= {COL{retire_wait_tile.bank}};
                     write_row      <= '0;
                 end else begin
                     ready_queue_valid <= 1'b1;
@@ -346,7 +348,7 @@ module systolic_array_controller #(
                 drain_tile        <= ready_queue_tile;
                 drain_m_offset    <= ready_queue_tile.m_offset;
                 drain_n_offset    <= ready_queue_tile.n_offset;
-                drain_bank        <= ready_queue_tile.bank;
+                drain_bank_lane_q <= {COL{ready_queue_tile.bank}};
                 write_row         <= '0;
                 ready_queue_valid <= 1'b0;
             end

@@ -197,7 +197,6 @@ module tb_mem_core_memory;
 
     logic                              bs_wt_wr_en;
     logic [WT_ADDR_W-1:0]             bs_wt_wr_row_addr;
-    logic [WT_ADDR_W-1:0]             bs_wt_wr_col_addr;
     logic signed [DATA_WIDTH-1:0]     bs_wt_wr_data [SA_DIM];
 
     logic                              bs_bias_wr_en;
@@ -435,7 +434,6 @@ module tb_mem_core_memory;
 
         .wt_wr_en       (bs_wt_wr_en),
         .wt_wr_row_addr (bs_wt_wr_row_addr),
-        .wt_wr_col_addr (bs_wt_wr_col_addr),
         .wt_wr_data     (bs_wt_wr_data),
 
         .bias_wr_en       (bs_bias_wr_en),
@@ -486,7 +484,6 @@ module tb_mem_core_memory;
         .wt_wr_en       (bs_wt_wr_en),
         .wt_wr_base_addr({WT_ADDR_W{1'b0}}),
         .wt_wr_row_addr (bs_wt_wr_row_addr),
-        .wt_wr_col_addr (bs_wt_wr_col_addr),
         .wt_wr_data     (bs_wt_wr_data),
 
         // ---- BIAS write (from buffer_subsystem) ----
