@@ -219,7 +219,9 @@ module tb_system_via_top_vip;
     logic [31:0] mem_b_m1  [0:MAX_C_MLP_DIM-1];
     logic [31:0] mem_b_m2  [0:MAX_C_DIM-1];
     logic [31:0] mem_b_rpb [0:MAX_NUM_HEADS*SM_VECTOR_DIM*RPB_ROW_STRIDE-1];
-    logic [7:0] mem_gelu_lut [0:(1 << DATA_WIDTH)-1];
+    localparam int GELU_LUT_INDEX_SHIFT = 2;
+    localparam int GELU_LUT_DEPTH = 1 << (DATA_WIDTH - GELU_LUT_INDEX_SHIFT);
+    logic [7:0] mem_gelu_lut [0:GELU_LUT_DEPTH-1];
     logic [31:0] mem_requant_multiplier [0:PHASE_COUNT*REQUANT_CHANNELS-1];
     logic [7:0] mem_requant_shift [0:PHASE_COUNT*REQUANT_CHANNELS-1];
     logic [7:0] mem_requant_zero_point [0:PHASE_COUNT*REQUANT_CHANNELS-1];
@@ -524,12 +526,12 @@ module tb_system_via_top_vip;
 
         $readmemh(lut_path, mem_gelu_lut);
         beat_idx = 0;
-        for (int idx = 0; idx < (1 << DATA_WIDTH); idx += ELEMS_PER_BEAT) begin
+        for (int idx = 0; idx < GELU_LUT_DEPTH; idx += ELEMS_PER_BEAT) begin
             logic [AXI_DATA_W-1:0] word;
 
             word = '0;
             for (int e = 0; e < ELEMS_PER_BEAT; e++) begin
-                if ((idx + e) < (1 << DATA_WIDTH))
+            if ((idx + e) < GELU_LUT_DEPTH)
                     word[e*DATA_WIDTH +: DATA_WIDTH] = mem_gelu_lut[idx + e];
             end
             DUT.zedboard_via_bd_i.zynq_ps.inst.write_mem(word,

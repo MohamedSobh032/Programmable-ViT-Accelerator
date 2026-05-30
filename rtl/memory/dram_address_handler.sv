@@ -130,7 +130,9 @@ module dram_address_handler #(
     localparam int LN_GBEATS = (LN_GBITS + AXI_DATA_W - 1) / AXI_DATA_W;
     localparam int LN_BBEATS = (LN_BBITS + AXI_DATA_W - 1) / AXI_DATA_W;
     localparam int LN_BEATS_PER_CHUNK = LN_GBEATS + LN_BBEATS;
-    localparam int GELU_LUT_BEATS = (1 << DATA_WIDTH) / ELEMS_PER_BEAT;
+    localparam int GELU_LUT_INDEX_SHIFT = 2;
+    localparam int GELU_LUT_DEPTH = 1 << (DATA_WIDTH - GELU_LUT_INDEX_SHIFT);
+    localparam int GELU_LUT_BEATS = (GELU_LUT_DEPTH + ELEMS_PER_BEAT - 1) / ELEMS_PER_BEAT;
 
     function automatic logic [31:0] div_sa_dim(input logic [31:0] value);
         if (SA_DIM_IS_POW2)

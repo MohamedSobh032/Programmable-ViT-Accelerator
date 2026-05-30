@@ -92,8 +92,10 @@ module tb_via_top;
     localparam logic [2:0] XFER_WRITE = 3'b100;
     localparam logic [2:0] XFER_REQUANT = 3'b101;
     localparam logic [2:0] XFER_GELU = 3'b110;
+    localparam int GELU_LUT_INDEX_SHIFT = 2;
+    localparam int GELU_LUT_DEPTH = 1 << (DATA_WIDTH - GELU_LUT_INDEX_SHIFT);
     localparam int GELU_LUT_ELEMS_PER_BEAT = AXI_BUS_BIT_DIM / DATA_WIDTH;
-    localparam int GELU_LUT_BEATS = ((1 << DATA_WIDTH) + GELU_LUT_ELEMS_PER_BEAT - 1) / GELU_LUT_ELEMS_PER_BEAT;
+    localparam int GELU_LUT_BEATS = (GELU_LUT_DEPTH + GELU_LUT_ELEMS_PER_BEAT - 1) / GELU_LUT_ELEMS_PER_BEAT;
 
     localparam string VEC_DIR_DEFAULT = "software_verifications/top/full_swin_vectors/s0_b0/w000";
 
@@ -370,7 +372,7 @@ module tb_via_top;
     logic [7:0] mem_requant_shift [0:PHASE_COUNT*REQUANT_CHANNELS-1];
     logic [7:0] mem_requant_zero_point [0:PHASE_COUNT*REQUANT_CHANNELS-1];
     logic [0:0] mem_requant_use_dyadic [0:PHASE_COUNT*REQUANT_CHANNELS-1];
-    logic [7:0] mem_gelu_lut [0:(1 << DATA_WIDTH)-1];
+    logic [7:0] mem_gelu_lut [0:GELU_LUT_DEPTH-1];
     logic [0:0] mem_residual_enable [0:1];
     logic [31:0] mem_residual_a_multiplier [0:1];
     logic [7:0] mem_residual_a_shift [0:1];
@@ -1488,7 +1490,7 @@ module tb_via_top;
             for (int lane = 0; lane < GELU_LUT_ELEMS_PER_BEAT; lane++) begin
                 int idx;
                 idx = beat * GELU_LUT_ELEMS_PER_BEAT + lane;
-                if (idx < (1 << DATA_WIDTH))
+                if (idx < GELU_LUT_DEPTH)
                     gelu_lut_wr_data[lane*DATA_WIDTH +: DATA_WIDTH] = mem_gelu_lut[idx];
             end
         end

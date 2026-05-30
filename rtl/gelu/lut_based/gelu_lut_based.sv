@@ -11,11 +11,12 @@ module gelu_lut_based #(
     output logic signed [DATA_WIDTH-1:0] out_vector [VECTOR_SIZE-1:0]
 );
 
-    localparam int ROM_DEPTH = 1 << DATA_WIDTH;
+    localparam int LUT_INDEX_SHIFT = 2;
+    localparam int LUT_ADDR_W = DATA_WIDTH - LUT_INDEX_SHIFT;
     localparam int LOAD_ELEMS = LOAD_BUS_W / DATA_WIDTH;
     localparam int BANK_SEL_BITS = (LOAD_ELEMS > 1) ? $clog2(LOAD_ELEMS) : 0;
     localparam int BANK_SEL_W = (BANK_SEL_BITS > 0) ? BANK_SEL_BITS : 1;
-    localparam int ROW_ADDR_W = DATA_WIDTH - BANK_SEL_BITS;
+    localparam int ROW_ADDR_W = LUT_ADDR_W - BANK_SEL_BITS;
     localparam int ROW_DEPTH = 1 << ROW_ADDR_W;
     localparam logic [DATA_WIDTH-1:0] ADDR_BIAS = {1'b1, {(DATA_WIDTH-1){1'b0}}};
 
@@ -23,16 +24,18 @@ module gelu_lut_based #(
     genvar bank_idx;
     generate
         for (lane_idx = 0; lane_idx < VECTOR_SIZE; lane_idx = lane_idx + 1) begin : g_lane_lut
-            logic [DATA_WIDTH-1:0] index;
+            logic [DATA_WIDTH-1:0] biased_index;
+            logic [LUT_ADDR_W-1:0] lut_index;
             logic [BANK_SEL_W-1:0] read_bank;
             logic [ROW_ADDR_W-1:0] read_row;
             logic [DATA_WIDTH-1:0] bank_rd_data [0:LOAD_ELEMS-1];
 
-            assign index = $unsigned(in_vector[lane_idx]) + ADDR_BIAS;
-            assign read_row = index[DATA_WIDTH-1:BANK_SEL_BITS];
+            assign biased_index = $unsigned(in_vector[lane_idx]) + ADDR_BIAS;
+            assign lut_index = biased_index[DATA_WIDTH-1:LUT_INDEX_SHIFT];
+            assign read_row = lut_index[LUT_ADDR_W-1:BANK_SEL_BITS];
 
             if (BANK_SEL_BITS > 0) begin : g_read_bank_select
-                assign read_bank = index[BANK_SEL_BITS-1:0];
+                assign read_bank = lut_index[BANK_SEL_BITS-1:0];
             end else begin : g_single_bank_select
                 assign read_bank = '0;
             end
