@@ -110,9 +110,9 @@ def transition_output(
         Flat int8 array of requantized activations ready for the next
         accelerator stage.
     """
-    # 1. Dequantize: (x_q - zp) * scale
+    # 1. Dequantize: (x_q - zp) * scale  (float64 for bit-exact match)
     x = (
-        x_q.reshape(1, in_h * in_w, in_c).astype(np.float32)
+        x_q.reshape(1, in_h * in_w, in_c).astype(np.float64)
         - float(in_zp)
     ) * float(in_scale)
 
@@ -135,12 +135,12 @@ def transition_output(
     var = x.var(axis=-1, keepdims=True)
     y = (
         (x - mean) / np.sqrt(var + 1e-5)
-        * norm_weight.astype(np.float32)
-        + norm_bias.astype(np.float32)
+        * norm_weight.astype(np.float64)
+        + norm_bias.astype(np.float64)
     )
 
     # 5. Linear projection (no bias): y @ W^T
-    y = y @ reduction_weight.astype(np.float32).T
+    y = y @ reduction_weight.astype(np.float64).T
 
     # 6. Requantize to int8
     return (

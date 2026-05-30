@@ -46,6 +46,9 @@ class ClassifyRequest:
     trace: Path | None = None
     output_final: Path | None = None
     mock_mmap: bool = False
+    boundary_mode: str = "torch"
+    verify: bool = False
+    no_accel: bool = False
 
 
 def _quote(path: Path) -> str:
@@ -138,7 +141,24 @@ def classify_image(
     
     print("[via2_app] Loading weights...")
     import via2_boundary
+    if request.no_accel:
+        try:
+            import via2_accel_wrapper
+            via2_accel_wrapper._available = False
+            print("[via2_app] C accelerator disabled (--no-accel)")
+        except ImportError:
+            pass
     state = via2_boundary.load_state_dict(checkpoint)
+
+    # Start preloading block data in background while PatchEmbed runs
+    backend = _make_backend(request)
+    preload_thread = None
+    if hasattr(backend, 'preload_all_blocks'):
+        import threading
+        preload_thread = threading.Thread(
+            target=backend.preload_all_blocks, args=(vector_root,), daemon=True,
+        )
+        preload_thread.start()
 
     image_tensor = via2_preprocess.image_to_tensor(
         image,
@@ -153,16 +173,17 @@ def classify_image(
     )
     timings["preprocess_s"] = time.monotonic() - start
 
-    backend = _make_backend(request)
-    if isinstance(backend, via2_orchestrator.CommandBackend):
-        print(f"[via2_app] command backend session: {backend.session_dir}")
-    elif hasattr(backend, 'preload_all_blocks'):
-        backend.preload_all_blocks(vector_root)
+    # Wait for preload to finish (usually already done by now)
+    if preload_thread is not None:
+        t_preload_start = time.monotonic()
+        preload_thread.join()
+        t_preload_wait = time.monotonic() - t_preload_start
+        timings["preload_s"] = t_preload_wait  # time we had to wait after preprocess
     for warning in warnings:
         print(f"[via2_app] warning: {warning}")
 
     boundary = via2_orchestrator.BoundaryRunner(
-        mode="torch",
+        mode=request.boundary_mode,
         vector_root=vector_root,
         trace_path=trace,
         state=state,
@@ -178,13 +199,16 @@ def classify_image(
         stop_stage=None,
         stop_block=None,
         stop_window=None,
-        strict_vectors=False,
-        verify_expected=False,
+        strict_vectors=request.verify,
+        verify_expected=request.verify,
         progress_every=request.progress_every,
         initial_activation=initial_activation,
         progress_callback=progress_callback,
     )
     timings["orchestrate_s"] = time.monotonic() - start
+
+    if hasattr(backend, 'print_timing_summary'):
+        backend.print_timing_summary()
 
     if request.output_final is not None:
         request.output_final.parent.mkdir(parents=True, exist_ok=True)
@@ -233,7 +257,8 @@ def print_app_result(result: dict[str, Any]) -> None:
     print(
         "[via2_app] timings "
         f"preprocess={timings['preprocess_s']:.2f}s "
-        f"orchestrate={timings['orchestrate_s']:.2f}s "
+        + (f"preload={timings['preload_s']:.2f}s " if 'preload_s' in timings else "")
+        + f"orchestrate={timings['orchestrate_s']:.2f}s "
         f"classify={timings['classify_s']:.2f}s "
         f"total={timings['total_s']:.2f}s"
     )
@@ -273,6 +298,12 @@ def _add_classify_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--output-final", type=Path)
     parser.add_argument("--json-out", type=Path)
     parser.add_argument("--mock-mmap", action="store_true", help="Use mock memory mapping for local testing")
+    parser.add_argument("--boundary-mode", choices=("torch", "expected"), default="torch",
+                        help="'torch' computes boundaries with numpy/C. 'expected' reads golden vectors from disk.")
+    parser.add_argument("--verify", action="store_true",
+                        help="Verify each FPGA window output against golden vectors.")
+    parser.add_argument("--no-accel", action="store_true",
+                        help="Disable C accelerator, use numpy fallback for boundaries and PatchEmbed.")
 
 
 def main() -> int:
@@ -319,6 +350,9 @@ def main() -> int:
         trace=args.trace,
         output_final=args.output_final,
         mock_mmap=args.mock_mmap,
+        boundary_mode=args.boundary_mode,
+        verify=args.verify,
+        no_accel=args.no_accel,
     )
     result = classify_image(request)
     print_app_result(result)

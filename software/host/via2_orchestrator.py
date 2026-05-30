@@ -353,9 +353,7 @@ def write_json(path: Path, data: dict[str, Any]) -> None:
 
 
 def signed_bytes_to_array(raw: bytes) -> np.ndarray:
-    arr = np.frombuffer(raw, dtype=np.uint8).astype(np.int16)
-    arr[arr >= 128] -= 256
-    return arr.astype(np.int8)
+    return np.frombuffer(raw, dtype=np.uint8).view(np.int8).copy()
 
 
 def array_to_u8_bytes(values: np.ndarray) -> bytes:
@@ -580,6 +578,9 @@ def run_block(
 
     backend.load_block(block)
     output_global = bytearray(block.token_bytes)
+    # Keep as numpy array to avoid repeated bytes→numpy conversions in the loop
+    global_arr = np.frombuffer(input_global, dtype=np.uint8).reshape(-1, block.c_dim)
+    out_arr = np.frombuffer(output_global, dtype=np.uint8).reshape(-1, block.c_dim)
     last_window = len(indices_by_window) - 1
     if stop_window is not None:
         if stop_window < 0 or stop_window > last_window:
@@ -588,15 +589,70 @@ def run_block(
             )
         last_window = stop_window
 
-    # Pre-load all window configs in one batch to avoid per-window disk I/O
-    preloaded_configs = [
-        _load_config_words(block.window_dirs[i])
-        for i in range(last_window + 1)
-    ]
+    # Use backend's RAM cache for config words when available (avoids SD card reads)
+    block_name = block.block_dir.name
+    if hasattr(backend, 'get_cached_config') and backend.get_cached_config(block_name, 0) is not None:
+        preloaded_configs = [
+            backend.get_cached_config(block_name, i)
+            for i in range(last_window + 1)
+        ]
+    else:
+        preloaded_configs = [
+            _load_config_words(block.window_dirs[i])
+            for i in range(last_window + 1)
+        ]
+
+    # Check if C accelerator is available for FMIB prep + scatter
+    _use_c_fmib = False
+    try:
+        import via2_accel_wrapper
+        if via2_accel_wrapper.is_available():
+            _use_c_fmib = True
+    except ImportError:
+        pass
+
+    # Pre-convert indices to int32 numpy arrays for C accel
+    if _use_c_fmib:
+        indices_arrays = [
+            np.ascontiguousarray(idx, dtype=np.int32)
+            for idx in indices_by_window[: last_window + 1]
+        ]
 
     for window_index, indices in enumerate(indices_by_window[: last_window + 1]):
         start = time.monotonic()
-        job = make_window_job(block, window_index, input_global, indices, preloaded_configs[window_index])
+        
+        # Inline window extraction + FMIB conversion
+        config_words = list(preloaded_configs[window_index])
+        while len(config_words) < 64:
+            config_words.append(0)
+        new_block = 1 if window_index == 0 else 0
+        config_words[41] = new_block
+        
+        m_dim = len(indices)
+
+        # FMIB preparation: C accel path or numpy fallback
+        if _use_c_fmib:
+            fmib = via2_accel_wrapper.prepare_fmib(
+                global_arr, indices_arrays[window_index],
+                block.c_dim, SA_DIM,
+            )
+        else:
+            window_arr = global_arr[indices]  # (m_dim, c_dim)
+            m_tiles = (m_dim + SA_DIM - 1) // SA_DIM
+            padded_m = m_tiles * SA_DIM
+            if padded_m > m_dim:
+                window_arr = np.pad(window_arr, ((0, padded_m - m_dim), (0, 0)))
+            fmib = window_arr.reshape(m_tiles, SA_DIM, block.c_dim).transpose(2, 0, 1).tobytes()
+        
+        job = WindowJob(
+            block=block,
+            window_index=window_index,
+            window_dir=block.window_dirs[window_index],
+            config_words=tuple(config_words),
+            fmib_x_col=fmib,
+            output_bytes=m_dim * block.c_dim,
+            new_block=new_block,
+        )
         output = backend.run_window(job)
         if strict_vectors:
             compare_or_raise(
@@ -604,7 +660,14 @@ def run_block(
                 output,
                 read_mem_bytes(job.window_dir / "expected_final.mem"),
             )
-        scatter_window_output(output_global, output, indices, block.c_dim)
+        # Scatter output
+        if _use_c_fmib:
+            via2_accel_wrapper.scatter_output(
+                out_arr, output, indices_arrays[window_index], block.c_dim,
+            )
+        else:
+            out_row = np.frombuffer(output, dtype=np.uint8).reshape(m_dim, block.c_dim)
+            out_arr[indices] = out_row
         
         elapsed = time.monotonic() - start
         if progress_callback is not None:
@@ -700,7 +763,9 @@ class BoundaryRunner:
 
     def _load_trace(self) -> dict[str, object]:
         if self._trace is None:
-            self._trace = json.loads(self.trace_path.read_text())["trace"]
+            slim_path = self.trace_path.with_name("quant_trace_slim.json")
+            src = slim_path if slim_path.exists() else self.trace_path
+            self._trace = json.loads(src.read_text())["trace"]
         return self._trace
 
     def _load_state(self) -> dict[str, np.ndarray]:
@@ -726,13 +791,29 @@ class BoundaryRunner:
                 f"Unexpected boundary shape {in_h}x{in_w}x{in_c} -> "
                 f"{out_h}x{out_w}x{out_c}"
             )
-
         norm_weight = state[f"layers.{from_stage}.downsample.norm.weight"].astype(np.float32)
         norm_bias = state[f"layers.{from_stage}.downsample.norm.bias"].astype(np.float32)
         reduction_weight = state[
             f"layers.{from_stage}.downsample.reduction.weight"
         ].astype(np.float32)
 
+        # Use C accelerator when available (precision-safe scalar math)
+        try:
+            import via2_accel_wrapper
+            if via2_accel_wrapper.is_available():
+                return via2_accel_wrapper.boundary_transition(
+                    activation,
+                    in_h, in_w, in_c,
+                    float(from_manifest["global_output_scale"]),
+                    int(from_manifest["global_output_zero_point"]),
+                    float(to_norm1["scale_in"]),
+                    int(to_norm1["zp_in"]),
+                    norm_weight, norm_bias, reduction_weight,
+                )
+        except ImportError:
+            pass
+
+        # Fallback: numpy path
         result = via2_boundary.transition_output(
             signed_bytes_to_array(activation),
             in_h,

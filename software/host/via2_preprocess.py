@@ -102,7 +102,9 @@ def trace_input_tensor(trace_path: Path = DEFAULT_TRACE):
 
 
 def stage0_quant_params(trace_path: Path = DEFAULT_TRACE) -> tuple[float, int]:
-    payload = json.loads(trace_path.read_text())
+    slim_path = trace_path.with_name("quant_trace_slim.json")
+    src = slim_path if slim_path.exists() else trace_path
+    payload = json.loads(src.read_text())
     info = payload["trace"]["layers.0.blocks.0.norm1"]
     return float(info["scale_in"]), int(info["zp_in"])
 
@@ -118,7 +120,21 @@ def patch_embed_activation(
     bias = state["patch_embed.proj.bias"].astype(np.float32)
     norm_weight = state["patch_embed.norm.weight"].astype(np.float32)
     norm_bias = state["patch_embed.norm.bias"].astype(np.float32)
+    scale, zero_point = stage0_quant_params(trace_path)
 
+    # Use C+NEON accelerator when available (~2x faster than numpy)
+    # Note: may produce 1-2 off-by-1 vs golden due to ARM float rounding
+    try:
+        import via2_accel_wrapper
+        if via2_accel_wrapper.is_available():
+            return via2_accel_wrapper.patch_embed(
+                image_tensor, weight, bias, norm_weight, norm_bias,
+                scale, zero_point, PATCH_SIZE, EMBED_DIM,
+            )
+    except ImportError:
+        pass
+
+    # Fallback: numpy path (float32 matches golden exactly)
     B, C_in, H, W = image_tensor.shape
     H_out, W_out = H // PATCH_SIZE, W // PATCH_SIZE
     
@@ -126,8 +142,8 @@ def patch_embed_activation(
     patches = patches.transpose(0, 2, 4, 1, 3, 5)
     patches = patches.reshape(B, H_out * W_out, C_in * PATCH_SIZE * PATCH_SIZE)
 
-    weight_2d = weight.reshape(EMBED_DIM, -1)                # (96, 48)
-    x = patches @ weight_2d.T + bias                         # (1, 3136, 96)
+    weight_2d = weight.reshape(EMBED_DIM, -1)
+    x = patches @ weight_2d.T + bias
 
     # LayerNorm over embed_dim
     mean = x.mean(axis=-1, keepdims=True)
@@ -135,9 +151,8 @@ def patch_embed_activation(
     x = (x - mean) / np.sqrt(var + 1e-5) * norm_weight + norm_bias
 
     # Quantize
-    scale, zero_point = stage0_quant_params(trace_path)
     q = np.clip(np.round(x / scale) + zero_point, -128, 127).astype(np.int8)
-    return bytes((int(v) & 0xFF) for v in q.ravel())
+    return q.view(np.uint8).tobytes()
 
 
 def compare_bytes(got: bytes, expected: bytes, max_print: int = 8) -> int:

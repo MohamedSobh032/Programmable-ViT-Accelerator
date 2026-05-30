@@ -95,7 +95,6 @@ class LocalLinuxBackend(AcceleratorBackend):
         self.mock_mmap = mock_mmap
         self.current_block: BlockContext | None = None
         self.residual_arrays: list[dict[str, Any]] = []
-        self._cached_stage: int | None = None
 
         if self.mock_mmap:
             print("[via2_local_backend] Using mock mmaps (RAM arrays)")
@@ -117,15 +116,16 @@ class LocalLinuxBackend(AcceleratorBackend):
         return struct.unpack_from("<I", self.uio_mem, offset)[0]
 
     def preload_all_blocks(self, vector_root: Path) -> None:
-        """Read all blocks' packed binaries from disk into RAM at startup.
+        """Read all blocks' packed binaries + config words from disk into RAM.
         
-        This avoids repeated SD card reads during inference. Total ~6 MB for
-        12 blocks, easily fits in the 512 MB RAM.
+        This avoids repeated SD card reads during inference. Total ~30 MB for
+        12 blocks + 170 config files, easily fits in the 512 MB RAM.
         """
         import re
         t0 = time.time()
         self._block_cache: dict[str, dict[str, bytes]] = {}
         self._residual_cache: dict[str, list[dict[str, Any]]] = {}
+        self._config_cache: dict[str, list[list[int]]] = {}
         total_bytes = 0
         
         block_dirs = sorted(
@@ -148,11 +148,31 @@ class LocalLinuxBackend(AcceleratorBackend):
             if residual_path.exists():
                 self._residual_cache[block_dir.name] = json.loads(residual_path.read_text())
 
+            # Preload per-window config words
+            configs: list[list[int]] = []
+            for window_dir in sorted(block_dir.iterdir()):
+                if not window_dir.is_dir() or not window_dir.name.startswith("w"):
+                    continue
+                bin_path = window_dir / "config_words.bin"
+                if bin_path.exists():
+                    raw = bin_path.read_bytes()
+                    configs.append(list(struct.unpack(f"<{len(raw)//4}I", raw))[:64])
+            if configs:
+                self._config_cache[block_dir.name] = configs
+
         elapsed = time.time() - t0
         print(
             f"[via2_local_backend] Preloaded {len(self._block_cache)} blocks "
             f"({total_bytes / 1024 / 1024:.1f} MB) in {elapsed:.2f}s"
         )
+
+    def get_cached_config(self, block_name: str, window_index: int) -> list[int] | None:
+        """Return cached config words for a window, or None if not cached."""
+        if hasattr(self, '_config_cache') and block_name in self._config_cache:
+            configs = self._config_cache[block_name]
+            if window_index < len(configs):
+                return configs[window_index]
+        return None
 
     def load_block(self, block: BlockContext) -> None:
         self.current_block = block
@@ -198,12 +218,24 @@ class LocalLinuxBackend(AcceleratorBackend):
     def run_window(self, job: WindowJob) -> bytes:
         if self.current_block is None:
             raise RuntimeError("run_window called before load_block")
-            
-        # Write fmib_x_col input data to DDR ACT
+
+        # Lazy-init timing accumulators
+        if not hasattr(self, '_t_ddr_write'):
+            self._t_ddr_write = 0.0
+            self._t_axi_config = 0.0
+            self._t_fpga_compute = 0.0
+            self._t_ddr_read = 0.0
+            self._n_windows = 0
+            self._last_config_block = None
+
+        # Phase 1: DDR write (FMIB input data)
+        t0 = time.time()
         act_off = VIA2_DDR_OFFSETS["act"]
         self.ddr_mem[act_off:act_off+len(job.fmib_x_col)] = job.fmib_x_col
+        t1 = time.time()
+        self._t_ddr_write += t1 - t0
         
-        # Write config to AXI-Lite
+        # Phase 2: AXI-Lite config writes (all registers, every window)
         w = job.config_words
         self._write_uio(VIA2_REG_M_DIM, w[2])
         self._write_uio(VIA2_REG_C_DIM, w[3])
@@ -222,7 +254,7 @@ class LocalLinuxBackend(AcceleratorBackend):
         self._write_uio(VIA2_REG_NEW_BLOCK, job.new_block)
         self._write_uio(VIA2_REG_LN2_CFG, w[48])
 
-        # Program residual slots
+        # Residual slots
         for slot_idx in range(2):
             if slot_idx < len(self.residual_arrays):
                 r = self.residual_arrays[slot_idx]
@@ -233,18 +265,19 @@ class LocalLinuxBackend(AcceleratorBackend):
                 self._write_uio(VIA2_REG_RESIDUAL_B_CFG, (r["b_zero_point"] << 8) | r["b_shift"])
                 self._write_uio(VIA2_REG_RESIDUAL_OUT_CFG, ((r["enable"] & 1) << 31) | r["out_zero_point"])
 
-        # Program DRAM pointers
+        # DRAM pointers
         for name, off in VIA2_DDR_OFFSETS.items():
             reg_name = f"VIA2_REG_DRAM_{name.upper()}"
             if reg_name in globals():
-                reg_addr = globals()[reg_name]
-                self._write_uio(reg_addr, VIA2_DDR_BASE + off)
+                self._write_uio(globals()[reg_name], VIA2_DDR_BASE + off)
 
-        # Start the FPGA
+        t2 = time.time()
+        self._t_axi_config += t2 - t1
+
+        # Phase 3: FPGA start → done
         self._write_uio(VIA2_REG_CTRL, VIA2_CTRL_ERR_CLR)
         self._write_uio(VIA2_REG_CTRL, 0)
 
-        # Poll for done
         if not self.mock_mmap:
             self._write_uio(VIA2_REG_CTRL, VIA2_CTRL_START)
             start_time = time.time()
@@ -259,13 +292,33 @@ class LocalLinuxBackend(AcceleratorBackend):
                     )
         else:
             self._write_uio(VIA2_REG_CTRL, VIA2_CTRL_START)
+        t3 = time.time()
+        self._t_fpga_compute += t3 - t2
         
-        # Read output
+        # Phase 4: DDR read output
         out_off = VIA2_DDR_OFFSETS["out"]
         output = bytes(self.ddr_mem[out_off:out_off+job.output_bytes])
+        t4 = time.time()
+        self._t_ddr_read += t4 - t3
         
         # Clear done/error for next window
         self._write_uio(VIA2_REG_CTRL, VIA2_CTRL_ERR_CLR)
         self._write_uio(VIA2_REG_CTRL, 0)
-        
+
+        self._n_windows += 1
         return output
+
+    def print_timing_summary(self) -> None:
+        """Print accumulated per-phase timing breakdown."""
+        if not hasattr(self, '_n_windows') or self._n_windows == 0:
+            return
+        n = self._n_windows
+        total = self._t_ddr_write + self._t_axi_config + self._t_fpga_compute + self._t_ddr_read
+        print(
+            f"[via2_local_backend] {n} windows timing breakdown:\n"
+            f"  DDR write:    {self._t_ddr_write:.3f}s ({self._t_ddr_write/n*1000:.1f}ms/win)\n"
+            f"  AXI config:   {self._t_axi_config:.3f}s ({self._t_axi_config/n*1000:.1f}ms/win)\n"
+            f"  FPGA compute: {self._t_fpga_compute:.3f}s ({self._t_fpga_compute/n*1000:.1f}ms/win)\n"
+            f"  DDR read:     {self._t_ddr_read:.3f}s ({self._t_ddr_read/n*1000:.1f}ms/win)\n"
+            f"  HW total:     {total:.3f}s ({total/n*1000:.1f}ms/win)"
+        )
