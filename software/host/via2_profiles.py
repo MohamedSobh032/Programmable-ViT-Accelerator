@@ -44,8 +44,8 @@ PROFILES = {
     "cifar10": ModelProfile(
         name="cifar10",
         display_name="CIFAR-10 Swin-Tiny INT8",
-        vector_root=Path("software_verifications") / "top" / "full_swin_vectors",
-        checkpoint=Path("sw_simulation_final") / "swin_cifar10_best.npz",
+        vector_root=Path("software_verifications") / "top" / "full_swin_packed",
+        checkpoint=Path("sw_simulation_final") / "swin_cifar10_slim.npz",
         trace=Path("sw_simulation_final") / "quant_trace.json",
         labels=CIFAR10_LABELS,
         mean=(0.4914, 0.4822, 0.4465),

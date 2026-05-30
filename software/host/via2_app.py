@@ -156,6 +156,8 @@ def classify_image(
     backend = _make_backend(request)
     if isinstance(backend, via2_orchestrator.CommandBackend):
         print(f"[via2_app] command backend session: {backend.session_dir}")
+    elif hasattr(backend, 'preload_all_blocks'):
+        backend.preload_all_blocks(vector_root)
     for warning in warnings:
         print(f"[via2_app] warning: {warning}")
 
