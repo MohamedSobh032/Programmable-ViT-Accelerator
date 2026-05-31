@@ -16,8 +16,75 @@
 
 #include <stdint.h>
 #include <stdlib.h>
+#include <stdio.h>
 #include <math.h>
 #include <string.h>
+#include <unistd.h>
+
+#define STB_IMAGE_IMPLEMENTATION
+#include "stb_image.h"
+
+#ifdef _WIN32
+  #define EXPORT __declspec(dllexport)
+#else
+  #define EXPORT
+#endif
+
+/* ------------------------------------------------------------------ */
+/*  Image Preprocessing (Decode -> Crop -> Resize -> Normalize)       */
+/* ------------------------------------------------------------------ */
+EXPORT int via2_preprocess_image(
+    const char *filepath, 
+    int target_size,
+    float mean_r, float mean_g, float mean_b,
+    float std_r, float std_g, float std_b,
+    float *out_tensor
+) {
+    int orig_w, orig_h, channels;
+    uint8_t *img = stbi_load(filepath, &orig_w, &orig_h, &channels, 3);
+    if (!img) return -1; // Failed to load
+
+    // Determine crop dimensions (center crop)
+    int crop_size = (orig_w < orig_h) ? orig_w : orig_h;
+    int offset_x = (orig_w - crop_size) / 2;
+    int offset_y = (orig_h - crop_size) / 2;
+
+    int out_stride = target_size * target_size;
+    float means[3] = {mean_r, mean_g, mean_b};
+    float stds[3] = {std_r, std_g, std_b};
+    
+    for (int y = 0; y < target_size; y++) {
+        for (int x = 0; x < target_size; x++) {
+            float src_x = (float)x * crop_size / target_size + offset_x;
+            float src_y = (float)y * crop_size / target_size + offset_y;
+
+            int x0 = (int)src_x;
+            int y0 = (int)src_y;
+            int x1 = (x0 + 1 >= orig_w) ? orig_w - 1 : x0 + 1;
+            int y1 = (y0 + 1 >= orig_h) ? orig_h - 1 : y0 + 1;
+
+            float dx = src_x - x0;
+            float dy = src_y - y0;
+
+            for (int c = 0; c < 3; c++) {
+                float v00 = img[(y0 * orig_w + x0) * 3 + c];
+                float v10 = img[(y0 * orig_w + x1) * 3 + c];
+                float v01 = img[(y1 * orig_w + x0) * 3 + c];
+                float v11 = img[(y1 * orig_w + x1) * 3 + c];
+
+                float v0 = v00 * (1.0f - dx) + v10 * dx;
+                float v1 = v01 * (1.0f - dx) + v11 * dx;
+                float val = v0 * (1.0f - dy) + v1 * dy;
+
+                val = (val / 255.0f - means[c]) / stds[c];
+                out_tensor[c * out_stride + y * target_size + x] = val;
+            }
+        }
+    }
+
+    stbi_image_free(img);
+    return 0;
+}
 
 #ifdef __ARM_NEON
 #include <arm_neon.h>
@@ -61,11 +128,81 @@ static void matmul_at_wt(
 {
 #if USE_NEON
     if ((K & 3) == 0) {
-        for (int m = 0; m < M; m++) {
+        int m;
+        /* Process 2 output rows and 4 output columns at a time (2x4 microkernel) */
+        for (m = 0; m < (M & ~1); m += 2) {
+            const float *a0_row = A + (m + 0) * K;
+            const float *a1_row = A + (m + 1) * K;
+            float *c0_row = C + (m + 0) * N;
+            float *c1_row = C + (m + 1) * N;
+            int n = 0;
+            for (; n + 3 < N; n += 4) {
+                float32x4_t acc00 = vdupq_n_f32(0.0f);
+                float32x4_t acc01 = vdupq_n_f32(0.0f);
+                float32x4_t acc02 = vdupq_n_f32(0.0f);
+                float32x4_t acc03 = vdupq_n_f32(0.0f);
+                
+                float32x4_t acc10 = vdupq_n_f32(0.0f);
+                float32x4_t acc11 = vdupq_n_f32(0.0f);
+                float32x4_t acc12 = vdupq_n_f32(0.0f);
+                float32x4_t acc13 = vdupq_n_f32(0.0f);
+
+                const float *w0 = W + (n + 0) * K;
+                const float *w1 = W + (n + 1) * K;
+                const float *w2 = W + (n + 2) * K;
+                const float *w3 = W + (n + 3) * K;
+
+                for (int k = 0; k < K; k += 4) {
+                    float32x4_t a0 = vld1q_f32(a0_row + k);
+                    float32x4_t a1 = vld1q_f32(a1_row + k);
+                    float32x4_t w_vec;
+
+                    w_vec = vld1q_f32(w0 + k);
+                    acc00 = vmlaq_f32(acc00, a0, w_vec);
+                    acc10 = vmlaq_f32(acc10, a1, w_vec);
+
+                    w_vec = vld1q_f32(w1 + k);
+                    acc01 = vmlaq_f32(acc01, a0, w_vec);
+                    acc11 = vmlaq_f32(acc11, a1, w_vec);
+
+                    w_vec = vld1q_f32(w2 + k);
+                    acc02 = vmlaq_f32(acc02, a0, w_vec);
+                    acc12 = vmlaq_f32(acc12, a1, w_vec);
+
+                    w_vec = vld1q_f32(w3 + k);
+                    acc03 = vmlaq_f32(acc03, a0, w_vec);
+                    acc13 = vmlaq_f32(acc13, a1, w_vec);
+                }
+
+                c0_row[n + 0] = hsum_f32x4(acc00);
+                c0_row[n + 1] = hsum_f32x4(acc01);
+                c0_row[n + 2] = hsum_f32x4(acc02);
+                c0_row[n + 3] = hsum_f32x4(acc03);
+
+                c1_row[n + 0] = hsum_f32x4(acc10);
+                c1_row[n + 1] = hsum_f32x4(acc11);
+                c1_row[n + 2] = hsum_f32x4(acc12);
+                c1_row[n + 3] = hsum_f32x4(acc13);
+            }
+            /* Remainder columns */
+            for (; n < N; n++) {
+                float32x4_t acc0 = vdupq_n_f32(0.0f);
+                float32x4_t acc1 = vdupq_n_f32(0.0f);
+                const float *w_row = W + n * K;
+                for (int k = 0; k < K; k += 4) {
+                    float32x4_t w_vec = vld1q_f32(w_row + k);
+                    acc0 = vmlaq_f32(acc0, vld1q_f32(a0_row + k), w_vec);
+                    acc1 = vmlaq_f32(acc1, vld1q_f32(a1_row + k), w_vec);
+                }
+                c0_row[n] = hsum_f32x4(acc0);
+                c1_row[n] = hsum_f32x4(acc1);
+            }
+        }
+        /* Remainder rows (1x4 microkernel) */
+        for (; m < M; m++) {
             const float *a_row = A + m * K;
             float *c_row = C + m * N;
             int n = 0;
-            /* Process 4 output columns at a time, reusing the A row load */
             for (; n + 3 < N; n += 4) {
                 float32x4_t acc0 = vdupq_n_f32(0.0f);
                 float32x4_t acc1 = vdupq_n_f32(0.0f);
@@ -87,7 +224,6 @@ static void matmul_at_wt(
                 c_row[n + 2] = hsum_f32x4(acc2);
                 c_row[n + 3] = hsum_f32x4(acc3);
             }
-            /* Remainder columns */
             for (; n < N; n++) {
                 float32x4_t acc = vdupq_n_f32(0.0f);
                 const float *w_row = W + n * K;
@@ -242,7 +378,8 @@ void via2_boundary_transition(
     /* Step 3: LayerNorm in float64 (precision-critical, fast) */
     {
         const double eps = 1e-5;
-        for (int m = 0; m < M; m++) {
+        int m;
+        for (m = 0; m < M; m++) {
             double *row = merged_d + m * cat_c;
             double sum = 0.0;
             for (int d = 0; d < cat_c; d++) sum += row[d];
@@ -273,7 +410,8 @@ void via2_boundary_transition(
     /* Step 5: Requantize in float64 (precision-critical) */
     double d_inv_scale = 1.0 / (double)out_scale;
     int total = M * out_c;
-    for (int i = 0; i < total; i++) {
+    int i;
+    for (i = 0; i < total; i++) {
         int q = (int)rint((double)out_f[i] * d_inv_scale) + out_zp;
         if (q < -128) q = -128;
         if (q >  127) q =  127;
@@ -350,7 +488,8 @@ void via2_patch_embed(
 
     {
         const double eps = 1e-5;
-        for (int m = 0; m < M; m++) {
+        int m;
+        for (m = 0; m < M; m++) {
             double *row = x_d + m * embed_dim;
             double sum = 0.0;
             for (int d = 0; d < embed_dim; d++) sum += row[d];
@@ -370,7 +509,8 @@ void via2_patch_embed(
     /* Step 4: Quantize in float64 (precision-critical) */
     double inv_scale = 1.0 / (double)scale;
     int total = M * embed_dim;
-    for (int i = 0; i < total; i++) {
+    int i;
+    for (i = 0; i < total; i++) {
         int q = (int)rint(x_d[i] * inv_scale) + zp;
         if (q < -128) q = -128;
         if (q >  127) q =  127;
@@ -430,5 +570,24 @@ void via2_scatter_output(
         memcpy(global_out + token_idx * c_dim,
                window_out + row * c_dim,
                c_dim);
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/*  FPGA Control & Polling                                            */
+/* ------------------------------------------------------------------ */
+
+void via2_run_fpga(volatile uint32_t *uio_mem) {
+    const uint32_t REG_CTRL = 0x100 / 4;
+    const uint32_t REG_STATUS = 0x104 / 4;
+
+    uio_mem[REG_CTRL] = 4;
+    uio_mem[REG_CTRL] = 0;
+    uio_mem[REG_CTRL] = 1;
+
+    usleep(100); /* Simulate Python's time.time() delay */
+
+    while (!(uio_mem[REG_STATUS] & 2)) {
+        usleep(100);
     }
 }

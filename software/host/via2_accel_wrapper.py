@@ -20,6 +20,20 @@ _so_path = Path(__file__).resolve().parent / "via2_accel.so"
 try:
     _lib = ctypes.CDLL(str(_so_path))
 
+    # --- preprocess_image ---
+    _lib.via2_preprocess_image.restype = ctypes.c_int
+    _lib.via2_preprocess_image.argtypes = [
+        ctypes.c_char_p,    # filepath
+        ctypes.c_int,       # target_size
+        ctypes.c_float,     # mean_r
+        ctypes.c_float,     # mean_g
+        ctypes.c_float,     # mean_b
+        ctypes.c_float,     # std_r
+        ctypes.c_float,     # std_g
+        ctypes.c_float,     # std_b
+        ctypes.c_void_p,    # out_tensor (float*)
+    ]
+
     # --- boundary_transition ---
     _lib.via2_boundary_transition.restype = None
     _lib.via2_boundary_transition.argtypes = [
@@ -76,6 +90,10 @@ try:
         ctypes.c_int,       # c_dim
     ]
 
+    # --- run_fpga ---
+    _lib.via2_run_fpga.restype = None
+    _lib.via2_run_fpga.argtypes = [ctypes.c_void_p]
+
     _available = True
     print("[via2_accel] NEON C accelerator loaded")
 except OSError:
@@ -89,6 +107,27 @@ def is_available() -> bool:
 def _ptr(arr: np.ndarray):
     """Get a ctypes pointer from a numpy array."""
     return arr.ctypes.data_as(ctypes.c_void_p)
+
+
+def preprocess_image(
+    filepath: Path | str,
+    target_size: int = 224,
+    mean: tuple[float, float, float] = (0.4914, 0.4822, 0.4465),
+    std: tuple[float, float, float] = (0.2470, 0.2435, 0.2616),
+) -> np.ndarray:
+    """Preprocess image entirely in C (decode, crop, resize, normalize)."""
+    out = np.empty((3, target_size, target_size), dtype=np.float32)
+    path_bytes = str(filepath).encode('utf-8')
+    ret = _lib.via2_preprocess_image(
+        path_bytes, target_size,
+        mean[0], mean[1], mean[2],
+        std[0], std[1], std[2],
+        _ptr(out)
+    )
+    if ret != 0:
+        raise ValueError(f"C accelerator failed to load image: {filepath}")
+    # We add the batch dimension here to match (1, 3, 224, 224)
+    return out[np.newaxis, ...]
 
 
 def boundary_transition(
@@ -189,3 +228,10 @@ def scatter_output(
         _ptr(global_out), _ptr(wout), _ptr(idx),
         m_dim, c_dim,
     )
+
+def run_fpga(uio_mmap) -> None:
+    """Run FPGA by polling C function to release the GIL. 
+    `uio_mmap` must be an mmap.mmap object."""
+    # Obtain raw memory pointer from the mmap object
+    ptr = ctypes.addressof(ctypes.c_void_p.from_buffer(uio_mmap))
+    _lib.via2_run_fpga(ctypes.c_void_p(ptr))

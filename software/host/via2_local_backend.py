@@ -198,7 +198,11 @@ class LocalLinuxBackend(AcceleratorBackend):
                 bin_path = packed_dir / f"{ddr_slot}.bin"
                 if bin_path.exists():
                     data = bin_path.read_bytes()
-                    self.ddr_mem[offset:offset + len(data)] = data
+                    import via2_accel_wrapper
+                    if via2_accel_wrapper._available:
+                        via2_accel_wrapper.run_fpga(self.uio_mem)[offset:offset + len(data)] = data
+                    else:
+                        self.ddr_mem[offset:offset + len(data)] = data
             residual_path = packed_dir / "residual.json"
             if residual_path.exists():
                 self.residual_arrays = json.loads(residual_path.read_text())
@@ -279,17 +283,22 @@ class LocalLinuxBackend(AcceleratorBackend):
         self._write_uio(VIA2_REG_CTRL, 0)
 
         if not self.mock_mmap:
-            self._write_uio(VIA2_REG_CTRL, VIA2_CTRL_START)
-            start_time = time.time()
-            while True:
-                status = self._read_uio(VIA2_REG_STATUS)
-                if status & VIA2_STATUS_DONE:
-                    break
-                if time.time() - start_time > 10.0:
-                    ctrl = self._read_uio(VIA2_REG_CTRL)
-                    raise TimeoutError(
-                        f"FPGA timeout (STATUS=0x{status:08X}, CTRL=0x{ctrl:08X})"
-                    )
+            import via2_accel_wrapper
+            if via2_accel_wrapper._available:
+                via2_accel_wrapper.run_fpga(self.uio_mem)
+            else:
+                self._write_uio(VIA2_REG_CTRL, VIA2_CTRL_START)
+                start_time = time.time()
+                while True:
+                    status = self._read_uio(VIA2_REG_STATUS)
+                    if status & VIA2_STATUS_DONE:
+                        break
+                    if time.time() - start_time > 10.0:
+                        ctrl = self._read_uio(VIA2_REG_CTRL)
+                        raise TimeoutError(
+                            f"FPGA timeout (STATUS=0x{status:08X}, CTRL=0x{ctrl:08X})"
+                        )
+                    time.sleep(0.001)
         else:
             self._write_uio(VIA2_REG_CTRL, VIA2_CTRL_START)
         t3 = time.time()

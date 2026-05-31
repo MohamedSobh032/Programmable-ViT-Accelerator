@@ -617,79 +617,67 @@ def run_block(
             np.ascontiguousarray(idx, dtype=np.int32)
             for idx in indices_by_window[: last_window + 1]
         ]
-
-    for window_index, indices in enumerate(indices_by_window[: last_window + 1]):
-        start = time.monotonic()
-        
-        # Inline window extraction + FMIB conversion
-        config_words = list(preloaded_configs[window_index])
-        while len(config_words) < 64:
-            config_words.append(0)
-        new_block = 1 if window_index == 0 else 0
-        config_words[41] = new_block
-        
-        m_dim = len(indices)
-
-        # FMIB preparation: C accel path or numpy fallback
+    def _prep_job(w_idx: int) -> WindowJob:
+        idxs = indices_by_window[w_idx]
+        cfg = list(preloaded_configs[w_idx])
+        while len(cfg) < 64:
+            cfg.append(0)
+        n_blk = 1 if w_idx == 0 else 0
+        cfg[41] = n_blk
+        m = len(idxs)
         if _use_c_fmib:
-            fmib = via2_accel_wrapper.prepare_fmib(
-                global_arr, indices_arrays[window_index],
-                block.c_dim, SA_DIM,
-            )
+            fm = via2_accel_wrapper.prepare_fmib(global_arr, indices_arrays[w_idx], block.c_dim, SA_DIM)
         else:
-            window_arr = global_arr[indices]  # (m_dim, c_dim)
-            m_tiles = (m_dim + SA_DIM - 1) // SA_DIM
-            padded_m = m_tiles * SA_DIM
-            if padded_m > m_dim:
-                window_arr = np.pad(window_arr, ((0, padded_m - m_dim), (0, 0)))
-            fmib = window_arr.reshape(m_tiles, SA_DIM, block.c_dim).transpose(2, 0, 1).tobytes()
-        
-        job = WindowJob(
-            block=block,
-            window_index=window_index,
-            window_dir=block.window_dirs[window_index],
-            config_words=tuple(config_words),
-            fmib_x_col=fmib,
-            output_bytes=m_dim * block.c_dim,
-            new_block=new_block,
+            wa = global_arr[idxs]
+            mt = (m + SA_DIM - 1) // SA_DIM
+            pm = mt * SA_DIM
+            if pm > m:
+                wa = np.pad(wa, ((0, pm - m), (0, 0)))
+            fm = wa.reshape(mt, SA_DIM, block.c_dim).transpose(2, 0, 1).tobytes()
+        return WindowJob(
+            block=block, window_index=w_idx, window_dir=block.window_dirs[w_idx],
+            config_words=tuple(cfg), fmib_x_col=fm, output_bytes=m * block.c_dim, new_block=n_blk,
         )
-        output = backend.run_window(job)
+
+    def _scatter(w_idx: int, out: bytes, job: WindowJob):
         if strict_vectors:
             compare_or_raise(
-                f"{block.block_dir.name}/w{window_index:03d} expected_final",
-                output,
-                read_mem_bytes(job.window_dir / "expected_final.mem"),
+                f"{block.block_dir.name}/w{w_idx:03d} expected_final",
+                out, read_mem_bytes(job.window_dir / "expected_final.mem")
             )
-        # Scatter output
+        idxs = indices_by_window[w_idx]
+        m = len(idxs)
         if _use_c_fmib:
-            via2_accel_wrapper.scatter_output(
-                out_arr, output, indices_arrays[window_index], block.c_dim,
-            )
+            via2_accel_wrapper.scatter_output(out_arr, out, indices_arrays[w_idx], block.c_dim)
         else:
-            out_row = np.frombuffer(output, dtype=np.uint8).reshape(m_dim, block.c_dim)
-            out_arr[indices] = out_row
-        
-        elapsed = time.monotonic() - start
-        if progress_callback is not None:
-            progress_callback({
-                "stage": block.stage,
-                "block": block.block,
-                "window": window_index,
-                "last_window": last_window,
-                "elapsed": elapsed,
-            })
+            out_row = np.frombuffer(out, dtype=np.uint8).reshape(m, block.c_dim)
+            out_arr[idxs] = out_row
 
-        if progress_every > 0 and (
-            window_index == 0
-            or window_index == last_window
-            or ((window_index + 1) % progress_every) == 0
-        ):
-            status_text = "PASS" if verify_expected else "DONE"
-            print(
-                f"[via2_orchestrator] s{block.stage}_b{block.block} "
-                f"w{window_index:03d}/{last_window:03d} {status_text} "
-                f"({elapsed:.1f}s)"
-            )
+    start_time = time.monotonic()
+    import concurrent.futures
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+        if last_window >= 0:
+            prev_job = _prep_job(0)
+            future = executor.submit(backend.run_window, prev_job)
+            
+        for window_index in range(1, last_window + 1):
+            current_job = _prep_job(window_index)
+            output = future.result()
+            
+            # Submit the next window immediately so the FPGA starts ASAP!
+            future = executor.submit(backend.run_window, current_job)
+            
+            # Scatter the previous window concurrently while the next window runs
+            _scatter(window_index - 1, output, prev_job)
+            prev_job = current_job
+            
+        if last_window >= 0:
+            output = future.result()
+            _scatter(last_window, output, prev_job)
+
+    elapsed = time.monotonic() - start_time
+    if progress_every > 0:
+        print(f"[via2_orchestrator] s{block.stage}_b{block.block} DONE ({elapsed:.3f}s)")
 
     if stop_window is not None:
         return bytes(output_global)
@@ -830,6 +818,8 @@ class BoundaryRunner:
         return array_to_u8_bytes(result)
 
 
+_cached_blocks = {}
+
 def run_model(
     vector_root: Path,
     backend: AcceleratorBackend,
@@ -843,7 +833,17 @@ def run_model(
     initial_activation: bytes | None = None,
     progress_callback: Callable[[dict[str, Any]], None] | None = None,
 ) -> bytes:
-    stages = stage_ids(vector_root)
+    global _cached_blocks
+    vr_str = str(vector_root)
+    if vr_str not in _cached_blocks:
+        _stages = stage_ids(vector_root)
+        _all_blocks = {}
+        for stage in _stages:
+            _all_blocks[stage] = [load_block_context(path, stage) for path in sorted_stage_blocks(vector_root, stage)]
+        _cached_blocks[vr_str] = (_stages, _all_blocks)
+    
+    stages, all_blocks = _cached_blocks[vr_str]
+
     if stop_stage is not None:
         stages = [stage for stage in stages if stage <= stop_stage]
     if not stages:
@@ -852,7 +852,7 @@ def run_model(
     activation: bytes | None = None
     final_activation = b""
     for stage in stages:
-        blocks = [load_block_context(path, stage) for path in sorted_stage_blocks(vector_root, stage)]
+        blocks = all_blocks[stage]
         if activation is None:
             if initial_activation is not None:
                 activation = initial_activation

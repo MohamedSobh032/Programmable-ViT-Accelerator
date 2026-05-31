@@ -119,6 +119,32 @@ def _profile_paths(
     return vector_root, checkpoint, trace
 
 
+_cached_state = None
+_cached_checkpoint = None
+
+def _get_state(checkpoint: Path) -> dict[str, Any]:
+    global _cached_state, _cached_checkpoint
+    if _cached_state is None or _cached_checkpoint != checkpoint:
+        import via2_boundary
+        print(f"[via2_app] Loading weights from {checkpoint}...")
+        _cached_state = via2_boundary.load_state_dict(checkpoint)
+        _cached_checkpoint = checkpoint
+    return _cached_state
+
+
+_cached_backend = None
+_cached_vector_root = None
+
+def _get_backend(request: ClassifyRequest, vector_root: Path) -> Any:
+    global _cached_backend, _cached_vector_root
+    if _cached_backend is None or _cached_vector_root != vector_root:
+        _cached_backend = _make_backend(request)
+        if hasattr(_cached_backend, 'preload_all_blocks'):
+            _cached_backend.preload_all_blocks(vector_root)
+        _cached_vector_root = vector_root
+    return _cached_backend
+
+
 def classify_image(
     request: ClassifyRequest,
     progress_callback: Callable[[dict[str, Any]], None] | None = None,
@@ -139,8 +165,6 @@ def classify_image(
 
     start = time.monotonic()
     
-    print("[via2_app] Loading weights...")
-    import via2_boundary
     if request.no_accel:
         try:
             import via2_accel_wrapper
@@ -148,18 +172,12 @@ def classify_image(
             print("[via2_app] C accelerator disabled (--no-accel)")
         except ImportError:
             pass
-    state = via2_boundary.load_state_dict(checkpoint)
 
-    # Start preloading block data in background while PatchEmbed runs
-    backend = _make_backend(request)
+    state = _get_state(checkpoint)
+    backend = _get_backend(request, vector_root)
     preload_thread = None
-    if hasattr(backend, 'preload_all_blocks'):
-        import threading
-        preload_thread = threading.Thread(
-            target=backend.preload_all_blocks, args=(vector_root,), daemon=True,
-        )
-        preload_thread.start()
 
+    import via2_preprocess
     image_tensor = via2_preprocess.image_to_tensor(
         image,
         img_size=profile.image_size,

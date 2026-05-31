@@ -80,6 +80,13 @@ def image_to_tensor(
     mean_values: tuple[float, float, float] = DEFAULT_MEAN,
     std_values: tuple[float, float, float] = DEFAULT_STD,
 ):
+    try:
+        import via2_accel_wrapper
+        if via2_accel_wrapper.is_available():
+            return via2_accel_wrapper.preprocess_image(path, img_size, mean_values, std_values)
+    except ImportError:
+        pass
+
     import numpy as np
     from PIL import Image
 
