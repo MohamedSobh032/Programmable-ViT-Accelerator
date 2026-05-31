@@ -147,6 +147,8 @@ module matmul_epilogue_pipeline #(
     logic [OB_ADDR_W-1:0]          post_pipe_ob_col_q;
     logic signed [DATA_WIDTH-1:0]  post_pipe_twa_data_q [SA_DIM];
     logic signed [BIAS_WIDTH-1:0]  post_pipe_bias_data_q [SA_DIM];
+    logic signed [RESID_PRODUCT_W-1:0] post_prep_residual_a_product [SA_DIM];
+    logic signed [RESID_PRODUCT_W-1:0] post_prep_residual_b_product [SA_DIM];
     logic signed [RESID_PRODUCT_W-1:0] post_pipe_residual_a_product_q [SA_DIM];
     logic signed [RESID_PRODUCT_W-1:0] post_pipe_residual_b_product_q [SA_DIM];
 
@@ -283,6 +285,29 @@ module matmul_epilogue_pipeline #(
         .valid_out   (twa_requant_valid)
     );
 
+    genvar residual_lane;
+    generate
+        for (residual_lane = 0; residual_lane < SA_DIM; residual_lane++) begin : gen_residual_products
+            residual_multiplier_split #(
+                .CENTER_W  (RESID_CENTER_W),
+                .PRODUCT_W (RESID_PRODUCT_W)
+            ) u_residual_a_mul (
+                .centered_i   (post_prep_residual_a_centered_q[residual_lane]),
+                .multiplier_i (post_prep_residual_a_multiplier_q),
+                .product_o    (post_prep_residual_a_product[residual_lane])
+            );
+
+            residual_multiplier_split #(
+                .CENTER_W  (RESID_CENTER_W),
+                .PRODUCT_W (RESID_PRODUCT_W)
+            ) u_residual_b_mul (
+                .centered_i   (post_prep_residual_b_centered_q[residual_lane]),
+                .multiplier_i (post_prep_residual_b_multiplier_q),
+                .product_o    (post_prep_residual_b_product[residual_lane])
+            );
+        end
+    endgenerate
+
     always_comb begin
         residual_post_enable        = 1'b0;
         residual_a_multiplier_sel   = '0;
@@ -317,17 +342,22 @@ module matmul_epilogue_pipeline #(
     function automatic logic signed [DATA_WIDTH-1:0] clamp_to_data_width(
         input logic signed [FINAL_SUM_W-1:0] value
     );
-        logic signed [FINAL_SUM_W-1:0] sat_pos;
-        logic signed [FINAL_SUM_W-1:0] sat_neg;
+        logic overflow;
         begin
-            sat_pos = {{(FINAL_SUM_W-DATA_WIDTH){1'b0}}, 1'b0, {(DATA_WIDTH-1){1'b1}}};
-            sat_neg = {{(FINAL_SUM_W-DATA_WIDTH){1'b1}}, 1'b1, {(DATA_WIDTH-1){1'b0}}};
-            if (value > sat_pos)
-                clamp_to_data_width = {1'b0, {(DATA_WIDTH-1){1'b1}}};
-            else if (value < sat_neg)
-                clamp_to_data_width = {1'b1, {(DATA_WIDTH-1){1'b0}}};
-            else
+            if (FINAL_SUM_W == DATA_WIDTH) begin
                 clamp_to_data_width = value[DATA_WIDTH-1:0];
+            end else begin
+                overflow = |(value[FINAL_SUM_W-1:DATA_WIDTH]
+                           ^ {(FINAL_SUM_W-DATA_WIDTH){value[DATA_WIDTH-1]}});
+                if (overflow) begin
+                    if (value[FINAL_SUM_W-1])
+                        clamp_to_data_width = {1'b1, {(DATA_WIDTH-1){1'b0}}};
+                    else
+                        clamp_to_data_width = {1'b0, {(DATA_WIDTH-1){1'b1}}};
+                end else begin
+                    clamp_to_data_width = value[DATA_WIDTH-1:0];
+                end
+            end
         end
     endfunction
 
@@ -336,8 +366,7 @@ module matmul_epilogue_pipeline #(
         input logic [7:0] shift
     );
         logic signed [RESID_RESULT_W-1:0] product_ext;
-        logic signed [RESID_RESULT_W-1:0] shifted;
-        logic signed [RESID_RESULT_W-1:0] round_inc;
+        logic signed [RESID_RESULT_W-1:0] shifted_sum;
         int shift_amt;
         begin
             product_ext = {{(RESID_RESULT_W-RESID_PRODUCT_W){product[RESID_PRODUCT_W-1]}}, product};
@@ -345,12 +374,11 @@ module matmul_epilogue_pipeline #(
             if (shift_amt >= RESID_RESULT_W)
                 shift_amt = RESID_RESULT_W - 1;
 
-            shifted   = product_ext >>> shift_amt;
-            round_inc = '0;
+            shifted_sum = product_ext >>> shift_amt;
             if (shift_amt > 0)
-                round_inc = {{(RESID_RESULT_W-1){1'b0}}, product_ext[shift_amt - 1]};
+                shifted_sum = shifted_sum + product_ext[shift_amt - 1];
 
-            residual_round_shift = shifted + round_inc;
+            residual_round_shift = shifted_sum;
         end
     endfunction
 
@@ -439,8 +467,8 @@ module matmul_epilogue_pipeline #(
                 post_pipe_bias_data_q[i] <= post_prep_bias_data_q[i];
 
                 if (post_prep_residual_enable_q) begin
-                    post_pipe_residual_a_product_q[i] <= post_prep_residual_a_centered_q[i] * post_prep_residual_a_multiplier_q;
-                    post_pipe_residual_b_product_q[i] <= post_prep_residual_b_centered_q[i] * post_prep_residual_b_multiplier_q;
+                    post_pipe_residual_a_product_q[i] <= post_prep_residual_a_product[i];
+                    post_pipe_residual_b_product_q[i] <= post_prep_residual_b_product[i];
                 end else begin
                     post_pipe_residual_a_product_q[i] <= '0;
                     post_pipe_residual_b_product_q[i] <= '0;
@@ -510,14 +538,23 @@ module matmul_epilogue_pipeline #(
 
         begin
             for (int i = 0; i < SA_DIM; i++) begin
-                post_sum_data_q[i] <= {{(FINAL_SUM_W-DATA_WIDTH){post_shift_twa_data_q[i][DATA_WIDTH-1]}}, post_shift_twa_data_q[i]};
+                automatic logic signed [FINAL_SUM_W-1:0] twa_ext;
+                automatic logic signed [FINAL_SUM_W-1:0] bias_ext;
+                automatic logic signed [FINAL_SUM_W-1:0] residual_a_ext;
+                automatic logic signed [FINAL_SUM_W-1:0] residual_b_ext;
+                automatic logic signed [FINAL_SUM_W-1:0] residual_zp_ext;
+
+                twa_ext         = {{(FINAL_SUM_W-DATA_WIDTH){post_shift_twa_data_q[i][DATA_WIDTH-1]}}, post_shift_twa_data_q[i]};
+                bias_ext        = {{(FINAL_SUM_W-BIAS_WIDTH){post_shift_bias_data_q[i][BIAS_WIDTH-1]}}, post_shift_bias_data_q[i]};
+                residual_a_ext  = {{(FINAL_SUM_W-RESID_RESULT_W){post_shift_residual_a_value_q[i][RESID_RESULT_W-1]}}, post_shift_residual_a_value_q[i]};
+                residual_b_ext  = {{(FINAL_SUM_W-RESID_RESULT_W){post_shift_residual_b_value_q[i][RESID_RESULT_W-1]}}, post_shift_residual_b_value_q[i]};
+                residual_zp_ext = {{(FINAL_SUM_W-DATA_WIDTH){post_shift_residual_out_zero_point_q[DATA_WIDTH-1]}}, post_shift_residual_out_zero_point_q};
+
+                post_sum_data_q[i] <= twa_ext;
                 if (post_shift_ctrl_q.post_bias_add) begin
-                    post_sum_data_q[i] <= {{(FINAL_SUM_W-DATA_WIDTH){post_shift_twa_data_q[i][DATA_WIDTH-1]}}, post_shift_twa_data_q[i]}
-                                        + {{(FINAL_SUM_W-BIAS_WIDTH){post_shift_bias_data_q[i][BIAS_WIDTH-1]}}, post_shift_bias_data_q[i]};
+                    post_sum_data_q[i] <= twa_ext + bias_ext;
                 end else if (post_shift_residual_enable_q) begin
-                    post_sum_data_q[i] <= {{(FINAL_SUM_W-RESID_RESULT_W){post_shift_residual_a_value_q[i][RESID_RESULT_W-1]}}, post_shift_residual_a_value_q[i]}
-                                        + {{(FINAL_SUM_W-RESID_RESULT_W){post_shift_residual_b_value_q[i][RESID_RESULT_W-1]}}, post_shift_residual_b_value_q[i]}
-                                        + {{(FINAL_SUM_W-DATA_WIDTH){post_shift_residual_out_zero_point_q[DATA_WIDTH-1]}}, post_shift_residual_out_zero_point_q};
+                    post_sum_data_q[i] <= residual_a_ext + residual_b_ext + residual_zp_ext;
                 end
             end
         end
@@ -548,5 +585,37 @@ module matmul_epilogue_pipeline #(
             end
         end
     end
+
+endmodule
+
+module residual_multiplier_split #(
+    parameter int CENTER_W = 9,
+    parameter int PRODUCT_W = CENTER_W + 32
+) (
+    input  logic signed [CENTER_W-1:0] centered_i,
+    input  logic signed [31:0]         multiplier_i,
+    output logic signed [PRODUCT_W-1:0] product_o
+);
+
+    localparam int HIGH_W         = 18;
+    localparam int LOW_W          = 32 - HIGH_W;
+    localparam int HIGH_PRODUCT_W = CENTER_W + HIGH_W;
+    localparam int LOW_PRODUCT_W  = CENTER_W + LOW_W + 1;
+
+    logic signed [HIGH_W-1:0] multiplier_high;
+    logic signed [LOW_W:0]    multiplier_low;
+    (* use_dsp = "yes" *) logic signed [HIGH_PRODUCT_W-1:0] product_high;
+    (* use_dsp = "yes" *) logic signed [LOW_PRODUCT_W-1:0] product_low;
+    logic signed [PRODUCT_W-1:0] product_high_ext;
+    logic signed [PRODUCT_W-1:0] product_low_ext;
+
+    assign multiplier_high = multiplier_i[31:LOW_W];
+    assign multiplier_low  = $signed({1'b0, multiplier_i[LOW_W-1:0]});
+    assign product_high    = centered_i * multiplier_high;
+    assign product_low     = centered_i * multiplier_low;
+
+    assign product_high_ext = {product_high, {LOW_W{1'b0}}};
+    assign product_low_ext  = {{(PRODUCT_W-LOW_PRODUCT_W){product_low[LOW_PRODUCT_W-1]}}, product_low};
+    assign product_o        = product_high_ext + product_low_ext;
 
 endmodule

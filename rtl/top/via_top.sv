@@ -53,6 +53,7 @@ module via_top #(
     parameter int REQUANT_ADDR_W     = (REQUANT_SLOT_DEPTH > 1) ? $clog2(REQUANT_SLOT_DEPTH) : 1,
     parameter int REQUANT_ROW_W      = SA_DIM * (32 + 8 + DATA_WIDTH + 1),
     parameter int GELU_LUT_LOAD_W    = 64,
+    parameter int NL_DSP_LANES       = SA_DIM,
 
     // AXI DMA interface widths
     parameter int AXI_ADDR_W      = 32,
@@ -553,7 +554,8 @@ module via_top #(
         .AB_ADDR_W        (AB_ADDR_W),
         .AB_ROW_STRIDE    (AB_ROW_STRIDE),
         .AB_H_ROW_STRIDE  (AB_H_ROW_STRIDE),
-        .GELU_LUT_LOAD_W  (GELU_LUT_LOAD_W)
+        .GELU_LUT_LOAD_W  (GELU_LUT_LOAD_W),
+        .NL_DSP_LANES     (NL_DSP_LANES)
     ) u_processing_core (
         .clk                     (clk),
         .rst_n                   (rst_n),

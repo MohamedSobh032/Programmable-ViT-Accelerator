@@ -9,6 +9,11 @@ module softmax_chunked_engine #(
     parameter int SIGMA_ADDR1_WIDTH = 6,
     parameter int SIGMA_ADDR2_WIDTH = 8,
     parameter int SUM_WIDTH = DATA_WIDTH + $clog2(VECTOR_DIM) + 1,
+    parameter int DSP_LANES = SA_DIM,
+    parameter int DSP_A_W = 25,
+    parameter int DSP_B_W = 18,
+    parameter int DSP_P_W = DSP_A_W + DSP_B_W,
+    parameter int DSP_TAG_W = 8,
     parameter string EXP_ROM_FILE = "exp_lut.mem",
     parameter string SIGMA_ROM_FILE = "sigma_lut.mem"
 ) (
@@ -29,7 +34,18 @@ module softmax_chunked_engine #(
     output logic                             out_valid_o,
     output logic [ROW_LEN_W-1:0]             out_row_o,
     output logic [ROW_LEN_W-1:0]             out_col_o,
-    output logic signed [DATA_WIDTH-1:0]     out_data_o [SA_DIM]
+    output logic signed [DATA_WIDTH-1:0]     out_data_o [SA_DIM],
+
+    output logic [DSP_LANES-1:0]             dsp_req_valid,
+    output logic [DSP_LANES-1:0]             dsp_req_a_signed,
+    output logic [DSP_LANES-1:0]             dsp_req_b_signed,
+    output logic [DSP_A_W-1:0]               dsp_req_a [DSP_LANES],
+    output logic [DSP_B_W-1:0]               dsp_req_b [DSP_LANES],
+    output logic [DSP_TAG_W-1:0]             dsp_req_tag [DSP_LANES],
+
+    input  logic [DSP_LANES-1:0]             dsp_resp_valid,
+    input  logic signed [DSP_P_W-1:0]        dsp_resp_product [DSP_LANES],
+    input  logic [DSP_TAG_W-1:0]             dsp_resp_tag [DSP_LANES]
 );
 
     typedef enum logic [1:0] {
@@ -77,6 +93,8 @@ module softmax_chunked_engine #(
     logic signed [DATA_WIDTH-1:0] capture_next_row_max;
 
     logic                         scale_req_valid;
+    logic                         scale_req_ready;
+    logic                         scale_req_fire;
     logic                         scale_req_capture_launch;
     logic [ROW_LEN_W-1:0]         scale_req_col;
     logic signed [DATA_WIDTH-1:0] scale_req_row_max;
@@ -122,6 +140,7 @@ module softmax_chunked_engine #(
 
     assign scale_req_capture_launch = (state_q == SM_CAPTURE) && capture_stage_valid_q && last_col(capture_stage_col_q);
     assign scale_req_valid = scale_req_capture_launch || ((state_q == SM_EXP) && !exp_req_done_q);
+    assign scale_req_fire = scale_req_valid && scale_req_ready;
     assign scale_req_col = scale_req_capture_launch ? '0 : req_col_q;
     assign scale_req_row_max = scale_req_capture_launch ? capture_next_row_max : active_row_max_q;
 
@@ -202,12 +221,18 @@ module softmax_chunked_engine #(
         .DATA_WIDTH (DATA_WIDTH),
         .SA_DIM     (SA_DIM),
         .VECTOR_DIM (VECTOR_DIM),
-        .ROW_LEN_W  (ROW_LEN_W)
+        .ROW_LEN_W  (ROW_LEN_W),
+        .DSP_LANES  (DSP_LANES),
+        .DSP_A_W    (DSP_A_W),
+        .DSP_B_W    (DSP_B_W),
+        .DSP_P_W    (DSP_P_W),
+        .DSP_TAG_W  (DSP_TAG_W)
     ) u_scale_pipeline (
         .clk                 (clk),
         .rst_n               (rst_n),
         .clear_i             (start_mat_i),
         .req_valid_i         (scale_req_valid),
+        .req_ready_o         (scale_req_ready),
         .req_col_i           (scale_req_col),
         .req_row_max_i       (scale_req_row_max),
         .masked_row_i        (masked_row_q),
@@ -218,7 +243,16 @@ module softmax_chunked_engine #(
         .out_last_o          (scale_out_last),
         .out_col_o           (scale_out_col),
         .out_chunk_o         (scale_out_chunk),
-        .out_pass_o          (scale_out_pass)
+        .out_pass_o          (scale_out_pass),
+        .dsp_req_valid       (dsp_req_valid),
+        .dsp_req_a_signed    (dsp_req_a_signed),
+        .dsp_req_b_signed    (dsp_req_b_signed),
+        .dsp_req_a           (dsp_req_a),
+        .dsp_req_b           (dsp_req_b),
+        .dsp_req_tag         (dsp_req_tag),
+        .dsp_resp_valid      (dsp_resp_valid),
+        .dsp_resp_product    (dsp_resp_product),
+        .dsp_resp_tag        (dsp_resp_tag)
     );
 
     exp_lut #(
@@ -345,7 +379,7 @@ module softmax_chunked_engine #(
 
                 capture_row_max_q <= capture_next_row_max;
 
-                if (last_col(capture_stage_col_q)) begin
+                if (last_col(capture_stage_col_q) && scale_req_fire) begin
                     state_q <= SM_EXP;
                     active_row_q <= capture_stage_row_q;
                     active_row_max_q <= capture_next_row_max;
@@ -374,7 +408,7 @@ module softmax_chunked_engine #(
 
             unique case (state_q)
                 SM_EXP: begin
-                    if (!exp_req_done_q) begin
+                    if (!exp_req_done_q && scale_req_fire) begin
                         req_col_q <= next_col(req_col_q);
                         if (last_col(req_col_q))
                             exp_req_done_q <= 1'b1;
@@ -412,5 +446,14 @@ module softmax_chunked_engine #(
             endcase
         end
     end
+
+`ifndef SYNTHESIS
+    always_ff @(posedge clk) begin
+        if (rst_n && !start_mat_i) begin
+            if (scale_req_capture_launch && !scale_req_ready)
+                $error("softmax_chunked_engine capture launch could not fire into scale pipeline");
+        end
+    end
+`endif
 
 endmodule

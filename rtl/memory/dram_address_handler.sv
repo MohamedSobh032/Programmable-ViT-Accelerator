@@ -79,7 +79,6 @@ module dram_address_handler #(
     logic [31:0]                      wt_tile_byte_offset;
     logic [31:0]                      wt_c_tile_byte_offset;
     logic [31:0]                      wt_c_mlp_tile_byte_offset;
-    (* dont_touch = "true" *) logic [31:0] wt_tile_idx_q;
     logic [31:0]                      rpb_head_byte_offset;
     logic [31:0]                      requant_phase_byte_offset;
     logic [31:0]                      requant_phase_rows;
@@ -118,6 +117,8 @@ module dram_address_handler #(
     localparam int BYTES_PER_BEAT = AXI_DATA_W / 8;
     localparam bit SA_DIM_IS_POW2 = ((SA_DIM & (SA_DIM - 1)) == 0);
     localparam int SA_DIM_SHIFT = SA_DIM_IS_POW2 ? $clog2(SA_DIM) : 0;
+    localparam int WT_TILE_IDX_W = (SA_DIM_IS_POW2 && (SA_DIM_SHIFT < DIM_WIDTH)) ? (DIM_WIDTH - SA_DIM_SHIFT) : 32;
+    localparam int WT_TILE_ELEM_OFFSET_W = WT_TILE_IDX_W + DIM_WIDTH;
     localparam int RPB_COL_TILES = (SM_VECTOR_DIM + SA_DIM - 1) / SA_DIM;
     localparam int RPB_HEAD_BYTES = SM_VECTOR_DIM * RPB_COL_TILES * SA_DIM * (BIAS_WIDTH / 8);
     localparam int RPB_LEN_BEATS = SM_VECTOR_DIM * RPB_COL_TILES * BIAS_BEATS_PER_ROW;
@@ -134,6 +135,10 @@ module dram_address_handler #(
     localparam int GELU_LUT_DEPTH = 1 << (DATA_WIDTH - GELU_LUT_INDEX_SHIFT);
     localparam int GELU_LUT_BEATS = (GELU_LUT_DEPTH + ELEMS_PER_BEAT - 1) / ELEMS_PER_BEAT;
 
+    (* dont_touch = "true" *) logic [WT_TILE_IDX_W-1:0] wt_tile_idx_q;
+    (* use_dsp = "yes" *) logic [WT_TILE_ELEM_OFFSET_W-1:0] wt_c_tile_elem_offset;
+    (* use_dsp = "yes" *) logic [WT_TILE_ELEM_OFFSET_W-1:0] wt_c_mlp_tile_elem_offset;
+
     function automatic logic [31:0] div_sa_dim(input logic [31:0] value);
         if (SA_DIM_IS_POW2)
             div_sa_dim = value >> SA_DIM_SHIFT;
@@ -146,8 +151,15 @@ module dram_address_handler #(
     endfunction
 
     assign xfer_len = BUF_ADDR_W'(via_xfer_len_wide);
-    assign wt_c_tile_byte_offset = wt_tile_idx_q * 32'(cfg_C) * 32'(SA_DIM);
-    assign wt_c_mlp_tile_byte_offset = wt_tile_idx_q * 32'(cfg_C_mlp) * 32'(SA_DIM);
+    assign wt_c_tile_elem_offset = wt_tile_idx_q * cfg_C;
+    assign wt_c_mlp_tile_elem_offset = wt_tile_idx_q * cfg_C_mlp;
+    if (SA_DIM_IS_POW2) begin : gen_wt_tile_offset_pow2
+        assign wt_c_tile_byte_offset = 32'(wt_c_tile_elem_offset) << SA_DIM_SHIFT;
+        assign wt_c_mlp_tile_byte_offset = 32'(wt_c_mlp_tile_elem_offset) << SA_DIM_SHIFT;
+    end else begin : gen_wt_tile_offset_generic
+        assign wt_c_tile_byte_offset = wt_tile_idx_q * 32'(cfg_C) * 32'(SA_DIM);
+        assign wt_c_mlp_tile_byte_offset = wt_tile_idx_q * 32'(cfg_C_mlp) * 32'(SA_DIM);
+    end
     assign cfg_m_chunks_d = ceil_div_sa_dim(32'(cfg_M));
     assign cfg_c_chunks_d = ceil_div_sa_dim(32'(cfg_C));
     assign cfg_c_mlp_chunks_d = ceil_div_sa_dim(32'(cfg_C_mlp));
@@ -177,7 +189,7 @@ module dram_address_handler #(
             mem_wt_tile_col_q        <= mem_wt_tile_col;
             mem_requant_row_base_q   <= mem_requant_row_base;
             active_head_id_q         <= active_head_id;
-            wt_tile_idx_q            <= div_sa_dim(32'(mem_wt_tile_col));
+            wt_tile_idx_q            <= WT_TILE_IDX_W'(div_sa_dim(32'(mem_wt_tile_col)));
         end
     end
 

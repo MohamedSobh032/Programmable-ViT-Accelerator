@@ -5,6 +5,7 @@ vmap work work
 
 #  Common compute primitives 
 vlog -sv ./rtl/common/requantizer.sv
+vlog -sv ./rtl/common/shared_dsp_lanes.sv
 
 #  BRAM primitives and memory banks 
 vlog -sv ./rtl/membanks/pipo_bram_sp.sv
