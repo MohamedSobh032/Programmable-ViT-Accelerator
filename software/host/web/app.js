@@ -22,6 +22,9 @@ const els = {
   topkList: document.getElementById("topkList"),
   timingGrid: document.getElementById("timingGrid"),
   messageLog: document.getElementById("messageLog"),
+  progressContainer: document.getElementById("progressContainer"),
+  progressBar: document.getElementById("progressBar"),
+  progressText: document.getElementById("progressText"),
 };
 
 let objectUrl = null;
@@ -213,13 +216,14 @@ function buildRequestBody() {
 
 async function submitRun(event) {
   event.preventDefault();
-  setRunState("running", "Running inference");
+  setRunState("running", "Submitting job...");
   els.runButton.disabled = true;
-  logMessage("Request submitted. FPGA UART runs can take a while.");
+  els.progressContainer.classList.add("is-hidden");
+  logMessage("Job submitted. FPGA UART runs can take a while.");
 
   try {
     const request = buildRequestBody();
-    const response = await fetch("/api/classify", {
+    const response = await fetch("/api/classify/jobs", {
       method: "POST",
       ...request,
     });
@@ -227,12 +231,47 @@ async function submitRun(event) {
     if (!response.ok) {
       throw new Error(data.error || response.statusText);
     }
-    renderResult(data);
-    setRunState("ok", "Complete");
+    
+    pollJob(data.job_id);
   } catch (error) {
     setRunState("error", "Failed");
     logMessage(error.message);
-  } finally {
+    els.runButton.disabled = false;
+  }
+}
+
+async function pollJob(jobId) {
+  try {
+    const response = await fetch(`/api/jobs/${jobId}`);
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.error || response.statusText);
+    }
+    
+    if (data.status === "queued") {
+      setRunState("running", `Queued (Position: ${data.position})`);
+      setTimeout(() => pollJob(jobId), 1000);
+    } else if (data.status === "running") {
+      setRunState("running", "Running inference");
+      els.progressContainer.classList.remove("is-hidden");
+      els.progressBar.style.width = `${data.progress_percent}%`;
+      if (data.progress) {
+        const p = data.progress;
+        els.progressText.textContent = `Stage ${p.stage} Block ${p.block} - Window ${p.window}/${p.last_window} (${p.elapsed.toFixed(1)}s)`;
+      }
+      setTimeout(() => pollJob(jobId), 1000);
+    } else if (data.status === "completed") {
+      els.progressContainer.classList.add("is-hidden");
+      renderResult(data.result);
+      setRunState("ok", "Complete");
+      els.runButton.disabled = false;
+    } else if (data.status === "error") {
+      throw new Error(data.error || "Unknown job error");
+    }
+  } catch (error) {
+    els.progressContainer.classList.add("is-hidden");
+    setRunState("error", "Failed");
+    logMessage(error.message);
     els.runButton.disabled = false;
   }
 }

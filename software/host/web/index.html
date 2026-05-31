@@ -92,6 +92,13 @@
             <span id="runStateText">Idle</span>
           </div>
 
+          <div id="progressContainer" class="is-hidden" style="margin-top: 12px;">
+             <div style="background: #e0e0e0; height: 8px; border-radius: 4px; overflow: hidden;">
+               <div id="progressBar" style="background: var(--color-primary, #005fcc); height: 100%; width: 0%; transition: width 0.3s ease;"></div>
+             </div>
+             <div id="progressText" style="font-size: 0.85em; color: var(--color-text-dim, #666); margin-top: 6px;"></div>
+          </div>
+
           <section id="resultSummary" class="result-summary is-empty">
             <span class="eyebrow">Prediction</span>
             <h2 id="predictedLabel">Waiting for run</h2>
