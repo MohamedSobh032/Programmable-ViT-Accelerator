@@ -51,7 +51,31 @@ DEFAULT_VECTOR_ROOT = (
     Path("software_verifications") / "top" / "full_swin_packed"
 )
 DEFAULT_TRACE = Path("sw_simulation_final") / "quant_trace.json"
-DEFAULT_CHECKPOINT = Path("sw_simulation_final") / "swin_cifar10_best.pth"
+DEFAULT_CHECKPOINT = Path("sw_simulation_final") / "swin_cifar10_slim.npz"
+RESIDUAL_FIELDS = (
+    "enable",
+    "a_multiplier",
+    "a_shift",
+    "a_zero_point",
+    "b_multiplier",
+    "b_shift",
+    "b_zero_point",
+    "out_zero_point",
+)
+
+
+def residual_slots_to_arrays(value: Any) -> dict[str, list[int]]:
+    if isinstance(value, dict):
+        return {field: [int(v) for v in value.get(field, [])] for field in RESIDUAL_FIELDS}
+    if isinstance(value, list):
+        arrays: dict[str, list[int]] = {field: [] for field in RESIDUAL_FIELDS}
+        for slot in value[:2]:
+            if not isinstance(slot, dict):
+                continue
+            for field in RESIDUAL_FIELDS:
+                arrays[field].append(int(slot.get(field, 0)))
+        return arrays
+    return {field: [] for field in RESIDUAL_FIELDS}
 
 
 @dataclass(frozen=True)
@@ -61,6 +85,8 @@ class BlockContext:
     block_dir: Path
     manifest: dict[str, int | bool | float]
     window_dirs: tuple[Path, ...]
+    reference_block_dir: Path | None = None
+    reference_window_dirs: tuple[Path, ...] = ()
 
     @property
     def height(self) -> int:
@@ -82,6 +108,15 @@ class BlockContext:
     def token_bytes(self) -> int:
         return self.height * self.width * self.c_dim
 
+    @property
+    def reference_dir(self) -> Path:
+        return self.reference_block_dir or self.block_dir
+
+    def reference_window_dir(self, window_index: int) -> Path:
+        if self.reference_window_dirs:
+            return self.reference_window_dirs[window_index]
+        return self.window_dirs[window_index]
+
 
 @dataclass(frozen=True)
 class WindowJob:
@@ -92,6 +127,13 @@ class WindowJob:
     fmib_x_col: bytes
     output_bytes: int
     new_block: int
+
+
+@dataclass(frozen=True)
+class BlockRuntimePlan:
+    indices_by_window: tuple[np.ndarray, ...]
+    config_words_by_window: tuple[tuple[int, ...], ...]
+    output_bytes_by_window: tuple[int, ...]
 
 
 class AcceleratorBackend(Protocol):
@@ -116,22 +158,23 @@ class GoldenVectorBackend:
         return None
 
     def run_window(self, job: WindowJob) -> bytes:
+        ref_window_dir = job.block.reference_window_dir(job.window_index)
         if self.validate_inputs:
             expected_fmib = pack_raw_fmib(
-                read_mem_bytes(job.window_dir / "fmib_x_col.mem"),
+                read_mem_bytes(ref_window_dir / "fmib_x_col.mem"),
                 c_dim=job.block.c_dim,
                 m_dim=WINDOW_SIZE * WINDOW_SIZE,
             )
             compare_or_raise(
-                f"{job.block.block_dir.name}/{job.window_dir.name} fmib_x_col",
+                f"{job.block.block_dir.name}/{ref_window_dir.name} fmib_x_col",
                 job.fmib_x_col,
                 expected_fmib,
             )
 
-        output = read_mem_bytes(job.window_dir / "expected_final.mem")
+        output = read_mem_bytes(ref_window_dir / "expected_final.mem")
         if len(output) != job.output_bytes:
             raise ValueError(
-                f"{job.window_dir}: output size {len(output)} != {job.output_bytes}"
+                f"{ref_window_dir}: output size {len(output)} != {job.output_bytes}"
             )
         return output
 
@@ -177,24 +220,52 @@ class CommandBackend:
         shared_dir = block_dir / "shared"
         shared_dir.mkdir(parents=True, exist_ok=True)
 
-        payload = payload_pack.pack_payload(block.window_dirs[0], new_block=1)
         shared_buffers: dict[str, dict[str, Any]] = {}
-        for blob in payload.iter_blobs(include_shared=True):
-            if blob.group != "shared":
-                continue
-            dst = shared_dir / f"{blob.name}.bin"
-            dst.write_bytes(blob.data)
-            shared_buffers[blob.name] = {
-                "file": str(dst),
-                "bytes": len(blob.data),
-                "ddr_slot": blob.ddr_slot,
+        packed_dir = block.block_dir / "packed"
+        if packed_dir.exists():
+            for src in sorted(packed_dir.glob("*.bin")):
+                ddr_slot = src.stem
+                if ddr_slot in {"act", "out"}:
+                    continue
+                dst = shared_dir / src.name
+                shutil.copy2(src, dst)
+                shared_buffers[ddr_slot] = {
+                    "file": str(dst),
+                    "bytes": dst.stat().st_size,
+                    "ddr_slot": ddr_slot,
+                }
+            residual_path = packed_dir / "residual.json"
+            residual_arrays = (
+                residual_slots_to_arrays(json.loads(residual_path.read_text()))
+                if residual_path.exists()
+                else residual_slots_to_arrays({})
+            )
+            shape = {
+                "m_dim": WINDOW_SIZE * WINDOW_SIZE,
+                "c_dim": block.c_dim,
+                "h_dim": block.height,
+                "w_dim": block.width,
             }
+        else:
+            payload = payload_pack.pack_payload(block.window_dirs[0], new_block=1)
+            for blob in payload.iter_blobs(include_shared=True):
+                if blob.group != "shared":
+                    continue
+                dst = shared_dir / f"{blob.name}.bin"
+                dst.write_bytes(blob.data)
+                shared_buffers[blob.name] = {
+                    "file": str(dst),
+                    "bytes": len(blob.data),
+                    "ddr_slot": blob.ddr_slot,
+                }
+            residual_arrays = payload.residual_arrays
+            shape = payload.shape
 
         shared_manifest = {
             "format": "via2-board-shared-v1",
             "block": self._block_meta(block),
-            "shape": payload.shape,
-            "residual_arrays": payload.residual_arrays,
+            "shape": shape,
+            "residual_arrays": residual_arrays,
             "buffers": shared_buffers,
         }
         shared_manifest_path = block_dir / "shared_manifest.json"
@@ -247,7 +318,10 @@ class CommandBackend:
             },
             "debug": {
                 "source_window_dir": str(job.window_dir),
-                "expected_final_mem": str(job.window_dir / "expected_final.mem"),
+                "expected_final_mem": str(
+                    job.block.reference_window_dir(job.window_index)
+                    / "expected_final.mem"
+                ),
             },
         }
         response = self._invoke(request, window_dir / "run_window_request.json")
@@ -409,18 +483,39 @@ def sorted_window_dirs(block_dir: Path) -> tuple[Path, ...]:
     )
 
 
-def load_block_context(block_dir: Path, stage: int) -> BlockContext:
+def default_reference_root(vector_root: Path) -> Path | None:
+    if vector_root.name == "full_swin_packed":
+        candidate = vector_root.with_name("full_swin_vectors")
+        if candidate.exists():
+            return candidate.resolve()
+    return None
+
+
+def load_block_context(
+    block_dir: Path,
+    stage: int,
+    reference_root: Path | None = None,
+) -> BlockContext:
     match = BLOCK_RE.fullmatch(block_dir.name)
     if not match:
         raise ValueError(f"Unexpected block directory name: {block_dir}")
     block = int(match.group(2))
     manifest = json.loads((block_dir / "block_manifest.json").read_text())
+    reference_block_dir = None
+    reference_window_dirs: tuple[Path, ...] = ()
+    if reference_root is not None:
+        candidate = reference_root / block_dir.name
+        if candidate.exists():
+            reference_block_dir = candidate
+            reference_window_dirs = sorted_window_dirs(candidate)
     return BlockContext(
         stage=stage,
         block=block,
         block_dir=block_dir,
         manifest=manifest,
         window_dirs=sorted_window_dirs(block_dir),
+        reference_block_dir=reference_block_dir,
+        reference_window_dirs=reference_window_dirs,
     )
 
 
@@ -521,6 +616,70 @@ def _load_config_words(window_dir: Path) -> list[int]:
     return read_mem_words(window_dir / "config_words.mem")[:64]
 
 
+_cached_runtime_plans: dict[tuple[str, int, int, int, int, int], BlockRuntimePlan] = {}
+
+
+def _runtime_plan(block: BlockContext, backend: AcceleratorBackend) -> BlockRuntimePlan:
+    cache_key = (
+        str(block.block_dir),
+        len(block.window_dirs),
+        block.height,
+        block.width,
+        block.c_dim,
+        block.shift,
+    )
+    cached = _cached_runtime_plans.get(cache_key)
+    if cached is not None:
+        return cached
+
+    indices_lists = partition_token_indices(block.height, block.width, block.shift)
+    if len(indices_lists) != len(block.window_dirs):
+        raise ValueError(
+            f"{block.block_dir.name}: computed {len(indices_lists)} windows, "
+            f"found {len(block.window_dirs)} vector dirs"
+        )
+
+    block_name = block.block_dir.name
+    cached_config = (
+        backend.get_cached_config(block_name, 0)
+        if hasattr(backend, 'get_cached_config')
+        else None
+    )
+    if cached_config is not None:
+        raw_configs = [
+            backend.get_cached_config(block_name, i)
+            for i in range(len(indices_lists))
+        ]
+    else:
+        raw_configs = [
+            _load_config_words(block.window_dirs[i])
+            for i in range(len(indices_lists))
+        ]
+
+    config_words_by_window: list[tuple[int, ...]] = []
+    output_bytes_by_window: list[int] = []
+    for window_index, base_cfg in enumerate(raw_configs):
+        if base_cfg is None:
+            raise ValueError(f"{block.block_dir.name}: missing cached config w{window_index:03d}")
+        cfg = list(base_cfg[:64])
+        if len(cfg) < 64:
+            cfg.extend([0] * (64 - len(cfg)))
+        cfg[41] = 1 if window_index == 0 else 0
+        config_words_by_window.append(tuple(cfg))
+        output_bytes_by_window.append(len(indices_lists[window_index]) * block.c_dim)
+
+    plan = BlockRuntimePlan(
+        indices_by_window=tuple(
+            np.ascontiguousarray(idx, dtype=np.int32)
+            for idx in indices_lists
+        ),
+        config_words_by_window=tuple(config_words_by_window),
+        output_bytes_by_window=tuple(output_bytes_by_window),
+    )
+    _cached_runtime_plans[cache_key] = plan
+    return plan
+
+
 def make_window_job(
     block: BlockContext,
     window_index: int,
@@ -566,15 +725,11 @@ def run_block(
         compare_or_raise(
             f"{block.block_dir.name} global_input",
             input_global,
-            read_mem_bytes(block.block_dir / "global_input.mem"),
+            read_mem_bytes(block.reference_dir / "global_input.mem"),
         )
 
-    indices_by_window = partition_token_indices(block.height, block.width, block.shift)
-    if len(indices_by_window) != len(block.window_dirs):
-        raise ValueError(
-            f"{block.block_dir.name}: computed {len(indices_by_window)} windows, "
-            f"found {len(block.window_dirs)} vector dirs"
-        )
+    plan = _runtime_plan(block, backend)
+    indices_by_window = plan.indices_by_window
 
     backend.load_block(block)
     output_global = bytearray(block.token_bytes)
@@ -589,19 +744,6 @@ def run_block(
             )
         last_window = stop_window
 
-    # Use backend's RAM cache for config words when available (avoids SD card reads)
-    block_name = block.block_dir.name
-    if hasattr(backend, 'get_cached_config') and backend.get_cached_config(block_name, 0) is not None:
-        preloaded_configs = [
-            backend.get_cached_config(block_name, i)
-            for i in range(last_window + 1)
-        ]
-    else:
-        preloaded_configs = [
-            _load_config_words(block.window_dirs[i])
-            for i in range(last_window + 1)
-        ]
-
     # Check if C accelerator is available for FMIB prep + scatter
     _use_c_fmib = False
     try:
@@ -611,22 +753,48 @@ def run_block(
     except ImportError:
         pass
 
-    # Pre-convert indices to int32 numpy arrays for C accel
-    if _use_c_fmib:
-        indices_arrays = [
-            np.ascontiguousarray(idx, dtype=np.int32)
-            for idx in indices_by_window[: last_window + 1]
-        ]
+    config_words_by_window = plan.config_words_by_window[: last_window + 1]
+    output_bytes_by_window = plan.output_bytes_by_window[: last_window + 1]
+
+    fast_runner = getattr(backend, "run_block_fast", None)
+    if fast_runner is not None and not strict_vectors and stop_window is None:
+        start_time = time.monotonic()
+        fast_output = fast_runner(
+            block,
+            input_global,
+            indices_by_window[: last_window + 1],
+            config_words_by_window,
+        )
+        if fast_output is not None:
+            elapsed = time.monotonic() - start_time
+            if progress_every > 0:
+                print(
+                    f"[via2_orchestrator] s{block.stage}_b{block.block} DONE "
+                    f"({elapsed:.3f}s, fast-block)"
+                )
+            if progress_callback is not None:
+                progress_callback(
+                    {
+                        "stage": block.stage,
+                        "block": block.block,
+                        "window": last_window + 1,
+                        "last_window": last_window + 1,
+                        "elapsed": elapsed,
+                    }
+                )
+            if verify_expected:
+                expected = read_mem_bytes(block.reference_dir / "expected_global.mem")
+                compare_or_raise(
+                    f"{block.block_dir.name} expected_global", fast_output, expected
+                )
+            return fast_output
+
     def _prep_job(w_idx: int) -> WindowJob:
         idxs = indices_by_window[w_idx]
-        cfg = list(preloaded_configs[w_idx])
-        while len(cfg) < 64:
-            cfg.append(0)
         n_blk = 1 if w_idx == 0 else 0
-        cfg[41] = n_blk
         m = len(idxs)
         if _use_c_fmib:
-            fm = via2_accel_wrapper.prepare_fmib(global_arr, indices_arrays[w_idx], block.c_dim, SA_DIM)
+            fm = via2_accel_wrapper.prepare_fmib(global_arr, idxs, block.c_dim, SA_DIM)
         else:
             wa = global_arr[idxs]
             mt = (m + SA_DIM - 1) // SA_DIM
@@ -636,54 +804,98 @@ def run_block(
             fm = wa.reshape(mt, SA_DIM, block.c_dim).transpose(2, 0, 1).tobytes()
         return WindowJob(
             block=block, window_index=w_idx, window_dir=block.window_dirs[w_idx],
-            config_words=tuple(cfg), fmib_x_col=fm, output_bytes=m * block.c_dim, new_block=n_blk,
+            config_words=config_words_by_window[w_idx], fmib_x_col=fm,
+            output_bytes=output_bytes_by_window[w_idx], new_block=n_blk,
         )
 
     def _scatter(w_idx: int, out: bytes, job: WindowJob):
         if strict_vectors:
+            ref_window_dir = job.block.reference_window_dir(w_idx)
             compare_or_raise(
                 f"{block.block_dir.name}/w{w_idx:03d} expected_final",
-                out, read_mem_bytes(job.window_dir / "expected_final.mem")
+                out, read_mem_bytes(ref_window_dir / "expected_final.mem")
             )
         idxs = indices_by_window[w_idx]
         m = len(idxs)
         if _use_c_fmib:
-            via2_accel_wrapper.scatter_output(out_arr, out, indices_arrays[w_idx], block.c_dim)
+            via2_accel_wrapper.scatter_output(out_arr, out, idxs, block.c_dim)
         else:
             out_row = np.frombuffer(out, dtype=np.uint8).reshape(m, block.c_dim)
             out_arr[idxs] = out_row
 
     start_time = time.monotonic()
+    prep_time = 0.0
+    wait_time = 0.0
+    scatter_time = 0.0
     import concurrent.futures
     with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
         if last_window >= 0:
+            t_prep = time.monotonic()
             prev_job = _prep_job(0)
+            prep_time += time.monotonic() - t_prep
             future = executor.submit(backend.run_window, prev_job)
             
         for window_index in range(1, last_window + 1):
+            t_prep = time.monotonic()
             current_job = _prep_job(window_index)
+            prep_time += time.monotonic() - t_prep
+            t_wait = time.monotonic()
             output = future.result()
+            wait_time += time.monotonic() - t_wait
             
             # Submit the next window immediately so the FPGA starts ASAP!
             future = executor.submit(backend.run_window, current_job)
             
             # Scatter the previous window concurrently while the next window runs
+            t_scatter = time.monotonic()
             _scatter(window_index - 1, output, prev_job)
+            scatter_time += time.monotonic() - t_scatter
+            done_windows = window_index
+            if progress_callback is not None and (
+                progress_every <= 0 or done_windows % progress_every == 0
+            ):
+                progress_callback(
+                    {
+                        "stage": block.stage,
+                        "block": block.block,
+                        "window": done_windows,
+                        "last_window": last_window + 1,
+                        "elapsed": time.monotonic() - start_time,
+                    }
+                )
             prev_job = current_job
             
         if last_window >= 0:
+            t_wait = time.monotonic()
             output = future.result()
+            wait_time += time.monotonic() - t_wait
+            t_scatter = time.monotonic()
             _scatter(last_window, output, prev_job)
+            scatter_time += time.monotonic() - t_scatter
+            if progress_callback is not None:
+                progress_callback(
+                    {
+                        "stage": block.stage,
+                        "block": block.block,
+                        "window": last_window + 1,
+                        "last_window": last_window + 1,
+                        "elapsed": time.monotonic() - start_time,
+                    }
+                )
 
     elapsed = time.monotonic() - start_time
     if progress_every > 0:
-        print(f"[via2_orchestrator] s{block.stage}_b{block.block} DONE ({elapsed:.3f}s)")
+        print(
+            f"[via2_orchestrator] s{block.stage}_b{block.block} DONE "
+            f"({elapsed:.3f}s, prep={prep_time:.3f}s, wait={wait_time:.3f}s, "
+            f"scatter={scatter_time:.3f}s)"
+        )
 
     if stop_window is not None:
         return bytes(output_global)
 
     if verify_expected:
-        expected = read_mem_bytes(block.block_dir / "expected_global.mem")
+        expected = read_mem_bytes(block.reference_dir / "expected_global.mem")
         compare_or_raise(
             f"{block.block_dir.name} expected_global", bytes(output_global), expected
         )
@@ -697,22 +909,40 @@ class BoundaryRunner:
         vector_root: Path,
         trace_path: Path,
         state: dict[str, np.ndarray],
+        reference_root: Path | None = None,
         apply_fixups: bool = False,
         verify_expected: bool = False,
+        boundary_precision: str | None = None,
     ):
-        self.mode = mode
+        self.mode = "torch" if mode == "numpy" else mode
         self.vector_root = vector_root
+        self.reference_root = reference_root
         self.trace_path = trace_path
         self._state = state
         self.apply_fixups = apply_fixups
         self.verify_expected = verify_expected
+        self.boundary_precision = (
+            boundary_precision or os.environ.get("VIA2_BOUNDARY_PRECISION", "exact")
+        ).lower()
+        if self.boundary_precision not in {"exact", "fast"}:
+            raise ValueError(
+                f"Unknown boundary precision: {self.boundary_precision}"
+            )
         self._trace: dict[str, object] | None = None
+        self._boundary_cache: dict[int, dict[str, Any]] = {}
+
+    def _reference_block(self, block_name: str) -> Path:
+        if self.reference_root is not None:
+            candidate = self.reference_root / block_name
+            if candidate.exists():
+                return candidate
+        return self.vector_root / block_name
 
     def run(self, from_stage: int, activation: bytes) -> bytes:
         to_stage = from_stage + 1
 
         if self.mode == "expected":
-            to_block = self.vector_root / f"s{to_stage}_b0"
+            to_block = self._reference_block(f"s{to_stage}_b0")
             return read_mem_bytes(to_block / "global_input.mem")
         if self.mode != "torch":
             raise ValueError(f"Unknown boundary mode: {self.mode}")
@@ -721,7 +951,7 @@ class BoundaryRunner:
         if not self.verify_expected:
             return got
 
-        to_block = self.vector_root / f"s{to_stage}_b0"
+        to_block = self._reference_block(f"s{to_stage}_b0")
         expected = read_mem_bytes(to_block / "global_input.mem")
         if got != expected:
             mismatches = sum(1 for idx in range(min(len(got), len(expected))) if got[idx] != expected[idx])
@@ -749,17 +979,40 @@ class BoundaryRunner:
 
         return got
 
+    _trace_cache: dict[str, dict[str, object]] = {}
+    _params_cache: dict[tuple[str, str, int, int], dict[str, Any]] = {}
+
     def _load_trace(self) -> dict[str, object]:
-        if self._trace is None:
+        if self._trace is not None:
+            return self._trace
+        key = str(self.trace_path.resolve())
+        cached = self._trace_cache.get(key)
+        if cached is None:
             slim_path = self.trace_path.with_name("quant_trace_slim.json")
             src = slim_path if slim_path.exists() else self.trace_path
-            self._trace = json.loads(src.read_text())["trace"]
+            cached = json.loads(src.read_text())["trace"]
+            self._trace_cache[key] = cached
+        self._trace = cached
         return self._trace
 
     def _load_state(self) -> dict[str, np.ndarray]:
         return self._state
 
-    def _run_torch(self, from_stage: int, to_stage: int, activation: bytes) -> bytes:
+    def _boundary_params(self, from_stage: int, to_stage: int) -> dict[str, Any]:
+        cached = self._boundary_cache.get(from_stage)
+        if cached is not None:
+            return cached
+        cache_key = (
+            str(self.vector_root.resolve()),
+            str(self.trace_path.resolve()),
+            id(self._state),
+            from_stage,
+        )
+        cached = self._params_cache.get(cache_key)
+        if cached is not None:
+            self._boundary_cache[from_stage] = cached
+            return cached
+
         from_block = sorted_stage_blocks(self.vector_root, from_stage)[-1]
         to_block = self.vector_root / f"s{to_stage}_b0"
         from_manifest = json.loads((from_block / "block_manifest.json").read_text())
@@ -779,11 +1032,34 @@ class BoundaryRunner:
                 f"Unexpected boundary shape {in_h}x{in_w}x{in_c} -> "
                 f"{out_h}x{out_w}x{out_c}"
             )
-        norm_weight = state[f"layers.{from_stage}.downsample.norm.weight"].astype(np.float32)
-        norm_bias = state[f"layers.{from_stage}.downsample.norm.bias"].astype(np.float32)
-        reduction_weight = state[
-            f"layers.{from_stage}.downsample.reduction.weight"
-        ].astype(np.float32)
+
+        cached = {
+            "in_h": in_h,
+            "in_w": in_w,
+            "in_c": in_c,
+            "in_scale": float(from_manifest["global_output_scale"]),
+            "in_zp": int(from_manifest["global_output_zero_point"]),
+            "out_scale": float(to_norm1["scale_in"]),
+            "out_zp": int(to_norm1["zp_in"]),
+            "norm_weight": np.ascontiguousarray(
+                state[f"layers.{from_stage}.downsample.norm.weight"],
+                dtype=np.float32,
+            ),
+            "norm_bias": np.ascontiguousarray(
+                state[f"layers.{from_stage}.downsample.norm.bias"],
+                dtype=np.float32,
+            ),
+            "reduction_weight": np.ascontiguousarray(
+                state[f"layers.{from_stage}.downsample.reduction.weight"],
+                dtype=np.float32,
+            ),
+        }
+        self._params_cache[cache_key] = cached
+        self._boundary_cache[from_stage] = cached
+        return cached
+
+    def _run_torch(self, from_stage: int, to_stage: int, activation: bytes) -> bytes:
+        params = self._boundary_params(from_stage, to_stage)
 
         # Use C accelerator when available (precision-safe scalar math)
         try:
@@ -791,12 +1067,13 @@ class BoundaryRunner:
             if via2_accel_wrapper.is_available():
                 return via2_accel_wrapper.boundary_transition(
                     activation,
-                    in_h, in_w, in_c,
-                    float(from_manifest["global_output_scale"]),
-                    int(from_manifest["global_output_zero_point"]),
-                    float(to_norm1["scale_in"]),
-                    int(to_norm1["zp_in"]),
-                    norm_weight, norm_bias, reduction_weight,
+                    params["in_h"], params["in_w"], params["in_c"],
+                    params["in_scale"], params["in_zp"],
+                    params["out_scale"], params["out_zp"],
+                    params["norm_weight"],
+                    params["norm_bias"],
+                    params["reduction_weight"],
+                    fast=self.boundary_precision == "fast",
                 )
         except ImportError:
             pass
@@ -804,16 +1081,16 @@ class BoundaryRunner:
         # Fallback: numpy path
         result = via2_boundary.transition_output(
             signed_bytes_to_array(activation),
-            in_h,
-            in_w,
-            in_c,
-            float(from_manifest["global_output_scale"]),
-            int(from_manifest["global_output_zero_point"]),
-            float(to_norm1["scale_in"]),
-            int(to_norm1["zp_in"]),
-            norm_weight,
-            norm_bias,
-            reduction_weight,
+            params["in_h"],
+            params["in_w"],
+            params["in_c"],
+            params["in_scale"],
+            params["in_zp"],
+            params["out_scale"],
+            params["out_zp"],
+            params["norm_weight"],
+            params["norm_bias"],
+            params["reduction_weight"],
         )
         return array_to_u8_bytes(result)
 
@@ -831,18 +1108,23 @@ def run_model(
     verify_expected: bool,
     progress_every: int,
     initial_activation: bytes | None = None,
+    reference_root: Path | None = None,
     progress_callback: Callable[[dict[str, Any]], None] | None = None,
+    verbose: bool = True,
 ) -> bytes:
     global _cached_blocks
-    vr_str = str(vector_root)
-    if vr_str not in _cached_blocks:
+    cache_key = (str(vector_root), str(reference_root) if reference_root is not None else "")
+    if cache_key not in _cached_blocks:
         _stages = stage_ids(vector_root)
         _all_blocks = {}
         for stage in _stages:
-            _all_blocks[stage] = [load_block_context(path, stage) for path in sorted_stage_blocks(vector_root, stage)]
-        _cached_blocks[vr_str] = (_stages, _all_blocks)
+            _all_blocks[stage] = [
+                load_block_context(path, stage, reference_root=reference_root)
+                for path in sorted_stage_blocks(vector_root, stage)
+            ]
+        _cached_blocks[cache_key] = (_stages, _all_blocks)
     
-    stages, all_blocks = _cached_blocks[vr_str]
+    stages, all_blocks = _cached_blocks[cache_key]
 
     if stop_stage is not None:
         stages = [stage for stage in stages if stage <= stop_stage]
@@ -857,16 +1139,17 @@ def run_model(
             if initial_activation is not None:
                 activation = initial_activation
             else:
-                global_input_path = blocks[0].block_dir / "global_input.mem"
+                global_input_path = blocks[0].reference_dir / "global_input.mem"
                 if global_input_path.exists():
                     activation = read_mem_bytes(global_input_path)
                 else:
                     activation = b"\x00" * blocks[0].token_bytes
-        print(
-            f"[via2_orchestrator] stage {stage}: "
-            f"{len(blocks)} block(s), {len(blocks[0].window_dirs)} window(s)/block, "
-            f"{blocks[0].height}x{blocks[0].width}x{blocks[0].c_dim}"
-        )
+        if verbose:
+            print(
+                f"[via2_orchestrator] stage {stage}: "
+                f"{len(blocks)} block(s), {len(blocks[0].window_dirs)} window(s)/block, "
+                f"{blocks[0].height}x{blocks[0].width}x{blocks[0].c_dim}"
+            )
         for block in blocks:
             is_stop_block = (
                 stop_stage is not None
@@ -885,21 +1168,25 @@ def run_model(
                 progress_callback=progress_callback,
             )
             status_text = "PASS" if verify_expected else "DONE"
-            print(
-                f"[via2_orchestrator] s{stage}_b{block.block} {status_text} "
-                f"({len(activation)} bytes)"
-            )
+            if verbose:
+                print(
+                    f"[via2_orchestrator] s{stage}_b{block.block} {status_text} "
+                    f"({len(activation)} bytes)"
+                )
             if is_stop_block:
                 return activation
 
         final_activation = activation
         if stage != stages[-1] and stop_stage is None:
+            boundary_start = time.monotonic()
             activation = boundary.run(stage, activation)
+            boundary_elapsed = time.monotonic() - boundary_start
             status_text = "PASS" if verify_expected else "DONE"
-            print(
-                f"[via2_orchestrator] s{stage}->s{stage + 1} boundary {status_text} "
-                f"({len(activation)} bytes)"
-            )
+            if verbose:
+                print(
+                    f"[via2_orchestrator] s{stage}->s{stage + 1} boundary {status_text} "
+                    f"({len(activation)} bytes, {boundary_elapsed:.3f}s)"
+                )
 
     return final_activation
 
@@ -969,6 +1256,14 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--vector-root", type=Path, default=DEFAULT_VECTOR_ROOT)
     parser.add_argument(
+        "--reference-root",
+        type=Path,
+        help=(
+            "Optional .mem reference vector root. Defaults to the sibling "
+            "full_swin_vectors directory when --vector-root is full_swin_packed."
+        ),
+    )
+    parser.add_argument(
         "--mode",
         choices=("verify", "infer"),
         default="verify",
@@ -990,11 +1285,28 @@ def main() -> int:
     parser.add_argument("--board-timeout", type=float, default=300.0)
     parser.add_argument(
         "--boundary-mode",
-        choices=("expected", "torch"),
+        choices=("expected", "torch", "numpy"),
         default=None,
         help=(
             "Use generated next-stage input or recompute PatchMerging with "
-            "PyTorch. Defaults to expected in verify mode and torch in infer mode."
+            "the host numpy/C implementation. Defaults to expected in verify "
+            "mode and torch in infer mode."
+        ),
+    )
+    parser.add_argument(
+        "--boundary-precision",
+        choices=("exact", "fast"),
+        help=(
+            "Use exact double-precision boundary math or faster float32 "
+            "boundary math. Can also be set with VIA2_BOUNDARY_PRECISION."
+        ),
+    )
+    parser.add_argument(
+        "--patch-precision",
+        choices=("exact", "fast"),
+        help=(
+            "Use exact double-precision PatchEmbed quantization or faster "
+            "float32 PatchEmbed. Can also be set with VIA2_PATCH_PRECISION."
         ),
     )
     parser.add_argument("--trace", type=Path, default=DEFAULT_TRACE)
@@ -1058,18 +1370,29 @@ def main() -> int:
         parser.error("--input-activation and --image are mutually exclusive")
 
     vector_root = args.vector_root.resolve()
+    reference_root = (
+        args.reference_root.resolve()
+        if args.reference_root is not None
+        else default_reference_root(vector_root)
+    )
     boundary_mode = args.boundary_mode or (
         "torch" if args.mode == "infer" else "expected"
     )
     verify_expected = args.mode == "verify"
     strict_vectors = verify_expected and not args.no_strict_vectors
+    state = via2_boundary.load_state_dict(args.checkpoint.resolve())
     if args.input_activation is not None:
         initial_activation = read_activation_file(args.input_activation.resolve())
     elif args.image is not None:
         initial_activation = via2_preprocess.patch_embed_activation(
             image_tensor=via2_preprocess.image_to_tensor(args.image.resolve()),
-            checkpoint_path=args.checkpoint.resolve(),
+            state=state,
             trace_path=args.trace.resolve(),
+            patch_precision=(
+                "exact"
+                if verify_expected and args.patch_precision is None
+                else args.patch_precision
+            ),
         )
     else:
         initial_activation = None
@@ -1094,9 +1417,15 @@ def main() -> int:
         mode=boundary_mode,
         vector_root=vector_root,
         trace_path=args.trace.resolve(),
-        state=via2_boundary.load_state_dict(args.checkpoint.resolve()),
+        state=state,
+        reference_root=reference_root,
         apply_fixups=args.mode == "infer" and not args.no_boundary_fixups,
         verify_expected=verify_expected,
+        boundary_precision=(
+            "exact"
+            if verify_expected and args.boundary_precision is None
+            else args.boundary_precision
+        ),
     )
     final = run_model(
         vector_root=vector_root,
@@ -1109,6 +1438,7 @@ def main() -> int:
         verify_expected=verify_expected,
         progress_every=args.progress_every,
         initial_activation=initial_activation,
+        reference_root=reference_root,
     )
     if args.output_final is not None:
         args.output_final.parent.mkdir(parents=True, exist_ok=True)
@@ -1119,7 +1449,7 @@ def main() -> int:
         classification = via2_classify.classify_activation(
             activation=final,
             manifest=via2_classify.final_block_manifest(vector_root),
-            checkpoint_path=args.checkpoint.resolve(),
+            state=state,
             labels=labels,
             topk=args.topk,
         )
