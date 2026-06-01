@@ -56,6 +56,7 @@ module system_top #(
     parameter int LN_PARAM_ADDR_W = (LN_MAX_CHUNKS > 1) ? $clog2(LN_MAX_CHUNKS) : 1,
     parameter int LN_PARAM_ROW_W  = SA_DIM * (DATA_WIDTH + 16),
     parameter int SM_ROW_LEN_W    = $clog2(SM_VECTOR_DIM + 1),
+    parameter int NL_DSP_LANES    = SA_DIM,
 
     // ── AXI ─────────────────────────────────────────────────────────────────
     parameter int AXI_LITE_ADDR_W = 8,        // 256 B  / 64 regs
@@ -573,6 +574,7 @@ module system_top #(
         .REQUANT_ADDR_W  (REQUANT_PARAM_ADDR_W),
         .REQUANT_ROW_W   (REQUANT_ROW_W),
         .GELU_LUT_LOAD_W (AXI_DATA_W),
+        .NL_DSP_LANES    (NL_DSP_LANES),
         .AXI_ADDR_W      (AXI_ADDR_W),
         .BUF_ADDR_W      (BUF_ADDR_W)
     ) u_via_top (

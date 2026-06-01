@@ -7,7 +7,12 @@ module non_linear_block #(
     parameter int LN_MAX_CHUNKS   = 96,
     parameter int LN_CHUNK_CNT_W  = $clog2(LN_MAX_CHUNKS + 1),
     parameter int SM_VECTOR_DIM   = 49,
-    parameter int SM_ROW_LEN_W    = $clog2(SM_VECTOR_DIM + 1)
+    parameter int SM_ROW_LEN_W    = $clog2(SM_VECTOR_DIM + 1),
+    parameter int NL_DSP_LANES    = SA_DIM,
+    parameter int NL_DSP_A_W      = 25,
+    parameter int NL_DSP_B_W      = 18,
+    parameter int NL_DSP_P_W      = NL_DSP_A_W + NL_DSP_B_W,
+    parameter int NL_DSP_TAG_W    = 8
 ) (
     input  logic                             clk,
     input  logic                             rst_n,
@@ -76,6 +81,46 @@ module non_linear_block #(
     logic signed [15:0]              ln_param_beta  [SA_DIM];
     logic signed [DATA_WIDTH-1:0]    ln_out [SA_DIM];
 
+    logic [NL_DSP_LANES-1:0]         ln_dsp_req_valid;
+    logic [NL_DSP_LANES-1:0]         ln_dsp_req_a_signed;
+    logic [NL_DSP_LANES-1:0]         ln_dsp_req_b_signed;
+    logic [NL_DSP_A_W-1:0]           ln_dsp_req_a [NL_DSP_LANES];
+    logic [NL_DSP_B_W-1:0]           ln_dsp_req_b [NL_DSP_LANES];
+    logic [NL_DSP_TAG_W-1:0]         ln_dsp_req_tag [NL_DSP_LANES];
+    logic [NL_DSP_LANES-1:0]         ln_dsp_resp_valid;
+    logic signed [NL_DSP_P_W-1:0]    ln_dsp_resp_product [NL_DSP_LANES];
+    logic [NL_DSP_TAG_W-1:0]         ln_dsp_resp_tag [NL_DSP_LANES];
+
+    logic [NL_DSP_LANES-1:0]         sm_dsp_req_valid;
+    logic [NL_DSP_LANES-1:0]         sm_dsp_req_a_signed;
+    logic [NL_DSP_LANES-1:0]         sm_dsp_req_b_signed;
+    logic [NL_DSP_A_W-1:0]           sm_dsp_req_a [NL_DSP_LANES];
+    logic [NL_DSP_B_W-1:0]           sm_dsp_req_b [NL_DSP_LANES];
+    logic [NL_DSP_TAG_W-1:0]         sm_dsp_req_tag [NL_DSP_LANES];
+    logic [NL_DSP_LANES-1:0]         sm_dsp_resp_valid;
+    logic signed [NL_DSP_P_W-1:0]    sm_dsp_resp_product [NL_DSP_LANES];
+    logic [NL_DSP_TAG_W-1:0]         sm_dsp_resp_tag [NL_DSP_LANES];
+
+    logic [NL_DSP_LANES-1:0]         shared_dsp_req_valid;
+    logic [NL_DSP_LANES-1:0]         shared_dsp_req_a_signed;
+    logic [NL_DSP_LANES-1:0]         shared_dsp_req_b_signed;
+    logic [NL_DSP_A_W-1:0]           shared_dsp_req_a [NL_DSP_LANES];
+    logic [NL_DSP_B_W-1:0]           shared_dsp_req_b [NL_DSP_LANES];
+    logic [NL_DSP_TAG_W-1:0]         shared_dsp_req_tag [NL_DSP_LANES];
+    logic [NL_DSP_LANES-1:0]         shared_dsp_resp_valid;
+    logic signed [NL_DSP_P_W-1:0]    shared_dsp_resp_product [NL_DSP_LANES];
+    logic [NL_DSP_TAG_W-1:0]         shared_dsp_resp_tag [NL_DSP_LANES];
+    logic                            ln_dsp_request_active;
+    logic                            sm_dsp_request_active;
+
+    typedef enum logic [1:0] {
+        DSP_OWNER_NONE = 2'd0,
+        DSP_OWNER_LN   = 2'd1,
+        DSP_OWNER_SM   = 2'd2
+    } dsp_owner_e;
+    dsp_owner_e dsp_owner_q;
+    logic       dsp_owner_valid_q;
+
     logic                            softmax_busy_window;
     logic                            softmax_matrix_done;
     logic                            softmax_out_valid;
@@ -117,6 +162,82 @@ module non_linear_block #(
         for (int i = 0; i < SA_DIM; i++) begin
             ln_param_gamma[i] = ln_param_rd_rsp.gamma[i];
             ln_param_beta[i]  = ln_param_rd_rsp.beta[i];
+        end
+    end
+
+    assign ln_dsp_request_active = |ln_dsp_req_valid;
+    assign sm_dsp_request_active = |sm_dsp_req_valid;
+
+    always_comb begin
+        if (ln_dsp_request_active) begin
+            shared_dsp_req_valid    = ln_dsp_req_valid;
+            shared_dsp_req_a_signed = ln_dsp_req_a_signed;
+            shared_dsp_req_b_signed = ln_dsp_req_b_signed;
+            shared_dsp_req_a        = ln_dsp_req_a;
+            shared_dsp_req_b        = ln_dsp_req_b;
+            shared_dsp_req_tag      = ln_dsp_req_tag;
+        end else begin
+            shared_dsp_req_valid    = sm_dsp_req_valid;
+            shared_dsp_req_a_signed = sm_dsp_req_a_signed;
+            shared_dsp_req_b_signed = sm_dsp_req_b_signed;
+            shared_dsp_req_a        = sm_dsp_req_a;
+            shared_dsp_req_b        = sm_dsp_req_b;
+            shared_dsp_req_tag      = sm_dsp_req_tag;
+        end
+    end
+
+    always_comb begin
+        ln_dsp_resp_valid = '0;
+        sm_dsp_resp_valid = '0;
+        if (dsp_owner_valid_q) begin
+            if (dsp_owner_q == DSP_OWNER_LN)
+                ln_dsp_resp_valid = shared_dsp_resp_valid;
+            else if (dsp_owner_q == DSP_OWNER_SM)
+                sm_dsp_resp_valid = shared_dsp_resp_valid;
+        end
+
+        ln_dsp_resp_product = shared_dsp_resp_product;
+        ln_dsp_resp_tag     = shared_dsp_resp_tag;
+        sm_dsp_resp_product = shared_dsp_resp_product;
+        sm_dsp_resp_tag     = shared_dsp_resp_tag;
+    end
+
+    shared_dsp_lanes #(
+        .DSP_LANES (NL_DSP_LANES),
+        .A_W       (NL_DSP_A_W),
+        .B_W       (NL_DSP_B_W),
+        .P_W       (NL_DSP_P_W),
+        .TAG_W     (NL_DSP_TAG_W)
+    ) u_shared_dsp_lanes (
+        .clk            (clk),
+        .rst_n          (rst_n),
+        .clear_i        (soft_reset),
+        .req_valid_i    (shared_dsp_req_valid),
+        .req_a_signed_i (shared_dsp_req_a_signed),
+        .req_b_signed_i (shared_dsp_req_b_signed),
+        .req_a_i        (shared_dsp_req_a),
+        .req_b_i        (shared_dsp_req_b),
+        .req_tag_i      (shared_dsp_req_tag),
+        .resp_valid_o   (shared_dsp_resp_valid),
+        .resp_product_o (shared_dsp_resp_product),
+        .resp_tag_o     (shared_dsp_resp_tag)
+    );
+
+    always_ff @(posedge clk) begin
+        if (!rst_n || soft_reset) begin
+            dsp_owner_q       <= DSP_OWNER_NONE;
+            dsp_owner_valid_q <= 1'b0;
+        end else begin
+            if (|shared_dsp_req_valid) begin
+                dsp_owner_valid_q <= 1'b1;
+                if (ln_dsp_request_active)
+                    dsp_owner_q <= DSP_OWNER_LN;
+                else
+                    dsp_owner_q <= DSP_OWNER_SM;
+            end else begin
+                dsp_owner_q       <= DSP_OWNER_NONE;
+                dsp_owner_valid_q <= 1'b0;
+            end
         end
     end
 
@@ -190,7 +311,12 @@ module non_linear_block #(
         .DATA_W      (DATA_WIDTH),
         .CHUNK_SIZE  (SA_DIM),
         .MAX_CHUNKS  (LN_MAX_CHUNKS),
-        .CHUNK_CNT_W (LN_CHUNK_CNT_W)
+        .CHUNK_CNT_W (LN_CHUNK_CNT_W),
+        .DSP_LANES   (NL_DSP_LANES),
+        .DSP_A_W     (NL_DSP_A_W),
+        .DSP_B_W     (NL_DSP_B_W),
+        .DSP_P_W     (NL_DSP_P_W),
+        .DSP_TAG_W   (NL_DSP_TAG_W)
     ) u_ln (
         .clk             (clk),
         .rst_n           (rst_n),
@@ -205,7 +331,16 @@ module non_linear_block #(
         .data_out        (ln_out),
         .param_rd_addr   (ln_param_rd_addr),
         .param_gamma     (ln_param_gamma),
-        .param_beta      (ln_param_beta)
+        .param_beta      (ln_param_beta),
+        .dsp_req_valid   (ln_dsp_req_valid),
+        .dsp_req_a_signed(ln_dsp_req_a_signed),
+        .dsp_req_b_signed(ln_dsp_req_b_signed),
+        .dsp_req_a       (ln_dsp_req_a),
+        .dsp_req_b       (ln_dsp_req_b),
+        .dsp_req_tag     (ln_dsp_req_tag),
+        .dsp_resp_valid  (ln_dsp_resp_valid),
+        .dsp_resp_product(ln_dsp_resp_product),
+        .dsp_resp_tag    (ln_dsp_resp_tag)
     );
 
     softmax_chunked_engine #(
@@ -214,7 +349,12 @@ module non_linear_block #(
         .VECTOR_DIM    (SM_VECTOR_DIM),
         .ROW_LEN_W     (SM_ROW_LEN_W),
         .WINDOW_SIZE_M (7),
-        .SHIFT_SIZE_S  (3)
+        .SHIFT_SIZE_S  (3),
+        .DSP_LANES     (NL_DSP_LANES),
+        .DSP_A_W       (NL_DSP_A_W),
+        .DSP_B_W       (NL_DSP_B_W),
+        .DSP_P_W       (NL_DSP_P_W),
+        .DSP_TAG_W     (NL_DSP_TAG_W)
     ) u_softmax_engine (
         .clk                  (clk),
         .rst_n                (rst_n),
@@ -233,8 +373,34 @@ module non_linear_block #(
         .out_valid_o          (softmax_out_valid),
         .out_row_o            (softmax_out_row),
         .out_col_o            (softmax_out_col),
-        .out_data_o           (softmax_out_data)
+        .out_data_o           (softmax_out_data),
+        .dsp_req_valid        (sm_dsp_req_valid),
+        .dsp_req_a_signed     (sm_dsp_req_a_signed),
+        .dsp_req_b_signed     (sm_dsp_req_b_signed),
+        .dsp_req_a            (sm_dsp_req_a),
+        .dsp_req_b            (sm_dsp_req_b),
+        .dsp_req_tag          (sm_dsp_req_tag),
+        .dsp_resp_valid       (sm_dsp_resp_valid),
+        .dsp_resp_product     (sm_dsp_resp_product),
+        .dsp_resp_tag         (sm_dsp_resp_tag)
     );
+
+`ifndef SYNTHESIS
+    always_ff @(posedge clk) begin
+        if (rst_n && !soft_reset) begin
+            if (ln_dsp_request_active && sm_dsp_request_active)
+                $error("non_linear_block shared DSP requested by LayerNorm and SoftMax in same cycle");
+            if ((|shared_dsp_resp_valid) && !dsp_owner_valid_q)
+                $error("non_linear_block shared DSP response has no registered owner");
+            for (int lane = 0; lane < NL_DSP_LANES; lane++) begin
+                if (ln_dsp_resp_valid[lane] && (shared_dsp_resp_tag[lane][7:4] == 4'h5))
+                    $error("non_linear_block routed SoftMax DSP tag to LayerNorm");
+                if (sm_dsp_resp_valid[lane] && (shared_dsp_resp_tag[lane][7:4] != 4'h5))
+                    $error("non_linear_block routed non-SoftMax DSP tag to SoftMax");
+            end
+        end
+    end
+`endif
 
     always_comb begin
         nl_out_valid = 1'b0;

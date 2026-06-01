@@ -54,7 +54,8 @@ module processing_core #(
     parameter int REQUANT_SLOT_DEPTH = SA_DIM,
     parameter int REQUANT_ADDR_W     = (REQUANT_SLOT_DEPTH > 1) ? $clog2(REQUANT_SLOT_DEPTH) : 1,
     parameter int REQUANT_ROW_W      = SA_DIM * (32 + 8 + DATA_WIDTH + 1),
-    parameter int GELU_LUT_LOAD_W    = 64
+    parameter int GELU_LUT_LOAD_W    = 64,
+    parameter int NL_DSP_LANES       = SA_DIM
 ) (
     input  logic                             clk,
     input  logic                             rst_n,
@@ -620,7 +621,8 @@ module processing_core #(
         .LN_MAX_CHUNKS   (LN_MAX_CHUNKS),
         .LN_CHUNK_CNT_W  (LN_CHUNK_CNT_W),
         .SM_VECTOR_DIM   (SM_VECTOR_DIM),
-        .SM_ROW_LEN_W    (SM_ROW_LEN_W)
+        .SM_ROW_LEN_W    (SM_ROW_LEN_W),
+        .NL_DSP_LANES    (NL_DSP_LANES)
     ) u_nl_block (
         .clk                     (clk),
         .rst_n                   (rst_n),

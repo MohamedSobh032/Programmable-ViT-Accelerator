@@ -29,6 +29,8 @@ module systolic_array_grid #(
     logic                         b_vld   [ROW+1][COL];
     logic                         pe_done [ROW][COL];
     (* dont_touch = "true" *) logic clear_acc_pe_q [ROW][COL];
+    localparam int DSP_PE_ROWS = (ROW < 14) ? ROW : 14;
+    localparam int DSP_PE_COLS = (COL < 13) ? COL : 13;
 
     always_ff @(posedge clk) begin
         if (!rst_n) begin
@@ -67,7 +69,8 @@ module systolic_array_grid #(
             for (gc = 0; gc < COL; gc++) begin : GEN_COL
                 systolic_pe #(
                     .DATA_WIDTH (DATA_WIDTH),
-                    .ACC_WIDTH  (ACC_WIDTH)
+                    .ACC_WIDTH  (ACC_WIDTH),
+                    .USE_DSP    (((gr < DSP_PE_ROWS) && (gc < DSP_PE_COLS)) || ((gr >= 14) && (gr < 16) && (gc < 4)))
                 ) u_pe (
                     .clk         (clk),
                     .clear_acc   (clear_acc_pe_q[gr][gc]),

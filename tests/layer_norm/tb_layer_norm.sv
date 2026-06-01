@@ -34,6 +34,11 @@ module tb_layer_norm;
     localparam int LN_MAX_CHUNKS    = 96;
     localparam int LN_ADDR_W        = $clog2(LN_MAX_CHUNKS);
     localparam int LN_CNT_W         = $clog2(LN_MAX_CHUNKS + 1);
+    localparam int DSP_LANES        = CHUNK_SIZE;
+    localparam int DSP_A_W          = 25;
+    localparam int DSP_B_W          = 18;
+    localparam int DSP_P_W          = DSP_A_W + DSP_B_W;
+    localparam int DSP_TAG_W        = 8;
 
     // ====================================================================
     // DUT signals
@@ -57,10 +62,46 @@ module tb_layer_norm;
     logic [LN_ADDR_W-1:0]       buf_wr_addr;
     logic [PARAM_ROW_W-1:0]     buf_wr_data;
 
+    logic [DSP_LANES-1:0]       dsp_req_valid;
+    logic [DSP_LANES-1:0]       dsp_req_a_signed;
+    logic [DSP_LANES-1:0]       dsp_req_b_signed;
+    logic [DSP_A_W-1:0]         dsp_req_a [DSP_LANES];
+    logic [DSP_B_W-1:0]         dsp_req_b [DSP_LANES];
+    logic [DSP_TAG_W-1:0]       dsp_req_tag [DSP_LANES];
+    logic [DSP_LANES-1:0]       dsp_resp_valid;
+    logic signed [DSP_P_W-1:0]  dsp_resp_product [DSP_LANES];
+    logic [DSP_TAG_W-1:0]       dsp_resp_tag [DSP_LANES];
+
+    shared_dsp_lanes #(
+        .DSP_LANES (DSP_LANES),
+        .A_W       (DSP_A_W),
+        .B_W       (DSP_B_W),
+        .P_W       (DSP_P_W),
+        .TAG_W     (DSP_TAG_W)
+    ) u_shared_dsp (
+        .clk            (clk),
+        .rst_n          (rst_n),
+        .clear_i        (1'b0),
+        .req_valid_i    (dsp_req_valid),
+        .req_a_signed_i (dsp_req_a_signed),
+        .req_b_signed_i (dsp_req_b_signed),
+        .req_a_i        (dsp_req_a),
+        .req_b_i        (dsp_req_b),
+        .req_tag_i      (dsp_req_tag),
+        .resp_valid_o   (dsp_resp_valid),
+        .resp_product_o (dsp_resp_product),
+        .resp_tag_o     (dsp_resp_tag)
+    );
+
     layer_norm #(
-        .DATA_W    (DATA_W),
-        .CHUNK_SIZE(CHUNK_SIZE),
-        .MAX_CHUNKS(LN_MAX_CHUNKS)
+        .DATA_W      (DATA_W),
+        .CHUNK_SIZE  (CHUNK_SIZE),
+        .MAX_CHUNKS  (LN_MAX_CHUNKS),
+        .DSP_LANES   (DSP_LANES),
+        .DSP_A_W     (DSP_A_W),
+        .DSP_B_W     (DSP_B_W),
+        .DSP_P_W     (DSP_P_W),
+        .DSP_TAG_W   (DSP_TAG_W)
     ) dut (
         .clk            (clk),
         .rst_n          (rst_n),
@@ -75,7 +116,16 @@ module tb_layer_norm;
         .data_out       (data_out),
         .param_rd_addr  (ln_param_rd_addr),
         .param_gamma    (ln_param_gamma),
-        .param_beta     (ln_param_beta)
+        .param_beta     (ln_param_beta),
+        .dsp_req_valid  (dsp_req_valid),
+        .dsp_req_a_signed(dsp_req_a_signed),
+        .dsp_req_b_signed(dsp_req_b_signed),
+        .dsp_req_a      (dsp_req_a),
+        .dsp_req_b      (dsp_req_b),
+        .dsp_req_tag    (dsp_req_tag),
+        .dsp_resp_valid (dsp_resp_valid),
+        .dsp_resp_product(dsp_resp_product),
+        .dsp_resp_tag   (dsp_resp_tag)
     );
 
     ln_param_buf #(

@@ -101,18 +101,18 @@ module requantizer_vector #(
     output logic                                    valid_out
 );
 
-    localparam int PRODUCT_W = IN_WIDTH + MULT_WIDTH;
-    localparam int ROUND_W   = PRODUCT_W + 1;
+    localparam int REQUANT_ACC_DSP_W = (IN_WIDTH > 25) ? 25 : IN_WIDTH;
+    localparam int PRODUCT_W = REQUANT_ACC_DSP_W + MULT_WIDTH;
+    localparam int ROUND_W   = ((PRODUCT_W > IN_WIDTH) ? PRODUCT_W : IN_WIDTH) + 1;
 
     logic signed [PRODUCT_W-1:0] product_q     [NUM_ELEMENTS];
+    logic signed [REQUANT_ACC_DSP_W-1:0] data_in_dsp [NUM_ELEMENTS];
     logic signed [IN_WIDTH-1:0]  passthrough_q [NUM_ELEMENTS];
     logic [7:0]                  right_shift_q [NUM_ELEMENTS];
     logic signed [OUT_WIDTH-1:0] zero_point_q  [NUM_ELEMENTS];
     logic                        use_dyadic_q  [NUM_ELEMENTS];
     logic                        valid_q;
-    logic signed [ROUND_W-1:0]   rounded_q     [NUM_ELEMENTS];
-    logic signed [OUT_WIDTH-1:0] zero_point_qq [NUM_ELEMENTS];
-    logic                        use_dyadic_qq [NUM_ELEMENTS];
+    logic signed [ROUND_W-1:0]   requant_q     [NUM_ELEMENTS];
     logic                        valid_shift_q;
 
     function automatic logic signed [OUT_WIDTH-1:0] saturate_to_out(
@@ -132,6 +132,35 @@ module requantizer_vector #(
         end
     endfunction
 
+    generate
+        if (IN_WIDTH > REQUANT_ACC_DSP_W) begin : gen_requant_acc_prune
+            always_comb begin
+                for (int i = 0; i < NUM_ELEMENTS; i++) begin
+                    data_in_dsp[i] = data_in[i][REQUANT_ACC_DSP_W-1:0];
+                end
+            end
+
+`ifndef SYNTHESIS
+            always_ff @(posedge clk) begin
+                if (rst_n && valid_in) begin
+                    for (int i = 0; i < NUM_ELEMENTS; i++) begin
+                        assert (data_in[i][IN_WIDTH-1:REQUANT_ACC_DSP_W] ==
+                                {(IN_WIDTH-REQUANT_ACC_DSP_W){data_in[i][REQUANT_ACC_DSP_W-1]}})
+                            else $error("requantizer_vector accumulator exceeds signed %0d-bit range at lane %0d: %0d",
+                                        REQUANT_ACC_DSP_W, i, data_in[i]);
+                    end
+                end
+            end
+`endif
+        end else begin : gen_requant_acc_full_width
+            always_comb begin
+                for (int i = 0; i < NUM_ELEMENTS; i++) begin
+                    data_in_dsp[i] = data_in[i];
+                end
+            end
+        end
+    endgenerate
+
     // Payload flops stay resetless; valid_q/valid_shift_q/valid_out flush the pipeline.
     always_ff @(posedge clk) begin
         if (!rst_n) begin
@@ -139,7 +168,7 @@ module requantizer_vector #(
         end else begin
             valid_q <= valid_in;
             for (int i = 0; i < NUM_ELEMENTS; i++) begin
-                product_q[i]     <= $signed(data_in[i]) * $signed(multiplier[i]);
+                product_q[i]     <= $signed(data_in_dsp[i]) * $signed(multiplier[i]);
                 passthrough_q[i] <= data_in[i];
                 right_shift_q[i] <= right_shift[i];
                 zero_point_q[i]  <= zero_point[i];
@@ -156,8 +185,10 @@ module requantizer_vector #(
             for (int i = 0; i < NUM_ELEMENTS; i++) begin
                 automatic logic signed [ROUND_W-1:0] product_ext;
                 automatic logic signed [ROUND_W-1:0] passthrough_ext;
-                automatic logic signed [ROUND_W-1:0] shifted_product;
+                automatic logic signed [ROUND_W-1:0] shift_source;
+                automatic logic signed [ROUND_W-1:0] shifted_value;
                 automatic logic signed [ROUND_W-1:0] round_inc;
+                automatic logic signed [ROUND_W-1:0] zero_point_ext;
                 automatic int shift_amt;
 
                 shift_amt = int'(right_shift_q[i]);
@@ -166,19 +197,18 @@ module requantizer_vector #(
 
                 product_ext     = {product_q[i][PRODUCT_W-1], product_q[i]};
                 passthrough_ext = {{(ROUND_W-IN_WIDTH){passthrough_q[i][IN_WIDTH-1]}}, passthrough_q[i]};
-                shifted_product = product_ext >>> shift_amt;
+                shift_source    = use_dyadic_q[i] ? product_ext : passthrough_ext;
+                shifted_value   = shift_source >>> shift_amt;
                 round_inc       = '0;
+                zero_point_ext  = {{(ROUND_W-OUT_WIDTH){zero_point_q[i][OUT_WIDTH-1]}}, zero_point_q[i]};
 
-                if (shift_amt > 0)
+                if (use_dyadic_q[i] && (shift_amt > 0))
                     round_inc = {{(ROUND_W-1){1'b0}}, product_ext[shift_amt - 1]};
 
                 if (use_dyadic_q[i])
-                    rounded_q[i] <= shifted_product + round_inc;
+                    requant_q[i] <= shifted_value + round_inc + zero_point_ext;
                 else
-                    rounded_q[i] <= passthrough_ext >>> shift_amt;
-
-                zero_point_qq[i] <= zero_point_q[i];
-                use_dyadic_qq[i] <= use_dyadic_q[i];
+                    requant_q[i] <= shifted_value;
             end
         end
     end
@@ -189,16 +219,7 @@ module requantizer_vector #(
         end else begin
             valid_out <= valid_shift_q;
             for (int i = 0; i < NUM_ELEMENTS; i++) begin
-                automatic logic signed [ROUND_W-1:0] zero_point_ext;
-                automatic logic signed [ROUND_W-1:0] requant_value;
-
-                zero_point_ext = {{(ROUND_W-OUT_WIDTH){zero_point_qq[i][OUT_WIDTH-1]}}, zero_point_qq[i]};
-                if (use_dyadic_qq[i])
-                    requant_value = rounded_q[i] + zero_point_ext;
-                else
-                    requant_value = rounded_q[i];
-
-                data_out[i] <= saturate_to_out(requant_value);
+                data_out[i] <= saturate_to_out(requant_q[i]);
             end
         end
     end

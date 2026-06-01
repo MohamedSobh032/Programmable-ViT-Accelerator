@@ -70,8 +70,9 @@ module bias_active_cache #(
         always_ff @(posedge clk) begin
             if (wr_en)
                 mem[wr_phys_addr] <= wr_data[lane];
-            rd_q <= (wr_en && (wr_phys_addr == rd_phys_addr)) ? wr_data[lane]
-                                                              : mem[rd_phys_addr];
+            //rd_q <= (wr_en && (wr_phys_addr == rd_phys_addr)) ? wr_data[lane]
+            //                                                  : mem[rd_phys_addr];
+            rd_q <= mem[rd_phys_addr];
         end
 
         assign rd_data[lane] = rd_q;

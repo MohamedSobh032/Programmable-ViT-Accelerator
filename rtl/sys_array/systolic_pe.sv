@@ -1,6 +1,7 @@
 module systolic_pe #(
     parameter int DATA_WIDTH,
-    parameter int ACC_WIDTH
+    parameter int ACC_WIDTH,
+    parameter bit USE_DSP = 1'b0
 ) (
     input  logic                         clk,
     input  logic                         clear_acc,
@@ -31,10 +32,8 @@ module systolic_pe #(
     logic                           bank0_we;
     logic                           bank1_we;
     logic signed [DATA_WIDTH:0]     b_mac;
-    (* use_dsp = "yes" *) logic signed [2*DATA_WIDTH+1:0] product;
-    logic signed [ACC_WIDTH-1:0]    mac_addend;
     logic signed [ACC_WIDTH-1:0]    acc_live;
-    (* use_dsp = "yes" *) logic signed [ACC_WIDTH-1:0] mac_sum;
+    logic signed [ACC_WIDTH-1:0]    mac_sum;
 
     assign local_valid = a_valid_in && b_valid_in;
     assign local_last  = a_valid_in && tile_last_in;
@@ -42,10 +41,23 @@ module systolic_pe #(
     assign bank1_we    = local_last && local_valid &&  active_bank;
 
     assign b_mac     = $signed({b_in[DATA_WIDTH-1], b_in});
-    assign product   = a_in * b_mac;
-    assign mac_addend = ACC_WIDTH'(product);
-    assign mac_sum   = acc_live + mac_addend;
     assign tile_done = !clear_acc && local_last && local_valid;
+
+    generate
+        if (USE_DSP) begin : gen_dsp_mac
+            (* use_dsp = "yes" *) logic signed [ACC_WIDTH-1:0] mac_sum_int;
+
+            assign mac_sum_int = acc_live + ACC_WIDTH'($signed(a_in) * $signed(b_mac));
+            assign mac_sum = mac_sum_int;
+        end else begin : gen_lut_mac
+            (* use_dsp = "no" *) logic signed [2*DATA_WIDTH+1:0] product_int;
+            (* use_dsp = "no" *) logic signed [ACC_WIDTH-1:0] mac_sum_int;
+
+            assign product_int = a_in * b_mac;
+            assign mac_sum_int = acc_live + ACC_WIDTH'(product_int);
+            assign mac_sum = mac_sum_int;
+        end
+    endgenerate
 
     always_ff @(posedge clk) begin
         if (clear_acc) begin

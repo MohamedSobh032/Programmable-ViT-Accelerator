@@ -5,6 +5,7 @@ vmap work work
 
 vlog -sv ./rtl/layer_norm/isqrt_log_lut.sv
 vlog -sv ./rtl/layer_norm/ln_param_buf.sv
+vlog -sv ./rtl/common/shared_dsp_lanes.sv
 vlog -sv ./rtl/layer_norm/layer_norm.sv
 vlog -sv ./tests/layer_norm/tb_layer_norm.sv
 
@@ -27,7 +28,6 @@ add wave -divider "FSM"
 add wave sim:/tb_layer_norm/dut/current_state
 add wave -radix unsigned sim:/tb_layer_norm/dut/wr_ptr
 add wave -radix unsigned sim:/tb_layer_norm/dut/rd_ptr
-add wave -radix unsigned sim:/tb_layer_norm/dut/math_cnt
 
 add wave -divider "Accumulators"
 add wave -radix decimal sim:/tb_layer_norm/dut/acc_sum

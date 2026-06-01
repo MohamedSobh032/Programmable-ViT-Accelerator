@@ -16,7 +16,7 @@ module tb_system_via_top;
     localparam int DATA_WIDTH      = 8;
     localparam int ACC_WIDTH       = 32;
     localparam int DIM_WIDTH       = 16;
-    localparam int SA_DIM          = 8;
+    localparam int SA_DIM          = 16;
     localparam int M_DIM           = 49;
     localparam int MAX_C_DIM       = 192;
     localparam int MAX_C_MLP_DIM   = 768;
@@ -392,6 +392,7 @@ module tb_system_via_top;
         .ACC_WIDTH       (ACC_WIDTH),
         .DIM_WIDTH       (DIM_WIDTH),
         .SA_DIM          (SA_DIM),
+        .NL_DSP_LANES    (8),
         .M_MAX           (M_DIM),
         .C_MAX           (MAX_C_DIM),
         .C_MLP_MAX       (MAX_C_MLP_DIM),
