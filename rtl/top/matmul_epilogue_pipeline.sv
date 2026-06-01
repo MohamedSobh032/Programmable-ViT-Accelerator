@@ -4,13 +4,16 @@ module matmul_epilogue_pipeline #(
     parameter int DIM_WIDTH = 16,
     parameter int BIAS_WIDTH = 32,
     parameter int SA_DIM = 16,
-    parameter int OB_ADDR_W = 10
+    parameter int OB_ADDR_W = 10,
+    parameter int EPILOGUE_MUL_LANES = 8
 ) (
     input  logic                            clk,
     input  logic                            rst_n,
     input  logic                            soft_reset,
 
     input  logic                            acc_valid_i,
+    output logic                            acc_ready_o,
+    output logic                            busy_o,
     input  logic                            acc_last_i,
     input  logic                            post_bias_add_i,
     input  logic [1:0]                      residual_sel_i,
@@ -49,12 +52,23 @@ module matmul_epilogue_pipeline #(
     output logic signed [DATA_WIDTH-1:0]    out_data_o [SA_DIM]
 );
 
-    localparam int RESID_CENTER_W  = DATA_WIDTH + 1;
-    localparam int RESID_PRODUCT_W = RESID_CENTER_W + 32;
-    localparam int RESID_RESULT_W  = RESID_PRODUCT_W + 1;
-    localparam int RESID_SUM_W     = RESID_RESULT_W + 2;
-    localparam int BIAS_SUM_W      = ((BIAS_WIDTH > DATA_WIDTH) ? BIAS_WIDTH : DATA_WIDTH) + 1;
-    localparam int FINAL_SUM_W     = (RESID_SUM_W > BIAS_SUM_W) ? RESID_SUM_W : BIAS_SUM_W;
+    localparam int SHARED_MUL_A_W   = 25;
+    localparam int SHARED_MUL_B_W   = 32;
+    localparam int SHARED_PRODUCT_W = SHARED_MUL_A_W + SHARED_MUL_B_W;
+    localparam int REQUANT_ROUND_W  = ((SHARED_PRODUCT_W > ACC_WIDTH) ? SHARED_PRODUCT_W : ACC_WIDTH) + 1;
+    localparam int REQUANT_SHIFT_W  = (REQUANT_ROUND_W > 1) ? $clog2(REQUANT_ROUND_W) : 1;
+    localparam int RESID_CENTER_W   = DATA_WIDTH + 1;
+    localparam int RESID_PRODUCT_W  = RESID_CENTER_W + 32;
+    localparam int RESID_RESULT_W   = RESID_PRODUCT_W + 1;
+    localparam int RESID_SHIFT_W    = (RESID_RESULT_W > 1) ? $clog2(RESID_RESULT_W) : 1;
+    localparam int RESID_SUM_W      = RESID_RESULT_W + 2;
+    localparam int BIAS_SUM_W       = ((BIAS_WIDTH > DATA_WIDTH) ? BIAS_WIDTH : DATA_WIDTH) + 1;
+    localparam int FINAL_SUM_W      = (RESID_SUM_W > BIAS_SUM_W) ? RESID_SUM_W : BIAS_SUM_W;
+    localparam int EPILOGUE_GROUPS  = (SA_DIM + EPILOGUE_MUL_LANES - 1) / EPILOGUE_MUL_LANES;
+    localparam int GROUP_COUNT_W    = (EPILOGUE_GROUPS > 1) ? $clog2(EPILOGUE_GROUPS + 1) : 1;
+    localparam int LANE_IDX_W       = (SA_DIM > 1) ? $clog2(SA_DIM) : 1;
+    localparam int MUL_OP_W         = 2;
+    localparam int MUL_TAG_W        = MUL_OP_W + LANE_IDX_W;
 
     typedef struct packed {
         logic       post_bias_add;
@@ -63,281 +77,237 @@ module matmul_epilogue_pipeline #(
         logic       write_fmib;
     } epilogue_ctrl_t;
 
-    logic                          sa_pipe_valid_q;
-    logic                          sa_pipe_last_q;
-    logic [DIM_WIDTH-1:0]          sa_res_row_addr_q;
-    logic [DIM_WIDTH-1:0]          sa_res_col_addr_q;
-    logic signed [ACC_WIDTH-1:0]   sa_res_data_q [SA_DIM];
-    logic                          ctrl_twa_add_bias_q;
-    logic [OB_ADDR_W-1:0]          agu_wr_ob_base_q;
+    typedef enum logic [2:0] {
+        EPI_IDLE,
+        EPI_REQUANT,
+        EPI_RESID_A,
+        EPI_RESID_B,
+        EPI_FINISH
+    } epilogue_state_t;
 
-    logic signed [ACC_WIDTH-1:0]   twa_res_data [SA_DIM];
-    logic signed [ACC_WIDTH-1:0]   twa_result_q [SA_DIM];
-    logic                          twa_result_valid_q;
-    logic                          twa_result_last_q;
-    epilogue_ctrl_t                sa_pipe_ctrl_q;
-    epilogue_ctrl_t                twa_result_ctrl_q;
-    logic [OB_ADDR_W-1:0]          twa_result_ob_base_q;
-    logic [OB_ADDR_W-1:0]          twa_result_ob_row_q;
-    logic [OB_ADDR_W-1:0]          twa_result_ob_col_q;
-    logic signed [31:0]            twa_result_requant_multiplier_q [SA_DIM];
-    logic [7:0]                    twa_result_requant_shift_q [SA_DIM];
-    logic signed [DATA_WIDTH-1:0]  twa_result_requant_zero_point_q [SA_DIM];
-    logic                          twa_result_requant_use_dyadic_q [SA_DIM];
+    typedef enum logic [1:0] {
+        MUL_OP_REQUANT = 2'd0,
+        MUL_OP_RESID_A = 2'd1,
+        MUL_OP_RESID_B = 2'd2
+    } mul_op_e;
 
-    logic                          requant_last_q;
-    logic                          requant_last_qq;
-    logic                          requant_last_qqq;
-    epilogue_ctrl_t                requant_ctrl_pipe [3];
-    logic [OB_ADDR_W-1:0]          requant_ob_base_q;
-    logic [OB_ADDR_W-1:0]          requant_ob_base_qq;
-    logic [OB_ADDR_W-1:0]          requant_ob_base_qqq;
-    logic [OB_ADDR_W-1:0]          requant_ob_row_q;
-    logic [OB_ADDR_W-1:0]          requant_ob_row_qq;
-    logic [OB_ADDR_W-1:0]          requant_ob_row_qqq;
-    logic [OB_ADDR_W-1:0]          requant_ob_col_q;
-    logic [OB_ADDR_W-1:0]          requant_ob_col_qq;
-    logic [OB_ADDR_W-1:0]          requant_ob_col_qqq;
+    initial begin
+        if (EPILOGUE_MUL_LANES <= 0)
+            $error("matmul_epilogue_pipeline requires EPILOGUE_MUL_LANES > 0");
+        if (EPILOGUE_MUL_LANES > SA_DIM)
+            $error("matmul_epilogue_pipeline requires EPILOGUE_MUL_LANES <= SA_DIM");
+        if ((EPILOGUE_MUL_LANES & (EPILOGUE_MUL_LANES - 1)) != 0)
+            $error("matmul_epilogue_pipeline requires power-of-two EPILOGUE_MUL_LANES");
+        if ((SA_DIM % EPILOGUE_MUL_LANES) != 0)
+            $error("matmul_epilogue_pipeline requires EPILOGUE_MUL_LANES to divide SA_DIM");
+        if (SHARED_PRODUCT_W < RESID_PRODUCT_W)
+            $error("matmul_epilogue_pipeline shared product is too narrow for residual products");
+    end
 
-    logic signed [DATA_WIDTH-1:0]  twa_requant_data [SA_DIM];
-    logic                          twa_requant_valid;
-    logic signed [DATA_WIDTH-1:0]  residual_a_data_q [SA_DIM];
-    logic signed [DATA_WIDTH-1:0]  residual_a_data_qq [SA_DIM];
-    logic signed [DATA_WIDTH-1:0]  residual_a_data_qqq [SA_DIM];
-    logic signed [DATA_WIDTH-1:0]  residual_a_data_qqqq [SA_DIM];
-    logic signed [BIAS_WIDTH-1:0]  post_bias_data_q [SA_DIM];
-    logic signed [BIAS_WIDTH-1:0]  post_bias_data_qq [SA_DIM];
-    logic signed [BIAS_WIDTH-1:0]  post_bias_data_qqq [SA_DIM];
+    epilogue_state_t                    state_q;
+    logic [GROUP_COUNT_W-1:0]           issue_group_q;
+    logic [GROUP_COUNT_W-1:0]           resp_group_q;
 
-    logic                          residual_post_enable;
-    logic signed [31:0]            residual_a_multiplier_sel;
-    logic [7:0]                    residual_a_shift_sel;
-    logic signed [DATA_WIDTH-1:0]  residual_a_zero_point_sel;
-    logic signed [31:0]            residual_b_multiplier_sel;
-    logic [7:0]                    residual_b_shift_sel;
-    logic signed [DATA_WIDTH-1:0]  residual_b_zero_point_sel;
-    logic signed [DATA_WIDTH-1:0]  residual_out_zero_point_sel;
+    logic                               pre_valid_q;
+    logic                               pre_last_q;
+    epilogue_ctrl_t                     pre_ctrl_q;
+    logic [DIM_WIDTH-1:0]               pre_row_q;
+    logic [DIM_WIDTH-1:0]               pre_col_q;
+    logic [OB_ADDR_W-1:0]               pre_ob_base_q;
+    logic                               pre_twa_add_bias_q;
+    logic signed [ACC_WIDTH-1:0]        pre_acc_data_q [SA_DIM];
+    logic signed [ACC_WIDTH-1:0]        pre_twa_data [SA_DIM];
 
-    logic                          post_prep_valid_q;
-    logic                          post_prep_last_q;
-    logic                          post_prep_residual_enable_q;
-    epilogue_ctrl_t                post_prep_ctrl_q;
-    logic [7:0]                    post_prep_residual_a_shift_q;
-    logic [7:0]                    post_prep_residual_b_shift_q;
-    logic signed [31:0]            post_prep_residual_a_multiplier_q;
-    logic signed [31:0]            post_prep_residual_b_multiplier_q;
-    logic signed [DATA_WIDTH-1:0]  post_prep_residual_out_zero_point_q;
-    logic [OB_ADDR_W-1:0]          post_prep_ob_base_q;
-    logic [OB_ADDR_W-1:0]          post_prep_ob_row_q;
-    logic [OB_ADDR_W-1:0]          post_prep_ob_col_q;
-    logic signed [DATA_WIDTH-1:0]  post_prep_twa_data_q [SA_DIM];
-    logic signed [BIAS_WIDTH-1:0]  post_prep_bias_data_q [SA_DIM];
-    logic signed [RESID_CENTER_W-1:0] post_prep_residual_a_centered_q [SA_DIM];
-    logic signed [RESID_CENTER_W-1:0] post_prep_residual_b_centered_q [SA_DIM];
+    epilogue_ctrl_t                     ctx_ctrl_q;
+    logic                               ctx_last_q;
+    logic [OB_ADDR_W-1:0]               ctx_ob_base_q;
+    logic [OB_ADDR_W-1:0]               ctx_ob_row_q;
+    logic [OB_ADDR_W-1:0]               ctx_ob_col_q;
+    logic                               ctx_residual_enable_q;
+    logic signed [31:0]                 ctx_residual_a_multiplier_q;
+    logic [7:0]                         ctx_residual_a_shift_q;
+    logic signed [DATA_WIDTH-1:0]       ctx_residual_a_zero_point_q;
+    logic signed [31:0]                 ctx_residual_b_multiplier_q;
+    logic [7:0]                         ctx_residual_b_shift_q;
+    logic signed [DATA_WIDTH-1:0]       ctx_residual_b_zero_point_q;
+    logic signed [DATA_WIDTH-1:0]       ctx_residual_out_zero_point_q;
+    logic signed [ACC_WIDTH-1:0]        ctx_twa_data_q [SA_DIM];
+    logic signed [BIAS_WIDTH-1:0]       ctx_bias_data_q [SA_DIM];
+    logic signed [DATA_WIDTH-1:0]       ctx_residual_a_data_q [SA_DIM];
+    logic signed [31:0]                 ctx_requant_multiplier_q [SA_DIM];
+    logic [7:0]                         ctx_requant_shift_q [SA_DIM];
+    logic signed [DATA_WIDTH-1:0]       ctx_requant_zero_point_q [SA_DIM];
+    logic                               ctx_requant_use_dyadic_q [SA_DIM];
+    logic signed [DATA_WIDTH-1:0]       twa_requant_data_q [SA_DIM];
+    logic signed [RESID_RESULT_W-1:0]   residual_a_value_q [SA_DIM];
+    logic signed [RESID_RESULT_W-1:0]   residual_b_value_q [SA_DIM];
 
-    logic                          post_pipe_valid_q;
-    logic                          post_pipe_last_q;
-    logic                          post_pipe_residual_enable_q;
-    epilogue_ctrl_t                post_pipe_ctrl_q;
-    logic [7:0]                    post_pipe_residual_a_shift_q;
-    logic [7:0]                    post_pipe_residual_b_shift_q;
-    logic signed [DATA_WIDTH-1:0]  post_pipe_residual_out_zero_point_q;
-    logic [OB_ADDR_W-1:0]          post_pipe_ob_base_q;
-    logic [OB_ADDR_W-1:0]          post_pipe_ob_row_q;
-    logic [OB_ADDR_W-1:0]          post_pipe_ob_col_q;
-    logic signed [DATA_WIDTH-1:0]  post_pipe_twa_data_q [SA_DIM];
-    logic signed [BIAS_WIDTH-1:0]  post_pipe_bias_data_q [SA_DIM];
-    logic signed [RESID_PRODUCT_W-1:0] post_prep_residual_a_product [SA_DIM];
-    logic signed [RESID_PRODUCT_W-1:0] post_prep_residual_b_product [SA_DIM];
-    logic signed [RESID_PRODUCT_W-1:0] post_pipe_residual_a_product_q [SA_DIM];
-    logic signed [RESID_PRODUCT_W-1:0] post_pipe_residual_b_product_q [SA_DIM];
+    logic [EPILOGUE_MUL_LANES-1:0]      mul_req_valid;
+    logic signed [SHARED_MUL_A_W-1:0]   mul_req_a [EPILOGUE_MUL_LANES];
+    logic signed [SHARED_MUL_B_W-1:0]   mul_req_b [EPILOGUE_MUL_LANES];
+    logic [MUL_TAG_W-1:0]               mul_req_tag [EPILOGUE_MUL_LANES];
+    logic [EPILOGUE_MUL_LANES-1:0]      mul_resp_valid;
+    logic signed [SHARED_PRODUCT_W-1:0] mul_resp_product [EPILOGUE_MUL_LANES];
+    logic [MUL_TAG_W-1:0]               mul_resp_tag [EPILOGUE_MUL_LANES];
 
-    logic                          post_shift_valid_q;
-    logic                          post_shift_last_q;
-    logic                          post_shift_residual_enable_q;
-    epilogue_ctrl_t                post_shift_ctrl_q;
-    logic signed [DATA_WIDTH-1:0]  post_shift_residual_out_zero_point_q;
-    logic [OB_ADDR_W-1:0]          post_shift_ob_base_q;
-    logic [OB_ADDR_W-1:0]          post_shift_ob_row_q;
-    logic [OB_ADDR_W-1:0]          post_shift_ob_col_q;
-    logic signed [DATA_WIDTH-1:0]  post_shift_twa_data_q [SA_DIM];
-    logic signed [BIAS_WIDTH-1:0]  post_shift_bias_data_q [SA_DIM];
-    logic signed [RESID_RESULT_W-1:0] post_shift_residual_a_value_q [SA_DIM];
-    logic signed [RESID_RESULT_W-1:0] post_shift_residual_b_value_q [SA_DIM];
+    logic                               acc_accept;
+    logic                               ctx_load;
+    logic                               phase_active;
+    logic                               mul_issue_fire;
+    logic                               mul_resp_fire;
+    logic                               phase_resp_last;
+    mul_op_e                            mul_req_op;
 
-    logic                          post_sum_valid_q;
-    logic                          post_sum_last_q;
-    epilogue_ctrl_t                post_sum_ctrl_q;
-    logic [OB_ADDR_W-1:0]          post_sum_ob_base_q;
-    logic [OB_ADDR_W-1:0]          post_sum_ob_row_q;
-    logic [OB_ADDR_W-1:0]          post_sum_ob_col_q;
-    logic signed [FINAL_SUM_W-1:0] post_sum_data_q [SA_DIM];
+    assign acc_ready_o     = (state_q == EPI_IDLE) && !pre_valid_q;
+    assign busy_o          = !acc_ready_o;
+    assign acc_accept      = acc_valid_i && acc_ready_o;
+    assign ctx_load        = pre_valid_q && (state_q == EPI_IDLE);
+    assign phase_active    = (state_q == EPI_REQUANT) || (state_q == EPI_RESID_A) || (state_q == EPI_RESID_B);
+    assign mul_issue_fire  = phase_active && (issue_group_q < GROUP_COUNT_W'(EPILOGUE_GROUPS));
+    assign mul_resp_fire   = |mul_resp_valid;
+    assign phase_resp_last = mul_resp_fire && (resp_group_q == GROUP_COUNT_W'(EPILOGUE_GROUPS - 1));
+
+    always_comb begin
+        case (state_q)
+            EPI_RESID_A: mul_req_op = MUL_OP_RESID_A;
+            EPI_RESID_B: mul_req_op = MUL_OP_RESID_B;
+            default:     mul_req_op = MUL_OP_REQUANT;
+        endcase
+    end
 
     two_way_adder #(
         .SA_DIM      (SA_DIM),
         .ACC_WIDTH   (ACC_WIDTH),
         .BIAS_WIDTH  (BIAS_WIDTH)
     ) u_two_way_adder (
-        .add_bias   (ctrl_twa_add_bias_q),
-        .sa_output  (sa_res_data_q),
+        .add_bias   (pre_twa_add_bias_q),
+        .sa_output  (pre_acc_data_q),
         .bias       (bias_data_i),
-        .result     (twa_res_data)
+        .result     (pre_twa_data)
     );
 
-    always_ff @(posedge clk) begin
-        if (!rst_n || soft_reset) begin
-            sa_pipe_valid_q      <= 1'b0;
-            sa_pipe_last_q       <= 1'b0;
-            sa_pipe_ctrl_q       <= '0;
-            sa_res_row_addr_q    <= '0;
-            sa_res_col_addr_q    <= '0;
-            ctrl_twa_add_bias_q  <= 1'b0;
-            agu_wr_ob_base_q     <= '0;
-            requant_last_q       <= 1'b0;
-            requant_last_qq      <= 1'b0;
-            requant_last_qqq     <= 1'b0;
-            for (int stage = 0; stage < 3; stage++) begin
-                requant_ctrl_pipe[stage] <= '0;
-            end
-            requant_ob_base_q    <= '0;
-            requant_ob_base_qq   <= '0;
-            requant_ob_base_qqq  <= '0;
-            requant_ob_row_q     <= '0;
-            requant_ob_row_qq    <= '0;
-            requant_ob_row_qqq   <= '0;
-            requant_ob_col_q     <= '0;
-            requant_ob_col_qq    <= '0;
-            requant_ob_col_qqq   <= '0;
-            twa_result_valid_q   <= 1'b0;
-            twa_result_last_q    <= 1'b0;
-            twa_result_ctrl_q    <= '0;
-            twa_result_ob_base_q <= '0;
-            twa_result_ob_row_q  <= '0;
-            twa_result_ob_col_q  <= '0;
-        end else begin
-            sa_pipe_valid_q      <= acc_valid_i;
-            sa_pipe_last_q       <= acc_last_i;
-            sa_pipe_ctrl_q.post_bias_add <= post_bias_add_i;
-            sa_pipe_ctrl_q.residual_sel  <= residual_sel_i;
-            sa_pipe_ctrl_q.write_ob      <= write_ob_i;
-            sa_pipe_ctrl_q.write_fmib    <= write_fmib_i;
-            sa_res_row_addr_q    <= acc_row_i;
-            sa_res_col_addr_q    <= acc_col_i;
-            ctrl_twa_add_bias_q  <= twa_add_bias_i;
-            agu_wr_ob_base_q     <= ob_base_i;
-            twa_result_valid_q   <= sa_pipe_valid_q;
-            twa_result_last_q    <= sa_pipe_last_q;
-            twa_result_ctrl_q    <= sa_pipe_ctrl_q;
-            twa_result_ob_base_q <= agu_wr_ob_base_q;
-            twa_result_ob_row_q  <= OB_ADDR_W'(sa_res_row_addr_q);
-            twa_result_ob_col_q  <= OB_ADDR_W'(sa_res_col_addr_q);
-            requant_last_q       <= twa_result_last_q;
-            requant_last_qq      <= requant_last_q;
-            requant_last_qqq     <= requant_last_qq;
-            requant_ctrl_pipe[0] <= twa_result_ctrl_q;
-            requant_ctrl_pipe[1] <= requant_ctrl_pipe[0];
-            requant_ctrl_pipe[2] <= requant_ctrl_pipe[1];
-            requant_ob_base_q    <= twa_result_ob_base_q;
-            requant_ob_base_qq   <= requant_ob_base_q;
-            requant_ob_base_qqq  <= requant_ob_base_qq;
-            requant_ob_row_q     <= twa_result_ob_row_q;
-            requant_ob_row_qq    <= requant_ob_row_q;
-            requant_ob_row_qqq   <= requant_ob_row_qq;
-            requant_ob_col_q     <= twa_result_ob_col_q;
-            requant_ob_col_qq    <= requant_ob_col_q;
-            requant_ob_col_qqq   <= requant_ob_col_qq;
-        end
+    epilogue_split_mul_lanes #(
+        .LANES     (EPILOGUE_MUL_LANES),
+        .A_W       (SHARED_MUL_A_W),
+        .B_W       (SHARED_MUL_B_W),
+        .PRODUCT_W (SHARED_PRODUCT_W),
+        .TAG_W     (MUL_TAG_W)
+    ) u_shared_mul (
+        .clk            (clk),
+        .rst_n          (rst_n),
+        .clear_i        (soft_reset),
+        .req_valid_i    (mul_req_valid),
+        .req_a_i        (mul_req_a),
+        .req_b_i        (mul_req_b),
+        .req_tag_i      (mul_req_tag),
+        .resp_valid_o   (mul_resp_valid),
+        .resp_product_o (mul_resp_product),
+        .resp_tag_o     (mul_resp_tag)
+    );
 
+    function automatic logic signed [SHARED_MUL_A_W-1:0] acc_to_mul_a(
+        input logic signed [ACC_WIDTH-1:0] value
+    );
         begin
-            for (int i = 0; i < SA_DIM; i++) begin
-                sa_res_data_q[i] <= acc_data_i[i];
-                twa_result_q[i] <= twa_res_data[i];
-                twa_result_requant_multiplier_q[i] <= requant_multiplier_i[i];
-                twa_result_requant_shift_q[i] <= requant_shift_i[i];
-                twa_result_requant_zero_point_q[i] <= requant_zero_point_i[i];
-                twa_result_requant_use_dyadic_q[i] <= requant_use_dyadic_i[i];
-                residual_a_data_q[i] <= residual_fmib_data_i[i];
-                residual_a_data_qq[i] <= residual_a_data_q[i];
-                residual_a_data_qqq[i] <= residual_a_data_qq[i];
-                residual_a_data_qqqq[i] <= residual_a_data_qqq[i];
-                post_bias_data_q[i] <= bias_data_i[i];
-                post_bias_data_qq[i] <= post_bias_data_q[i];
-                post_bias_data_qqq[i] <= post_bias_data_qq[i];
-            end
+            acc_to_mul_a = value[SHARED_MUL_A_W-1:0];
         end
-    end
+    endfunction
 
-    requantizer_vector #(
-        .NUM_ELEMENTS (SA_DIM),
-        .IN_WIDTH     (ACC_WIDTH),
-        .MULT_WIDTH   (32),
-        .OUT_WIDTH    (DATA_WIDTH)
-    ) u_twa_requant (
-        .clk         (clk),
-        .rst_n       (rst_n),
-        .right_shift (twa_result_requant_shift_q),
-        .multiplier  (twa_result_requant_multiplier_q),
-        .zero_point  (twa_result_requant_zero_point_q),
-        .use_dyadic  (twa_result_requant_use_dyadic_q),
-        .data_in     (twa_result_q),
-        .valid_in    (twa_result_valid_q),
-        .data_out    (twa_requant_data),
-        .valid_out   (twa_requant_valid)
+    function automatic logic signed [SHARED_MUL_A_W-1:0] resid_to_mul_a(
+        input logic signed [RESID_CENTER_W-1:0] value
     );
-
-    genvar residual_lane;
-    generate
-        for (residual_lane = 0; residual_lane < SA_DIM; residual_lane++) begin : gen_residual_products
-            residual_multiplier_split #(
-                .CENTER_W  (RESID_CENTER_W),
-                .PRODUCT_W (RESID_PRODUCT_W)
-            ) u_residual_a_mul (
-                .centered_i   (post_prep_residual_a_centered_q[residual_lane]),
-                .multiplier_i (post_prep_residual_a_multiplier_q),
-                .product_o    (post_prep_residual_a_product[residual_lane])
-            );
-
-            residual_multiplier_split #(
-                .CENTER_W  (RESID_CENTER_W),
-                .PRODUCT_W (RESID_PRODUCT_W)
-            ) u_residual_b_mul (
-                .centered_i   (post_prep_residual_b_centered_q[residual_lane]),
-                .multiplier_i (post_prep_residual_b_multiplier_q),
-                .product_o    (post_prep_residual_b_product[residual_lane])
-            );
+        begin
+            resid_to_mul_a = {{(SHARED_MUL_A_W-RESID_CENTER_W){value[RESID_CENTER_W-1]}}, value};
         end
-    endgenerate
+    endfunction
 
-    always_comb begin
-        residual_post_enable        = 1'b0;
-        residual_a_multiplier_sel   = '0;
-        residual_a_shift_sel        = '0;
-        residual_a_zero_point_sel   = '0;
-        residual_b_multiplier_sel   = '0;
-        residual_b_shift_sel        = '0;
-        residual_b_zero_point_sel   = '0;
-        residual_out_zero_point_sel = '0;
-
-        if (requant_ctrl_pipe[2].residual_sel[0] && residual_enable_i[0]) begin
-            residual_post_enable        = 1'b1;
-            residual_a_multiplier_sel   = residual_a_multiplier_i[0];
-            residual_a_shift_sel        = residual_a_shift_i[0];
-            residual_a_zero_point_sel   = residual_a_zero_point_i[0];
-            residual_b_multiplier_sel   = residual_b_multiplier_i[0];
-            residual_b_shift_sel        = residual_b_shift_i[0];
-            residual_b_zero_point_sel   = residual_b_zero_point_i[0];
-            residual_out_zero_point_sel = residual_out_zero_point_i[0];
-        end else if (requant_ctrl_pipe[2].residual_sel[1] && residual_enable_i[1]) begin
-            residual_post_enable        = 1'b1;
-            residual_a_multiplier_sel   = residual_a_multiplier_i[1];
-            residual_a_shift_sel        = residual_a_shift_i[1];
-            residual_a_zero_point_sel   = residual_a_zero_point_i[1];
-            residual_b_multiplier_sel   = residual_b_multiplier_i[1];
-            residual_b_shift_sel        = residual_b_shift_i[1];
-            residual_b_zero_point_sel   = residual_b_zero_point_i[1];
-            residual_out_zero_point_sel = residual_out_zero_point_i[1];
+    function automatic logic [REQUANT_SHIFT_W-1:0] clamp_requant_shift(
+        input logic [7:0] shift
+    );
+        begin
+            if (int'(shift) >= REQUANT_ROUND_W)
+                clamp_requant_shift = REQUANT_SHIFT_W'(REQUANT_ROUND_W - 1);
+            else
+                clamp_requant_shift = REQUANT_SHIFT_W'(shift);
         end
-    end
+    endfunction
+
+    function automatic logic [RESID_SHIFT_W-1:0] clamp_residual_shift(
+        input logic [7:0] shift
+    );
+        begin
+            if (int'(shift) >= RESID_RESULT_W)
+                clamp_residual_shift = RESID_SHIFT_W'(RESID_RESULT_W - 1);
+            else
+                clamp_residual_shift = RESID_SHIFT_W'(shift);
+        end
+    endfunction
+
+    function automatic logic signed [DATA_WIDTH-1:0] saturate_requant(
+        input logic signed [REQUANT_ROUND_W-1:0] value
+    );
+        logic signed [REQUANT_ROUND_W-1:0] sat_pos;
+        logic signed [REQUANT_ROUND_W-1:0] sat_neg;
+        begin
+            sat_pos = {{(REQUANT_ROUND_W-DATA_WIDTH){1'b0}}, 1'b0, {(DATA_WIDTH-1){1'b1}}};
+            sat_neg = {{(REQUANT_ROUND_W-DATA_WIDTH){1'b1}}, 1'b1, {(DATA_WIDTH-1){1'b0}}};
+            if (value > sat_pos)
+                saturate_requant = {1'b0, {(DATA_WIDTH-1){1'b1}}};
+            else if (value < sat_neg)
+                saturate_requant = {1'b1, {(DATA_WIDTH-1){1'b0}}};
+            else
+                saturate_requant = value[DATA_WIDTH-1:0];
+        end
+    endfunction
+
+    function automatic logic signed [DATA_WIDTH-1:0] requant_round_saturate(
+        input logic signed [SHARED_PRODUCT_W-1:0] product,
+        input logic signed [ACC_WIDTH-1:0]        passthrough,
+        input logic [7:0]                         shift,
+        input logic signed [DATA_WIDTH-1:0]       zero_point,
+        input logic                               use_dyadic
+    );
+        logic signed [REQUANT_ROUND_W-1:0] product_ext;
+        logic signed [REQUANT_ROUND_W-1:0] passthrough_ext;
+        logic signed [REQUANT_ROUND_W-1:0] shift_source;
+        logic signed [REQUANT_ROUND_W-1:0] shifted_value;
+        logic signed [REQUANT_ROUND_W-1:0] zero_point_ext;
+        logic [REQUANT_SHIFT_W-1:0]        shift_amt;
+        begin
+            product_ext     = {{(REQUANT_ROUND_W-SHARED_PRODUCT_W){product[SHARED_PRODUCT_W-1]}}, product};
+            passthrough_ext = {{(REQUANT_ROUND_W-ACC_WIDTH){passthrough[ACC_WIDTH-1]}}, passthrough};
+            zero_point_ext  = {{(REQUANT_ROUND_W-DATA_WIDTH){zero_point[DATA_WIDTH-1]}}, zero_point};
+            shift_amt       = clamp_requant_shift(shift);
+            shift_source    = use_dyadic ? product_ext : passthrough_ext;
+            shifted_value   = shift_source >>> shift_amt;
+
+            if (use_dyadic && (shift_amt != '0))
+                shifted_value = shifted_value + {{(REQUANT_ROUND_W-1){1'b0}}, product_ext[shift_amt - 1'b1]};
+            if (use_dyadic)
+                shifted_value = shifted_value + zero_point_ext;
+
+            requant_round_saturate = saturate_requant(shifted_value);
+        end
+    endfunction
+
+    function automatic logic signed [RESID_RESULT_W-1:0] residual_round_shift_shared(
+        input logic signed [SHARED_PRODUCT_W-1:0] product,
+        input logic [7:0]                         shift
+    );
+        logic signed [RESID_PRODUCT_W-1:0] product_narrow;
+        logic signed [RESID_RESULT_W-1:0]  product_ext;
+        logic signed [RESID_RESULT_W-1:0]  shifted_sum;
+        logic [RESID_SHIFT_W-1:0]          shift_amt;
+        begin
+            product_narrow = product[RESID_PRODUCT_W-1:0];
+            product_ext    = {{(RESID_RESULT_W-RESID_PRODUCT_W){product_narrow[RESID_PRODUCT_W-1]}}, product_narrow};
+            shift_amt      = clamp_residual_shift(shift);
+            shifted_sum    = product_ext >>> shift_amt;
+            if (shift_amt != '0)
+                shifted_sum = shifted_sum + product_ext[shift_amt - 1'b1];
+            residual_round_shift_shared = shifted_sum;
+        end
+    endfunction
 
     function automatic logic signed [DATA_WIDTH-1:0] clamp_to_data_width(
         input logic signed [FINAL_SUM_W-1:0] value
@@ -361,261 +331,354 @@ module matmul_epilogue_pipeline #(
         end
     endfunction
 
-    function automatic logic signed [RESID_RESULT_W-1:0] residual_round_shift(
-        input logic signed [RESID_PRODUCT_W-1:0] product,
-        input logic [7:0] shift
-    );
-        logic signed [RESID_RESULT_W-1:0] product_ext;
-        logic signed [RESID_RESULT_W-1:0] shifted_sum;
-        int shift_amt;
-        begin
-            product_ext = {{(RESID_RESULT_W-RESID_PRODUCT_W){product[RESID_PRODUCT_W-1]}}, product};
-            shift_amt   = int'(shift);
-            if (shift_amt >= RESID_RESULT_W)
-                shift_amt = RESID_RESULT_W - 1;
+    always_comb begin
+        for (int lane = 0; lane < EPILOGUE_MUL_LANES; lane++) begin
+            automatic int logical_lane;
+            automatic logic signed [RESID_CENTER_W-1:0] residual_centered;
 
-            shifted_sum = product_ext >>> shift_amt;
-            if (shift_amt > 0)
-                shifted_sum = shifted_sum + product_ext[shift_amt - 1];
+            logical_lane        = int'(issue_group_q) * EPILOGUE_MUL_LANES + lane;
+            residual_centered   = '0;
+            mul_req_valid[lane] = mul_issue_fire && (logical_lane < SA_DIM);
+            mul_req_a[lane]     = '0;
+            mul_req_b[lane]     = '0;
+            mul_req_tag[lane]   = {MUL_OP_W'(mul_req_op), LANE_IDX_W'(logical_lane)};
 
-            residual_round_shift = shifted_sum;
+            if (logical_lane < SA_DIM) begin
+                case (mul_req_op)
+                    MUL_OP_RESID_A: begin
+                        residual_centered = $signed({ctx_residual_a_data_q[logical_lane][DATA_WIDTH-1], ctx_residual_a_data_q[logical_lane]})
+                                          - $signed({ctx_residual_a_zero_point_q[DATA_WIDTH-1], ctx_residual_a_zero_point_q});
+                        mul_req_a[lane] = resid_to_mul_a(residual_centered);
+                        mul_req_b[lane] = ctx_residual_a_multiplier_q;
+                    end
+                    MUL_OP_RESID_B: begin
+                        residual_centered = $signed({twa_requant_data_q[logical_lane][DATA_WIDTH-1], twa_requant_data_q[logical_lane]})
+                                          - $signed({ctx_residual_b_zero_point_q[DATA_WIDTH-1], ctx_residual_b_zero_point_q});
+                        mul_req_a[lane] = resid_to_mul_a(residual_centered);
+                        mul_req_b[lane] = ctx_residual_b_multiplier_q;
+                    end
+                    default: begin
+                        mul_req_a[lane] = acc_to_mul_a(ctx_twa_data_q[logical_lane]);
+                        mul_req_b[lane] = ctx_requant_multiplier_q[logical_lane];
+                    end
+                endcase
+            end
         end
-    endfunction
+    end
 
     always_ff @(posedge clk) begin
         if (!rst_n || soft_reset) begin
-            post_prep_valid_q                   <= 1'b0;
-            post_prep_last_q                    <= 1'b0;
-            post_prep_residual_enable_q         <= 1'b0;
-            post_prep_ctrl_q                    <= '0;
-            post_prep_residual_a_shift_q        <= '0;
-            post_prep_residual_b_shift_q        <= '0;
-            post_prep_residual_a_multiplier_q   <= '0;
-            post_prep_residual_b_multiplier_q   <= '0;
-            post_prep_residual_out_zero_point_q <= '0;
-            post_prep_ob_base_q                 <= '0;
-            post_prep_ob_row_q                  <= '0;
-            post_prep_ob_col_q                  <= '0;
+            state_q                         <= EPI_IDLE;
+            issue_group_q                   <= '0;
+            resp_group_q                    <= '0;
+            pre_valid_q                     <= 1'b0;
+            pre_last_q                      <= 1'b0;
+            pre_ctrl_q                      <= '0;
+            pre_row_q                       <= '0;
+            pre_col_q                       <= '0;
+            pre_ob_base_q                   <= '0;
+            pre_twa_add_bias_q              <= 1'b0;
+            ctx_ctrl_q                      <= '0;
+            ctx_last_q                      <= 1'b0;
+            ctx_ob_base_q                   <= '0;
+            ctx_ob_row_q                    <= '0;
+            ctx_ob_col_q                    <= '0;
+            ctx_residual_enable_q           <= 1'b0;
+            ctx_residual_a_multiplier_q     <= '0;
+            ctx_residual_a_shift_q          <= '0;
+            ctx_residual_a_zero_point_q     <= '0;
+            ctx_residual_b_multiplier_q     <= '0;
+            ctx_residual_b_shift_q          <= '0;
+            ctx_residual_b_zero_point_q     <= '0;
+            ctx_residual_out_zero_point_q   <= '0;
+            out_valid_o                     <= 1'b0;
+            out_last_o                      <= 1'b0;
+            out_write_ob_o                  <= 1'b0;
+            out_write_fmib_o                <= 1'b0;
+            out_ob_base_o                   <= '0;
+            out_ob_row_o                    <= '0;
+            out_ob_col_o                    <= '0;
         end else begin
-            post_prep_valid_q                   <= twa_requant_valid;
-            post_prep_last_q                    <= requant_last_qqq;
-            post_prep_residual_enable_q         <= residual_post_enable;
-            post_prep_ctrl_q                    <= requant_ctrl_pipe[2];
-            post_prep_residual_a_shift_q        <= residual_a_shift_sel;
-            post_prep_residual_b_shift_q        <= residual_b_shift_sel;
-            post_prep_residual_a_multiplier_q   <= residual_a_multiplier_sel;
-            post_prep_residual_b_multiplier_q   <= residual_b_multiplier_sel;
-            post_prep_residual_out_zero_point_q <= residual_out_zero_point_sel;
-            post_prep_ob_base_q                 <= requant_ob_base_qqq;
-            post_prep_ob_row_q                  <= requant_ob_row_qqq;
-            post_prep_ob_col_q                  <= requant_ob_col_qqq;
-        end
+            out_valid_o <= 1'b0;
+            out_last_o  <= 1'b0;
 
-        begin
-            for (int i = 0; i < SA_DIM; i++) begin
-                automatic logic signed [RESID_CENTER_W-1:0] residual_a_centered;
-                automatic logic signed [RESID_CENTER_W-1:0] residual_b_centered;
-                automatic logic signed [DATA_WIDTH-1:0] residual_a_sample;
+            if (acc_accept) begin
+                pre_valid_q        <= 1'b1;
+                pre_last_q         <= acc_last_i;
+                pre_ctrl_q.post_bias_add <= post_bias_add_i;
+                pre_ctrl_q.residual_sel  <= residual_sel_i;
+                pre_ctrl_q.write_ob      <= write_ob_i;
+                pre_ctrl_q.write_fmib    <= write_fmib_i;
+                pre_row_q          <= acc_row_i;
+                pre_col_q          <= acc_col_i;
+                pre_ob_base_q      <= ob_base_i;
+                pre_twa_add_bias_q <= twa_add_bias_i;
+                for (int i = 0; i < SA_DIM; i++) begin
+                    pre_acc_data_q[i] <= acc_data_i[i];
+                end
+            end
 
-                post_prep_twa_data_q[i]  <= twa_requant_data[i];
-                post_prep_bias_data_q[i] <= post_bias_data_qqq[i];
+            if (ctx_load) begin
+                pre_valid_q                   <= 1'b0;
+                state_q                       <= EPI_REQUANT;
+                issue_group_q                 <= '0;
+                resp_group_q                  <= '0;
+                ctx_last_q                    <= pre_last_q;
+                ctx_ctrl_q                    <= pre_ctrl_q;
+                ctx_ob_base_q                 <= pre_ob_base_q;
+                ctx_ob_row_q                  <= OB_ADDR_W'(pre_row_q);
+                ctx_ob_col_q                  <= OB_ADDR_W'(pre_col_q);
+                ctx_residual_enable_q         <= 1'b0;
+                ctx_residual_a_multiplier_q   <= '0;
+                ctx_residual_a_shift_q        <= '0;
+                ctx_residual_a_zero_point_q   <= '0;
+                ctx_residual_b_multiplier_q   <= '0;
+                ctx_residual_b_shift_q        <= '0;
+                ctx_residual_b_zero_point_q   <= '0;
+                ctx_residual_out_zero_point_q <= '0;
 
-                if (residual_post_enable) begin
-                    residual_a_sample = residual_a_data_qqqq[i];
-                    residual_a_centered = $signed({residual_a_sample[DATA_WIDTH-1], residual_a_sample})
-                                        - $signed({residual_a_zero_point_sel[DATA_WIDTH-1], residual_a_zero_point_sel});
-                    residual_b_centered = $signed({twa_requant_data[i][DATA_WIDTH-1], twa_requant_data[i]})
-                                        - $signed({residual_b_zero_point_sel[DATA_WIDTH-1], residual_b_zero_point_sel});
-                    post_prep_residual_a_centered_q[i] <= residual_a_centered;
-                    post_prep_residual_b_centered_q[i] <= residual_b_centered;
-                end else begin
-                    post_prep_residual_a_centered_q[i] <= '0;
-                    post_prep_residual_b_centered_q[i] <= '0;
+                if (pre_ctrl_q.residual_sel[0] && residual_enable_i[0]) begin
+                    ctx_residual_enable_q         <= 1'b1;
+                    ctx_residual_a_multiplier_q   <= residual_a_multiplier_i[0];
+                    ctx_residual_a_shift_q        <= residual_a_shift_i[0];
+                    ctx_residual_a_zero_point_q   <= residual_a_zero_point_i[0];
+                    ctx_residual_b_multiplier_q   <= residual_b_multiplier_i[0];
+                    ctx_residual_b_shift_q        <= residual_b_shift_i[0];
+                    ctx_residual_b_zero_point_q   <= residual_b_zero_point_i[0];
+                    ctx_residual_out_zero_point_q <= residual_out_zero_point_i[0];
+                end else if (pre_ctrl_q.residual_sel[1] && residual_enable_i[1]) begin
+                    ctx_residual_enable_q         <= 1'b1;
+                    ctx_residual_a_multiplier_q   <= residual_a_multiplier_i[1];
+                    ctx_residual_a_shift_q        <= residual_a_shift_i[1];
+                    ctx_residual_a_zero_point_q   <= residual_a_zero_point_i[1];
+                    ctx_residual_b_multiplier_q   <= residual_b_multiplier_i[1];
+                    ctx_residual_b_shift_q        <= residual_b_shift_i[1];
+                    ctx_residual_b_zero_point_q   <= residual_b_zero_point_i[1];
+                    ctx_residual_out_zero_point_q <= residual_out_zero_point_i[1];
+                end
+
+                for (int i = 0; i < SA_DIM; i++) begin
+                    ctx_twa_data_q[i]           <= pre_twa_data[i];
+                    ctx_bias_data_q[i]          <= bias_data_i[i];
+                    ctx_residual_a_data_q[i]    <= residual_fmib_data_i[i];
+                    ctx_requant_multiplier_q[i] <= requant_multiplier_i[i];
+                    ctx_requant_shift_q[i]      <= requant_shift_i[i];
+                    ctx_requant_zero_point_q[i] <= requant_zero_point_i[i];
+                    ctx_requant_use_dyadic_q[i] <= requant_use_dyadic_i[i];
+                end
+            end else begin
+                if (ctx_ctrl_q.post_bias_add && (state_q == EPI_REQUANT) && (issue_group_q == '0)) begin
+                    for (int i = 0; i < SA_DIM; i++) begin
+                        ctx_bias_data_q[i] <= bias_data_i[i];
+                    end
+                end
+
+                if (mul_issue_fire)
+                    issue_group_q <= issue_group_q + 1'b1;
+
+                if (mul_resp_fire) begin
+                    resp_group_q <= resp_group_q + 1'b1;
+                    for (int lane = 0; lane < EPILOGUE_MUL_LANES; lane++) begin
+                        if (mul_resp_valid[lane]) begin
+                            automatic logic [LANE_IDX_W-1:0] resp_idx;
+                            automatic mul_op_e resp_op;
+
+                            resp_idx = mul_resp_tag[lane][LANE_IDX_W-1:0];
+                            resp_op  = mul_op_e'(mul_resp_tag[lane][MUL_TAG_W-1:LANE_IDX_W]);
+                            case (resp_op)
+                                MUL_OP_RESID_A: begin
+                                    residual_a_value_q[int'(resp_idx)] <= residual_round_shift_shared(
+                                        mul_resp_product[lane],
+                                        ctx_residual_a_shift_q
+                                    );
+                                end
+                                MUL_OP_RESID_B: begin
+                                    residual_b_value_q[int'(resp_idx)] <= residual_round_shift_shared(
+                                        mul_resp_product[lane],
+                                        ctx_residual_b_shift_q
+                                    );
+                                end
+                                default: begin
+                                    twa_requant_data_q[int'(resp_idx)] <= requant_round_saturate(
+                                        mul_resp_product[lane],
+                                        ctx_twa_data_q[int'(resp_idx)],
+                                        ctx_requant_shift_q[int'(resp_idx)],
+                                        ctx_requant_zero_point_q[int'(resp_idx)],
+                                        ctx_requant_use_dyadic_q[int'(resp_idx)]
+                                    );
+                                end
+                            endcase
+                        end
+                    end
+                end
+
+                if (phase_resp_last) begin
+                    case (state_q)
+                        EPI_REQUANT: begin
+                            if (ctx_ctrl_q.post_bias_add || !ctx_residual_enable_q) begin
+                                state_q <= EPI_FINISH;
+                            end else begin
+                                state_q       <= EPI_RESID_A;
+                                issue_group_q <= '0;
+                                resp_group_q  <= '0;
+                            end
+                        end
+                        EPI_RESID_A: begin
+                            state_q       <= EPI_RESID_B;
+                            issue_group_q <= '0;
+                            resp_group_q  <= '0;
+                        end
+                        EPI_RESID_B: begin
+                            state_q <= EPI_FINISH;
+                        end
+                        default: begin
+                            state_q <= EPI_IDLE;
+                        end
+                    endcase
+                end else if (state_q == EPI_FINISH) begin
+                    out_valid_o      <= 1'b1;
+                    out_last_o       <= ctx_last_q;
+                    out_write_ob_o   <= ctx_ctrl_q.write_ob;
+                    out_write_fmib_o <= ctx_ctrl_q.write_fmib;
+                    out_ob_base_o    <= ctx_ob_base_q;
+                    out_ob_row_o     <= ctx_ob_row_q;
+                    out_ob_col_o     <= ctx_ob_col_q;
+                    state_q          <= EPI_IDLE;
+
+                    for (int i = 0; i < SA_DIM; i++) begin
+                        automatic logic signed [FINAL_SUM_W-1:0] twa_ext;
+                        automatic logic signed [FINAL_SUM_W-1:0] bias_ext;
+                        automatic logic signed [FINAL_SUM_W-1:0] residual_a_ext;
+                        automatic logic signed [FINAL_SUM_W-1:0] residual_b_ext;
+                        automatic logic signed [FINAL_SUM_W-1:0] residual_zp_ext;
+                        automatic logic signed [FINAL_SUM_W-1:0] final_sum;
+
+                        twa_ext         = {{(FINAL_SUM_W-DATA_WIDTH){twa_requant_data_q[i][DATA_WIDTH-1]}}, twa_requant_data_q[i]};
+                        bias_ext        = {{(FINAL_SUM_W-BIAS_WIDTH){ctx_bias_data_q[i][BIAS_WIDTH-1]}}, ctx_bias_data_q[i]};
+                        residual_a_ext  = {{(FINAL_SUM_W-RESID_RESULT_W){residual_a_value_q[i][RESID_RESULT_W-1]}}, residual_a_value_q[i]};
+                        residual_b_ext  = {{(FINAL_SUM_W-RESID_RESULT_W){residual_b_value_q[i][RESID_RESULT_W-1]}}, residual_b_value_q[i]};
+                        residual_zp_ext = {{(FINAL_SUM_W-DATA_WIDTH){ctx_residual_out_zero_point_q[DATA_WIDTH-1]}}, ctx_residual_out_zero_point_q};
+
+                        final_sum = twa_ext;
+                        if (ctx_ctrl_q.post_bias_add)
+                            final_sum = twa_ext + bias_ext;
+                        else if (ctx_residual_enable_q)
+                            final_sum = residual_a_ext + residual_b_ext + residual_zp_ext;
+
+                        out_data_o[i] <= clamp_to_data_width(final_sum);
+                    end
                 end
             end
         end
     end
 
-    always_ff @(posedge clk) begin
-        if (!rst_n || soft_reset) begin
-            post_pipe_valid_q                   <= 1'b0;
-            post_pipe_last_q                    <= 1'b0;
-            post_pipe_residual_enable_q         <= 1'b0;
-            post_pipe_ctrl_q                    <= '0;
-            post_pipe_residual_a_shift_q        <= '0;
-            post_pipe_residual_b_shift_q        <= '0;
-            post_pipe_residual_out_zero_point_q <= '0;
-            post_pipe_ob_base_q                 <= '0;
-            post_pipe_ob_row_q                  <= '0;
-            post_pipe_ob_col_q                  <= '0;
-        end else begin
-            post_pipe_valid_q                   <= post_prep_valid_q;
-            post_pipe_last_q                    <= post_prep_last_q;
-            post_pipe_residual_enable_q         <= post_prep_residual_enable_q;
-            post_pipe_ctrl_q                    <= post_prep_ctrl_q;
-            post_pipe_residual_a_shift_q        <= post_prep_residual_a_shift_q;
-            post_pipe_residual_b_shift_q        <= post_prep_residual_b_shift_q;
-            post_pipe_residual_out_zero_point_q <= post_prep_residual_out_zero_point_q;
-            post_pipe_ob_base_q                 <= post_prep_ob_base_q;
-            post_pipe_ob_row_q                  <= post_prep_ob_row_q;
-            post_pipe_ob_col_q                  <= post_prep_ob_col_q;
-        end
+`ifndef SYNTHESIS
+    generate
+        if (ACC_WIDTH > SHARED_MUL_A_W) begin : gen_requant_prune_assert
+            always_ff @(posedge clk) begin
+                if (rst_n && !soft_reset && (state_q == EPI_REQUANT) && mul_issue_fire) begin
+                    for (int lane = 0; lane < EPILOGUE_MUL_LANES; lane++) begin
+                        automatic int logical_lane;
 
-        begin
-            for (int i = 0; i < SA_DIM; i++) begin
-                post_pipe_twa_data_q[i]  <= post_prep_twa_data_q[i];
-                post_pipe_bias_data_q[i] <= post_prep_bias_data_q[i];
-
-                if (post_prep_residual_enable_q) begin
-                    post_pipe_residual_a_product_q[i] <= post_prep_residual_a_product[i];
-                    post_pipe_residual_b_product_q[i] <= post_prep_residual_b_product[i];
-                end else begin
-                    post_pipe_residual_a_product_q[i] <= '0;
-                    post_pipe_residual_b_product_q[i] <= '0;
+                        logical_lane = int'(issue_group_q) * EPILOGUE_MUL_LANES + lane;
+                        if (logical_lane < SA_DIM) begin
+                            assert (ctx_twa_data_q[logical_lane][ACC_WIDTH-1:SHARED_MUL_A_W] ==
+                                    {(ACC_WIDTH-SHARED_MUL_A_W){ctx_twa_data_q[logical_lane][SHARED_MUL_A_W-1]}})
+                                else $error("matmul_epilogue_pipeline accumulator exceeds signed %0d-bit range at lane %0d: %0d",
+                                            SHARED_MUL_A_W, logical_lane, ctx_twa_data_q[logical_lane]);
+                        end
+                    end
                 end
             end
         end
-    end
 
-    always_ff @(posedge clk) begin
-        if (!rst_n || soft_reset) begin
-            post_shift_valid_q                   <= 1'b0;
-            post_shift_last_q                    <= 1'b0;
-            post_shift_residual_enable_q         <= 1'b0;
-            post_shift_ctrl_q                    <= '0;
-            post_shift_residual_out_zero_point_q <= '0;
-            post_shift_ob_base_q                 <= '0;
-            post_shift_ob_row_q                  <= '0;
-            post_shift_ob_col_q                  <= '0;
-        end else begin
-            post_shift_valid_q                   <= post_pipe_valid_q;
-            post_shift_last_q                    <= post_pipe_last_q;
-            post_shift_residual_enable_q         <= post_pipe_residual_enable_q;
-            post_shift_ctrl_q                    <= post_pipe_ctrl_q;
-            post_shift_residual_out_zero_point_q <= post_pipe_residual_out_zero_point_q;
-            post_shift_ob_base_q                 <= post_pipe_ob_base_q;
-            post_shift_ob_row_q                  <= post_pipe_ob_row_q;
-            post_shift_ob_col_q                  <= post_pipe_ob_col_q;
-        end
+        if (SHARED_PRODUCT_W > RESID_PRODUCT_W) begin : gen_residual_product_assert
+            always_ff @(posedge clk) begin
+                if (rst_n && !soft_reset && mul_resp_fire) begin
+                    for (int lane = 0; lane < EPILOGUE_MUL_LANES; lane++) begin
+                        automatic mul_op_e resp_op;
 
-        begin
-            for (int i = 0; i < SA_DIM; i++) begin
-                post_shift_twa_data_q[i] <= post_pipe_twa_data_q[i];
-                post_shift_bias_data_q[i] <= post_pipe_bias_data_q[i];
-                if (post_pipe_residual_enable_q) begin
-                    post_shift_residual_a_value_q[i] <= residual_round_shift(
-                        post_pipe_residual_a_product_q[i],
-                        post_pipe_residual_a_shift_q
-                    );
-                    post_shift_residual_b_value_q[i] <= residual_round_shift(
-                        post_pipe_residual_b_product_q[i],
-                        post_pipe_residual_b_shift_q
-                    );
-                end else begin
-                    post_shift_residual_a_value_q[i] <= '0;
-                    post_shift_residual_b_value_q[i] <= '0;
+                        resp_op = mul_op_e'(mul_resp_tag[lane][MUL_TAG_W-1:LANE_IDX_W]);
+                        if (mul_resp_valid[lane] && (resp_op != MUL_OP_REQUANT)) begin
+                            assert (mul_resp_product[lane][SHARED_PRODUCT_W-1:RESID_PRODUCT_W] ==
+                                    {(SHARED_PRODUCT_W-RESID_PRODUCT_W){mul_resp_product[lane][RESID_PRODUCT_W-1]}})
+                                else $error("matmul_epilogue_pipeline residual product exceeds signed %0d-bit range", RESID_PRODUCT_W);
+                        end
+                    end
                 end
             end
         end
-    end
-
-    always_ff @(posedge clk) begin
-        if (!rst_n || soft_reset) begin
-            post_sum_valid_q   <= 1'b0;
-            post_sum_last_q    <= 1'b0;
-            post_sum_ctrl_q    <= '0;
-            post_sum_ob_base_q <= '0;
-            post_sum_ob_row_q  <= '0;
-            post_sum_ob_col_q  <= '0;
-        end else begin
-            post_sum_valid_q   <= post_shift_valid_q;
-            post_sum_last_q    <= post_shift_last_q;
-            post_sum_ctrl_q    <= post_shift_ctrl_q;
-            post_sum_ob_base_q <= post_shift_ob_base_q;
-            post_sum_ob_row_q  <= post_shift_ob_row_q;
-            post_sum_ob_col_q  <= post_shift_ob_col_q;
-        end
-
-        begin
-            for (int i = 0; i < SA_DIM; i++) begin
-                automatic logic signed [FINAL_SUM_W-1:0] twa_ext;
-                automatic logic signed [FINAL_SUM_W-1:0] bias_ext;
-                automatic logic signed [FINAL_SUM_W-1:0] residual_a_ext;
-                automatic logic signed [FINAL_SUM_W-1:0] residual_b_ext;
-                automatic logic signed [FINAL_SUM_W-1:0] residual_zp_ext;
-
-                twa_ext         = {{(FINAL_SUM_W-DATA_WIDTH){post_shift_twa_data_q[i][DATA_WIDTH-1]}}, post_shift_twa_data_q[i]};
-                bias_ext        = {{(FINAL_SUM_W-BIAS_WIDTH){post_shift_bias_data_q[i][BIAS_WIDTH-1]}}, post_shift_bias_data_q[i]};
-                residual_a_ext  = {{(FINAL_SUM_W-RESID_RESULT_W){post_shift_residual_a_value_q[i][RESID_RESULT_W-1]}}, post_shift_residual_a_value_q[i]};
-                residual_b_ext  = {{(FINAL_SUM_W-RESID_RESULT_W){post_shift_residual_b_value_q[i][RESID_RESULT_W-1]}}, post_shift_residual_b_value_q[i]};
-                residual_zp_ext = {{(FINAL_SUM_W-DATA_WIDTH){post_shift_residual_out_zero_point_q[DATA_WIDTH-1]}}, post_shift_residual_out_zero_point_q};
-
-                post_sum_data_q[i] <= twa_ext;
-                if (post_shift_ctrl_q.post_bias_add) begin
-                    post_sum_data_q[i] <= twa_ext + bias_ext;
-                end else if (post_shift_residual_enable_q) begin
-                    post_sum_data_q[i] <= residual_a_ext + residual_b_ext + residual_zp_ext;
-                end
-            end
-        end
-    end
-
-    always_ff @(posedge clk) begin
-        if (!rst_n || soft_reset) begin
-            out_valid_o  <= 1'b0;
-            out_last_o   <= 1'b0;
-            out_write_ob_o <= 1'b0;
-            out_write_fmib_o <= 1'b0;
-            out_ob_base_o <= '0;
-            out_ob_row_o <= '0;
-            out_ob_col_o <= '0;
-        end else begin
-            out_valid_o      <= post_sum_valid_q;
-            out_last_o       <= post_sum_last_q;
-            out_write_ob_o   <= post_sum_ctrl_q.write_ob;
-            out_write_fmib_o <= post_sum_ctrl_q.write_fmib;
-            out_ob_base_o    <= post_sum_ob_base_q;
-            out_ob_row_o     <= post_sum_ob_row_q;
-            out_ob_col_o     <= post_sum_ob_col_q;
-        end
-
-        begin
-            for (int i = 0; i < SA_DIM; i++) begin
-                out_data_o[i] <= clamp_to_data_width(post_sum_data_q[i]);
-            end
-        end
-    end
+    endgenerate
+`endif
 
 endmodule
 
-module residual_multiplier_split #(
-    parameter int CENTER_W = 9,
-    parameter int PRODUCT_W = CENTER_W + 32
+module epilogue_split_mul_lanes #(
+    parameter int LANES = 8,
+    parameter int A_W = 25,
+    parameter int B_W = 32,
+    parameter int PRODUCT_W = A_W + B_W,
+    parameter int TAG_W = 8
 ) (
-    input  logic signed [CENTER_W-1:0] centered_i,
-    input  logic signed [31:0]         multiplier_i,
-    output logic signed [PRODUCT_W-1:0] product_o
+    input  logic                         clk,
+    input  logic                         rst_n,
+    input  logic                         clear_i,
+
+    input  logic [LANES-1:0]             req_valid_i,
+    input  logic signed [A_W-1:0]        req_a_i [LANES],
+    input  logic signed [B_W-1:0]        req_b_i [LANES],
+    input  logic [TAG_W-1:0]             req_tag_i [LANES],
+
+    output logic [LANES-1:0]             resp_valid_o,
+    output logic signed [PRODUCT_W-1:0]  resp_product_o [LANES],
+    output logic [TAG_W-1:0]             resp_tag_o [LANES]
 );
 
+    localparam int LOW_W          = 14;
     localparam int HIGH_W         = 18;
-    localparam int LOW_W          = 32 - HIGH_W;
-    localparam int HIGH_PRODUCT_W = CENTER_W + HIGH_W;
-    localparam int LOW_PRODUCT_W  = CENTER_W + LOW_W + 1;
+    localparam int HIGH_PRODUCT_W = A_W + HIGH_W;
+    localparam int LOW_PRODUCT_W  = A_W + LOW_W + 1;
 
-    logic signed [HIGH_W-1:0] multiplier_high;
-    logic signed [LOW_W:0]    multiplier_low;
-    (* use_dsp = "yes" *) logic signed [HIGH_PRODUCT_W-1:0] product_high;
-    (* use_dsp = "yes" *) logic signed [LOW_PRODUCT_W-1:0] product_low;
-    logic signed [PRODUCT_W-1:0] product_high_ext;
-    logic signed [PRODUCT_W-1:0] product_low_ext;
+    logic [LANES-1:0]             stage1_valid_q;
+    logic [TAG_W-1:0]             stage1_tag_q [LANES];
+    (* use_dsp = "yes" *) logic signed [HIGH_PRODUCT_W-1:0] product_high_q [LANES];
+    (* use_dsp = "yes" *) logic signed [LOW_PRODUCT_W-1:0] product_low_q [LANES];
 
-    assign multiplier_high = multiplier_i[31:LOW_W];
-    assign multiplier_low  = $signed({1'b0, multiplier_i[LOW_W-1:0]});
-    assign product_high    = centered_i * multiplier_high;
-    assign product_low     = centered_i * multiplier_low;
+    initial begin
+        if (B_W != 32)
+            $error("epilogue_split_mul_lanes requires B_W == 32");
+        if (PRODUCT_W != A_W + B_W)
+            $error("epilogue_split_mul_lanes requires PRODUCT_W == A_W + B_W");
+    end
 
-    assign product_high_ext = {product_high, {LOW_W{1'b0}}};
-    assign product_low_ext  = {{(PRODUCT_W-LOW_PRODUCT_W){product_low[LOW_PRODUCT_W-1]}}, product_low};
-    assign product_o        = product_high_ext + product_low_ext;
+    always_ff @(posedge clk) begin
+        if (!rst_n || clear_i) begin
+            stage1_valid_q <= '0;
+        end else begin
+            stage1_valid_q <= req_valid_i;
+            for (int lane = 0; lane < LANES; lane++) begin
+                product_high_q[lane] <= req_a_i[lane] * $signed(req_b_i[lane][B_W-1:LOW_W]);
+                product_low_q[lane]  <= req_a_i[lane] * $signed({1'b0, req_b_i[lane][LOW_W-1:0]});
+                stage1_tag_q[lane]   <= req_tag_i[lane];
+            end
+        end
+    end
+
+    always_ff @(posedge clk) begin
+        if (!rst_n || clear_i) begin
+            resp_valid_o <= '0;
+        end else begin
+            resp_valid_o <= stage1_valid_q;
+            for (int lane = 0; lane < LANES; lane++) begin
+                automatic logic signed [PRODUCT_W-1:0] high_ext;
+                automatic logic signed [PRODUCT_W-1:0] low_ext;
+
+                high_ext = {product_high_q[lane], {LOW_W{1'b0}}};
+                low_ext  = {{(PRODUCT_W-LOW_PRODUCT_W){product_low_q[lane][LOW_PRODUCT_W-1]}}, product_low_q[lane]};
+                resp_product_o[lane] <= high_ext + low_ext;
+                resp_tag_o[lane]     <= stage1_tag_q[lane];
+            end
+        end
+    end
 
 endmodule

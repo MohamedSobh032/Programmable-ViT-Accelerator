@@ -113,6 +113,10 @@ module matrix_multiply_unit #(
     logic [DIM_WIDTH-1:0]         requant_rd_row_idx;
     logic                         requant_rd_slot0_hit;
     logic                         requant_rd_slot1_hit;
+    logic                         epilogue_acc_ready;
+    logic                         epilogue_busy;
+    logic                         sa_driver_busy;
+    logic                         sa_res_ready;
 
     initial begin
         if ((SA_DIM <= 0) || ((SA_DIM & (SA_DIM - 1)) != 0))
@@ -137,8 +141,10 @@ module matrix_multiply_unit #(
     assign wt_rd_slot1_hit     = ctrl_wt_slot_valid[1] && (ctrl_wt_slot1_col == sa_b_col_addr);
     assign wt_feed_valid_o     = !wt_phase_active || wt_req_ready;
     assign wt_read_slot        = wt_rd_slot1_hit && !wt_rd_slot0_hit;
-    assign wt_read_active      = sa_busy && wt_phase_active;
-    assign requant_read_active = sa_busy;
+    assign wt_read_active      = sa_driver_busy && wt_phase_active;
+    assign requant_read_active = sa_driver_busy;
+    assign sa_busy             = sa_driver_busy || epilogue_busy;
+    assign sa_res_ready        = epilogue_acc_ready || !ctrl_sa_output_enable;
 
     assign requant_phase_active         = (ctrl_si_mode != SI_SRC_FMIB_WT);
     assign requant_req_slot0_ready_comb = ctrl_requant_slot_valid[0] && ctrl_requant_slot_active[0] && (ctrl_requant_slot0_row_base == requant_req_row_base);
@@ -209,12 +215,13 @@ module matrix_multiply_unit #(
         .b_col_addr     (sa_b_col_addr),
         .b_req_col_addr (sa_b_req_col_addr),
         .b_col_data     (mat_b_data_i),
+        .res_ready      (sa_res_ready),
         .res_row_addr   (sa_res_row_addr),
         .res_col_addr   (sa_res_col_addr),
         .res_data       (sa_res_data),
         .res_valid      (sa_res_valid_raw),
         .res_last       (sa_res_last_raw),
-        .busy           (sa_busy)
+        .busy           (sa_driver_busy)
     );
 
     matmul_epilogue_pipeline #(
@@ -228,7 +235,9 @@ module matrix_multiply_unit #(
         .clk                       (clk),
         .rst_n                     (rst_n),
         .soft_reset                (soft_reset),
-        .acc_valid_i               (sa_res_valid_raw && ctrl_sa_output_enable),
+        .acc_valid_i               (sa_res_valid_raw && ctrl_sa_output_enable && epilogue_acc_ready),
+        .acc_ready_o               (epilogue_acc_ready),
+        .busy_o                    (epilogue_busy),
         .acc_last_i                (sa_res_last_raw),
         .post_bias_add_i           (ctrl_epilogue_post_bias_add),
         .residual_sel_i            (ctrl_epilogue_residual_sel),

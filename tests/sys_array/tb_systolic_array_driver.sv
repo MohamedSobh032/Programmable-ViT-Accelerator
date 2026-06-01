@@ -79,6 +79,7 @@ module tb_systolic_array_driver;
         .N_size      (N_size),
         .K_size      (K_size),
         .feed_valid  (feed_valid),
+        .res_ready   (1'b1),
         .n_major_order(n_major_order),
         .a_unsigned  (a_unsigned),
         .a_row_addr  (a_row_addr),

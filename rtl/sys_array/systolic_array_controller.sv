@@ -14,6 +14,7 @@ module systolic_array_controller #(
     input  logic [DIM_WIDTH-1:0]    K_size,
     input  logic                    tile_done,
     input  logic                    feed_ready,
+    input  logic                    res_ready,
     input  logic                    n_major_order, // 1: B-stationary, advance M tiles before N tiles
 
     output logic [DIM_WIDTH-1:0]    feed_m_offset,
@@ -77,6 +78,8 @@ module systolic_array_controller #(
     logic                 feed_retire_request;
     logic                 feed_retire_pending;
     logic                 drain_last_row;
+    logic                 drain_step;
+    logic                 drain_row_done;
     logic                 core_overlap_safe;
     logic                 launch_path_available;
     logic                 can_launch_idle;
@@ -149,8 +152,10 @@ module systolic_array_controller #(
     assign feed_retire_request   = feed_active && feed_step && feed_last_beat;
     assign feed_retire_pending   = feed_retire_request && retire_wait_valid;
     assign drain_last_row        = drain_active && (write_row == DIM_WIDTH'(drain_tile.last_row));
-    assign core_overlap_safe     = (K_size > DIM_WIDTH'(COL));
-    assign launch_path_available = !drain_active || drain_last_row || core_overlap_safe;
+    assign drain_step            = drain_active && res_ready;
+    assign drain_row_done        = drain_step && drain_last_row;
+    assign core_overlap_safe     = (K_size > DIM_WIDTH'(ROW + COL));
+    assign launch_path_available = !drain_active || drain_row_done;
     assign can_launch_idle       = run_active && !feed_active && next_issue_valid
                                  && !retire_wait_valid && !retire_pending_valid
                                  && !ready_queue_valid && launch_path_available
@@ -201,11 +206,11 @@ module systolic_array_controller #(
                 next_issue_valid_after_run = issue_advance_valid;
             end
 
-            if (drain_active && drain_last_row)
+            if (drain_row_done)
                 drain_active_after_run = 1'b0;
 
             if (retire_wait_done) begin
-                if ((!drain_active || drain_last_row) && !ready_queue_valid) begin
+                if ((!drain_active || drain_row_done) && !ready_queue_valid) begin
                     drain_active_after_run = 1'b1;
                 end else begin
                     ready_queue_valid_after_run = 1'b1;
@@ -217,7 +222,7 @@ module systolic_array_controller #(
                 end else begin
                     retire_wait_valid_after_run = 1'b0;
                 end
-            end else if ((!drain_active || drain_last_row) && ready_queue_valid) begin
+            end else if ((!drain_active || drain_row_done) && ready_queue_valid) begin
                 drain_active_after_run      = 1'b1;
                 ready_queue_valid_after_run = 1'b0;
             end
@@ -310,7 +315,7 @@ module systolic_array_controller #(
                 launch_bank         <= ~launch_bank;
             end
 
-            if (drain_active) begin
+            if (drain_step) begin
                 if (drain_last_row) begin
                     drain_active <= 1'b0;
                     write_row    <= '0;
@@ -320,7 +325,7 @@ module systolic_array_controller #(
             end
 
             if (retire_wait_done) begin
-                if ((!drain_active || drain_last_row) && !ready_queue_valid) begin
+                if ((!drain_active || drain_row_done) && !ready_queue_valid) begin
                     drain_active   <= 1'b1;
                     drain_tile     <= retire_wait_tile;
                     drain_m_offset <= retire_wait_tile.m_offset;
@@ -343,7 +348,7 @@ module systolic_array_controller #(
                 end else begin
                     retire_wait_valid <= 1'b0;
                 end
-            end else if ((!drain_active || drain_last_row) && ready_queue_valid) begin
+            end else if ((!drain_active || drain_row_done) && ready_queue_valid) begin
                 drain_active      <= 1'b1;
                 drain_tile        <= ready_queue_tile;
                 drain_m_offset    <= ready_queue_tile.m_offset;

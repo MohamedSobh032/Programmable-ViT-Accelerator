@@ -25,6 +25,7 @@ module systolic_array_driver #(
     input  logic [DIM_WIDTH-1:0]         N_size,
     input  logic [DIM_WIDTH-1:0]         K_size,
     input  logic                         feed_valid,
+    input  logic                         res_ready,
     input  logic                         n_major_order, // 1: B-stationary weight reuse order
     input  logic                         a_unsigned,
 
@@ -136,6 +137,7 @@ module systolic_array_driver #(
         .K_size          (K_size_run),
         .tile_done       (tile_done),
         .feed_ready      (feed_valid),
+        .res_ready       (res_ready),
         .n_major_order   (n_major_order),
         .feed_m_offset   (feed_m_offset),
         .feed_n_offset   (feed_n_offset),

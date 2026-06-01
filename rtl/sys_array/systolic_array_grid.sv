@@ -30,7 +30,7 @@ module systolic_array_grid #(
     logic                         pe_done [ROW][COL];
     (* dont_touch = "true" *) logic clear_acc_pe_q [ROW][COL];
     localparam int DSP_PE_ROWS = (ROW < 14) ? ROW : 14;
-    localparam int DSP_PE_COLS = (COL < 6) ? COL : 6;
+    localparam int DSP_PE_COLS = (COL < 13) ? COL : 13;
 
     always_ff @(posedge clk) begin
         if (!rst_n) begin
