@@ -5,7 +5,7 @@ module matmul_epilogue_pipeline #(
     parameter int BIAS_WIDTH = 32,
     parameter int SA_DIM = 16,
     parameter int OB_ADDR_W = 10,
-    parameter int EPILOGUE_MUL_LANES = 8
+    parameter int EPILOGUE_MUL_LANES = 4
 ) (
     input  logic                            clk,
     input  logic                            rst_n,

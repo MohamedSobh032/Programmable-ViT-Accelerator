@@ -70,7 +70,7 @@ module systolic_array_grid #(
                 systolic_pe #(
                     .DATA_WIDTH (DATA_WIDTH),
                     .ACC_WIDTH  (ACC_WIDTH),
-                    .USE_DSP    ((gr < DSP_PE_ROWS) && (gc < DSP_PE_COLS))
+                    .USE_DSP    (((gr < DSP_PE_ROWS) && (gc < DSP_PE_COLS)) || ((gr >= 14) && (gr < 16) && (gc < 4)))
                 ) u_pe (
                     .clk         (clk),
                     .clear_acc   (clear_acc_pe_q[gr][gc]),
