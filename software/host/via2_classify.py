@@ -66,6 +66,11 @@ def load_checkpoint_state(path: Path) -> dict[str, Any]:
 
 
 def final_block_manifest(vector_root: Path) -> dict[str, Any]:
+    cache_key = str(vector_root.resolve())
+    cached = _final_manifest_cache.get(cache_key)
+    if cached is not None:
+        return cached
+
     stages: set[int] = set()
     for path in vector_root.iterdir():
         if not path.is_dir():
@@ -88,7 +93,31 @@ def final_block_manifest(vector_root: Path) -> dict[str, Any]:
         raise FileNotFoundError(f"No final-stage blocks found in {vector_root}")
 
     manifest_path = vector_root / f"s{stage}_b{max(blocks)}" / "block_manifest.json"
-    return json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    _final_manifest_cache[cache_key] = manifest
+    return manifest
+
+
+_final_manifest_cache: dict[str, dict[str, Any]] = {}
+_classifier_param_cache: dict[int, tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = {}
+
+
+def _classifier_params(
+    state: dict[str, np.ndarray],
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    cache_key = id(state)
+    cached = _classifier_param_cache.get(cache_key)
+    if cached is not None:
+        return cached
+
+    cached = (
+        np.ascontiguousarray(state["norm.weight"], dtype=np.float32),
+        np.ascontiguousarray(state["norm.bias"], dtype=np.float32),
+        np.ascontiguousarray(state["head.weight"], dtype=np.float32),
+        np.ascontiguousarray(state["head.bias"], dtype=np.float32),
+    )
+    _classifier_param_cache[cache_key] = cached
+    return cached
 
 
 def classify_activation(
@@ -117,10 +146,7 @@ def classify_activation(
     x_q = raw.astype(np.float32).reshape(1, height * width, c_dim)
     x = (x_q - zero_point) * scale
 
-    norm_weight = state["norm.weight"].astype(np.float32)
-    norm_bias = state["norm.bias"].astype(np.float32)
-    head_weight = state["head.weight"].astype(np.float32)
-    head_bias = state["head.bias"].astype(np.float32)
+    norm_weight, norm_bias, head_weight, head_bias = _classifier_params(state)
 
     mean = x.mean(axis=-1, keepdims=True)
     var = x.var(axis=-1, keepdims=True)

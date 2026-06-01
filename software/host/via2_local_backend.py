@@ -7,7 +7,9 @@ from pathlib import Path
 from dataclasses import dataclass
 from typing import Any, Tuple
 
-from via2_orchestrator import BlockContext, WindowJob, AcceleratorBackend
+import numpy as np
+
+from via2_orchestrator import SA_DIM, BlockContext, WindowJob, AcceleratorBackend
 import via2_payload_pack as payload_pack
 
 # Memory Map Constants
@@ -91,17 +93,38 @@ VIA2_STATUS_DONE = 1 << 1
 class LocalLinuxBackend(AcceleratorBackend):
     name = "local"
 
-    def __init__(self, mock_mmap: bool = False) -> None:
+    def __init__(self, mock_mmap: bool = False, quiet: bool = False) -> None:
         self.mock_mmap = mock_mmap
+        self.quiet = quiet
         self.current_block: BlockContext | None = None
         self.residual_arrays: list[dict[str, Any]] = []
+        self._last_config_block: str | None = None
+        self._dram_ptrs_configured = False
+        self._fast_plan_cache: dict[
+            tuple[str, int, int],
+            tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray],
+        ] = {}
+        self.full_axi_config = os.environ.get("VIA2_FULL_AXI_CONFIG", "").lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }
+        self.python_fpga_poll = os.environ.get("VIA2_PYTHON_FPGA_POLL", "").lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }
 
         if self.mock_mmap:
-            print("[via2_local_backend] Using mock mmaps (RAM arrays)")
+            if not self.quiet:
+                print("[via2_local_backend] Using mock mmaps (RAM arrays)")
             self.uio_mem = bytearray(4096)
             self.ddr_mem = bytearray(VIA2_DDR_MAP_SIZE)
         else:
-            print(f"[via2_local_backend] Mapping AXI-Lite at 0x{VIA2_CTRL_BASE:08X} and DDR at 0x{VIA2_DDR_BASE:08X} via /dev/mem")
+            if not self.quiet:
+                print(f"[via2_local_backend] Mapping AXI-Lite at 0x{VIA2_CTRL_BASE:08X} and DDR at 0x{VIA2_DDR_BASE:08X} via /dev/mem")
             mem_fd = os.open("/dev/mem", os.O_RDWR | os.O_SYNC)
             
             self.uio_mem = mmap.mmap(mem_fd, 4096, mmap.MAP_SHARED, mmap.PROT_READ | mmap.PROT_WRITE, offset=VIA2_CTRL_BASE)
@@ -114,6 +137,61 @@ class LocalLinuxBackend(AcceleratorBackend):
 
     def _read_uio(self, offset: int) -> int:
         return struct.unpack_from("<I", self.uio_mem, offset)[0]
+
+    def _ensure_timing(self) -> None:
+        if not hasattr(self, '_t_ddr_write'):
+            self.reset_timing()
+
+    def reset_timing(self) -> None:
+        """Reset accumulated hardware phase timings for one inference pass."""
+        self._t_ddr_write = 0.0
+        self._t_axi_config = 0.0
+        self._t_fpga_compute = 0.0
+        self._t_ddr_read = 0.0
+        self._n_windows = 0
+
+    def _program_block_config(self, block_name: str, w: tuple[int, ...] | list[int]) -> None:
+        self._write_uio(VIA2_REG_M_DIM, w[2])
+        self._write_uio(VIA2_REG_C_DIM, w[3])
+        self._write_uio(VIA2_REG_C_MLP_DIM, w[4])
+        self._write_uio(VIA2_REG_NUM_HEADS, w[5])
+        self._write_uio(VIA2_REG_HEAD_DIM, w[6])
+        self._write_uio(VIA2_REG_USE_RELU, w[7])
+        self._write_uio(VIA2_REG_GELU_Q_SCALE, w[9])
+        self._write_uio(VIA2_REG_LN_NUM_CHUNKS, w[17])
+        self._write_uio(VIA2_REG_LN_CFG, w[18])
+        self._write_uio(VIA2_REG_LN2_CFG, w[48])
+        self._write_uio(VIA2_REG_USE_SHIFT_WIN, w[38])
+        self._write_uio(VIA2_REG_SOFTMAX_SCALE_M, w[39])
+        self._write_uio(VIA2_REG_SOFTMAX_SCALE_SHIFT, w[40])
+
+        for slot_idx in range(2):
+            r = self.residual_arrays[slot_idx] if slot_idx < len(self.residual_arrays) else {}
+            self._write_uio(VIA2_REG_RESIDUAL_SEL, slot_idx & 1)
+            self._write_uio(VIA2_REG_RESIDUAL_A_MULT, int(r.get("a_multiplier", 0)))
+            self._write_uio(
+                VIA2_REG_RESIDUAL_A_CFG,
+                (int(r.get("a_zero_point", 0)) << 8) | int(r.get("a_shift", 0)),
+            )
+            self._write_uio(VIA2_REG_RESIDUAL_B_MULT, int(r.get("b_multiplier", 0)))
+            self._write_uio(
+                VIA2_REG_RESIDUAL_B_CFG,
+                (int(r.get("b_zero_point", 0)) << 8) | int(r.get("b_shift", 0)),
+            )
+            self._write_uio(
+                VIA2_REG_RESIDUAL_OUT_CFG,
+                ((int(r.get("enable", 0)) & 1) << 31)
+                | int(r.get("out_zero_point", 0)),
+            )
+
+        if self.full_axi_config or not self._dram_ptrs_configured:
+            for name, off in VIA2_DDR_OFFSETS.items():
+                reg_name = f"VIA2_REG_DRAM_{name.upper()}"
+                if reg_name in globals():
+                    self._write_uio(globals()[reg_name], VIA2_DDR_BASE + off)
+            self._dram_ptrs_configured = True
+
+        self._last_config_block = block_name
 
     def preload_all_blocks(self, vector_root: Path) -> None:
         """Read all blocks' packed binaries + config words from disk into RAM.
@@ -161,10 +239,11 @@ class LocalLinuxBackend(AcceleratorBackend):
                 self._config_cache[block_dir.name] = configs
 
         elapsed = time.time() - t0
-        print(
-            f"[via2_local_backend] Preloaded {len(self._block_cache)} blocks "
-            f"({total_bytes / 1024 / 1024:.1f} MB) in {elapsed:.2f}s"
-        )
+        if not self.quiet:
+            print(
+                f"[via2_local_backend] Preloaded {len(self._block_cache)} blocks "
+                f"({total_bytes / 1024 / 1024:.1f} MB) in {elapsed:.2f}s"
+            )
 
     def get_cached_config(self, block_name: str, window_index: int) -> list[int] | None:
         """Return cached config words for a window, or None if not cached."""
@@ -184,10 +263,10 @@ class LocalLinuxBackend(AcceleratorBackend):
             for ddr_slot, data in self._block_cache[block_name].items():
                 offset = VIA2_DDR_OFFSETS[ddr_slot]
                 self.ddr_mem[offset:offset + len(data)] = data
-            if block_name in self._residual_cache:
-                self.residual_arrays = self._residual_cache[block_name]
+            self.residual_arrays = self._residual_cache.get(block_name, [])
             elapsed = time.time() - t0
-            print(f"[via2_local_backend] Loaded {block_name} from cache ({elapsed:.3f}s)")
+            if not self.quiet:
+                print(f"[via2_local_backend] Loaded {block_name} from cache ({elapsed:.3f}s)")
             return
 
         # Fallback: read from disk
@@ -198,16 +277,14 @@ class LocalLinuxBackend(AcceleratorBackend):
                 bin_path = packed_dir / f"{ddr_slot}.bin"
                 if bin_path.exists():
                     data = bin_path.read_bytes()
-                    import via2_accel_wrapper
-                    if via2_accel_wrapper._available:
-                        via2_accel_wrapper.run_fpga(self.uio_mem)[offset:offset + len(data)] = data
-                    else:
-                        self.ddr_mem[offset:offset + len(data)] = data
+                    self.ddr_mem[offset:offset + len(data)] = data
             residual_path = packed_dir / "residual.json"
-            if residual_path.exists():
-                self.residual_arrays = json.loads(residual_path.read_text())
+            self.residual_arrays = (
+                json.loads(residual_path.read_text()) if residual_path.exists() else []
+            )
             elapsed = time.time() - t0
-            print(f"[via2_local_backend] Loaded packed binaries for {block_name} ({elapsed:.3f}s)")
+            if not self.quiet:
+                print(f"[via2_local_backend] Loaded packed binaries for {block_name} ({elapsed:.3f}s)")
         else:
             payload = payload_pack.pack_payload(block.window_dirs[0], new_block=1)
             self.residual_arrays = payload_pack.residual_slots(payload.residual_arrays)
@@ -219,18 +296,98 @@ class LocalLinuxBackend(AcceleratorBackend):
                 offset = VIA2_DDR_OFFSETS[blob.ddr_slot]
                 self.ddr_mem[offset:offset + len(blob.data)] = blob.data
 
+    def run_block_fast(
+        self,
+        block: BlockContext,
+        input_global: bytes,
+        indices_by_window: list[np.ndarray],
+        config_words_by_window: list[tuple[int, ...]],
+    ) -> bytes | None:
+        """Run all windows of a loaded block in C, bypassing per-window Python."""
+        if (
+            self.mock_mmap
+            or self.python_fpga_poll
+            or self.full_axi_config
+            or os.environ.get("VIA2_FAST_LOCAL_BLOCK", "1").lower() in {"0", "false", "no", "off"}
+        ):
+            return None
+
+        try:
+            import via2_accel_wrapper
+        except ImportError:
+            return None
+        if not (
+            via2_accel_wrapper.is_available()
+            and via2_accel_wrapper.has_local_block_runner()
+        ):
+            return None
+
+        if not indices_by_window:
+            return bytes(block.token_bytes)
+
+        self._ensure_timing()
+        block_name = block.block_dir.name
+        t_cfg0 = time.time()
+        if self._last_config_block != block_name:
+            self._program_block_config(block_name, config_words_by_window[0])
+        t_cfg1 = time.time()
+
+        plan_key = (block_name, len(indices_by_window), block.c_dim)
+        cached_plan = self._fast_plan_cache.get(plan_key)
+        if cached_plan is None:
+            lengths = np.asarray([len(idx) for idx in indices_by_window], dtype=np.int32)
+            offsets = np.empty(len(indices_by_window), dtype=np.int32)
+            cursor = 0
+            flat_parts = []
+            for i, idx in enumerate(indices_by_window):
+                idx_arr = np.ascontiguousarray(idx, dtype=np.int32)
+                offsets[i] = cursor
+                cursor += int(idx_arr.size)
+                flat_parts.append(idx_arr)
+            indices_flat = (
+                np.concatenate(flat_parts).astype(np.int32, copy=False)
+                if flat_parts
+                else np.empty(0, dtype=np.int32)
+            )
+            configs = np.asarray(config_words_by_window, dtype=np.uint32).reshape(-1, 64)
+            cached_plan = (indices_flat, offsets, lengths, configs)
+            self._fast_plan_cache[plan_key] = cached_plan
+        indices_flat, offsets, lengths, configs = cached_plan
+        input_arr = np.frombuffer(input_global, dtype=np.uint8)
+        output_arr = np.empty(block.token_bytes, dtype=np.uint8)
+
+        status, failed_window, timing_us = via2_accel_wrapper.run_local_block(
+            self.uio_mem,
+            self.ddr_mem,
+            input_arr,
+            output_arr,
+            indices_flat,
+            offsets,
+            lengths,
+            configs,
+            block.c_dim,
+            SA_DIM,
+            timeout_s=10.0,
+        )
+        if not (status & VIA2_STATUS_DONE):
+            ctrl = self._read_uio(VIA2_REG_CTRL)
+            raise TimeoutError(
+                f"FPGA timeout in block fast path window {failed_window} "
+                f"(STATUS=0x{status:08X}, CTRL=0x{ctrl:08X})"
+            )
+
+        self._t_ddr_write += float(timing_us[0]) / 1_000_000.0
+        self._t_axi_config += (t_cfg1 - t_cfg0) + float(timing_us[1]) / 1_000_000.0
+        self._t_fpga_compute += float(timing_us[2]) / 1_000_000.0
+        self._t_ddr_read += float(timing_us[3]) / 1_000_000.0
+        self._n_windows += len(indices_by_window)
+        return output_arr.tobytes()
+
     def run_window(self, job: WindowJob) -> bytes:
         if self.current_block is None:
             raise RuntimeError("run_window called before load_block")
 
-        # Lazy-init timing accumulators
-        if not hasattr(self, '_t_ddr_write'):
-            self._t_ddr_write = 0.0
-            self._t_axi_config = 0.0
-            self._t_fpga_compute = 0.0
-            self._t_ddr_read = 0.0
-            self._n_windows = 0
-            self._last_config_block = None
+        self._ensure_timing()
 
         # Phase 1: DDR write (FMIB input data)
         t0 = time.time()
@@ -239,54 +396,34 @@ class LocalLinuxBackend(AcceleratorBackend):
         t1 = time.time()
         self._t_ddr_write += t1 - t0
         
-        # Phase 2: AXI-Lite config writes (all registers, every window)
+        # Phase 2: AXI-Lite config writes. The default fast path writes block-
+        # scoped registers once and only per-window edge/new-block flags each
+        # run. Set VIA2_FULL_AXI_CONFIG=1 to debug with the bare-metal sequence.
         w = job.config_words
-        self._write_uio(VIA2_REG_M_DIM, w[2])
-        self._write_uio(VIA2_REG_C_DIM, w[3])
-        self._write_uio(VIA2_REG_C_MLP_DIM, w[4])
-        self._write_uio(VIA2_REG_NUM_HEADS, w[5])
-        self._write_uio(VIA2_REG_HEAD_DIM, w[6])
-        self._write_uio(VIA2_REG_USE_RELU, w[7])
-        self._write_uio(VIA2_REG_GELU_Q_SCALE, w[9])
-        self._write_uio(VIA2_REG_LN_NUM_CHUNKS, w[17])
-        self._write_uio(VIA2_REG_LN_CFG, w[18])
+        block_name = job.block.block_dir.name
+        write_block_config = self.full_axi_config or self._last_config_block != block_name
+        if write_block_config:
+            self._program_block_config(block_name, w)
+
         self._write_uio(VIA2_REG_AM_LAST_ROW_WIN, w[23])
         self._write_uio(VIA2_REG_AM_LAST_COL_WIN, w[24])
-        self._write_uio(VIA2_REG_USE_SHIFT_WIN, w[38])
-        self._write_uio(VIA2_REG_SOFTMAX_SCALE_M, w[39])
-        self._write_uio(VIA2_REG_SOFTMAX_SCALE_SHIFT, w[40])
         self._write_uio(VIA2_REG_NEW_BLOCK, job.new_block)
-        self._write_uio(VIA2_REG_LN2_CFG, w[48])
-
-        # Residual slots
-        for slot_idx in range(2):
-            if slot_idx < len(self.residual_arrays):
-                r = self.residual_arrays[slot_idx]
-                self._write_uio(VIA2_REG_RESIDUAL_SEL, slot_idx & 1)
-                self._write_uio(VIA2_REG_RESIDUAL_A_MULT, r["a_multiplier"])
-                self._write_uio(VIA2_REG_RESIDUAL_A_CFG, (r["a_zero_point"] << 8) | r["a_shift"])
-                self._write_uio(VIA2_REG_RESIDUAL_B_MULT, r["b_multiplier"])
-                self._write_uio(VIA2_REG_RESIDUAL_B_CFG, (r["b_zero_point"] << 8) | r["b_shift"])
-                self._write_uio(VIA2_REG_RESIDUAL_OUT_CFG, ((r["enable"] & 1) << 31) | r["out_zero_point"])
-
-        # DRAM pointers
-        for name, off in VIA2_DDR_OFFSETS.items():
-            reg_name = f"VIA2_REG_DRAM_{name.upper()}"
-            if reg_name in globals():
-                self._write_uio(globals()[reg_name], VIA2_DDR_BASE + off)
 
         t2 = time.time()
         self._t_axi_config += t2 - t1
 
         # Phase 3: FPGA start → done
-        self._write_uio(VIA2_REG_CTRL, VIA2_CTRL_ERR_CLR)
-        self._write_uio(VIA2_REG_CTRL, 0)
-
         if not self.mock_mmap:
             import via2_accel_wrapper
-            if via2_accel_wrapper._available:
-                via2_accel_wrapper.run_fpga(self.uio_mem)
+            if via2_accel_wrapper._available and not self.python_fpga_poll:
+                status = via2_accel_wrapper.run_fpga(self.uio_mem)
+                if not (status & VIA2_STATUS_DONE):
+                    ctrl = self._read_uio(VIA2_REG_CTRL)
+                    raise TimeoutError(
+                        f"FPGA timeout (STATUS=0x{status:08X}, CTRL=0x{ctrl:08X})"
+                    )
             else:
+                self._write_uio(VIA2_REG_CTRL, VIA2_CTRL_ERR_CLR)
                 self._write_uio(VIA2_REG_CTRL, VIA2_CTRL_START)
                 start_time = time.time()
                 while True:
@@ -300,6 +437,7 @@ class LocalLinuxBackend(AcceleratorBackend):
                         )
                     time.sleep(0.001)
         else:
+            self._write_uio(VIA2_REG_CTRL, VIA2_CTRL_ERR_CLR)
             self._write_uio(VIA2_REG_CTRL, VIA2_CTRL_START)
         t3 = time.time()
         self._t_fpga_compute += t3 - t2
@@ -312,13 +450,14 @@ class LocalLinuxBackend(AcceleratorBackend):
         
         # Clear done/error for next window
         self._write_uio(VIA2_REG_CTRL, VIA2_CTRL_ERR_CLR)
-        self._write_uio(VIA2_REG_CTRL, 0)
 
         self._n_windows += 1
         return output
 
     def print_timing_summary(self) -> None:
         """Print accumulated per-phase timing breakdown."""
+        if self.quiet:
+            return
         if not hasattr(self, '_n_windows') or self._n_windows == 0:
             return
         n = self._n_windows

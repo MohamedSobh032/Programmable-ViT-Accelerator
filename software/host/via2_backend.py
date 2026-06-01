@@ -48,6 +48,11 @@ class BackendDefaults:
     backend: str
     board_port: str | None
     board_command: str | None
+    vector_root: Path | None
+    reference_root: Path | None
+    checkpoint: Path | None
+    trace: Path | None
+    labels: Path | None
     response_timeout: float
     write_timeout: float
     board_timeout: float
@@ -55,6 +60,10 @@ class BackendDefaults:
     keep_board_payloads: bool
     progress_every: int
     topk: int
+    boundary_precision: str | None
+    patch_precision: str | None
+    quiet: bool
+    mock_mmap: bool
     upload_dir: Path
     static_dir: Path
 
@@ -82,6 +91,12 @@ def parse_float(value: Any, default: float) -> float:
     if value is None or value == "":
         return default
     return float(value)
+
+
+def parse_optional_path(value: Any, default: Path | None = None) -> Path | None:
+    if value is None or value == "":
+        return default
+    return Path(str(value))
 
 
 def safe_filename(filename: str) -> str:
@@ -167,6 +182,89 @@ def profile_to_json(name: str) -> dict[str, Any]:
     return data
 
 
+def request_from_defaults(
+    defaults: BackendDefaults,
+    image_path: Path,
+    fields: dict[str, Any] | None = None,
+) -> via2_app.ClassifyRequest:
+    fields = fields or {}
+    backend = str(fields.get("backend") or defaults.backend)
+    port = fields.get("port")
+    port_text = str(port) if port else defaults.board_port
+    board_command = fields.get("board_command") or defaults.board_command
+
+    return via2_app.ClassifyRequest(
+        image=image_path,
+        profile_name=str(fields.get("profile") or defaults.profile),
+        backend=backend,
+        board_command=str(board_command) if board_command else None,
+        port=port_text,
+        vector_root=parse_optional_path(fields.get("vector_root"), defaults.vector_root),
+        reference_root=parse_optional_path(
+            fields.get("reference_root"), defaults.reference_root
+        ),
+        checkpoint=parse_optional_path(fields.get("checkpoint"), defaults.checkpoint),
+        trace=parse_optional_path(fields.get("trace"), defaults.trace),
+        labels=parse_optional_path(fields.get("labels"), defaults.labels),
+        response_timeout=parse_float(
+            fields.get("response_timeout"), defaults.response_timeout
+        ),
+        write_timeout=parse_float(fields.get("write_timeout"), defaults.write_timeout),
+        chunk_size=parse_int(fields.get("chunk_size"), defaults.chunk_size),
+        keep_board_payloads=parse_bool(
+            fields.get("keep_board_payloads"), defaults.keep_board_payloads
+        ),
+        board_timeout=parse_float(fields.get("board_timeout"), defaults.board_timeout),
+        progress_every=parse_int(fields.get("progress_every"), defaults.progress_every),
+        topk=parse_int(fields.get("topk"), defaults.topk),
+        boundary_precision=(
+            str(fields["boundary_precision"])
+            if fields.get("boundary_precision")
+            else defaults.boundary_precision
+        ),
+        patch_precision=(
+            str(fields["patch_precision"])
+            if fields.get("patch_precision")
+            else defaults.patch_precision
+        ),
+        quiet=parse_bool(fields.get("quiet"), defaults.quiet),
+        mock_mmap=parse_bool(fields.get("mock_mmap"), defaults.mock_mmap),
+    )
+
+
+def warmup_backend(
+    server: Via2BackendServer,
+    image_path: Path,
+) -> None:
+    """Run one classification at startup so later requests use the hot path."""
+    print(f"[via2_backend] warmup start image={image_path}")
+    t0 = time.monotonic()
+    try:
+        request = request_from_defaults(server.defaults, image_path)
+        result = via2_app.classify_image(request)
+    except Exception as exc:  # noqa: BLE001 - keep server usable after warmup failure.
+        server.warmed = False
+        server.warmup_result = None
+        server.warmup_error = str(exc)
+        print(f"[via2_backend] warmup failed: {exc}")
+        return
+
+    elapsed = time.monotonic() - t0
+    server.warmed = True
+    server.warmup_error = None
+    server.warmup_result = {
+        "image": str(image_path),
+        "elapsed_s": elapsed,
+        "timings": result.get("timings", {}),
+        "classification": result.get("classification", {}),
+    }
+    timings = result.get("timings", {})
+    print(
+        "[via2_backend] warmup done "
+        f"elapsed={elapsed:.2f}s total={float(timings.get('total_s', 0.0)):.2f}s"
+    )
+
+
 class Via2BackendServer(ThreadingHTTPServer):
     def __init__(
         self,
@@ -180,6 +278,9 @@ class Via2BackendServer(ThreadingHTTPServer):
         self.jobs: dict[str, JobState] = {}
         self.job_queue: list[str] = []
         self.worker_cond = threading.Condition(self.jobs_lock)
+        self.warmed = False
+        self.warmup_result: dict[str, Any] | None = None
+        self.warmup_error: str | None = None
         
         self.worker_thread = threading.Thread(target=self._worker_loop, daemon=True)
         self.worker_thread.start()
@@ -192,6 +293,7 @@ class Via2BackendServer(ThreadingHTTPServer):
                 job_id = self.job_queue.pop(0)
                 job = self.jobs[job_id]
                 job.status = "running"
+                job.progress = None
             
             try:
                 def progress_cb(update: dict[str, Any]) -> None:
@@ -230,6 +332,15 @@ class Via2Handler(BaseHTTPRequestHandler):
                     "status": "ok",
                     "backend": self.server.defaults.backend,
                     "board_port": self.server.defaults.board_port,
+                    "warmed": self.server.warmed,
+                    "warmup": self.server.warmup_result,
+                    "warmup_error": self.server.warmup_error,
+                    "defaults": {
+                        "boundary_precision": self.server.defaults.boundary_precision,
+                        "patch_precision": self.server.defaults.patch_precision,
+                        "quiet": self.server.defaults.quiet,
+                        "progress_every": self.server.defaults.progress_every,
+                    },
                 },
             )
             return
@@ -336,30 +447,7 @@ class Via2Handler(BaseHTTPRequestHandler):
         if image_path is None:
             raise ValueError("request must provide an image file or image_path")
 
-        backend = str(fields.get("backend") or defaults.backend)
-        port = fields.get("port")
-        port_text = str(port) if port else defaults.board_port
-        board_command = fields.get("board_command") or defaults.board_command
-
-        return via2_app.ClassifyRequest(
-            image=image_path,
-            profile_name=str(fields.get("profile") or defaults.profile),
-            backend=backend,
-            board_command=str(board_command) if board_command else None,
-            port=port_text,
-            response_timeout=parse_float(
-                fields.get("response_timeout"), defaults.response_timeout
-            ),
-            write_timeout=parse_float(fields.get("write_timeout"), defaults.write_timeout),
-            chunk_size=parse_int(fields.get("chunk_size"), defaults.chunk_size),
-            keep_board_payloads=parse_bool(
-                fields.get("keep_board_payloads"), defaults.keep_board_payloads
-            ),
-            board_timeout=parse_float(fields.get("board_timeout"), defaults.board_timeout),
-            progress_every=parse_int(fields.get("progress_every"), defaults.progress_every),
-            topk=parse_int(fields.get("topk"), defaults.topk),
-            mock_mmap=parse_bool(fields.get("mock_mmap"), False),
-        )
+        return request_from_defaults(defaults, image_path, fields)
 
     def send_json(self, status: int, payload: dict[str, Any]) -> None:
         encoded = (json.dumps(payload, indent=2) + "\n").encode("utf-8")
@@ -394,6 +482,8 @@ class Via2Handler(BaseHTTPRequestHandler):
         return True
 
     def log_message(self, fmt: str, *args: Any) -> None:
+        if self.server.defaults.quiet:
+            return
         print(f"[via2_backend] {self.address_string()} - {fmt % args}")
 
 
@@ -405,13 +495,27 @@ def main() -> int:
     parser.add_argument("--backend", choices=("command", "mock", "golden", "local"), default="command")
     parser.add_argument("--board-port", help="Default UART port for command backend.")
     parser.add_argument("--board-command")
+    parser.add_argument("--vector-root", type=Path)
+    parser.add_argument("--reference-root", type=Path)
+    parser.add_argument("--checkpoint", type=Path)
+    parser.add_argument("--trace", type=Path)
+    parser.add_argument("--labels", type=Path)
     parser.add_argument("--response-timeout", type=float, default=600.0)
     parser.add_argument("--write-timeout", type=float, default=300.0)
     parser.add_argument("--board-timeout", type=float, default=3600.0)
     parser.add_argument("--chunk-size", type=int, default=1024)
     parser.add_argument("--keep-board-payloads", action="store_true")
-    parser.add_argument("--progress-every", type=int, default=1)
+    parser.add_argument("--progress-every", type=int, default=0)
     parser.add_argument("--topk", type=int, default=5)
+    parser.add_argument("--boundary-precision", choices=("exact", "fast"), default="fast")
+    parser.add_argument("--patch-precision", choices=("exact", "fast"), default="exact")
+    parser.add_argument("--quiet", action="store_true")
+    parser.add_argument("--mock-mmap", action="store_true")
+    parser.add_argument(
+        "--warmup-image",
+        type=Path,
+        help="Run one startup inference to load weights, mmap, and preload blocks.",
+    )
     parser.add_argument("--upload-dir", type=Path, default=DEFAULT_UPLOAD_DIR)
     parser.add_argument("--static-dir", type=Path, default=DEFAULT_STATIC_DIR)
     args = parser.parse_args()
@@ -421,6 +525,11 @@ def main() -> int:
         backend=args.backend,
         board_port=args.board_port,
         board_command=args.board_command,
+        vector_root=args.vector_root,
+        reference_root=args.reference_root,
+        checkpoint=args.checkpoint,
+        trace=args.trace,
+        labels=args.labels,
         response_timeout=args.response_timeout,
         write_timeout=args.write_timeout,
         board_timeout=args.board_timeout,
@@ -428,14 +537,22 @@ def main() -> int:
         keep_board_payloads=args.keep_board_payloads,
         progress_every=args.progress_every,
         topk=args.topk,
+        boundary_precision=args.boundary_precision,
+        patch_precision=args.patch_precision,
+        quiet=args.quiet,
+        mock_mmap=args.mock_mmap,
         upload_dir=args.upload_dir,
         static_dir=args.static_dir,
     )
     server = Via2BackendServer((args.host, args.port), Via2Handler, defaults)
+    if args.warmup_image is not None:
+        warmup_backend(server, args.warmup_image)
     print(f"[via2_backend] listening on http://{args.host}:{args.port}")
     print(
         "[via2_backend] defaults "
-        f"profile={args.profile} backend={args.backend} board_port={args.board_port}"
+        f"profile={args.profile} backend={args.backend} board_port={args.board_port} "
+        f"boundary={args.boundary_precision} patch={args.patch_precision} "
+        f"quiet={args.quiet} warmed={server.warmed}"
     )
     try:
         server.serve_forever()

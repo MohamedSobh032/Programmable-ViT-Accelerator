@@ -153,6 +153,14 @@ def send_header(port, opcode: int, payload_len: int) -> None:
 
 def residual_words(shared_manifest: dict[str, Any]) -> list[int]:
     arrays = shared_manifest.get("residual_arrays", {})
+    if isinstance(arrays, list):
+        slot_words: list[int] = []
+        for slot in range(2):
+            entry = arrays[slot] if slot < len(arrays) and isinstance(arrays[slot], dict) else {}
+            for field in RESIDUAL_FIELDS:
+                slot_words.append(int(entry.get(field, 0)))
+        return slot_words
+
     words: list[int] = []
     for slot in range(2):
         for field in RESIDUAL_FIELDS:

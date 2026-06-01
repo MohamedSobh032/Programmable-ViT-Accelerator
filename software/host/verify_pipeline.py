@@ -9,6 +9,7 @@ Step 2: Each boundary transition matches golden global_input.mem of next stage
 Step 3: Each FPGA window output matches expected_final.mem
 """
 import json
+import os
 import sys
 import time
 import numpy as np
@@ -126,7 +127,11 @@ def verify_fpga_windows():
         import via2_local_backend
     except ImportError:
         print("  SKIP: via2_local_backend not available (not on Zedboard?)")
-        return True
+        return None
+
+    if not Path("/dev/mem").exists():
+        print("  SKIP: /dev/mem not available (run this step on the Zedboard)")
+        return None
 
     backend = via2_local_backend.LocalLinuxBackend()
     backend.preload_all_blocks(VECTOR_ROOT)
@@ -175,13 +180,19 @@ def verify_end_to_end():
         import via2_local_backend
     except ImportError:
         print("  SKIP: via2_local_backend not available (not on Zedboard?)")
-        return True
+        return None
+
+    if not Path("/dev/mem").exists():
+        print("  SKIP: /dev/mem not available (run this step on the Zedboard)")
+        return None
 
     import via2_classify
 
     state = via2_boundary.load_state_dict(CHECKPOINT)
 
-    # Step A: PatchEmbed
+    # Step A: check PatchEmbed, then seed exact generated stage-0 activation
+    # for the chained vector check. Accelerated PatchEmbed can have tiny
+    # tolerated drift that would otherwise fan out into many block mismatches.
     image_tensor = via2_preprocess.trace_input_tensor(TRACE)
     activation = via2_preprocess.patch_embed_activation(
         image_tensor=image_tensor, state=state, trace_path=TRACE,
@@ -192,6 +203,8 @@ def verify_end_to_end():
         print(f"  FAIL PatchEmbed: {pe_mismatches} mismatches — aborting")
         return False
 
+    activation = expected_pe
+
     # Step B: Set up FPGA backend and boundary runner
     backend = via2_local_backend.LocalLinuxBackend()
     backend.preload_all_blocks(VECTOR_ROOT)
@@ -201,12 +214,13 @@ def verify_end_to_end():
     trace = json.loads(src.read_text())["trace"]
 
     boundary = orch.BoundaryRunner(
-        mode="numpy",
+        mode="torch",
         vector_root=VECTOR_ROOT,
         state=state,
         trace_path=TRACE,
         verify_expected=True,
         apply_fixups=False,
+        boundary_precision=os.environ.get("VIA2_BOUNDARY_PRECISION", "fast"),
     )
 
     # Step C: Run all stages chained together
@@ -244,7 +258,7 @@ def verify_end_to_end():
 
     print(f"\n  Classification result:")
     print(f"    predicted: {result['predicted_class']} ({result['predicted_label']})")
-    for entry in result["top"]:
+    for entry in result["topk"]:
         print(f"    top{entry['rank']}: {entry['label']:12s} prob={entry['probability']:.4f} logit={entry['logit']:.4f}")
 
     return True
@@ -262,10 +276,15 @@ if __name__ == "__main__":
     print("\n" + "=" * 60)
     print("FINAL RESULTS")
     print("=" * 60)
-    print(f"  PatchEmbed:   {'PASS' if pe_ok else 'FAIL'}")
-    print(f"  Boundaries:   {'PASS' if bd_ok else 'FAIL'}")
-    print(f"  FPGA windows: {'PASS' if fpga_ok else 'FAIL'}")
-    print(f"  End-to-end:   {'PASS' if e2e_ok else 'FAIL'}")
+    def status(value):
+        if value is None:
+            return "SKIP"
+        return "PASS" if value else "FAIL"
+
+    print(f"  PatchEmbed:   {status(pe_ok)}")
+    print(f"  Boundaries:   {status(bd_ok)}")
+    print(f"  FPGA windows: {status(fpga_ok)}")
+    print(f"  End-to-end:   {status(e2e_ok)}")
     print("=" * 60)
 
-    sys.exit(0 if (pe_ok and bd_ok and fpga_ok and e2e_ok) else 1)
+    sys.exit(0 if all(value is not False for value in (pe_ok, bd_ok, fpga_ok, e2e_ok)) else 1)

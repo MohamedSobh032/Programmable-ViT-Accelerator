@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -79,13 +80,15 @@ def image_to_tensor(
     img_size: int = IMG_SIZE,
     mean_values: tuple[float, float, float] = DEFAULT_MEAN,
     std_values: tuple[float, float, float] = DEFAULT_STD,
+    use_accel: bool = True,
 ):
-    try:
-        import via2_accel_wrapper
-        if via2_accel_wrapper.is_available():
-            return via2_accel_wrapper.preprocess_image(path, img_size, mean_values, std_values)
-    except ImportError:
-        pass
+    if use_accel:
+        try:
+            import via2_accel_wrapper
+            if via2_accel_wrapper.is_available():
+                return via2_accel_wrapper.preprocess_image(path, img_size, mean_values, std_values)
+        except ImportError:
+            pass
 
     import numpy as np
     from PIL import Image
@@ -109,37 +112,70 @@ def trace_input_tensor(trace_path: Path = DEFAULT_TRACE):
 
 
 def stage0_quant_params(trace_path: Path = DEFAULT_TRACE) -> tuple[float, int]:
+    cache_key = str(trace_path.resolve())
+    cached = _stage0_quant_cache.get(cache_key)
+    if cached is not None:
+        return cached
+
     slim_path = trace_path.with_name("quant_trace_slim.json")
     src = slim_path if slim_path.exists() else trace_path
     payload = json.loads(src.read_text())
     info = payload["trace"]["layers.0.blocks.0.norm1"]
-    return float(info["scale_in"]), int(info["zp_in"])
+    cached = (float(info["scale_in"]), int(info["zp_in"]))
+    _stage0_quant_cache[cache_key] = cached
+    return cached
+
+
+_stage0_quant_cache: dict[str, tuple[float, int]] = {}
+_patch_param_cache: dict[int, tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = {}
+
+
+def _patch_params(
+    state: dict[str, np.ndarray],
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    cache_key = id(state)
+    cached = _patch_param_cache.get(cache_key)
+    if cached is not None:
+        return cached
+
+    cached = (
+        np.ascontiguousarray(state["patch_embed.proj.weight"], dtype=np.float32),
+        np.ascontiguousarray(state["patch_embed.proj.bias"], dtype=np.float32),
+        np.ascontiguousarray(state["patch_embed.norm.weight"], dtype=np.float32),
+        np.ascontiguousarray(state["patch_embed.norm.bias"], dtype=np.float32),
+    )
+    _patch_param_cache[cache_key] = cached
+    return cached
 
 
 def patch_embed_activation(
     image_tensor,
     state: dict[str, np.ndarray],
     trace_path: Path = DEFAULT_TRACE,
+    use_accel: bool = True,
+    patch_precision: str | None = None,
 ) -> bytes:
     import numpy as np
 
-    weight = state["patch_embed.proj.weight"].astype(np.float32)
-    bias = state["patch_embed.proj.bias"].astype(np.float32)
-    norm_weight = state["patch_embed.norm.weight"].astype(np.float32)
-    norm_bias = state["patch_embed.norm.bias"].astype(np.float32)
+    weight, bias, norm_weight, norm_bias = _patch_params(state)
     scale, zero_point = stage0_quant_params(trace_path)
+    precision = (patch_precision or os.environ.get("VIA2_PATCH_PRECISION", "exact")).lower()
+    if precision not in {"exact", "fast"}:
+        raise ValueError(f"Unknown patch precision: {precision}")
 
     # Use C+NEON accelerator when available (~2x faster than numpy)
     # Note: may produce 1-2 off-by-1 vs golden due to ARM float rounding
-    try:
-        import via2_accel_wrapper
-        if via2_accel_wrapper.is_available():
-            return via2_accel_wrapper.patch_embed(
-                image_tensor, weight, bias, norm_weight, norm_bias,
-                scale, zero_point, PATCH_SIZE, EMBED_DIM,
-            )
-    except ImportError:
-        pass
+    if use_accel:
+        try:
+            import via2_accel_wrapper
+            if via2_accel_wrapper.is_available():
+                return via2_accel_wrapper.patch_embed(
+                    image_tensor, weight, bias, norm_weight, norm_bias,
+                    scale, zero_point, PATCH_SIZE, EMBED_DIM,
+                    fast=precision == "fast",
+                )
+        except ImportError:
+            pass
 
     # Fallback: numpy path (float32 matches golden exactly)
     B, C_in, H, W = image_tensor.shape
