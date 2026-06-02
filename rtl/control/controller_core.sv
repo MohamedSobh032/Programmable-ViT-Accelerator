@@ -101,12 +101,16 @@ module controller_core #(
     localparam logic [DIM_WIDTH-1:0] PS_SM_LAST_COL = DIM_WIDTH'((SM_VECTOR_DIM > SA_DIM) ? (((SM_VECTOR_DIM - 1) / SA_DIM) * SA_DIM) : 0);
     localparam logic [DIM_WIDTH-1:0] PS_SA_DIM_MASK = DIM_WIDTH'(SA_DIM - 1);
 
-    logic [3:0] state, next_state;
-    assign phase_id = state;
+    // Phase FSM state is typed locally, while the public ports stay plain logic
+    // vectors for compatibility with the wider top-level integration surface.
+    phase_id_t state;
+    phase_id_t next_state;
     logic       phase_change;
     logic       nl_tracker_phase_clear;
     logic       sa_phase_done;
+    assign phase_id = state;
 
+    // DMA completion pulses and phase-local readiness gates.
     logic       wt_load_done;      // 1-cycle pulse: WT matrix load finished
     logic       bias_load_done;    // 1-cycle pulse: bias-only load finished
     logic       ln_load_done;      // 1-cycle pulse: LN-param load finished
@@ -117,6 +121,9 @@ module controller_core #(
     logic       nl_phase_done;
     logic       sa_writeback_done;
     logic [3:0] prefetched_ln_phase;
+
+    // P_S consumes softmax-score tiles as they are committed into AB, so keep
+    // an explicit write cursor to distinguish visible data from in-flight beats.
     logic [DIM_WIDTH-1:0] ps_score_write_m_base_q;
     logic [DIM_WIDTH-1:0] ps_score_write_col_q;
     logic [DIM_WIDTH-1:0] ps_score_write_local_row_q;
@@ -125,6 +132,8 @@ module controller_core #(
     logic                 ps_score_write_last_row;
     logic                 softmax_score_available;
 
+    // Runtime-normalized configuration keeps the downstream logic free from
+    // zero-as-default special cases.
     logic [DIM_WIDTH-1:0] cfg_num_heads_eff;
     logic [DIM_WIDTH-1:0] cfg_head_dim_eff;
     logic                 last_head;
@@ -259,7 +268,7 @@ module controller_core #(
     // NL phase fully complete : all expected output beats captured AND the
     // NL block is no longer busy (drains stale work even after the last beat).
     assign nl_phase_done      = is_nl_phase(state) && nl_out_done && !nl_busy;
-    assign sa_writeback_done  = (is_sa_stream_nl_phase(state) || (state == P_S)) && nl_out_done && !nl_busy;
+    assign sa_writeback_done  = phase_waits_for_nl_drain(state) && nl_out_done && !nl_busy;
 
     controller_phase_decode #(
         .DIM_WIDTH (DIM_WIDTH)

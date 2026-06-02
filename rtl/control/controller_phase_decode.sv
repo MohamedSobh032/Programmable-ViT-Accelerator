@@ -3,7 +3,7 @@
 module controller_phase_decode #(
     parameter int DIM_WIDTH = 16
 ) (
-    input  logic [3:0]                state,
+    input  controller_core_pkg::phase_id_t state,
     input  logic [DIM_WIDTH-1:0]      cfg_M,
     input  logic [DIM_WIDTH-1:0]      cfg_C,
     input  logic [DIM_WIDTH-1:0]      cfg_C_mlp,
@@ -42,88 +42,9 @@ module controller_phase_decode #(
     logic nl_from_sa_writeback_phase;
     logic nl_from_softmax_phase;
 
-    controller_phase_static_decode #(
-        .DIM_WIDTH (DIM_WIDTH)
-    ) u_static_decode (
-        .state                         (state),
-        .cfg_M                         (cfg_M),
-        .cfg_C                         (cfg_C),
-        .cfg_C_mlp                     (cfg_C_mlp),
-        .cfg_head_dim_eff              (cfg_head_dim_eff),
-        .cfg_use_relu                  (cfg_use_relu),
-        .ctrl_sa_m                     (ctrl_sa_m),
-        .ctrl_sa_n                     (ctrl_sa_n),
-        .ctrl_sa_k                     (ctrl_sa_k),
-        .ctrl_si_mode                  (ctrl_si_mode),
-        .ctrl_twa_add_bias             (ctrl_twa_add_bias),
-        .ctrl_nl_mode                  (ctrl_nl_mode),
-        .ctrl_pv_read_softmax_a        (ctrl_pv_read_softmax_a),
-        .ctrl_sa_output_enable         (ctrl_sa_output_enable),
-        .ctrl_sa_a_unsigned            (ctrl_sa_a_unsigned),
-        .ctrl_bias_row_from_sa         (ctrl_bias_row_from_sa),
-        .ctrl_ab_wr_use_h_layout       (ctrl_ab_wr_use_h_layout),
-        .ctrl_ab_rd_a_use_h_layout     (ctrl_ab_rd_a_use_h_layout),
-        .ctrl_ab_rd_b_use_h_layout     (ctrl_ab_rd_b_use_h_layout),
-        .ctrl_epilogue_post_bias_add   (ctrl_epilogue_post_bias_add),
-        .ctrl_epilogue_residual_sel    (ctrl_epilogue_residual_sel),
-        .ctrl_sa_out_write_ob          (ctrl_sa_out_write_ob),
-        .ctrl_sa_out_write_fmib        (ctrl_sa_out_write_fmib),
-        .nl_from_sa_direct_phase       (nl_from_sa_direct_phase),
-        .nl_from_sa_writeback_phase    (nl_from_sa_writeback_phase),
-        .nl_from_softmax_phase         (nl_from_softmax_phase)
-    );
-
-    controller_nl_issue_gate u_nl_issue_gate (
-        .state                         (state),
-        .nl_from_sa_direct_phase       (nl_from_sa_direct_phase),
-        .nl_from_sa_writeback_phase    (nl_from_sa_writeback_phase),
-        .nl_from_softmax_phase         (nl_from_softmax_phase),
-        .sa_phase_done                 (sa_phase_done),
-        .sa_res_last                   (sa_res_last),
-        .sa_res_valid                  (sa_res_valid),
-        .softmax_score_available       (softmax_score_available),
-        .nl_busy                       (nl_busy),
-        .nl_in_done                    (nl_in_done),
-        .ln_load_pending               (ln_load_pending),
-        .ctrl_nl_valid                 (ctrl_nl_valid)
-    );
-
-endmodule
-
-module controller_phase_static_decode #(
-    parameter int DIM_WIDTH = 16
-) (
-    input  logic [3:0]                state,
-    input  logic [DIM_WIDTH-1:0]      cfg_M,
-    input  logic [DIM_WIDTH-1:0]      cfg_C,
-    input  logic [DIM_WIDTH-1:0]      cfg_C_mlp,
-    input  logic [DIM_WIDTH-1:0]      cfg_head_dim_eff,
-    input  logic                      cfg_use_relu,
-    output logic [DIM_WIDTH-1:0]      ctrl_sa_m,
-    output logic [DIM_WIDTH-1:0]      ctrl_sa_n,
-    output logic [DIM_WIDTH-1:0]      ctrl_sa_k,
-    output logic [1:0]                ctrl_si_mode,
-    output logic                      ctrl_twa_add_bias,
-    output logic [2:0]                ctrl_nl_mode,
-    output logic                      ctrl_pv_read_softmax_a,
-    output logic                      ctrl_sa_output_enable,
-    output logic                      ctrl_sa_a_unsigned,
-    output logic                      ctrl_bias_row_from_sa,
-    output logic                      ctrl_ab_wr_use_h_layout,
-    output logic                      ctrl_ab_rd_a_use_h_layout,
-    output logic                      ctrl_ab_rd_b_use_h_layout,
-    output logic                      ctrl_epilogue_post_bias_add,
-    output logic [1:0]                ctrl_epilogue_residual_sel,
-    output logic                      ctrl_sa_out_write_ob,
-    output logic                      ctrl_sa_out_write_fmib,
-    output logic                      nl_from_sa_direct_phase,
-    output logic                      nl_from_sa_writeback_phase,
-    output logic                      nl_from_softmax_phase
-);
-
-    import controller_core_pkg::*;
-
     always_comb begin
+        // Defaults describe the common GEMM-style path. Each phase below only
+        // overrides the controls that genuinely differ from that baseline.
         nl_from_sa_direct_phase    = 1'b0;
         nl_from_sa_writeback_phase = 1'b0;
         nl_from_softmax_phase      = 1'b0;
@@ -206,36 +127,12 @@ module controller_phase_static_decode #(
         endcase
     end
 
-endmodule
-
-module controller_nl_issue_gate (
-    input  logic [3:0] state,
-    input  logic       nl_from_sa_direct_phase,
-    input  logic       nl_from_sa_writeback_phase,
-    input  logic       nl_from_softmax_phase,
-    input  logic       sa_phase_done,
-    input  logic       sa_res_last,
-    input  logic       sa_res_valid,
-    input  logic       softmax_score_available,
-    input  logic       nl_busy,
-    input  logic       nl_in_done,
-    input  logic       ln_load_pending,
-    output logic       ctrl_nl_valid
-);
-
-    import controller_core_pkg::*;
-
-    logic nl_input_source_active;
-    logic nl_input_path_ready;
-
+    // NL issue is allowed only when the current phase has made source data
+    // architecturally visible and the downstream LN/softmax machinery is ready.
     assign nl_input_source_active = (nl_from_softmax_phase && softmax_score_available)
                                   || (nl_from_sa_direct_phase && sa_res_valid)
                                   || (nl_from_sa_writeback_phase && (sa_phase_done || sa_res_last))
                                   || is_nl_phase(state);
-    assign nl_input_path_ready    = !ln_load_pending;
-
-    always_comb begin
-        ctrl_nl_valid = nl_input_source_active && !nl_in_done && nl_input_path_ready && !nl_busy;
-    end
+    assign ctrl_nl_valid          = nl_input_source_active && !nl_in_done && !ln_load_pending && !nl_busy;
 
 endmodule

@@ -29,8 +29,9 @@ module non_linear_block #(
     input  logic signed [DATA_WIDTH-1:0]     ob_data [SA_DIM],
 
     // Layer norm parameter read interface
-    output ln_param_rd_req_t                 ln_param_rd_req,
-    input  ln_param_rd_rsp_t                 ln_param_rd_rsp,
+    output logic [LN_CHUNK_CNT_W-1:0]        ln_param_rd_addr,
+    input  logic signed [DATA_WIDTH-1:0]     ln_param_gamma [SA_DIM-1:0],
+    input  logic signed [15:0]               ln_param_beta  [SA_DIM-1:0],
 
     // GELU LUT write interface
     input  logic                             gelu_lut_wr_en,
@@ -71,9 +72,6 @@ module non_linear_block #(
     logic                            ln_ready;
     logic                            ln_valid_out;
     logic signed [DATA_WIDTH-1:0]    ln_data_q [SA_DIM];
-    logic [LN_CHUNK_CNT_W-1:0]       ln_param_rd_addr;
-    logic signed [DATA_WIDTH-1:0]    ln_param_gamma [SA_DIM];
-    logic signed [15:0]              ln_param_beta  [SA_DIM];
     logic signed [DATA_WIDTH-1:0]    ln_out [SA_DIM];
 
     logic                            softmax_busy_window;
@@ -101,22 +99,12 @@ module non_linear_block #(
     assign nl_pipe_accept      = nl_in_valid && !soft_reset && !softmax_input_valid && nl_pipe_ready;
     assign nl_busy             = !soft_reset && (!nl_pipe_ready || softmax_busy_window);
 
-    assign ln_param_rd_req.addr    = PC_ADDR_W'(ln_param_rd_addr);
-    assign ln_param_rd_req.meta    = '0;
-
     always_comb begin
         for (int i = 0; i < SA_DIM; i++) begin
             if (nl_direct)
                 passthrough_data_d[i] = post_data[i];
             else
                 passthrough_data_d[i] = ob_data[i];
-        end
-    end
-
-    always_comb begin
-        for (int i = 0; i < SA_DIM; i++) begin
-            ln_param_gamma[i] = ln_param_rd_rsp.gamma[i];
-            ln_param_beta[i]  = ln_param_rd_rsp.beta[i];
         end
     end
 

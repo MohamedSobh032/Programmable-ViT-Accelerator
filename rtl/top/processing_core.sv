@@ -272,8 +272,6 @@ module processing_core #(
     logic                          nl_issue_reads_ob_q;
     logic                          nl_ln_issue_q;
     logic [LN_CHUNK_CNT_W-1:0]     ln_param_rd_addr;
-    ln_param_rd_req_t              ln_param_rd_req;
-    ln_param_rd_rsp_t              ln_param_rd_rsp;
     logic signed [DATA_WIDTH-1:0]  ln_param_gamma [SA_DIM];
     logic signed [LN_BETA_W-1:0]   ln_param_beta  [SA_DIM];
     logic        [OB_ADDR_W-1:0]   ob_wr_base_addr;
@@ -334,8 +332,6 @@ module processing_core #(
     assign nl_issue_reads_ob_d = ctrl_nl_valid && ((ctrl_nl_mode == 3'd4) || ctrl_pv_read_softmax_a);
     assign nl_issue_reads_ob   = nl_issue_reads_ob_q;
 
-    assign ln_param_rd_addr = LN_CHUNK_CNT_W'(ln_param_rd_req.addr);
-
     ln_param_buf #(
         .DATA_W     (DATA_WIDTH),
         .CHUNK_SIZE (SA_DIM),
@@ -353,15 +349,6 @@ module processing_core #(
         .gamma_out (ln_param_gamma),
         .beta_out  (ln_param_beta)
     );
-
-    always_comb begin
-        ln_param_rd_rsp = '0;
-        ln_param_rd_rsp.meta = ln_param_rd_req.meta;
-        for (int i = 0; i < SA_DIM; i++) begin
-            ln_param_rd_rsp.gamma[i] = ln_param_gamma[i];
-            ln_param_rd_rsp.beta[i]  = ln_param_beta[i];
-        end
-    end
 
     requant_param_buf #(
         .SA_DIM           (SA_DIM),
@@ -633,8 +620,9 @@ module processing_core #(
         .post_data               (nl_post_data_q),
         .fmib_data               (fmib_row_rd_data),
         .ob_data                 (ob_rd_data),
-        .ln_param_rd_req         (ln_param_rd_req),
-        .ln_param_rd_rsp         (ln_param_rd_rsp),
+        .ln_param_rd_addr        (ln_param_rd_addr),
+        .ln_param_gamma          (ln_param_gamma),
+        .ln_param_beta           (ln_param_beta),
         .gelu_lut_wr_en          (gelu_lut_wr_en),
         .gelu_lut_wr_beat_idx    (gelu_lut_wr_beat_idx),
         .gelu_lut_wr_data        (gelu_lut_wr_data),

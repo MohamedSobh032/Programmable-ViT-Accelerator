@@ -92,8 +92,6 @@
 
     localparam logic MODE_ROW = 1'b0;
     localparam logic MODE_COL = 1'b1;
-    localparam int RPB_ROW_WORDS = (SM_VECTOR_DIM + SA_DIM - 1) / SA_DIM;
-    localparam int RPB_HEAD_WORDS = SM_VECTOR_DIM * RPB_ROW_WORDS;
     localparam int SCORE_ROW_WORDS = (SM_VECTOR_DIM + SA_DIM - 1) / SA_DIM;
     localparam int SCORE_COL_SPAN  = SCORE_ROW_WORDS * SA_DIM;
     localparam int SCORE_COL_BASE  = (AB_ROW_STRIDE > SCORE_COL_SPAN) ? (AB_ROW_STRIDE - SCORE_COL_SPAN) : 0;
