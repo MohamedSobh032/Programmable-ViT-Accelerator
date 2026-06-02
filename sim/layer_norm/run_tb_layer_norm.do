@@ -4,7 +4,7 @@ vlib work
 vmap work work
 
 vlog -sv ./rtl/layer_norm/isqrt_log_lut.sv
-vlog -sv ./rtl/layer_norm/ln_param_buf.sv
+vlog -sv ./rtl/membanks/ln_param_buf.sv
 vlog -sv ./rtl/layer_norm/layer_norm.sv
 vlog -sv ./tests/layer_norm/tb_layer_norm.sv
 

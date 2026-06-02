@@ -22,7 +22,6 @@ vlog -sv ./rtl/sys_array/systolic_array_driver.sv
 vlog -sv ./rtl/sys_array/systolic_input_selector.sv
 vlog -sv ./rtl/sys_array/two_way_adder.sv
 vlog -sv ./rtl/sys_array/shift_chain.sv
-vlog -sv ./rtl/sys_array/triangular_buffer.sv
 
 # ---- Non-linear blocks ----
 vlog -sv ./rtl/relu/base_relu.sv
@@ -30,9 +29,9 @@ vlog -sv ./rtl/relu/relu_vector.sv
 vlog -sv ./rtl/gelu/lut_based/gelu_lut_based.sv
 vlog -sv ./rtl/gelu/lut_based/gelu_vector.sv
 vlog -sv ./rtl/layer_norm/isqrt_lut.sv
-vlog -sv ./rtl/layer_norm/ln_param_buf.sv
+vlog -sv ./rtl/membanks/ln_param_buf.sv
 vlog -sv ./rtl/layer_norm/layer_norm.sv
-vlog -sv ./rtl/attnmask/attnmask.sv
+vlog -sv ./rtl/softmax/lut_based/attnmask_chunk.sv
 vlog -sv ./rtl/softmax/lut_based/exp_lut.sv
 vlog -sv ./rtl/softmax/lut_based/sigma_lut.sv
 vlog -sv ./rtl/softmax/lut_based/softmax_chunk_mask_stage.sv
