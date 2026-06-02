@@ -4,11 +4,11 @@ vlib work
 vmap work work
 
 # ---- RTL under test ----
-vlog -sv ./rtl/control/axilite_regs.sv
-vlog -sv ./rtl/control/control_register_file.sv
+vlog -sv ./rtl/interface/axilite_regs.sv
+vlog -sv ./rtl/top/config_register_file.sv
 
 # ---- Testbench ----
-vlog -sv ./tests/control/tb_axilite_crf.sv
+vlog -sv ./tests/interface/tb_axilite_crf.sv
 
 vsim -wlf vsim.wlf -voptargs=+acc work.tb_axilite_crf
 

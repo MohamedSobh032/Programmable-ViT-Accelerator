@@ -14,8 +14,8 @@ module controller_phase_fsm (
     input  logic        last_head,
     input  logic        norm_stage_is_mlp,
     input  logic        writeback_done,
-    output logic [3:0]  state,
-    output logic [3:0]  next_state,
+    output controller_core_pkg::phase_id_t state,
+    output controller_core_pkg::phase_id_t next_state,
     output logic        phase_change,
     output logic        nl_tracker_phase_clear,
     output logic        busy,
@@ -28,6 +28,8 @@ module controller_phase_fsm (
     logic sa_wb_phase_advance;
     logic nl_phase_advance;
 
+    // Keep advancement terms combinational so phase exit, tracker clear, and
+    // downstream launch pulses all line up with the same completion cycle.
     assign sa_phase_advance    = sa_phase_done && !sa_busy;
     assign sa_wb_phase_advance = sa_phase_advance && sa_writeback_done;
     assign nl_phase_advance    = nl_phase_done && !nl_busy;
@@ -62,17 +64,7 @@ module controller_phase_fsm (
     end
 
     assign phase_change = (state != next_state);
-    assign nl_tracker_phase_clear = ((state == P_FMIB_LOAD) && fmib_load_done)
-                                  || ((state == P_QKV_Q) && sa_wb_phase_advance)
-                                  || ((state == P_QKV_K) && sa_wb_phase_advance)
-                                  || ((state == P_QKV_V) && sa_wb_phase_advance)
-                                  || ((state == P_S) && sa_wb_phase_advance)
-                                  || ((state == P_V) && sa_wb_phase_advance)
-                                  || ((state == P_PROJ) && sa_phase_advance)
-                                  || ((state == P_NORM1) && nl_phase_advance)
-                                  || ((state == P_MLP_GEMM1) && sa_wb_phase_advance)
-                                  || ((state == P_MLP_GEMM2) && sa_wb_phase_advance)
-                                  || (state == P_DONE);
+    assign nl_tracker_phase_clear = phase_change && clears_nl_tracker_on_exit(state);
     assign busy         = (state != P_IDLE) && (state != P_DONE);
     assign done         = (state == P_DONE);
 

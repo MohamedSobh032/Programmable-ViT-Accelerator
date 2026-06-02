@@ -50,6 +50,26 @@
         tile_to_col = tile << SA_DIM_SHIFT;
     endfunction
 
+    // Most phases either stream the natural matrix width or never wrap tiles at
+    // all. Only softmax, LN, and V override that common profile.
+    function automatic logic [DIM_WIDTH-1:0] profile_last_tile_for_phase(
+        input logic [3:0]                phase,
+        input logic                      row_first,
+        input logic [DIM_WIDTH-1:0]      stream_last_tile,
+        input logic [DIM_WIDTH-1:0]      ln_last_tile,
+        input logic [DIM_WIDTH-1:0]      head_last_tile
+    );
+        profile_last_tile_for_phase = row_first ? stream_last_tile : NEVER_WRAP_TILE;
+
+        unique case (phase)
+            P_S     : profile_last_tile_for_phase = SM_STREAM_LAST_TILE;
+            P_NORM1 : profile_last_tile_for_phase = ln_last_tile;
+            P_V     : profile_last_tile_for_phase = head_last_tile;
+            default : begin
+            end
+        endcase
+    endfunction
+
     logic [DIM_WIDTH-1:0]      nl_in_row_q;
     logic [DIM_WIDTH-1:0]      nl_in_tile_q;
     logic                      nl_in_done_q;
@@ -101,24 +121,10 @@
         profile_nl_out_row_first_d  = is_sa_direct_nl_phase(next_phase_id);
         profile_nl_out_count_enable_d = uses_nl_counters(next_phase_id) || (next_phase_id == P_S);
 
-        profile_nl_in_last_tile_d  = profile_nl_in_row_first_d ? phase_stream_last_tile : NEVER_WRAP_TILE;
-        profile_nl_out_last_tile_d = profile_nl_out_row_first_d ? phase_stream_last_tile : NEVER_WRAP_TILE;
-
-        unique case (next_phase_id)
-            P_S     : profile_nl_in_last_tile_d = SM_STREAM_LAST_TILE;
-            P_NORM1 : profile_nl_in_last_tile_d = cfg_ln_last_tile;
-            P_V     : profile_nl_in_last_tile_d = cfg_head_last_tile;
-            default : begin
-            end
-        endcase
-
-        unique case (next_phase_id)
-            P_S     : profile_nl_out_last_tile_d = SM_STREAM_LAST_TILE;
-            P_NORM1 : profile_nl_out_last_tile_d = cfg_ln_last_tile;
-            P_V     : profile_nl_out_last_tile_d = cfg_head_last_tile;
-            default : begin
-            end
-        endcase
+        profile_nl_in_last_tile_d  = profile_last_tile_for_phase(next_phase_id, profile_nl_in_row_first_d, phase_stream_last_tile,
+                                                                  cfg_ln_last_tile, cfg_head_last_tile);
+        profile_nl_out_last_tile_d = profile_last_tile_for_phase(next_phase_id, profile_nl_out_row_first_d, phase_stream_last_tile,
+                                                                  cfg_ln_last_tile, cfg_head_last_tile);
     end
 
     always_ff @(posedge clk) begin

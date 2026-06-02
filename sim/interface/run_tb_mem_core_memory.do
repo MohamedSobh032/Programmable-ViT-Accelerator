@@ -19,7 +19,7 @@ vlog -sv ./rtl/membanks/linearizer.sv
 
 # Layer norm
 vlog -sv ./rtl/layer_norm/isqrt_lut.sv
-vlog -sv ./rtl/layer_norm/ln_param_buf.sv
+vlog -sv ./rtl/membanks/ln_param_buf.sv
 vlog -sv ./rtl/layer_norm/layer_norm.sv
 
 # Softmax (LUT-based variant used by processing_core)
@@ -30,11 +30,11 @@ vlog -sv ./rtl/softmax/lut_based/softmax_scale_pipeline.sv
 vlog -sv ./rtl/softmax/lut_based/softmax_chunked_engine.sv
 
 # Attention mask
-vlog -sv ./rtl/attnmask/attnmask.sv
+vlog -sv ./rtl/softmax/lut_based/attnmask_chunk.sv
 
 # Systolic array
 vlog -sv ./rtl/sys_array/shift_chain.sv
-vlog -sv ./rtl/sys_array/triangular_buffer.sv
+vlog -sv ./rtl/sys_array/
 vlog -sv ./rtl/sys_array/systolic_pe.sv
 vlog -sv ./rtl/sys_array/systolic_input_selector.sv
 vlog -sv ./rtl/sys_array/systolic_array_grid.sv
@@ -43,11 +43,11 @@ vlog -sv ./rtl/sys_array/systolic_array_controller.sv
 vlog -sv ./rtl/sys_array/systolic_array_driver.sv
 vlog -sv ./rtl/sys_array/two_way_adder.sv
 
-# Memory subsystem
-vlog -sv ./rtl/memory/memory_read_unit.sv
-vlog -sv ./rtl/memory/memory_write_unit.sv
-vlog -sv ./rtl/memory/mem_controller.sv
-vlog -sv ./rtl/memory/buffer_subsystem.sv
+# interface subsystem
+vlog -sv ./rtl/interface/memory_read_unit.sv
+vlog -sv ./rtl/interface/memory_write_unit.sv
+vlog -sv ./rtl/interface/mem_controller.sv
+vlog -sv ./rtl/interface/buffer_subsystem.sv
 
 # Activations
 vlog -sv ./rtl/relu/base_relu.sv
@@ -61,7 +61,7 @@ vlog -sv ./rtl/top/non_linear_block.sv
 vlog -sv ./rtl/top/processing_core.sv
 
 # Testbench
-vlog -sv ./tests/integration/tb_mem_core_memory.sv
+vlog -sv ./tests/interface/tb_mem_core_memory.sv
 
 # ── Elaborate & run ───────────────────────────────────────────────────────────
 vsim -voptargs=+acc=npr work.tb_mem_core_memory

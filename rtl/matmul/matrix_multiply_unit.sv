@@ -90,6 +90,12 @@ module matrix_multiply_unit #(
     output logic signed [DATA_WIDTH-1:0]    out_data_o [SA_DIM]
 );
 
+    typedef enum logic [1:0] {
+        SI_SRC_FMIB_WT = 2'b00,
+        SI_SRC_AB_WT   = 2'b01,
+        SI_SRC_AB_AB   = 2'b10
+    } si_mode_e;
+
     localparam int SA_DIM_SHIFT = $clog2(SA_DIM);
     localparam int SA_DIM_MASK = SA_DIM - 1;
 

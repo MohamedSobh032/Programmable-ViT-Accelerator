@@ -1,31 +1,8 @@
-// =============================================================================
-// Module  : requantizer
-// =============================================================================
-// Configurable requantize + saturate module for precision conversion.
-//
-// Legacy mode keeps the original arithmetic shift:
-//   output = saturate( input >>> right_shift )
-//
-// Dyadic mode matches the quantized software model:
-//   output = saturate( ((input * multiplier) + 2^(right_shift-1)) >>> right_shift
-//                      + zero_point )
-//
-// Used in the ViA² datapath wherever INT32 accumulator values need to be
-// brought down to a narrower format:
-//   - INT32 → INT8  : for QKV projections, output projections, MLP layer 2
-//   - INT32 → INT16 : for attention scores (Q·Kᵀ → softmax)
-//
-// The OUT_WIDTH parameter is set at instantiation time. Runtime multiplier,
-// right_shift, zero_point, and mode values come from the Control Unit.
-//
-// Latency: 2 cycles (product register + requant/saturate register)
-// =============================================================================
-
 module requantizer #(
     parameter int NUM_ELEMENTS = 16,
     parameter int IN_WIDTH     = 32,
     parameter int MULT_WIDTH   = 32,
-    parameter int OUT_WIDTH    = 8      // 8 for INT8, 16 for INT16
+    parameter int OUT_WIDTH    = 8
 ) (
     input  logic                                    clk,
     input  logic                                    rst_n,
@@ -36,11 +13,9 @@ module requantizer #(
     input  logic signed [OUT_WIDTH-1:0]             zero_point,
     input  logic                                    use_dyadic,
 
-    // Input
     input  logic signed [IN_WIDTH-1:0]              data_in  [NUM_ELEMENTS],
     input  logic                                    valid_in,
 
-    // Output (saturated to OUT_WIDTH)
     output logic signed [OUT_WIDTH-1:0]             data_out [NUM_ELEMENTS],
     output logic                                    valid_out
 );
