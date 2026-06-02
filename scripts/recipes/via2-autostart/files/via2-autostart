@@ -1,0 +1,43 @@
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          via2-autostart
+# Required-Start:    $local_fs $network
+# Required-Stop:     $local_fs $network
+# Default-Start:     2 3 4 5
+# Default-Stop:      0 1 6
+# Short-Description: Start ViA2 backend from SD card
+### END INIT INFO
+
+case "$1" in
+  start)
+    echo "Starting ViA2..."
+    # The SD card is usually mounted at /run/media/mmcblk0p1 or /mnt
+    # We will search for the install script and execute it
+    # Try multiple common paths (accounting for the via2_app folder)
+    for base in /run/media/mmcblk0p1/via2_app /mnt/via2_app /run/media/mmcblk0p1 /mnt; do
+        if [ -f "$base/software/host/run_zedboard_backend.sh" ]; then
+            echo "Found via2-backend at $base, launching directly..."
+            cd "$base/software/host"
+            # Launch directly with the correct environment variables in the background
+            VIA2_ACCEL_THREADS=2 VIA2_BOUNDARY_PRECISION=fast VIA2_HOST=0.0.0.0 VIA2_PORT=8080 \
+              /bin/sh run_zedboard_backend.sh >> /var/log/via2-backend.log 2>&1 &
+            break
+        fi
+    done
+    
+    if [ ! -f "run_zedboard_backend.sh" ]; then
+        echo "ViA2 Backend not found on SD card."
+    fi
+    ;;
+  stop)
+    echo "Stopping ViA2 Backend Autostart..."
+    if [ -f /etc/init.d/via2-backend ]; then
+        /etc/init.d/via2-backend stop
+    fi
+    ;;
+  *)
+    echo "Usage: $0 {start|stop}"
+    exit 1
+esac
+
+exit 0
