@@ -54,27 +54,6 @@
             <input id="imagePath" name="image_path" type="text" placeholder="build/cifar10_test_images/00001_ship.png">
           </div>
 
-          <details class="advanced">
-            <summary>Backend Options</summary>
-            <div class="field-row">
-              <label for="backendSelect">Backend</label>
-              <select id="backendSelect" name="backend">
-                <option value="">Server default</option>
-                <option value="command">Command board</option>
-                <option value="golden">Golden smoke</option>
-                <option value="mock">Mock protocol</option>
-              </select>
-            </div>
-            <div class="field-row">
-              <label for="portInput">UART port</label>
-              <input id="portInput" name="port" type="text" placeholder="COM3">
-            </div>
-            <label class="checkbox-row">
-              <input id="keepPayloads" name="keep_board_payloads" type="checkbox">
-              <span>Keep board payloads</span>
-            </label>
-          </details>
-
           <button id="runButton" class="primary-button" type="submit">
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
             <span>Run Classification</span>

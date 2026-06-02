@@ -20,10 +20,7 @@ import argparse
 import json
 import os
 import re
-import shutil
-import subprocess
 import sys
-import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -39,12 +36,10 @@ if str(TOOLS_DIR) not in sys.path:
 
 import via2_boundary  # noqa: E402
 import via2_classify  # noqa: E402
-import via2_payload_pack as payload_pack  # noqa: E402
+from via2_constants import SA_DIM, WINDOW_SIZE  # noqa: E402
 import via2_preprocess  # noqa: E402
 
 
-WINDOW_SIZE = 7
-SA_DIM = 8
 BLOCK_RE = re.compile(r"s(\d+)_b(\d+)$")
 WINDOW_RE = re.compile(r"w(\d+)$")
 DEFAULT_VECTOR_ROOT = (
@@ -52,31 +47,6 @@ DEFAULT_VECTOR_ROOT = (
 )
 DEFAULT_TRACE = Path("sw_simulation_final") / "quant_trace.json"
 DEFAULT_CHECKPOINT = Path("sw_simulation_final") / "swin_cifar10_slim.npz"
-RESIDUAL_FIELDS = (
-    "enable",
-    "a_multiplier",
-    "a_shift",
-    "a_zero_point",
-    "b_multiplier",
-    "b_shift",
-    "b_zero_point",
-    "out_zero_point",
-)
-
-
-def residual_slots_to_arrays(value: Any) -> dict[str, list[int]]:
-    if isinstance(value, dict):
-        return {field: [int(v) for v in value.get(field, [])] for field in RESIDUAL_FIELDS}
-    if isinstance(value, list):
-        arrays: dict[str, list[int]] = {field: [] for field in RESIDUAL_FIELDS}
-        for slot in value[:2]:
-            if not isinstance(slot, dict):
-                continue
-            for field in RESIDUAL_FIELDS:
-                arrays[field].append(int(slot.get(field, 0)))
-        return arrays
-    return {field: [] for field in RESIDUAL_FIELDS}
-
 
 @dataclass(frozen=True)
 class BlockContext:
@@ -179,216 +149,6 @@ class GoldenVectorBackend:
         return output
 
 
-class CommandBackend:
-    """Backend bridge for a board runner process.
-
-    The runner is called as:
-
-        <board-command> --request request.json --response response.json
-
-    Python writes the payload files named in the request. For ``run_window``,
-    the runner must write the row-major accelerator output to ``output.bin``.
-    """
-
-    name = "command"
-
-    def __init__(
-        self,
-        command: str,
-        session_dir: Path | None,
-        keep_payloads: bool,
-        timeout_s: float,
-    ) -> None:
-        self.command = command
-        self.keep_payloads = keep_payloads
-        self.timeout_s = timeout_s
-        self._tmp: tempfile.TemporaryDirectory[str] | None = None
-        if session_dir is None:
-            if keep_payloads:
-                self.session_dir = Path(tempfile.mkdtemp(prefix="via2_board_"))
-            else:
-                self._tmp = tempfile.TemporaryDirectory(prefix="via2_board_")
-                self.session_dir = Path(self._tmp.name)
-        else:
-            self.session_dir = session_dir.resolve()
-            self.session_dir.mkdir(parents=True, exist_ok=True)
-        self.current_block: BlockContext | None = None
-
-    def load_block(self, block: BlockContext) -> None:
-        self.current_block = block
-        block_dir = self._block_session_dir(block)
-        shared_dir = block_dir / "shared"
-        shared_dir.mkdir(parents=True, exist_ok=True)
-
-        shared_buffers: dict[str, dict[str, Any]] = {}
-        packed_dir = block.block_dir / "packed"
-        if packed_dir.exists():
-            for src in sorted(packed_dir.glob("*.bin")):
-                ddr_slot = src.stem
-                if ddr_slot in {"act", "out"}:
-                    continue
-                dst = shared_dir / src.name
-                shutil.copy2(src, dst)
-                shared_buffers[ddr_slot] = {
-                    "file": str(dst),
-                    "bytes": dst.stat().st_size,
-                    "ddr_slot": ddr_slot,
-                }
-            residual_path = packed_dir / "residual.json"
-            residual_arrays = (
-                residual_slots_to_arrays(json.loads(residual_path.read_text()))
-                if residual_path.exists()
-                else residual_slots_to_arrays({})
-            )
-            shape = {
-                "m_dim": WINDOW_SIZE * WINDOW_SIZE,
-                "c_dim": block.c_dim,
-                "h_dim": block.height,
-                "w_dim": block.width,
-            }
-        else:
-            payload = payload_pack.pack_payload(block.window_dirs[0], new_block=1)
-            for blob in payload.iter_blobs(include_shared=True):
-                if blob.group != "shared":
-                    continue
-                dst = shared_dir / f"{blob.name}.bin"
-                dst.write_bytes(blob.data)
-                shared_buffers[blob.name] = {
-                    "file": str(dst),
-                    "bytes": len(blob.data),
-                    "ddr_slot": blob.ddr_slot,
-                }
-            residual_arrays = payload.residual_arrays
-            shape = payload.shape
-
-        shared_manifest = {
-            "format": "via2-board-shared-v1",
-            "block": self._block_meta(block),
-            "shape": shape,
-            "residual_arrays": residual_arrays,
-            "buffers": shared_buffers,
-        }
-        shared_manifest_path = block_dir / "shared_manifest.json"
-        write_json(shared_manifest_path, shared_manifest)
-
-        request = {
-            "format": "via2-board-command-v1",
-            "op": "load_block",
-            "block": self._block_meta(block),
-            "paths": {
-                "shared_manifest": str(shared_manifest_path),
-                "shared_dir": str(shared_dir),
-            },
-        }
-        self._invoke(request, block_dir / "load_block_request.json")
-
-    def run_window(self, job: WindowJob) -> bytes:
-        if self.current_block is None:
-            raise RuntimeError("run_window called before load_block")
-        if (
-            self.current_block.stage != job.block.stage
-            or self.current_block.block != job.block.block
-        ):
-            raise RuntimeError("run_window block does not match loaded block")
-
-        window_dir = self._block_session_dir(job.block) / "windows" / f"w{job.window_index:03d}"
-        window_dir.mkdir(parents=True, exist_ok=True)
-        config_path = window_dir / "config_words.bin"
-        fmib_path = window_dir / "fmib_x_col.bin"
-        output_path = window_dir / "output.bin"
-        config_path.write_bytes(words_to_le_bytes(list(job.config_words)))
-        fmib_path.write_bytes(job.fmib_x_col)
-        if output_path.exists():
-            output_path.unlink()
-
-        request = {
-            "format": "via2-board-command-v1",
-            "op": "run_window",
-            "block": self._block_meta(job.block),
-            "window": {
-                "index": job.window_index,
-                "new_block": job.new_block,
-                "output_bytes": job.output_bytes,
-                "config_words": list(job.config_words),
-            },
-            "paths": {
-                "config_words": str(config_path),
-                "fmib_x_col": str(fmib_path),
-                "output": str(output_path),
-            },
-            "debug": {
-                "source_window_dir": str(job.window_dir),
-                "expected_final_mem": str(
-                    job.block.reference_window_dir(job.window_index)
-                    / "expected_final.mem"
-                ),
-            },
-        }
-        response = self._invoke(request, window_dir / "run_window_request.json")
-        response_output = response.get("output")
-        if response_output:
-            output_path = Path(str(response_output))
-        if not output_path.exists():
-            raise FileNotFoundError(f"Board runner did not write {output_path}")
-        output = output_path.read_bytes()
-        if len(output) != job.output_bytes:
-            raise ValueError(
-                f"Board runner returned {len(output)} bytes for "
-                f"s{job.block.stage}_b{job.block.block}/w{job.window_index:03d}; "
-                f"expected {job.output_bytes}"
-            )
-        return output
-
-    def _block_session_dir(self, block: BlockContext) -> Path:
-        return self.session_dir / f"s{block.stage}_b{block.block}"
-
-    def _block_meta(self, block: BlockContext) -> dict[str, int]:
-        return {
-            "stage": block.stage,
-            "block": block.block,
-            "height": block.height,
-            "width": block.width,
-            "c_dim": block.c_dim,
-            "shift": block.shift,
-            "windows": len(block.window_dirs),
-        }
-
-    def _invoke(self, request: dict[str, Any], request_path: Path) -> dict[str, Any]:
-        response_path = request_path.with_name(request_path.stem + "_response.json")
-        request["response_path"] = str(response_path)
-        write_json(request_path, request)
-        if response_path.exists():
-            response_path.unlink()
-
-        cmd = f'{self.command} --request "{request_path}" --response "{response_path}"'
-        completed = subprocess.run(
-            cmd,
-            shell=True,
-            text=True,
-            capture_output=True,
-            timeout=self.timeout_s,
-        )
-        if completed.returncode != 0:
-            raise RuntimeError(
-                f"Board command failed rc={completed.returncode}\n"
-                f"command: {cmd}\n"
-                f"stdout:\n{completed.stdout}\n"
-                f"stderr:\n{completed.stderr}"
-            )
-        if not response_path.exists():
-            raise FileNotFoundError(
-                f"Board command did not write response {response_path}\n"
-                f"stdout:\n{completed.stdout}\n"
-                f"stderr:\n{completed.stderr}"
-            )
-        response = json.loads(response_path.read_text())
-        if response.get("status") != "ok":
-            raise RuntimeError(
-                f"Board command reported failure in {response_path}: {response}"
-            )
-        return response
-
-
 def clean_line(line: str) -> str:
     return line.strip().split("//")[0].strip()
 
@@ -415,15 +175,6 @@ def read_mem_words(path: Path) -> list[int]:
         if line:
             out.append(int(line, 16) & 0xFFFFFFFF)
     return out
-
-
-def words_to_le_bytes(words: list[int]) -> bytes:
-    return b"".join((word & 0xFFFFFFFF).to_bytes(4, "little") for word in words)
-
-
-def write_json(path: Path, data: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
 def signed_bytes_to_array(raw: bytes) -> np.ndarray:
@@ -557,26 +308,6 @@ def partition_token_indices(height: int, width: int, shift: int) -> list[list[in
     return windows
 
 
-def window_from_global(global_bytes: bytes, indices: list[int], c_dim: int) -> bytes:
-    arr = np.frombuffer(global_bytes, dtype=np.uint8).reshape(-1, c_dim)
-    return arr[indices].tobytes()
-
-
-def fmib_col_image(window_bytes: bytes, c_dim: int) -> bytes:
-    if len(window_bytes) % c_dim != 0:
-        raise ValueError(
-            f"Window byte count {len(window_bytes)} is not divisible by C={c_dim}"
-        )
-    m_dim = len(window_bytes) // c_dim
-    m_tiles = (m_dim + SA_DIM - 1) // SA_DIM
-    padded_m = m_tiles * SA_DIM
-    arr = np.frombuffer(window_bytes, dtype=np.uint8).reshape(m_dim, c_dim)
-    if padded_m > m_dim:
-        arr = np.pad(arr, ((0, padded_m - m_dim), (0, 0)))
-    # Reshape to (m_tiles, SA_DIM, c_dim), transpose to (c_dim, m_tiles, SA_DIM)
-    return arr.reshape(m_tiles, SA_DIM, c_dim).transpose(2, 0, 1).tobytes()
-
-
 def pack_raw_fmib(raw: bytes, c_dim: int, m_dim: int) -> bytes:
     """Pack generated raw FMIB order ``(m_tile, c, lane)`` into DDR order."""
     m_tiles = (m_dim + SA_DIM - 1) // SA_DIM
@@ -589,21 +320,6 @@ def pack_raw_fmib(raw: bytes, c_dim: int, m_dim: int) -> bytes:
             base = (m_tile * c_dim + c) * SA_DIM
             out.extend(raw[base : base + SA_DIM])
     return bytes(out)
-
-
-def scatter_window_output(
-    global_out: bytearray,
-    output: bytes,
-    indices: list[int],
-    c_dim: int,
-) -> None:
-    expected_len = len(indices) * c_dim
-    if len(output) != expected_len:
-        raise ValueError(f"Window output got {len(output)} bytes, expected {expected_len}")
-    for row, token_idx in enumerate(indices):
-        src = row * c_dim
-        dst = token_idx * c_dim
-        global_out[dst : dst + c_dim] = output[src : src + c_dim]
 
 
 def _load_config_words(window_dir: Path) -> list[int]:
@@ -680,33 +396,6 @@ def _runtime_plan(block: BlockContext, backend: AcceleratorBackend) -> BlockRunt
     return plan
 
 
-def make_window_job(
-    block: BlockContext,
-    window_index: int,
-    input_global: bytes,
-    token_indices: list[int],
-    preloaded_config: list[int] | None = None,
-) -> WindowJob:
-    if preloaded_config is not None:
-        config_words = list(preloaded_config)
-    else:
-        config_words = _load_config_words(block.window_dirs[window_index])
-    while len(config_words) < 64:
-        config_words.append(0)
-    new_block = 1 if window_index == 0 else 0
-    config_words[41] = new_block
-    window_bytes = window_from_global(input_global, token_indices, block.c_dim)
-    return WindowJob(
-        block=block,
-        window_index=window_index,
-        window_dir=block.window_dirs[window_index],
-        config_words=tuple(config_words),
-        fmib_x_col=fmib_col_image(window_bytes, block.c_dim),
-        output_bytes=len(token_indices) * block.c_dim,
-        new_block=new_block,
-    )
-
-
 def run_block(
     backend: AcceleratorBackend,
     block: BlockContext,
@@ -733,7 +422,7 @@ def run_block(
 
     backend.load_block(block)
     output_global = bytearray(block.token_bytes)
-    # Keep as numpy array to avoid repeated bytes→numpy conversions in the loop
+    # Keep as numpy array to avoid repeated bytes-to-numpy conversions in the loop
     global_arr = np.frombuffer(input_global, dtype=np.uint8).reshape(-1, block.c_dim)
     out_arr = np.frombuffer(output_global, dtype=np.uint8).reshape(-1, block.c_dim)
     last_window = len(indices_by_window) - 1
@@ -908,6 +597,7 @@ class BoundaryRunner:
         mode: str,
         vector_root: Path,
         trace_path: Path,
+        slim_trace_path: Path | None,
         state: dict[str, np.ndarray],
         reference_root: Path | None = None,
         apply_fixups: bool = False,
@@ -918,6 +608,7 @@ class BoundaryRunner:
         self.vector_root = vector_root
         self.reference_root = reference_root
         self.trace_path = trace_path
+        self.slim_trace_path = slim_trace_path
         self._state = state
         self.apply_fixups = apply_fixups
         self.verify_expected = verify_expected
@@ -979,17 +670,24 @@ class BoundaryRunner:
 
         return got
 
-    _trace_cache: dict[str, dict[str, object]] = {}
+    _trace_cache: dict[tuple[str, str], dict[str, object]] = {}
     _params_cache: dict[tuple[str, str, int, int], dict[str, Any]] = {}
+
+    def _trace_source(self) -> Path:
+        if self.slim_trace_path is not None and self.slim_trace_path.exists():
+            return self.slim_trace_path
+        return self.trace_path
 
     def _load_trace(self) -> dict[str, object]:
         if self._trace is not None:
             return self._trace
-        key = str(self.trace_path.resolve())
+        src = self._trace_source()
+        key = (
+            str(src.resolve()),
+            str(self.trace_path.resolve()),
+        )
         cached = self._trace_cache.get(key)
         if cached is None:
-            slim_path = self.trace_path.with_name("quant_trace_slim.json")
-            src = slim_path if slim_path.exists() else self.trace_path
             cached = json.loads(src.read_text())["trace"]
             self._trace_cache[key] = cached
         self._trace = cached
@@ -1004,7 +702,7 @@ class BoundaryRunner:
             return cached
         cache_key = (
             str(self.vector_root.resolve()),
-            str(self.trace_path.resolve()),
+            str(self._trace_source().resolve()),
             id(self._state),
             from_stage,
         )
@@ -1272,17 +970,7 @@ def main() -> int:
             "without expected-output checks."
         ),
     )
-    parser.add_argument("--backend", choices=("golden", "command", "local"), default="golden")
-    parser.add_argument(
-        "--board-command",
-        help=(
-            "Command backend runner prefix. It will be called with "
-            "--request <json> --response <json>."
-        ),
-    )
-    parser.add_argument("--board-session-dir", type=Path)
-    parser.add_argument("--keep-board-payloads", action="store_true")
-    parser.add_argument("--board-timeout", type=float, default=300.0)
+    parser.add_argument("--backend", choices=("golden", "local"), default="golden")
     parser.add_argument(
         "--boundary-mode",
         choices=("expected", "torch", "numpy"),
@@ -1303,13 +991,14 @@ def main() -> int:
     )
     parser.add_argument(
         "--patch-precision",
-        choices=("exact", "fast"),
+        choices=("exact",),
         help=(
-            "Use exact double-precision PatchEmbed quantization or faster "
-            "float32 PatchEmbed. Can also be set with VIA2_PATCH_PRECISION."
+            "PatchEmbed precision mode. Only exact is supported in the "
+            "verified runtime path."
         ),
     )
     parser.add_argument("--trace", type=Path, default=DEFAULT_TRACE)
+    parser.add_argument("--slim-trace", type=Path)
     parser.add_argument("--checkpoint", type=Path, default=DEFAULT_CHECKPOINT)
     parser.add_argument(
         "--input-activation",
@@ -1353,15 +1042,12 @@ def main() -> int:
     parser.add_argument("--no-strict-vectors", action="store_true")
     parser.add_argument("--no-boundary-fixups", action="store_true")
     parser.add_argument("--print-ddr-fit", action="store_true")
-    parser.add_argument("--mock-mmap", action="store_true")
     args = parser.parse_args()
 
     if args.stop_window is not None and args.stop_block is None:
         parser.error("--stop-window requires --stop-block")
     if args.stop_block is not None and args.stop_stage is None:
         parser.error("--stop-block requires --stop-stage")
-    if args.backend == "command" and not args.board_command:
-        parser.error("--backend command requires --board-command")
     if args.mode == "verify" and args.input_activation is not None:
         parser.error("--input-activation is only valid with --mode infer")
     if args.mode == "verify" and args.image is not None:
@@ -1388,28 +1074,17 @@ def main() -> int:
             image_tensor=via2_preprocess.image_to_tensor(args.image.resolve()),
             state=state,
             trace_path=args.trace.resolve(),
-            patch_precision=(
-                "exact"
-                if verify_expected and args.patch_precision is None
-                else args.patch_precision
-            ),
+            slim_trace_path=args.slim_trace.resolve() if args.slim_trace else None,
+            patch_precision=args.patch_precision,
         )
     else:
         initial_activation = None
     if args.print_ddr_fit:
         print(ddr_fit_report())
 
-    if args.backend == "command":
-        backend = CommandBackend(
-            command=str(args.board_command),
-            session_dir=args.board_session_dir,
-            keep_payloads=args.keep_board_payloads,
-            timeout_s=args.board_timeout,
-        )
-        print(f"[via2_orchestrator] command backend session: {backend.session_dir}")
-    elif args.backend == "local":
+    if args.backend == "local":
         import via2_local_backend
-        backend = via2_local_backend.LocalLinuxBackend(mock_mmap=args.mock_mmap)
+        backend = via2_local_backend.LocalLinuxBackend()
         backend.preload_all_blocks(vector_root)
     else:
         backend = GoldenVectorBackend(validate_inputs=strict_vectors)
@@ -1417,6 +1092,7 @@ def main() -> int:
         mode=boundary_mode,
         vector_root=vector_root,
         trace_path=args.trace.resolve(),
+        slim_trace_path=args.slim_trace.resolve() if args.slim_trace else None,
         state=state,
         reference_root=reference_root,
         apply_fixups=args.mode == "infer" and not args.no_boundary_fixups,

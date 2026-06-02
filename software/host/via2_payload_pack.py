@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
 """Pack ViA2 full-Swin vector directories into runtime binary payloads.
 
-This is the host/application counterpart to
-``software/baremetal/tools/mem_to_payload_h.py``. The bare-metal tool emits a C
-header for one fixed smoke-test window; this module emits structured binary
-buffers plus a manifest that a Python orchestrator or C++ Linux runner can use.
+This module emits structured binary buffers plus a manifest that the production
+Linux orchestrator uses to preload each Swin block.
 """
 
 from __future__ import annotations

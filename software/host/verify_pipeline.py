@@ -21,9 +21,11 @@ import via2_preprocess
 
 VECTOR_ROOT = Path("software_verifications/top/full_swin_vectors")
 TRACE = Path("sw_simulation_final/quant_trace.json")
+SLIM_TRACE = Path("sw_simulation_final/quant_trace_slim.json")
 CHECKPOINT = Path("sw_simulation_final/swin_cifar10_slim.npz")
 
-SA_DIM = 16
+def trace_quant_source() -> Path:
+    return SLIM_TRACE if SLIM_TRACE.exists() else TRACE
 
 def compare_bytes(label, got, expected):
     """Compare two byte sequences. Returns mismatch count."""
@@ -62,7 +64,8 @@ def verify_patch_embed():
 
     t0 = time.time()
     result = via2_preprocess.patch_embed_activation(
-        image_tensor=image_tensor, state=state, trace_path=TRACE,
+        image_tensor=image_tensor, state=state,
+        trace_path=TRACE, slim_trace_path=SLIM_TRACE,
     )
     elapsed = time.time() - t0
 
@@ -77,9 +80,7 @@ def verify_boundaries():
     print("=" * 60)
 
     state = via2_boundary.load_state_dict(CHECKPOINT)
-    slim_path = TRACE.with_name("quant_trace_slim.json")
-    src = slim_path if slim_path.exists() else TRACE
-    trace = json.loads(src.read_text())["trace"]
+    trace = json.loads(trace_quant_source().read_text())["trace"]
 
     all_pass = True
     for from_stage in range(3):
@@ -195,12 +196,13 @@ def verify_end_to_end():
     # tolerated drift that would otherwise fan out into many block mismatches.
     image_tensor = via2_preprocess.trace_input_tensor(TRACE)
     activation = via2_preprocess.patch_embed_activation(
-        image_tensor=image_tensor, state=state, trace_path=TRACE,
+        image_tensor=image_tensor, state=state,
+        trace_path=TRACE, slim_trace_path=SLIM_TRACE,
     )
     expected_pe = orch.read_mem_bytes(VECTOR_ROOT / "s0_b0" / "global_input.mem")
     pe_mismatches = compare_bytes("PatchEmbed vs golden", activation, expected_pe)
     if pe_mismatches > 0:
-        print(f"  FAIL PatchEmbed: {pe_mismatches} mismatches — aborting")
+        print(f"  FAIL PatchEmbed: {pe_mismatches} mismatches - aborting")
         return False
 
     activation = expected_pe
@@ -209,15 +211,12 @@ def verify_end_to_end():
     backend = via2_local_backend.LocalLinuxBackend()
     backend.preload_all_blocks(VECTOR_ROOT)
 
-    slim_path = TRACE.with_name("quant_trace_slim.json")
-    src = slim_path if slim_path.exists() else TRACE
-    trace = json.loads(src.read_text())["trace"]
-
     boundary = orch.BoundaryRunner(
         mode="torch",
         vector_root=VECTOR_ROOT,
         state=state,
         trace_path=TRACE,
+        slim_trace_path=SLIM_TRACE,
         verify_expected=True,
         apply_fixups=False,
         boundary_precision=os.environ.get("VIA2_BOUNDARY_PRECISION", "fast"),

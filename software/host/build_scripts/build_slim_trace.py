@@ -12,8 +12,9 @@ import json
 import sys
 from pathlib import Path
 
-SRC = Path("sw_simulation_final/quant_trace.json")
-DST = Path("sw_simulation_final/quant_trace_slim.json")
+ROOT = Path(__file__).resolve().parents[3]
+SRC = ROOT / "sw_simulation_final" / "quant_trace.json"
+DST = ROOT / "sw_simulation_final" / "quant_trace_slim.json"
 
 # Block counts per stage (Swin-Tiny CIFAR-10)
 STAGE_BLOCKS = {0: 2, 1: 2, 2: 6, 3: 2}

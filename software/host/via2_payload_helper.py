@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
 # =============================================================================
-# mem_to_payload_h.py
+# via2_payload_helper.py
 # =============================================================================
-# Reads the golden .mem files in software_verifications/top/via_top_vectors/
-# and emits a single C header (via2_payload.h) containing the byte arrays in
-# the exact memory layout the accelerator expects in DDR.
+# Shared payload packing helpers used by the production binary payload packer.
 #
 # Layout matches tests/top/tb_system_via_top_vip.sv:
 #   * FMIB:    column-major over C_DIM, then M_TILES x SA_DIM-byte rows
@@ -13,28 +11,30 @@
 #   * LN:      per chunk: gamma (SA_DIM bytes) | beta (SA_DIM int16s)
 #   * Output is verified row-major (M_DIM * C_DIM bytes).
 #
-# Usage:
-#   python tools/mem_to_payload_h.py \
-#       --vec-dir software_verifications/top/via_top_vectors \
-#       --out     software/baremetal/via2_payload.h
 # =============================================================================
 
 import argparse, json, os, sys
 
+from via2_constants import (
+    AXI_DATA_W as DEFAULT_AXI_DATA_W,
+    DATA_WIDTH as DEFAULT_DATA_WIDTH,
+    PHASE_COUNT,
+    REQUANT_CHANNELS,
+    SA_DIM as DEFAULT_SA_DIM,
+)
+
 # Swin-T defaults; overridden from vec-dir/manifest.json when present.
-DATA_WIDTH  = 8
+DATA_WIDTH  = DEFAULT_DATA_WIDTH
 M_DIM       = 49
 C_DIM       = 96
 C_MLP_DIM   = 384
 NUM_HEADS   = 3
 HEAD_DIM    = 32
-SA_DIM      = 8
+SA_DIM      = DEFAULT_SA_DIM
 M_TILES     = (M_DIM + SA_DIM - 1) // SA_DIM
 LN_CHUNKS   = C_DIM // SA_DIM
 LN_PARAM_BYTES = (SA_DIM * (DATA_WIDTH + 16) + 7) // 8
-AXI_DATA_W = 64
-PHASE_COUNT = 16
-REQUANT_CHANNELS = 3072
+AXI_DATA_W = DEFAULT_AXI_DATA_W
 
 
 def configure_from_manifest(vec_dir):
@@ -297,5 +297,3 @@ def pack_requant(mult, shift, zero_point, use_dyadic):
             offset = phase * phase_stride_bytes + row * row_bytes
             out[offset : offset + row_bytes] = packed.to_bytes(row_bytes, "little")
     return bytes(out)
-
-

@@ -1,8 +1,7 @@
 """via2_boundary.py – NumPy-only boundary helpers.
 
-This module replaces ``boundary_to_payload_h.py`` for the application
-runtime.  It provides the two functions the orchestrator needs without
-importing PyTorch:
+This module provides the two boundary-transition functions the orchestrator
+needs without importing PyTorch:
 
 * :func:`load_state_dict` – loads a pre-converted ``.npz`` checkpoint.
 * :func:`transition_output` – performs the host-side transition between
@@ -77,8 +76,8 @@ def transition_output(
 ) -> np.ndarray:
     """Perform the host-side transition between accelerator stages.
 
-    This is a direct NumPy port of the PyTorch version formerly in
-    ``boundary_to_payload_h.py``.  The pipeline is:
+    This is a direct NumPy implementation of the PatchMerging boundary. The
+    pipeline is:
 
     1. **Dequantize** the int8 activation tensor.
     2. **Reshape** to spatial layout ``(1, H, W, C)``.

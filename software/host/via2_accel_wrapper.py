@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""via2_accel_wrapper.py — Python ctypes wrapper for the NEON C accelerator.
+"""Python ctypes wrapper for the NEON C accelerator.
 
 Falls back to numpy if the .so isn't available, so everything works
 on any platform, just slower without the C library.
@@ -17,7 +17,6 @@ _lib: Optional[ctypes.CDLL] = None
 _available = False
 _load_error: OSError | None = None
 _has_fast_boundary = False
-_has_fast_patch_embed = False
 
 # Try to load the shared library from the same directory as this script
 _so_path = Path(__file__).resolve().parent / "via2_accel.so"
@@ -80,13 +79,6 @@ try:
         ctypes.c_int,       # zp
         ctypes.c_void_p,    # output (uint8*)
     ]
-    try:
-        _lib.via2_patch_embed_fast.restype = None
-        _lib.via2_patch_embed_fast.argtypes = _lib.via2_patch_embed.argtypes
-        _has_fast_patch_embed = True
-    except AttributeError:
-        _has_fast_patch_embed = False
-
     # --- prepare_fmib ---
     _lib.via2_prepare_fmib.restype = None
     _lib.via2_prepare_fmib.argtypes = [
@@ -144,6 +136,17 @@ except OSError as exc:
 
 def is_available() -> bool:
     return _available
+
+
+def disable() -> None:
+    """Disable the C accelerator for the current Python process."""
+    global _available
+    _available = False
+
+
+def load_error() -> OSError | None:
+    """Return the shared-library load error, if loading failed."""
+    return _load_error
 
 
 def _ptr(arr: np.ndarray):
@@ -214,7 +217,6 @@ def patch_embed(
     scale: float, zp: int,
     patch_size: int = 4,
     embed_dim: int = 96,
-    fast: bool = False,
 ) -> bytes:
     """Run PatchEmbed via C+NEON. Returns unsigned bytes."""
     # image is (1, C, H, W) or (C, H, W)
@@ -232,12 +234,7 @@ def patch_embed(
     w_out = img_w // patch_size
     out = np.empty(h_out * w_out * embed_dim, dtype=np.uint8)
 
-    fn = (
-        _lib.via2_patch_embed_fast
-        if fast and _has_fast_patch_embed
-        else _lib.via2_patch_embed
-    )
-    fn(
+    _lib.via2_patch_embed(
         _ptr(img), img_h, img_w, c_in,
         patch_size, embed_dim,
         _ptr(w), _ptr(b), _ptr(nw), _ptr(nb),
@@ -296,7 +293,7 @@ def run_fpga(uio_mmap, timeout_s: float = 10.0) -> int:
 
 
 def has_local_block_runner() -> bool:
-    return bool(_available and hasattr(_lib, "via2_run_local_block"))
+    return bool(is_available() and hasattr(_lib, "via2_run_local_block"))
 
 
 def run_local_block(

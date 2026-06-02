@@ -5,8 +5,9 @@ import json
 import shutil
 from pathlib import Path
 
-SRC = Path("software_verifications/top/full_swin_vectors")
-DST = Path("software_verifications/top/full_swin_packed")
+ROOT = Path(__file__).resolve().parents[3]
+SRC = ROOT / "software_verifications" / "top" / "full_swin_vectors"
+DST = ROOT / "software_verifications" / "top" / "full_swin_packed"
 
 def main():
     if DST.exists():

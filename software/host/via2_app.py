@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -30,15 +29,7 @@ HOST_DIR = Path(__file__).resolve().parent
 class ClassifyRequest:
     image: Path
     profile_name: str = "cifar10"
-    backend: str = "command"
-    board_command: str | None = None
-    port: str | None = None
-    response_timeout: float = 600.0
-    write_timeout: float = 300.0
-    chunk_size: int = 1024
-    board_session_dir: Path | None = None
-    keep_board_payloads: bool = False
-    board_timeout: float = 3600.0
+    backend: str = "local"
     progress_every: int = 0
     topk: int = 5
     labels: Path | None = None
@@ -46,8 +37,8 @@ class ClassifyRequest:
     reference_root: Path | None = None
     checkpoint: Path | None = None
     trace: Path | None = None
+    slim_trace: Path | None = None
     output_final: Path | None = None
-    mock_mmap: bool = False
     boundary_mode: str = "torch"
     boundary_precision: str | None = None
     patch_precision: str | None = None
@@ -56,71 +47,22 @@ class ClassifyRequest:
     no_accel: bool = False
 
 
-def _quote(path: Path) -> str:
-    return f'"{path}"'
-
-
-def _default_board_command(
-    port: str,
-    response_timeout: float,
-    write_timeout: float,
-    chunk_size: int,
-) -> str:
-    runner = HOST_DIR / "zedboard_runner.py"
-    return (
-        f"{_quote(Path(sys.executable))} -B {_quote(runner)} "
-        f"--port {port} "
-        f"--response-timeout {response_timeout:g} "
-        f"--write-timeout {write_timeout:g} "
-        f"--chunk-size {chunk_size}"
-    )
-
-
-def _mock_board_command() -> str:
-    runner = HOST_DIR / "mock_board_runner.py"
-    return f"{_quote(Path(sys.executable))} -B {_quote(runner)}"
-
-
 def _make_backend(request: ClassifyRequest):
     backend_name = request.backend.lower()
     if backend_name == "golden":
         return via2_orchestrator.GoldenVectorBackend(validate_inputs=False)
 
-    if backend_name == "mock":
-        command = _mock_board_command()
-    elif backend_name == "command":
-        if request.board_command:
-            command = request.board_command
-        elif request.port:
-            command = _default_board_command(
-                request.port,
-                request.response_timeout,
-                request.write_timeout,
-                request.chunk_size,
-            )
-        else:
-            raise ValueError("--backend command requires --port or --board-command")
-    elif backend_name == "local":
+    if backend_name == "local":
         import via2_local_backend
-        return via2_local_backend.LocalLinuxBackend(
-            mock_mmap=request.mock_mmap,
-            quiet=request.quiet,
-        )
-    else:
-        raise ValueError(f"unsupported backend: {request.backend}")
+        return via2_local_backend.LocalLinuxBackend(quiet=request.quiet)
 
-    return via2_orchestrator.CommandBackend(
-        command=command,
-        session_dir=request.board_session_dir,
-        keep_payloads=request.keep_board_payloads,
-        timeout_s=request.board_timeout,
-    )
+    raise ValueError(f"unsupported backend: {request.backend}")
 
 
 def _profile_paths(
     profile: ModelProfile,
     request: ClassifyRequest,
-) -> tuple[Path, Path, Path, Path | None]:
+) -> tuple[Path, Path, Path, Path | None, Path | None]:
     vector_root = (request.vector_root or profile.vector_root).resolve()
     reference_root = (
         request.reference_root.resolve()
@@ -129,7 +71,9 @@ def _profile_paths(
     )
     checkpoint = (request.checkpoint or profile.checkpoint).resolve()
     trace = (request.trace or profile.trace).resolve()
-    return vector_root, checkpoint, trace, reference_root
+    slim_trace = request.slim_trace or profile.slim_trace
+    slim_trace = slim_trace.resolve() if slim_trace is not None else None
+    return vector_root, checkpoint, trace, slim_trace, reference_root
 
 
 _cached_state = None
@@ -153,15 +97,6 @@ def _make_backend_key(request: ClassifyRequest, vector_root: Path) -> tuple[Any,
     return (
         str(vector_root),
         request.backend.lower(),
-        request.board_command,
-        request.port,
-        request.response_timeout,
-        request.write_timeout,
-        request.chunk_size,
-        str(request.board_session_dir) if request.board_session_dir is not None else None,
-        request.keep_board_payloads,
-        request.board_timeout,
-        request.mock_mmap,
         request.quiet,
     )
 
@@ -198,14 +133,16 @@ def classify_image(
     progress_callback: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     profile = get_profile(request.profile_name)
-    vector_root, checkpoint, trace, reference_root = _profile_paths(profile, request)
+    vector_root, checkpoint, trace, slim_trace, reference_root = _profile_paths(
+        profile, request
+    )
     image = request.image.resolve()
     warnings: list[str] = []
     timings: dict[str, float] = {}
 
-    if request.backend.lower() in {"golden", "mock"}:
+    if request.backend.lower() == "golden":
         warnings.append(
-            f"backend '{request.backend}' is protocol/golden emulation; "
+            f"backend '{request.backend}' is golden-vector emulation; "
             "classification is not image-faithful unless the backend computes real windows."
         )
 
@@ -215,7 +152,7 @@ def classify_image(
     if request.no_accel:
         try:
             import via2_accel_wrapper
-            via2_accel_wrapper._available = False
+            via2_accel_wrapper.disable()
             print("[via2_app] C accelerator disabled (--no-accel)")
         except ImportError:
             pass
@@ -244,7 +181,6 @@ def classify_image(
         preload_thread.start()
     timings["setup_s"] = time.monotonic() - start
 
-    import via2_preprocess
     start = time.monotonic()
     image_tensor = via2_preprocess.image_to_tensor(
         image,
@@ -259,11 +195,8 @@ def classify_image(
         image_tensor=image_tensor,
         state=state,
         trace_path=trace,
-        patch_precision=(
-            "exact"
-            if request.verify and request.patch_precision is None
-            else request.patch_precision
-        ),
+        slim_trace_path=slim_trace,
+        patch_precision=request.patch_precision,
     )
     timings["patch_embed_s"] = time.monotonic() - start
     timings["preprocess_s"] = timings["image_s"] + timings["patch_embed_s"]
@@ -284,6 +217,7 @@ def classify_image(
         mode=request.boundary_mode,
         vector_root=vector_root,
         trace_path=trace,
+        slim_trace_path=slim_trace,
         state=state,
         reference_root=reference_root,
         apply_fixups=False,
@@ -349,6 +283,8 @@ def classify_image(
             "image_size": profile.image_size,
             "stage0_shape": list(profile.stage0_shape),
             "final_shape": list(profile.final_shape),
+            "trace": str(trace),
+            "slim_trace": str(slim_trace) if slim_trace is not None else None,
         },
         "backend": backend.name,
         "image": str(image),
@@ -408,21 +344,10 @@ def _add_classify_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--profile", choices=profile_names(), default="cifar10")
     parser.add_argument(
         "--backend",
-        choices=("command", "mock", "golden", "local"),
-        default="command",
-        help="Use command/port for real FPGA runs. mock/golden are protocol checks only. local runs directly on the Zedboard.",
+        choices=("local", "golden"),
+        default="local",
+        help="Use the local /dev/mem Zedboard backend. golden is a PC-only smoke backend.",
     )
-    parser.add_argument("--port", help="UART port for the default Zedboard runner.")
-    parser.add_argument(
-        "--board-command",
-        help="Custom command backend runner prefix; overrides --port.",
-    )
-    parser.add_argument("--response-timeout", type=float, default=600.0)
-    parser.add_argument("--write-timeout", type=float, default=300.0)
-    parser.add_argument("--chunk-size", type=int, default=1024)
-    parser.add_argument("--board-session-dir", type=Path)
-    parser.add_argument("--keep-board-payloads", action="store_true")
-    parser.add_argument("--board-timeout", type=float, default=3600.0)
     parser.add_argument("--progress-every", type=int, default=0)
     parser.add_argument("--topk", type=int, default=5)
     parser.add_argument("--labels", type=Path)
@@ -430,6 +355,7 @@ def _add_classify_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--reference-root", type=Path)
     parser.add_argument("--checkpoint", type=Path)
     parser.add_argument("--trace", type=Path)
+    parser.add_argument("--slim-trace", type=Path)
     parser.add_argument("--output-final", type=Path)
     parser.add_argument("--json-out", type=Path)
     parser.add_argument(
@@ -442,7 +368,6 @@ def _add_classify_args(parser: argparse.ArgumentParser) -> None:
             "runs 2..N when N > 1."
         ),
     )
-    parser.add_argument("--mock-mmap", action="store_true", help="Use mock memory mapping for local testing")
     parser.add_argument("--boundary-mode", choices=("torch", "expected"), default="torch",
                         help="'torch' computes boundaries with numpy/C. 'expected' reads golden vectors from disk.")
     parser.add_argument(
@@ -455,10 +380,10 @@ def _add_classify_args(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument(
         "--patch-precision",
-        choices=("exact", "fast"),
+        choices=("exact",),
         help=(
-            "Use exact double-precision PatchEmbed quantization or faster "
-            "float32 PatchEmbed. Can also be set with VIA2_PATCH_PRECISION."
+            "PatchEmbed precision mode. Only exact is supported in the "
+            "verified runtime path."
         ),
     )
     parser.add_argument("--verify", action="store_true",
@@ -499,14 +424,6 @@ def main() -> int:
         image=args.image,
         profile_name=args.profile,
         backend=args.backend,
-        board_command=args.board_command,
-        port=args.port,
-        response_timeout=args.response_timeout,
-        write_timeout=args.write_timeout,
-        chunk_size=args.chunk_size,
-        board_session_dir=args.board_session_dir,
-        keep_board_payloads=args.keep_board_payloads,
-        board_timeout=args.board_timeout,
         progress_every=args.progress_every,
         topk=args.topk,
         labels=args.labels,
@@ -514,8 +431,8 @@ def main() -> int:
         reference_root=args.reference_root,
         checkpoint=args.checkpoint,
         trace=args.trace,
+        slim_trace=args.slim_trace,
         output_final=args.output_final,
-        mock_mmap=args.mock_mmap,
         boundary_mode=args.boundary_mode,
         boundary_precision=args.boundary_precision,
         patch_precision=args.patch_precision,
