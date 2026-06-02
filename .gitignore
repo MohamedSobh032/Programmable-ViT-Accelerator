@@ -38,9 +38,16 @@ accel_app
 
 # Ignore build artifacts
 build
+*.so
+*.so.1
+*.rar
+via2_block_payload.h
+via2_boundary*_payload.h
+via2_stage*_payload.h
 
 # Ignore log files and memory dumps
 *.mem
+*.bin
 *.txt
 *.json
 *.log
