@@ -24,9 +24,9 @@ Before you can create the project, you must have the PetaLinux tools installed o
    *(Note: resolving dependency hell may require tweaking this list based on your specific Ubuntu version).*
 3. **Run Installer:** Create an installation directory and run the installer as a standard user (do not use `sudo` for this step):
    ```bash
-   mkdir -p ~/petalinux/2025.2
+   mkdir -p ~/petalinux
    chmod +x petalinux-v2025.2-final-installer.run
-   ./petalinux-v2025.2-final-installer.run
+   ./petalinux-v2025.2-final-installer.run --dir ~/petalinux
    ```
 4. Accept all the license agreements when prompted.
 
@@ -54,19 +54,24 @@ Initialize the base PetaLinux project and link it to your exported hardware desc
 
 ### Step 2: Root Filesystem Configuration
 To run our application natively on the board, Python and its core math/image processing libraries must be baked directly into the OS.
-
-1. Launch the RootFS configuration menu:
+To run our application natively on the board, Python and its core math/image processing libraries must be baked directly into the OS. Because these specific packages do not appear in the configuration menu by default, we must inject them manually.
+1. Open your project's user rootfs configuration file:
+   `project-spec/meta-user/conf/user-rootfsconfig`
+2. Add the following lines to the bottom of the file:
+   ```text
+   CONFIG_python3
+   CONFIG_python3-numpy
+   CONFIG_python3-pillow
+   CONFIG_openssh
+   CONFIG_packagegroup-core-buildessential
+   CONFIG_libgomp
+   CONFIG_libgomp-dev
+   ```
+3. Now, launch the RootFS configuration menu:
    ```bash
    petalinux-config -c rootfs
    ```
-2. Navigate to **Filesystem Packages -> misc -> python3**.
-3. Enable the following packages:
-   - `python3`
-   - `python3-numpy`
-   - `python3-pillow` (or `python3-imaging`)
-   - `packagegroup-core-buildessential` (Provides `gcc`, `g++`, `make`, etc. for native compilation on the board)
-   - `libgomp` and `libgomp-dev` (Provides OpenMP multiprocessing support)
-4. (Optional but recommended) Enable `openssh` so you can connect to the board over the network instead of relying on the serial console.
+4. Navigate to **user packages** and enable all the packages you just added (they will now appear with `[*]` boxes).
 5. Save and exit the configuration.
 
 ### Step 3: Device Tree Modifications & Memory Safety
@@ -74,13 +79,31 @@ To safely expose the FPGA to Python via memory-mapped I/O, the device tree must 
 
 1. Open the user device tree file:
    `project-spec/meta-user/recipes-bsp/device-tree/files/system-user.dtsi`
-2. **Expose AXI Registers:** Bind the AXI-Lite control registers (`system_top_0`) to the `generic-uio` driver. This prompts Linux to create the `/dev/uio0` device node, exposing the registers to Python.
-3. **Reserve DDR Memory:** Cordon off a 16MB block of DDR RAM for the FPGA input/output buffers. 
+2. Paste the following configuration at the bottom of the file to reserve 16MB of RAM and bind the AXI registers to the UIO driver:
+   ```dts
+   / {
+       reserved-memory {
+           #address-cells = <1>;
+           #size-cells = <1>;
+           ranges;
+   
+           fpga_buffer: fpga_buffer@1e000000 {
+               /* Reserve 16MB at 0x1E000000 */
+               no-map;
+               reg = <0x1e000000 0x1000000>;
+           };
+       };
+   };
+   
+   /* Bind AXI-Lite registers to the userspace I/O driver */
+   &system_top_0 {
+       compatible = "generic-uio";
+   };
+   ```
 
 > [!WARNING]
 > **Bootloader Conflict** The U-Boot bootloader is hardcoded to load the Linux kernel (`image.ub`) at that `0x10000000`. U-Boot detected the reservation and halted the boot process with the error: `** Reading file would overwrite reserved memory **`.
-> 
-> **The Fix:** Ensure the reserved block is mapped to **`0x1E000000`**. This places our 16MB buffer safely near the top of the board's 512MB RAM, completely avoiding the kernel load area.
+> **The Fix:** Ensure the reserved block is mapped to **`0x1E000000`** as shown above. This places our 16MB buffer safely near the top of the board's 512MB RAM, completely avoiding the kernel load area.
 
 ### Step 4: Backend Autostart Integration (Optional)
 To have the `via2-backend` daemon automatically launch on boot, you must bake an initialization script into the OS (because the `minimal` root filesystem runs entirely from RAM and is wiped on every reboot).
