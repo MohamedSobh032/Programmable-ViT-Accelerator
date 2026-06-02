@@ -143,18 +143,18 @@ module controller_core #(
     assign ctrl_requant_slot_active[0] = ctrl_requant_slot_valid[0] && (ctrl_requant_slot0_phase == state);
     assign ctrl_requant_slot_active[1] = ctrl_requant_slot_valid[1] && (ctrl_requant_slot1_phase == state);
 
-    assign cfg_num_heads_eff = (cfg_num_heads == '0) ? DIM_WIDTH'(1) : cfg_num_heads;
-    assign cfg_head_dim_eff  = (cfg_head_dim  == '0) ? cfg_C         : cfg_head_dim;
-    assign last_head         = ((active_head_id + DIM_WIDTH'(1)) >= cfg_num_heads_eff);
-    assign ps_query_m_base = ctrl_nl_in_row & ~PS_SA_DIM_MASK;
-    assign ps_query_local_row = ctrl_nl_in_row & PS_SA_DIM_MASK;
+    assign cfg_num_heads_eff       = (cfg_num_heads == '0) ? DIM_WIDTH'(1) : cfg_num_heads;
+    assign cfg_head_dim_eff        = (cfg_head_dim  == '0) ? cfg_C         : cfg_head_dim;
+    assign last_head               = ((active_head_id + DIM_WIDTH'(1)) >= cfg_num_heads_eff);
+    assign ps_query_m_base         = ctrl_nl_in_row & ~PS_SA_DIM_MASK;
+    assign ps_query_local_row      = ctrl_nl_in_row & PS_SA_DIM_MASK;
     assign ps_score_write_last_row = ((ps_score_write_m_base_q + ps_score_write_local_row_q + DIM_WIDTH'(1)) >= cfg_M)
-                                  || (ps_score_write_local_row_q == PS_SA_DIM_MASK);
+                                   || (ps_score_write_local_row_q == PS_SA_DIM_MASK);
     assign softmax_score_available = (state == P_S) && ((ps_query_m_base < ps_score_write_m_base_q)
                                    || ((ps_query_m_base == ps_score_write_m_base_q)
-                                    && ((ctrl_nl_in_col < ps_score_write_col_q)
-                                     || ((ctrl_nl_in_col == ps_score_write_col_q)
-                                      && (ps_query_local_row < ps_score_write_local_row_q)))));
+                                   && ((ctrl_nl_in_col < ps_score_write_col_q)
+                                   || ((ctrl_nl_in_col == ps_score_write_col_q)
+                                   && (ps_query_local_row < ps_score_write_local_row_q)))));
 
     always_ff @(posedge clk) begin
         if (!rst_n || soft_reset || phase_change) begin

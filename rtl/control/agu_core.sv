@@ -9,7 +9,6 @@
     parameter int SA_DIM         = 16,
     parameter int AB_ROW_STRIDE  = SA_DIM,
 
-    // ---- Memory map ---- //
     // Feature Map Input Buffer : holds the original input X
     parameter int FMIB_X_BASE    = 0,
 

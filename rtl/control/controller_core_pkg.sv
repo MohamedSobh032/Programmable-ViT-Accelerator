@@ -32,10 +32,7 @@ package controller_core_pkg;
 
     // LN DMA is logically requested for NORM1, but the post-PROJ load must use
     // a distinct tag so prefetch completion is not confused with the initial LN.
-    function automatic phase_id_t resolve_ln_dma_phase(
-        input logic [3:0] origin_phase,
-        input logic [3:0] requested_phase
-    );
+    function automatic phase_id_t resolve_ln_dma_phase(input logic [3:0] origin_phase, input logic [3:0] requested_phase);
         if ((origin_phase == P_PROJ) && (requested_phase == P_NORM1)) begin
             resolve_ln_dma_phase = P_NORM2;
         end else begin
@@ -44,14 +41,9 @@ package controller_core_pkg;
     endfunction
 
     function automatic logic is_sa_phase(input logic [3:0] phase);
-        is_sa_phase =  (phase == P_QKV_Q)
-                    || (phase == P_QKV_K)
-                    || (phase == P_QKV_V)
-                    || (phase == P_S)
-                    || (phase == P_V)
-                    || (phase == P_PROJ)
-                    || (phase == P_MLP_GEMM1)
-                    || (phase == P_MLP_GEMM2);
+        is_sa_phase =  (phase == P_QKV_Q) || (phase == P_QKV_K) || (phase == P_QKV_V)
+                    || (phase == P_S) || (phase == P_V) || (phase == P_PROJ)
+                    || (phase == P_MLP_GEMM1) || (phase == P_MLP_GEMM2);
     endfunction
 
     function automatic logic is_nl_phase(input logic [3:0] phase);
@@ -59,24 +51,17 @@ package controller_core_pkg;
     endfunction
 
     function automatic logic is_sa_writeback_phase(input logic [3:0] phase);
-        is_sa_writeback_phase =  (phase == P_QKV_Q)
-                              || (phase == P_QKV_K)
-                              || (phase == P_QKV_V)
-                              || (phase == P_V);
+        is_sa_writeback_phase =  (phase == P_QKV_Q) || (phase == P_QKV_K)
+                              || (phase == P_QKV_V) || (phase == P_V);
     endfunction
 
     function automatic logic is_sa_stream_nl_phase(input logic [3:0] phase);
-        is_sa_stream_nl_phase = is_sa_writeback_phase(phase)
-                              || (phase == P_MLP_GEMM1)
-                              || (phase == P_MLP_GEMM2);
+        is_sa_stream_nl_phase = is_sa_writeback_phase(phase) || (phase == P_MLP_GEMM1) || (phase == P_MLP_GEMM2);
     endfunction
 
     function automatic logic is_sa_direct_nl_phase(input logic [3:0] phase);
-        is_sa_direct_nl_phase =  (phase == P_QKV_Q)
-                              || (phase == P_QKV_K)
-                              || (phase == P_QKV_V)
-                              || (phase == P_MLP_GEMM1)
-                              || (phase == P_MLP_GEMM2);
+        is_sa_direct_nl_phase =  (phase == P_QKV_Q) || (phase == P_QKV_K) || (phase == P_QKV_V)
+                              || (phase == P_MLP_GEMM1) || (phase == P_MLP_GEMM2);
     endfunction
 
     function automatic logic uses_nl_counters(input logic [3:0] phase);
@@ -90,12 +75,8 @@ package controller_core_pkg;
     endfunction
 
     function automatic logic needs_wt_load(input logic [3:0] phase);
-        needs_wt_load =  (phase == P_QKV_Q)
-                      || (phase == P_QKV_K)
-                      || (phase == P_QKV_V)
-                      || (phase == P_PROJ)
-                      || (phase == P_MLP_GEMM1)
-                      || (phase == P_MLP_GEMM2);
+        needs_wt_load = (phase == P_QKV_Q) || (phase == P_QKV_K) || (phase == P_QKV_V)
+                      || (phase == P_PROJ) || (phase == P_MLP_GEMM1) || (phase == P_MLP_GEMM2);
     endfunction
 
     function automatic logic needs_fmib_load(input logic [3:0] phase);
@@ -111,12 +92,8 @@ package controller_core_pkg;
     endfunction
 
     function automatic logic needs_bias_load(input logic [3:0] phase);
-        needs_bias_load =  (phase == P_QKV_Q)
-                        || (phase == P_QKV_K)
-                        || (phase == P_QKV_V)
-                        || (phase == P_S)
-                        || (phase == P_PROJ)
-                        || (phase == P_MLP_GEMM1)
+        needs_bias_load =  (phase == P_QKV_Q) || (phase == P_QKV_K) || (phase == P_QKV_V)
+                        || (phase == P_S) || (phase == P_PROJ) || (phase == P_MLP_GEMM1)
                         || (phase == P_MLP_GEMM2);
     endfunction
 
@@ -131,11 +108,8 @@ package controller_core_pkg;
     // Only real phase exits should reload the NL tracker. Entering FMIB or
     // WRITEBACK must leave the existing stream profile untouched.
     function automatic logic clears_nl_tracker_on_exit(input logic [3:0] phase);
-        clears_nl_tracker_on_exit =  (phase == P_FMIB_LOAD)
-                                  || phase_waits_for_nl_drain(phase)
-                                  || (phase == P_PROJ)
-                                  || (phase == P_NORM1)
-                                  || (phase == P_DONE);
+        clears_nl_tracker_on_exit =  (phase == P_FMIB_LOAD) || phase_waits_for_nl_drain(phase)
+                                  || (phase == P_PROJ) || (phase == P_NORM1) || (phase == P_DONE);
     endfunction
 
 endpackage

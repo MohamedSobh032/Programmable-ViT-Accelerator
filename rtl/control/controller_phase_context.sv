@@ -75,42 +75,42 @@ module controller_phase_context #(
 
     // Classify the upcoming phase once so the launch contract reads as named
     // scheduler predicates instead of a flat wall of special cases.
-    assign next_is_sa_phase         = is_sa_phase(next_state);
-    assign next_needs_wt_load       = needs_wt_load(next_state);
-    assign next_needs_bias_load     = needs_bias_load(next_state);
-    assign next_needs_ln_load       = needs_ln_load(next_state);
-    assign next_needs_requant_load  = needs_requant_load(next_state);
-    assign state_needs_wt_load      = needs_wt_load(state);
-    assign state_needs_bias_load    = needs_bias_load(state);
-    assign state_needs_requant_load = needs_requant_load(state);
-    assign entering_sa_phase        = phase_change && next_is_sa_phase;
-    assign entering_wt_phase        = phase_change && next_needs_wt_load;
-    assign entering_bias_only_phase = phase_change && next_needs_bias_load && !next_needs_wt_load;
-    assign entering_ln_load_phase   = phase_change && next_needs_ln_load;
-    assign entering_norm1_from_fmib = phase_change && (next_state == P_NORM1) && (state == P_FMIB_LOAD);
-    assign entering_norm1_from_proj = phase_change && (next_state == P_NORM1) && (state == P_PROJ);
-    assign leaving_to_idle          = phase_change && (next_state == P_IDLE);
-    assign reset_head_tracking      = phase_change && (((state == P_NORM1) && (next_state == P_QKV_Q)) || ((state == P_QKV_V) && (next_state == P_S)) || (next_state == P_IDLE));
-    assign advance_head_tracking    = phase_change && (state == P_V) && (next_state == P_S);
-    assign entering_loaded_wt_phase = entering_wt_phase && wt_load_done && (wt_load_done_phase == next_state);
-    assign entering_loaded_bias_phase = entering_bias_only_phase && bias_load_done && (bias_load_done_phase == next_state);
-    assign current_wt_load_done     = wt_load_done && state_needs_wt_load;
-    assign current_bias_load_done   = bias_load_done && state_needs_bias_load && !state_needs_wt_load;
-    assign entering_ln_phase        = resolve_ln_dma_phase(state, next_state);
-    assign entering_loaded_ln_phase = entering_ln_load_phase && ((prefetched_ln_phase == entering_ln_phase)
-                                    || (ln_load_done && (ln_load_done_phase == entering_ln_phase)));
-    assign next_phase_requant_ready = !next_needs_requant_load || (requant_slot_valid[0] && (requant_slot0_phase == next_state)
-                                    && (requant_slot0_row_base == '0)) || (requant_slot_valid[1] && (requant_slot1_phase == next_state)
-                                    && (requant_slot1_row_base == '0)) || (requant_load_done && (requant_load_done_phase == next_state)
-                                    && (requant_load_done_row_base == '0));
-    assign current_requant_load_done = requant_load_done && state_needs_requant_load && (requant_load_done_row_base == '0);
+    assign next_is_sa_phase            = is_sa_phase(next_state);
+    assign next_needs_wt_load          = needs_wt_load(next_state);
+    assign next_needs_bias_load        = needs_bias_load(next_state);
+    assign next_needs_ln_load          = needs_ln_load(next_state);
+    assign next_needs_requant_load     = needs_requant_load(next_state);
+    assign state_needs_wt_load         = needs_wt_load(state);
+    assign state_needs_bias_load       = needs_bias_load(state);
+    assign state_needs_requant_load    = needs_requant_load(state);
+    assign entering_sa_phase           = phase_change && next_is_sa_phase;
+    assign entering_wt_phase           = phase_change && next_needs_wt_load;
+    assign entering_bias_only_phase    = phase_change && next_needs_bias_load && !next_needs_wt_load;
+    assign entering_ln_load_phase      = phase_change && next_needs_ln_load;
+    assign entering_norm1_from_fmib    = phase_change && (next_state == P_NORM1) && (state == P_FMIB_LOAD);
+    assign entering_norm1_from_proj    = phase_change && (next_state == P_NORM1) && (state == P_PROJ);
+    assign leaving_to_idle             = phase_change && (next_state == P_IDLE);
+    assign reset_head_tracking         = phase_change && (((state == P_NORM1) && (next_state == P_QKV_Q)) || ((state == P_QKV_V) && (next_state == P_S)) || (next_state == P_IDLE));
+    assign advance_head_tracking       = phase_change && (state == P_V) && (next_state == P_S);
+    assign entering_loaded_wt_phase    = entering_wt_phase && wt_load_done && (wt_load_done_phase == next_state);
+    assign entering_loaded_bias_phase  = entering_bias_only_phase && bias_load_done && (bias_load_done_phase == next_state);
+    assign current_wt_load_done        = wt_load_done && state_needs_wt_load;
+    assign current_bias_load_done      = bias_load_done && state_needs_bias_load && !state_needs_wt_load;
+    assign entering_ln_phase           = resolve_ln_dma_phase(state, next_state);
+    assign entering_loaded_ln_phase    = entering_ln_load_phase && ((prefetched_ln_phase == entering_ln_phase)
+                                       || (ln_load_done && (ln_load_done_phase == entering_ln_phase)));
+    assign next_phase_requant_ready    = !next_needs_requant_load || (requant_slot_valid[0] && (requant_slot0_phase == next_state)
+                                       && (requant_slot0_row_base == '0)) || (requant_slot_valid[1] && (requant_slot1_phase == next_state)
+                                       && (requant_slot1_row_base == '0)) || (requant_load_done && (requant_load_done_phase == next_state)
+                                       && (requant_load_done_row_base == '0));
+    assign current_requant_load_done   = requant_load_done && state_needs_requant_load && (requant_load_done_row_base == '0);
     assign current_phase_requant_ready = !state_needs_requant_load || (requant_slot_valid[0] && (requant_slot0_phase == state)
-                                      && (requant_slot0_row_base == '0)) || (requant_slot_valid[1] && (requant_slot1_phase == state)
-                                      && (requant_slot1_row_base == '0)) || current_requant_load_done;
-    assign next_phase_wt_ready      = !next_needs_wt_load || entering_loaded_wt_phase;
-    assign next_phase_bias_ready    = (!next_needs_bias_load || next_needs_wt_load) || entering_loaded_bias_phase;
-    assign current_phase_wt_ready   = !state_needs_wt_load || current_wt_load_done;
-    assign current_phase_bias_ready = (!state_needs_bias_load || state_needs_wt_load) || current_bias_load_done;
+                                       && (requant_slot0_row_base == '0)) || (requant_slot_valid[1] && (requant_slot1_phase == state)
+                                       && (requant_slot1_row_base == '0)) || current_requant_load_done;
+    assign next_phase_wt_ready         = !next_needs_wt_load || entering_loaded_wt_phase;
+    assign next_phase_bias_ready       = (!next_needs_bias_load || next_needs_wt_load) || entering_loaded_bias_phase;
+    assign current_phase_wt_ready      = !state_needs_wt_load || current_wt_load_done;
+    assign current_phase_bias_ready    = (!state_needs_bias_load || state_needs_wt_load) || current_bias_load_done;
 
     // SA start is intentionally a pure readiness pulse. The array must launch
     // in the same cycle that the final prerequisite DMA beat becomes visible.
@@ -122,7 +122,7 @@ module controller_phase_context #(
 
     // Softmax consumes its configuration at phase entry, before any score beat
     // can arrive, so keep this as a single-cycle phase-entry pulse.
-    assign ctrl_am_start_mat        = phase_change && (next_state == P_S);
+    assign ctrl_am_start_mat = phase_change && (next_state == P_S);
 
     // `sa_phase_done` remembers that the current SA phase has emitted its last
     // result beat; the phase FSM then combines it with downstream drain status.

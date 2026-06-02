@@ -12,7 +12,7 @@ module system_top_stage_node #(
     parameter int ACC_WIDTH        = 32,
     parameter int DIM_WIDTH        = 16,
     parameter int BIAS_WIDTH       = 32,
-    parameter int SA_DIM           = 16,
+    parameter int SA_DIM           = 8,
 
     parameter int M_MAX            = 49,
     parameter int C_MAX            = 768,
