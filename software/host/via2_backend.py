@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Small HTTP backend for the ViA2 application.
 
-The server is intentionally dependency-free for bring-up. It exposes a stable
-JSON API that the frontend can call while the underlying implementation remains
-the existing host-side FPGA orchestration.
+The server is intentionally dependency-free. It exposes a small JSON API that
+the frontend can call while the local Zedboard process owns FPGA orchestration.
 """
 
 from __future__ import annotations
@@ -46,24 +45,17 @@ class JobState:
 class BackendDefaults:
     profile: str
     backend: str
-    board_port: str | None
-    board_command: str | None
     vector_root: Path | None
     reference_root: Path | None
     checkpoint: Path | None
     trace: Path | None
+    slim_trace: Path | None
     labels: Path | None
-    response_timeout: float
-    write_timeout: float
-    board_timeout: float
-    chunk_size: int
-    keep_board_payloads: bool
     progress_every: int
     topk: int
     boundary_precision: str | None
     patch_precision: str | None
     quiet: bool
-    mock_mmap: bool
     upload_dir: Path
     static_dir: Path
 
@@ -85,12 +77,6 @@ def parse_int(value: Any, default: int) -> int:
     if value is None or value == "":
         return default
     return int(value)
-
-
-def parse_float(value: Any, default: float) -> float:
-    if value is None or value == "":
-        return default
-    return float(value)
 
 
 def parse_optional_path(value: Any, default: Path | None = None) -> Path | None:
@@ -177,6 +163,7 @@ def profile_to_json(name: str) -> dict[str, Any]:
     data["vector_root"] = str(profile.vector_root)
     data["checkpoint"] = str(profile.checkpoint)
     data["trace"] = str(profile.trace)
+    data["slim_trace"] = str(profile.slim_trace) if profile.slim_trace else None
     data["labels"] = list(profile.labels)
     data["num_classes"] = profile.num_classes
     return data
@@ -188,33 +175,21 @@ def request_from_defaults(
     fields: dict[str, Any] | None = None,
 ) -> via2_app.ClassifyRequest:
     fields = fields or {}
-    backend = str(fields.get("backend") or defaults.backend)
-    port = fields.get("port")
-    port_text = str(port) if port else defaults.board_port
-    board_command = fields.get("board_command") or defaults.board_command
 
     return via2_app.ClassifyRequest(
         image=image_path,
         profile_name=str(fields.get("profile") or defaults.profile),
-        backend=backend,
-        board_command=str(board_command) if board_command else None,
-        port=port_text,
+        backend=defaults.backend,
         vector_root=parse_optional_path(fields.get("vector_root"), defaults.vector_root),
         reference_root=parse_optional_path(
             fields.get("reference_root"), defaults.reference_root
         ),
         checkpoint=parse_optional_path(fields.get("checkpoint"), defaults.checkpoint),
         trace=parse_optional_path(fields.get("trace"), defaults.trace),
+        slim_trace=parse_optional_path(
+            fields.get("slim_trace"), defaults.slim_trace
+        ),
         labels=parse_optional_path(fields.get("labels"), defaults.labels),
-        response_timeout=parse_float(
-            fields.get("response_timeout"), defaults.response_timeout
-        ),
-        write_timeout=parse_float(fields.get("write_timeout"), defaults.write_timeout),
-        chunk_size=parse_int(fields.get("chunk_size"), defaults.chunk_size),
-        keep_board_payloads=parse_bool(
-            fields.get("keep_board_payloads"), defaults.keep_board_payloads
-        ),
-        board_timeout=parse_float(fields.get("board_timeout"), defaults.board_timeout),
         progress_every=parse_int(fields.get("progress_every"), defaults.progress_every),
         topk=parse_int(fields.get("topk"), defaults.topk),
         boundary_precision=(
@@ -228,7 +203,6 @@ def request_from_defaults(
             else defaults.patch_precision
         ),
         quiet=parse_bool(fields.get("quiet"), defaults.quiet),
-        mock_mmap=parse_bool(fields.get("mock_mmap"), defaults.mock_mmap),
     )
 
 
@@ -331,7 +305,6 @@ class Via2Handler(BaseHTTPRequestHandler):
                 {
                     "status": "ok",
                     "backend": self.server.defaults.backend,
-                    "board_port": self.server.defaults.board_port,
                     "warmed": self.server.warmed,
                     "warmup": self.server.warmup_result,
                     "warmup_error": self.server.warmup_error,
@@ -492,25 +465,18 @@ def main() -> int:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--profile", choices=profile_names(), default="cifar10")
-    parser.add_argument("--backend", choices=("command", "mock", "golden", "local"), default="command")
-    parser.add_argument("--board-port", help="Default UART port for command backend.")
-    parser.add_argument("--board-command")
+    parser.add_argument("--backend", choices=("local",), default="local")
     parser.add_argument("--vector-root", type=Path)
     parser.add_argument("--reference-root", type=Path)
     parser.add_argument("--checkpoint", type=Path)
     parser.add_argument("--trace", type=Path)
+    parser.add_argument("--slim-trace", type=Path)
     parser.add_argument("--labels", type=Path)
-    parser.add_argument("--response-timeout", type=float, default=600.0)
-    parser.add_argument("--write-timeout", type=float, default=300.0)
-    parser.add_argument("--board-timeout", type=float, default=3600.0)
-    parser.add_argument("--chunk-size", type=int, default=1024)
-    parser.add_argument("--keep-board-payloads", action="store_true")
     parser.add_argument("--progress-every", type=int, default=0)
     parser.add_argument("--topk", type=int, default=5)
     parser.add_argument("--boundary-precision", choices=("exact", "fast"), default="fast")
-    parser.add_argument("--patch-precision", choices=("exact", "fast"), default="exact")
+    parser.add_argument("--patch-precision", choices=("exact",), default="exact")
     parser.add_argument("--quiet", action="store_true")
-    parser.add_argument("--mock-mmap", action="store_true")
     parser.add_argument(
         "--warmup-image",
         type=Path,
@@ -523,24 +489,17 @@ def main() -> int:
     defaults = BackendDefaults(
         profile=args.profile,
         backend=args.backend,
-        board_port=args.board_port,
-        board_command=args.board_command,
         vector_root=args.vector_root,
         reference_root=args.reference_root,
         checkpoint=args.checkpoint,
         trace=args.trace,
+        slim_trace=args.slim_trace,
         labels=args.labels,
-        response_timeout=args.response_timeout,
-        write_timeout=args.write_timeout,
-        board_timeout=args.board_timeout,
-        chunk_size=args.chunk_size,
-        keep_board_payloads=args.keep_board_payloads,
         progress_every=args.progress_every,
         topk=args.topk,
         boundary_precision=args.boundary_precision,
         patch_precision=args.patch_precision,
         quiet=args.quiet,
-        mock_mmap=args.mock_mmap,
         upload_dir=args.upload_dir,
         static_dir=args.static_dir,
     )
@@ -550,7 +509,7 @@ def main() -> int:
     print(f"[via2_backend] listening on http://{args.host}:{args.port}")
     print(
         "[via2_backend] defaults "
-        f"profile={args.profile} backend={args.backend} board_port={args.board_port} "
+        f"profile={args.profile} backend={args.backend} "
         f"boundary={args.boundary_precision} patch={args.patch_precision} "
         f"quiet={args.quiet} warmed={server.warmed}"
     )

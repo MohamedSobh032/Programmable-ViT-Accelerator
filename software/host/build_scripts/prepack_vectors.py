@@ -31,8 +31,8 @@ import sys
 import time
 from pathlib import Path
 
-# Add the host directory to the path so we can import payload helpers
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+HOST_DIR = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(HOST_DIR))
 
 import via2_payload_pack as payload_pack
 import via2_payload_helper as payload_h

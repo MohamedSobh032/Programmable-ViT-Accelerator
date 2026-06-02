@@ -4,7 +4,9 @@
 import numpy as np
 from pathlib import Path
 
-npz_path = Path("sw_simulation_final/swin_cifar10_best.npz")
+ROOT = Path(__file__).resolve().parents[3]
+
+npz_path = ROOT / "sw_simulation_final" / "swin_cifar10_best.npz"
 data = np.load(str(npz_path), allow_pickle=False)
 
 # Only keys actually accessed by Python host code:
@@ -42,7 +44,7 @@ for key in NEEDED_KEYS:
     else:
         print(f"  {key:55s}  *** MISSING ***")
 
-slim_path = Path("sw_simulation_final/swin_cifar10_slim.npz")
+slim_path = ROOT / "sw_simulation_final" / "swin_cifar10_slim.npz"
 np.savez(str(slim_path), **slim)
 disk_size = slim_path.stat().st_size
 

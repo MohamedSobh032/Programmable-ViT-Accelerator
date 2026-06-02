@@ -5,21 +5,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-
-
-CIFAR10_LABELS = (
-    "airplane",
-    "automobile",
-    "bird",
-    "cat",
-    "deer",
-    "dog",
-    "frog",
-    "horse",
-    "ship",
-    "truck",
-)
-
+from via2_labels import CIFAR10_LABELS
 
 @dataclass(frozen=True)
 class ModelProfile:
@@ -34,6 +20,7 @@ class ModelProfile:
     image_size: int = 224
     stage0_shape: tuple[int, int, int] = (56, 56, 96)
     final_shape: tuple[int, int, int] = (7, 7, 768)
+    slim_trace: Path | None = None
 
     @property
     def num_classes(self) -> int:
@@ -47,6 +34,7 @@ PROFILES = {
         vector_root=Path("software_verifications") / "top" / "full_swin_packed",
         checkpoint=Path("sw_simulation_final") / "swin_cifar10_slim.npz",
         trace=Path("sw_simulation_final") / "quant_trace.json",
+        slim_trace=Path("sw_simulation_final") / "quant_trace_slim.json",
         labels=CIFAR10_LABELS,
         mean=(0.4914, 0.4822, 0.4465),
         std=(0.2470, 0.2435, 0.2616),

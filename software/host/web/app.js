@@ -8,9 +8,6 @@ const els = {
   pathPane: document.getElementById("pathPane"),
   imageFile: document.getElementById("imageFile"),
   imagePath: document.getElementById("imagePath"),
-  backendSelect: document.getElementById("backendSelect"),
-  portInput: document.getElementById("portInput"),
-  keepPayloads: document.getElementById("keepPayloads"),
   previewImage: document.getElementById("previewImage"),
   previewBox: document.querySelector(".preview-box"),
   runButton: document.getElementById("runButton"),
@@ -28,6 +25,8 @@ const els = {
 };
 
 let objectUrl = null;
+const JOB_POLL_DELAY_MS = 2200;
+const QUEUE_POLL_DELAY_MS = 500;
 
 function logMessage(text) {
   els.messageLog.textContent = text;
@@ -151,8 +150,8 @@ async function loadStatus() {
     if (!response.ok) {
       throw new Error(data.error || response.statusText);
     }
-    const port = data.board_port ? `, ${data.board_port}` : "";
-    els.backendStatus.textContent = `Backend ready: ${data.backend}${port}`;
+    const warm = data.warmed ? ", warmed" : "";
+    els.backendStatus.textContent = `Backend ready: ${data.backend}${warm}`;
   } catch (error) {
     els.backendStatus.textContent = `Backend unavailable: ${error.message}`;
   }
@@ -177,9 +176,6 @@ function buildRequestBody() {
   const mode = selectedSourceMode();
   const profile = els.profileSelect.value;
   const topk = els.topkInput.value || "5";
-  const backend = els.backendSelect.value;
-  const port = els.portInput.value.trim();
-  const keep = els.keepPayloads.checked ? "true" : "";
 
   if (mode === "upload") {
     const file = els.imageFile.files[0];
@@ -190,9 +186,6 @@ function buildRequestBody() {
     body.set("image", file);
     body.set("profile", profile);
     body.set("topk", topk);
-    if (backend) body.set("backend", backend);
-    if (port) body.set("port", port);
-    if (keep) body.set("keep_board_payloads", keep);
     return { body };
   }
 
@@ -205,9 +198,6 @@ function buildRequestBody() {
     profile,
     topk: Number(topk),
   };
-  if (backend) payload.backend = backend;
-  if (port) payload.port = port;
-  if (keep) payload.keep_board_payloads = true;
   return {
     body: JSON.stringify(payload),
     headers: { "Content-Type": "application/json" },
@@ -219,7 +209,7 @@ async function submitRun(event) {
   setRunState("running", "Submitting job...");
   els.runButton.disabled = true;
   els.progressContainer.classList.add("is-hidden");
-  logMessage("Job submitted. FPGA UART runs can take a while.");
+  logMessage("Job submitted. Inference is running.");
 
   try {
     const request = buildRequestBody();
@@ -232,7 +222,7 @@ async function submitRun(event) {
       throw new Error(data.error || response.statusText);
     }
     
-    pollJob(data.job_id);
+    setTimeout(() => pollJob(data.job_id), JOB_POLL_DELAY_MS);
   } catch (error) {
     setRunState("error", "Failed");
     logMessage(error.message);
@@ -250,7 +240,7 @@ async function pollJob(jobId) {
     
     if (data.status === "queued") {
       setRunState("running", `Queued (Position: ${data.position})`);
-      setTimeout(() => pollJob(jobId), 1000);
+      setTimeout(() => pollJob(jobId), QUEUE_POLL_DELAY_MS);
     } else if (data.status === "running") {
       setRunState("running", "Running inference");
       els.progressContainer.classList.remove("is-hidden");
@@ -259,7 +249,7 @@ async function pollJob(jobId) {
         const p = data.progress;
         els.progressText.textContent = `Stage ${p.stage} Block ${p.block} - Window ${p.window}/${p.last_window} (${p.elapsed.toFixed(1)}s)`;
       }
-      setTimeout(() => pollJob(jobId), 1000);
+      setTimeout(() => pollJob(jobId), JOB_POLL_DELAY_MS);
     } else if (data.status === "completed") {
       els.progressContainer.classList.add("is-hidden");
       renderResult(data.result);

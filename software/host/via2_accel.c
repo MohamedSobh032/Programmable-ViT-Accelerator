@@ -359,115 +359,6 @@ static void matmul_at_wt(
     }
 }
 
-static void matmul_at_wt_4x2(
-    const float *A, int M, int K,
-    const float *W, int N,
-    float *C)
-{
-#if USE_NEON
-    if ((K & 3) == 0) {
-        int groups = M / 4;
-#ifdef _OPENMP
-        #pragma omp parallel for schedule(static)
-#endif
-        for (int group = 0; group < groups; group++) {
-            int m = group * 4;
-            const float *a0_row = A + (m + 0) * K;
-            const float *a1_row = A + (m + 1) * K;
-            const float *a2_row = A + (m + 2) * K;
-            const float *a3_row = A + (m + 3) * K;
-            float *c0_row = C + (m + 0) * N;
-            float *c1_row = C + (m + 1) * N;
-            float *c2_row = C + (m + 2) * N;
-            float *c3_row = C + (m + 3) * N;
-            int n = 0;
-
-            for (; n + 1 < N; n += 2) {
-                float32x4_t acc00 = vdupq_n_f32(0.0f);
-                float32x4_t acc01 = vdupq_n_f32(0.0f);
-                float32x4_t acc10 = vdupq_n_f32(0.0f);
-                float32x4_t acc11 = vdupq_n_f32(0.0f);
-                float32x4_t acc20 = vdupq_n_f32(0.0f);
-                float32x4_t acc21 = vdupq_n_f32(0.0f);
-                float32x4_t acc30 = vdupq_n_f32(0.0f);
-                float32x4_t acc31 = vdupq_n_f32(0.0f);
-                const float *w0 = W + (n + 0) * K;
-                const float *w1 = W + (n + 1) * K;
-
-                for (int k = 0; k < K; k += 4) {
-                    float32x4_t a0 = vld1q_f32(a0_row + k);
-                    float32x4_t a1 = vld1q_f32(a1_row + k);
-                    float32x4_t a2 = vld1q_f32(a2_row + k);
-                    float32x4_t a3 = vld1q_f32(a3_row + k);
-                    float32x4_t w_vec;
-
-                    w_vec = vld1q_f32(w0 + k);
-                    acc00 = vmlaq_f32(acc00, a0, w_vec);
-                    acc10 = vmlaq_f32(acc10, a1, w_vec);
-                    acc20 = vmlaq_f32(acc20, a2, w_vec);
-                    acc30 = vmlaq_f32(acc30, a3, w_vec);
-
-                    w_vec = vld1q_f32(w1 + k);
-                    acc01 = vmlaq_f32(acc01, a0, w_vec);
-                    acc11 = vmlaq_f32(acc11, a1, w_vec);
-                    acc21 = vmlaq_f32(acc21, a2, w_vec);
-                    acc31 = vmlaq_f32(acc31, a3, w_vec);
-                }
-
-                c0_row[n + 0] = hsum_f32x4(acc00);
-                c0_row[n + 1] = hsum_f32x4(acc01);
-                c1_row[n + 0] = hsum_f32x4(acc10);
-                c1_row[n + 1] = hsum_f32x4(acc11);
-                c2_row[n + 0] = hsum_f32x4(acc20);
-                c2_row[n + 1] = hsum_f32x4(acc21);
-                c3_row[n + 0] = hsum_f32x4(acc30);
-                c3_row[n + 1] = hsum_f32x4(acc31);
-            }
-
-            for (; n < N; n++) {
-                float32x4_t acc0 = vdupq_n_f32(0.0f);
-                float32x4_t acc1 = vdupq_n_f32(0.0f);
-                float32x4_t acc2 = vdupq_n_f32(0.0f);
-                float32x4_t acc3 = vdupq_n_f32(0.0f);
-                const float *w_row = W + n * K;
-                for (int k = 0; k < K; k += 4) {
-                    float32x4_t w_vec = vld1q_f32(w_row + k);
-                    acc0 = vmlaq_f32(acc0, vld1q_f32(a0_row + k), w_vec);
-                    acc1 = vmlaq_f32(acc1, vld1q_f32(a1_row + k), w_vec);
-                    acc2 = vmlaq_f32(acc2, vld1q_f32(a2_row + k), w_vec);
-                    acc3 = vmlaq_f32(acc3, vld1q_f32(a3_row + k), w_vec);
-                }
-                c0_row[n] = hsum_f32x4(acc0);
-                c1_row[n] = hsum_f32x4(acc1);
-                c2_row[n] = hsum_f32x4(acc2);
-                c3_row[n] = hsum_f32x4(acc3);
-            }
-        }
-
-        int tail = groups * 4;
-        if (tail < M)
-            matmul_at_wt(A + tail * K, M - tail, K, W, N, C + tail * N);
-        return;
-    }
-#endif
-    matmul_at_wt(A, M, K, W, N, C);
-}
-
-static int use_boundary_matmul_4x2(void) {
-    static int cached = -1;
-    if (cached < 0) {
-        const char *value = getenv("VIA2_BOUNDARY_MATMUL_4X2");
-        cached = value && (
-            strcmp(value, "1") == 0 ||
-            strcmp(value, "true") == 0 ||
-            strcmp(value, "True") == 0 ||
-            strcmp(value, "yes") == 0 ||
-            strcmp(value, "on") == 0
-        );
-    }
-    return cached;
-}
-
 static int profile_boundary(void) {
     static int cached = -1;
     if (cached < 0) {
@@ -641,10 +532,7 @@ void via2_boundary_transition(
 
     /* Step 4: Linear — float32 NEON matmul (speed-critical) */
     float *out_f = (float *)malloc(M * out_c * sizeof(float));
-    if (use_boundary_matmul_4x2())
-        matmul_at_wt_4x2(merged_f, M, cat_c, reduction_w, out_c, out_f);
-    else
-        matmul_at_wt(merged_f, M, cat_c, reduction_w, out_c, out_f);
+    matmul_at_wt(merged_f, M, cat_c, reduction_w, out_c, out_f);
     free(merged_f);
 
     /* Step 5: Requantize in float64 (precision-critical) */
@@ -712,10 +600,7 @@ void via2_boundary_transition_fast(
     uint64_t t_ln = do_profile ? monotonic_us() : 0;
 
     float *out_f = (float *)malloc(M * out_c * sizeof(float));
-    if (use_boundary_matmul_4x2())
-        matmul_at_wt_4x2(merged_f, M, cat_c, reduction_w, out_c, out_f);
-    else
-        matmul_at_wt(merged_f, M, cat_c, reduction_w, out_c, out_f);
+    matmul_at_wt(merged_f, M, cat_c, reduction_w, out_c, out_f);
     free(merged_f);
     uint64_t t_matmul = do_profile ? monotonic_us() : 0;
 
@@ -845,73 +730,6 @@ void via2_patch_embed(
     }
 
     free(x_d);
-}
-
-void via2_patch_embed_fast(
-    const float *image,         /* (c_in, img_h, img_w) CHW */
-    int img_h, int img_w, int c_in,
-    int patch_size, int embed_dim,
-    const float *weight,        /* (embed_dim, c_in*P*P) row-major */
-    const float *bias,          /* (embed_dim,) */
-    const float *norm_weight,   /* (embed_dim,) */
-    const float *norm_bias,     /* (embed_dim,) */
-    float scale, int zp,
-    uint8_t *output)            /* (h_out*w_out*embed_dim) unsigned bytes */
-{
-    int h_out = img_h / patch_size;
-    int w_out = img_w / patch_size;
-    int M = h_out * w_out;
-    int K = c_in * patch_size * patch_size;
-
-    float *patches = (float *)malloc(M * K * sizeof(float));
-
-#ifdef _OPENMP
-    #pragma omp parallel for collapse(2) schedule(static)
-#endif
-    for (int ph = 0; ph < h_out; ph++) {
-        for (int pw = 0; pw < w_out; pw++) {
-            float *patch = patches + (ph * w_out + pw) * K;
-            for (int c = 0; c < c_in; c++) {
-                for (int kh = 0; kh < patch_size; kh++) {
-                    for (int kw = 0; kw < patch_size; kw++) {
-                        int src_h = ph * patch_size + kh;
-                        int src_w = pw * patch_size + kw;
-                        patch[c * patch_size * patch_size + kh * patch_size + kw] =
-                            image[c * img_h * img_w + src_h * img_w + src_w];
-                    }
-                }
-            }
-        }
-    }
-
-    float *x_f = (float *)malloc(M * embed_dim * sizeof(float));
-    matmul_at_wt(patches, M, K, weight, embed_dim, x_f);
-    free(patches);
-
-#ifdef _OPENMP
-    #pragma omp parallel for schedule(static)
-#endif
-    for (int m = 0; m < M; m++) {
-        for (int n = 0; n < embed_dim; n++) {
-            x_f[m * embed_dim + n] += bias[n];
-        }
-    }
-
-    layer_norm(x_f, M, embed_dim, norm_weight, norm_bias);
-
-    float inv_scale = 1.0f / scale;
-    int total = M * embed_dim;
-#ifdef _OPENMP
-    #pragma omp parallel for schedule(static)
-#endif
-    for (int i = 0; i < total; i++) {
-        int q = (int)rintf(x_f[i] * inv_scale) + zp;
-        if (q < -128) q = -128;
-        if (q >  127) q =  127;
-        output[i] = (uint8_t)(int8_t)q;
-    }
-
-    free(x_f);
 }
 
 /* ------------------------------------------------------------------ */

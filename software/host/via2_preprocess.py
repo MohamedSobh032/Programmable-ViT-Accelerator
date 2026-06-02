@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 from pathlib import Path
 from typing import Any
 
@@ -41,8 +40,6 @@ def write_mem_bytes(path: Path, data: bytes) -> None:
 
 
 def load_checkpoint_state(path: Path) -> dict[str, Any]:
-    import numpy as np
-
     npz_path = path.with_suffix(".npz")
     if not npz_path.exists():
         raise FileNotFoundError(
@@ -111,14 +108,22 @@ def trace_input_tensor(trace_path: Path = DEFAULT_TRACE):
     return np.array(val, dtype=np.float32)
 
 
-def stage0_quant_params(trace_path: Path = DEFAULT_TRACE) -> tuple[float, int]:
-    cache_key = str(trace_path.resolve())
+def _quant_trace_source(trace_path: Path, slim_trace_path: Path | None = None) -> Path:
+    if slim_trace_path is not None and slim_trace_path.exists():
+        return slim_trace_path
+    return trace_path
+
+
+def stage0_quant_params(
+    trace_path: Path = DEFAULT_TRACE,
+    slim_trace_path: Path | None = None,
+) -> tuple[float, int]:
+    src = _quant_trace_source(trace_path, slim_trace_path)
+    cache_key = str(src.resolve())
     cached = _stage0_quant_cache.get(cache_key)
     if cached is not None:
         return cached
 
-    slim_path = trace_path.with_name("quant_trace_slim.json")
-    src = slim_path if slim_path.exists() else trace_path
     payload = json.loads(src.read_text())
     info = payload["trace"]["layers.0.blocks.0.norm1"]
     cached = (float(info["scale_in"]), int(info["zp_in"]))
@@ -152,16 +157,15 @@ def patch_embed_activation(
     image_tensor,
     state: dict[str, np.ndarray],
     trace_path: Path = DEFAULT_TRACE,
+    slim_trace_path: Path | None = None,
     use_accel: bool = True,
     patch_precision: str | None = None,
 ) -> bytes:
-    import numpy as np
-
     weight, bias, norm_weight, norm_bias = _patch_params(state)
-    scale, zero_point = stage0_quant_params(trace_path)
-    precision = (patch_precision or os.environ.get("VIA2_PATCH_PRECISION", "exact")).lower()
-    if precision not in {"exact", "fast"}:
-        raise ValueError(f"Unknown patch precision: {precision}")
+    scale, zero_point = stage0_quant_params(trace_path, slim_trace_path)
+    precision = (patch_precision or "exact").lower()
+    if precision != "exact":
+        raise ValueError(f"Unsupported patch precision: {precision}; use exact")
 
     # Use C+NEON accelerator when available (~2x faster than numpy)
     # Note: may produce 1-2 off-by-1 vs golden due to ARM float rounding
@@ -172,7 +176,6 @@ def patch_embed_activation(
                 return via2_accel_wrapper.patch_embed(
                     image_tensor, weight, bias, norm_weight, norm_bias,
                     scale, zero_point, PATCH_SIZE, EMBED_DIM,
-                    fast=precision == "fast",
                 )
         except ImportError:
             pass
@@ -222,6 +225,7 @@ def main() -> int:
     )
     parser.add_argument("--checkpoint", type=Path, default=DEFAULT_CHECKPOINT)
     parser.add_argument("--trace", type=Path, default=DEFAULT_TRACE)
+    parser.add_argument("--slim-trace", type=Path)
     parser.add_argument("--vector-root", type=Path, default=DEFAULT_VECTOR_ROOT)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
@@ -252,6 +256,7 @@ def main() -> int:
         image_tensor=image_tensor,
         state=state,
         trace_path=args.trace.resolve(),
+        slim_trace_path=args.slim_trace.resolve() if args.slim_trace else None,
     )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_bytes(activation)
