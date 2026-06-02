@@ -13,7 +13,7 @@
 // The control_register_file stores the values and provides a combinational
 // read port for PS readback.
 //
-// ── Register Map (32-bit, byte-addressed) ──────────────────────────────────
+// Register Map (32-bit, byte-addressed) 
 //
 //   Word  Offset  Name        Handling
 //   ----  ------  ----------  ------------------------------------------------
@@ -25,7 +25,7 @@
 //                                     [17:16]=MRU RRESP, [19:18]=MWU BRESP
 //   2-22  0x08+   Config      Forwarded → control_register_file
 //
-// ── AXI-Lite Protocol ─────────────────────────────────────────────────────
+// AXI-Lite Protocol 
 //
 //   Standard Xilinx-compatible AXI4-Lite slave. Supports 32-bit R/W.
 //   AWREADY / WREADY deassert after capture, reassert after B handshake.
@@ -39,41 +39,41 @@ module axilite_regs #(
     input  logic                        s_axi_aclk,
     input  logic                        s_axi_aresetn,
 
-    // ── AXI-Lite Write Address Channel ──────────────────────────────────────
+    // AXI-Lite Write Address Channel 
     input  logic [ADDR_WIDTH-1:0]       s_axi_awaddr,
     input  logic                        s_axi_awvalid,
     output logic                        s_axi_awready,
 
-    // ── AXI-Lite Write Data Channel ─────────────────────────────────────────
+    // AXI-Lite Write Data Channel 
     input  logic [DATA_WIDTH-1:0]       s_axi_wdata,
     input  logic [3:0]                  s_axi_wstrb,   // accepted but not used
     input  logic                        s_axi_wvalid,
     output logic                        s_axi_wready,
 
-    // ── AXI-Lite Write Response Channel ─────────────────────────────────────
+    // AXI-Lite Write Response Channel 
     output logic [1:0]                  s_axi_bresp,
     output logic                        s_axi_bvalid,
     input  logic                        s_axi_bready,
 
-    // ── AXI-Lite Read Address Channel ───────────────────────────────────────
+    // AXI-Lite Read Address Channel 
     input  logic [ADDR_WIDTH-1:0]       s_axi_araddr,
     input  logic                        s_axi_arvalid,
     output logic                        s_axi_arready,
 
-    // ── AXI-Lite Read Data Channel ──────────────────────────────────────────
+    // AXI-Lite Read Data Channel 
     output logic [DATA_WIDTH-1:0]       s_axi_rdata,
     output logic [1:0]                  s_axi_rresp,
     output logic                        s_axi_rvalid,
     input  logic                        s_axi_rready,
 
-    // ── Interface to Control Register File ──────────────────────────────────
+    // Interface to Control Register File 
     output logic                        cfg_wr_en,
     output logic [ADDR_WIDTH-1:0]       cfg_wr_addr,    // word index
     output logic [DATA_WIDTH-1:0]       cfg_wr_data,
     output logic [ADDR_WIDTH-1:0]       cfg_rd_addr,    // word index
     input  logic [DATA_WIDTH-1:0]       cfg_rd_data,    // combinational read
 
-    // ── Special Signals (CTRL / STATUS) ─────────────────────────────────────
+    // Special Signals (CTRL / STATUS) 
     output logic                        start_pulse,    // one-cycle pulse
     output logic                        soft_reset,     // one-cycle pulse
 
@@ -81,7 +81,7 @@ module axilite_regs #(
     input  logic                        done,           // one-cycle from ctrl
 
     // Sticky error inputs from MRU/MWU:
-    //   [1:0] = MRU RRESP, [3:2] = MWU BRESP
+    // [1:0] = MRU RRESP, [3:2] = MWU BRESP
     input  logic [3:0]                  err_in,
 
     // Level-sensitive interrupt (DONE_LATCH & IRQ_EN)

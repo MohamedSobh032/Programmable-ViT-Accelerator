@@ -5,7 +5,7 @@
 // mem_controller) and the compute domain (SA_DIM-wide INT8 row arrays in
 // processing_core's linearised BRAMs).
 //
-// ── MRU Unpacker (DMA → Compute) ───────────────────────────────────────────
+//  MRU Unpacker (DMA → Compute) 
 //
 //   The MRU delivers 128-bit beats sequentially. Each processing_core BRAM
 //   row is SA_DIM × 8 bits wide. When SA_DIM > 16, a single row spans
@@ -26,7 +26,7 @@
 //                            assembled into one (γ ‖ β) row)
 //     101 → requant parameter buffer (packed multiplier/shift/zp/dyadic rows)
 //
-// ── MWU Packer (Compute → DMA) ─────────────────────────────────────────────
+//  MWU Packer (Compute → DMA) 
 //
 //   The MWU reads 128-bit beats from the chip. The packer reads a full
 //   SA_DIM-wide row from the Activation Buffer (AB Port C via ab_out_data),
@@ -34,13 +34,13 @@
 //   A 1-cycle pipeline register (bir_q) aligns the beat-slice MUX with the
 //   synchronous BRAM read latency inside processing_core.
 //
-// ── LN Param Assembly ──────────────────────────────────────────────────────
+//  LN Param Assembly 
 //
 //   When xfer_type=011, BEATS_PER_ROW γ-beats are assembled into a γ chunk,
 //   then BEATS_PER_ROW β-beats into a β chunk; on the final β-beat
 //   ln_param_wr_en pulses with the concatenated (β ‖ γ) row.
 //
-// ── AGU/controller coexistence ─────────────────────────────────────────────
+//  AGU/controller coexistence 
 //
 //   This block drives the same preload pins the AGU/controller normally
 //   drives. For integration testing, the AGU/controller is held idle so
@@ -112,7 +112,7 @@ module buffer_subsystem #(
     input  logic [DIM_W-1:0]                  cfg_c_dim,
     input  logic [DIM_W-1:0]                  cfg_c_mlp_dim,
 
-    // ── Strap from mem_controller ────────────────────────────────────────
+    //  Strap from mem_controller 
     input  logic                              unpack_start,  // MRU xfer begins (DMA→compute)
     input  logic                              pack_start,    // MWU xfer begins (compute→DMA)
     input  logic [2:0]                        unpack_type,   // 000/001/010/011 selector
@@ -120,7 +120,7 @@ module buffer_subsystem #(
     input  logic [DIM_W-1:0]                  unpack_wt_tile_col,
     input  logic                              unpack_requant_slot,
 
-    // ── DMA side: from mem_controller ────────────────────────────────────
+    //  DMA side: from mem_controller 
     input  logic                              buf_act_a_wr_en,
     input  logic [AXI_DATA_W-1:0]             buf_act_a_wr_data,
 
@@ -137,7 +137,7 @@ module buffer_subsystem #(
     input  logic                              mwu_rd_rewind,
     output logic [AXI_DATA_W-1:0]             buf_out_b_rd_data,
 
-    // ── Compute side: to processing_core preload write ports ─────────────
+    //  Compute side: to processing_core preload write ports 
 
     // FMIB preload (xfer_type=000) — base wired externally by AGU
     output logic                              fmib_wr_en,
@@ -162,7 +162,7 @@ module buffer_subsystem #(
     output logic [AB_ADDR_W-1:0]              ab_rd_col_c,
     input  logic signed [DATA_WIDTH-1:0]      ab_out_data [SA_DIM],
 
-    // ── LN parameter buffer write port (assembled from γ + β beats) ─────
+    //  LN parameter buffer write port (assembled from γ + β beats) 
     // The buffer row is (β chunk ‖ γ chunk) = LN_PARAM_ROW_W = 384 bits,
     // independent of AXI width. γ is INT8, β is INT16 (C2 layout).
     output logic                              ln_param_wr_en,
@@ -186,7 +186,7 @@ module buffer_subsystem #(
 );
 
     // =====================================================================
-    // ──────────────────────  MRU UNPACKER  ───────────────────────────────
+    //   MRU UNPACKER  
     // Accumulates BEATS_PER_ROW 128-b beats into one SA_DIM-wide row, then
     // pulses the corresponding processing_core preload write enable.
     //
@@ -219,7 +219,7 @@ module buffer_subsystem #(
         endcase
     end
 
-    // ─── Combinational commit detection ─────────────────────────────────
+    //  Combinational commit detection 
     // commit_row fires on the SAME cycle as the last beat arrives: no
     // registered delay. Row count and beat index are still registered.
     logic                              commit_row;
@@ -274,7 +274,7 @@ module buffer_subsystem #(
     // unpack_busy clearing: drop on next unpack_start (simple heuristic;
     // TB-driven so no harm if it stays high until next transfer).
 
-    // ─── Convert active beats → SA_DIM-wide INT8 row ────────────────────
+    //  Convert active beats → SA_DIM-wide INT8 row 
     // For the commit cycle: beats 0..N-2 come from beat_buf (already stored
     // on previous cycles), beat N-1 (the last) comes directly from
     // dma_beat_data to avoid the 1-cycle register delay.
@@ -341,7 +341,7 @@ module buffer_subsystem #(
         assemble_bias_row(merged, bias_row_elems_raw);
     end
 
-    // ─── Tail-lane masking ──────────────────────────────────────────────
+    //  Tail-lane masking 
     // When cfg_m_dim is not a multiple of SA_DIM, the final beat along the
     // vector axis carries fewer than SA_DIM valid elements. The DMA
     // producer pads each beat to a full AXI word but the upper lanes are
@@ -393,7 +393,7 @@ module buffer_subsystem #(
         end
     end
 
-    // ─── Drive processing_core preload pins from commit ─────────────────
+    //  Drive processing_core preload pins from commit 
     // Each commit writes one full SA_DIM-wide row. The skewed_bank_agu
     // inside bram_*_top expects element-space (row, col). One beat covers
     // SA_DIM elements along one axis (the "vector" axis):
@@ -405,7 +405,7 @@ module buffer_subsystem #(
     //                       When row reaches cfg_m_dim, wrap to 0 and col++.
     // The base address is wired externally by the AGU.
 
-    // ─── Per-transfer N_out (column-dimension) latch ──────────────────────
+    //  Per-transfer N_out (column-dimension) latch 
     // For WT and BIAS unpack the column wrap dimension depends on the
     // controller phase that triggered the DMA (some weights are C×C, some
     // are C×C_mlp, etc.). We latch the live phase id at unpack_start and
@@ -517,7 +517,7 @@ module buffer_subsystem #(
     end
 
     // =====================================================================
-    // ─────────────────────────  LN PARAM ASSEMBLER  ─────────────────────
+    //   LN PARAM ASSEMBLER  
     // C2 layout per LN_MAX_CHUNKS row:
     //     bits[127:0]   = 16× INT8  signed M_gamma   (γ chunk = 128 b)
     //     bits[383:128] = 16× INT16 signed b_int     (β chunk = 256 b)
@@ -537,6 +537,7 @@ module buffer_subsystem #(
     logic [LN_PARAM_ADDR_W-1:0]      ln_chunk_idx;
     logic [LN_GAMMA_BITS-1:0]        ln_gamma_buf;
     logic [LN_BETA_BITS-1:0]         ln_beta_buf;
+    logic                            ln_buf_rst_q; // registered reset for large ln param buffers
     logic [REQUANT_BEAT_CNT_W-1:0]   requant_beat_in_row;
     logic [REQUANT_PARAM_ADDR_W-1:0] requant_row_idx;
     logic [REQUANT_PAD_W-1:0]        requant_row_buf;
@@ -587,8 +588,6 @@ module buffer_subsystem #(
             ln_beat_in_chunk  <= '0;
             ln_chunk_phase    <= 1'b0;
             ln_chunk_idx      <= '0;
-            ln_gamma_buf      <= '0;
-            ln_beta_buf       <= '0;
             requant_beat_in_row <= '0;
             requant_row_idx     <= '0;
             requant_row_buf     <= '0;
@@ -600,16 +599,13 @@ module buffer_subsystem #(
                 ln_beat_in_chunk <= '0;
                 ln_chunk_phase   <= 1'b0;
                 ln_chunk_idx     <= '0;
-                ln_gamma_buf     <= '0;
-                ln_beta_buf      <= '0;
                 requant_beat_in_row <= '0;
                 requant_row_idx     <= '0;
                 requant_row_buf     <= '0;
             end else if (dma_beat_valid && unpack_busy &&
                          unpack_type_r == 3'b011) begin
                 if (ln_chunk_phase == 1'b0) begin
-                    // ── collecting γ chunk ──
-                    ln_gamma_buf <= ln_gamma_next;
+                    //  collecting γ chunk 
                     if (ln_beat_in_chunk == LN_BEAT_CNT_W'(LN_BEATS_GAMMA - 1)) begin
                         ln_beat_in_chunk <= '0;
                         ln_chunk_phase   <= 1'b1;
@@ -617,8 +613,7 @@ module buffer_subsystem #(
                         ln_beat_in_chunk <= ln_beat_in_chunk + 1'b1;
                     end
                 end else begin
-                    // ── collecting β chunk ──
-                    ln_beta_buf <= ln_beta_next;
+                    //  collecting β chunk 
                     if (ln_beat_in_chunk == LN_BEAT_CNT_W'(LN_BEATS_BETA - 1)) begin
                         ln_param_wr_en   <= 1'b1;
                         ln_param_wr_addr <= ln_chunk_idx;
@@ -646,8 +641,27 @@ module buffer_subsystem #(
         end
     end
 
+    // Registered reset for ln param buffers (breaks long route state0 → FDRE/R)
+    always_ff @(posedge clk)
+        ln_buf_rst_q <= soft_reset || !rst_n;
+
+    always_ff @(posedge clk) begin
+        if (ln_buf_rst_q) begin
+            ln_gamma_buf <= '0;
+            ln_beta_buf  <= '0;
+        end else if (unpack_start) begin
+            ln_gamma_buf <= '0;
+            ln_beta_buf  <= '0;
+        end else if (dma_beat_valid && unpack_busy && unpack_type_r == 3'b011) begin
+            if (ln_chunk_phase == 1'b0)
+                ln_gamma_buf <= ln_gamma_next;
+            else
+                ln_beta_buf <= ln_beta_next;
+        end
+    end
+
     // =====================================================================
-    // ──────────────────────────  MWU PACKER  ────────────────────────────
+    //   MWU PACKER  
     // mem_controller's MWU walks mwu_beat_idx in 128-b word units and
     // is designed for a SYNCHRONOUS BRAM (1-cycle latency from address to
     // data). The MWU's S_PF state already absorbs that 1-cycle latency.
@@ -657,7 +671,7 @@ module buffer_subsystem #(
     // inject exactly that 1-cycle of latency into the readback path. From
     // the MWU's perspective the path now looks synchronous.
     //
-    // ─────────────────────────────────────────────────────────────────
+    // 
     //  Resulting alignment with sync BRAM:
     //    T   : MWU drives mwu_beat_idx=base; packer drives row=0
     //          combinationally; sync BRAM samples it.

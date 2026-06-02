@@ -77,6 +77,7 @@ module softmax_scale_pipeline #(
     logic [ROW_LEN_W-1:0]         scale_norm_col_q;
     logic [DATA_WIDTH-1:0]        scale_norm_chunk_q [SA_DIM];
     logic                         scale_norm_pass_q [SA_DIM];
+    logic                         clear_q; // 1-cycle delayed clear_i for per-lane data regs
 
     logic [DATA_WIDTH-1:0]        scale_out_chunk [SA_DIM];
     logic                         scale_ctx_shift_right;
@@ -240,6 +241,12 @@ module softmax_scale_pipeline #(
         end
     end
 
+    // Delayed clear for large per-lane data registers (reduces fanout on clear_i)
+    always_ff @(posedge clk)
+        if (!rst_n) clear_q <= 1'b0;
+        else        clear_q <= clear_i;
+
+    //  Block 1: scalar control/valid registers (use clear_i immediately) 
     always_ff @(posedge clk) begin
         if (!rst_n || clear_i) begin
             scale_req_valid_q <= 1'b0;
@@ -272,19 +279,6 @@ module softmax_scale_pipeline #(
             scale_norm_valid_q <= 1'b0;
             scale_norm_last_q <= 1'b0;
             scale_norm_col_q <= '0;
-
-            for (int lane = 0; lane < SA_DIM; lane++) begin
-                scale_req_data_q[lane] <= '0;
-                scale_req_pass_q[lane] <= 1'b0;
-                scale_ctx_diff_q[lane] <= '0;
-                scale_ctx_pass_q[lane] <= 1'b0;
-                scale_product_q[lane] <= '0;
-                scale_prod_pass_q[lane] <= 1'b0;
-                scale_shift_value_q[lane] <= '0;
-                scale_shift_pass_q[lane] <= 1'b0;
-                scale_norm_chunk_q[lane] <= '0;
-                scale_norm_pass_q[lane] <= 1'b0;
-            end
         end else begin
             scale_req_valid_q <= req_valid_i;
             scale_req_last_q <= last_col(req_col_i);
@@ -292,6 +286,53 @@ module softmax_scale_pipeline #(
             scale_req_row_max_q <= req_row_max_i;
             scale_req_m_q <= input_scale_m_i;
             scale_req_shift_q <= input_scale_shift_i;
+
+            scale_ctx_valid_q <= scale_req_valid_q;
+            scale_ctx_last_q <= scale_req_last_q;
+            scale_ctx_col_q <= scale_req_col_q;
+            scale_ctx_m_q <= scale_req_m_q;
+            scale_ctx_shift_q <= scale_req_shift_q;
+
+            scale_prod_valid_q <= scale_ctx_valid_q;
+            scale_prod_last_q <= scale_ctx_last_q;
+            scale_prod_col_q <= scale_ctx_col_q;
+            scale_prod_shift_right_q <= scale_ctx_shift_right;
+            scale_prod_shift_left_q <= scale_ctx_shift_left;
+            scale_prod_shift_low_q <= scale_ctx_shift_low;
+            scale_prod_shift_high_q <= scale_ctx_shift_high;
+            scale_prod_right_drop_q <= scale_ctx_right_drop;
+            scale_prod_round_bias_q <= scale_ctx_round_bias;
+            scale_prod_left_threshold_q <= scale_ctx_left_threshold;
+
+            scale_shift_valid_q <= scale_prod_valid_q;
+            scale_shift_last_q <= scale_prod_last_q;
+            scale_shift_col_q <= scale_prod_col_q;
+            scale_shift_shift_right_q <= scale_prod_shift_right_q;
+            scale_shift_shift_left_q <= scale_prod_shift_left_q;
+            scale_shift_shift_high_q <= scale_prod_shift_high_q;
+
+            scale_norm_valid_q <= scale_shift_valid_q;
+            scale_norm_last_q <= scale_shift_last_q;
+            scale_norm_col_q <= scale_shift_col_q;
+        end
+    end
+
+    //  Block 2: per-lane data registers (use clear_q, 1-cycle delayed) 
+    always_ff @(posedge clk) begin
+        if (!rst_n || clear_q) begin
+            for (int lane = 0; lane < SA_DIM; lane++) begin
+                scale_req_data_q[lane]    <= '0;
+                scale_req_pass_q[lane]    <= 1'b0;
+                scale_ctx_diff_q[lane]    <= '0;
+                scale_ctx_pass_q[lane]    <= 1'b0;
+                scale_product_q[lane]     <= '0;
+                scale_prod_pass_q[lane]   <= 1'b0;
+                scale_shift_value_q[lane] <= '0;
+                scale_shift_pass_q[lane]  <= 1'b0;
+                scale_norm_chunk_q[lane]  <= '0;
+                scale_norm_pass_q[lane]   <= 1'b0;
+            end
+        end else begin
             for (int lane = 0; lane < SA_DIM; lane++) begin
                 automatic int lane_idx;
 
@@ -305,11 +346,6 @@ module softmax_scale_pipeline #(
                 end
             end
 
-            scale_ctx_valid_q <= scale_req_valid_q;
-            scale_ctx_last_q <= scale_req_last_q;
-            scale_ctx_col_q <= scale_req_col_q;
-            scale_ctx_m_q <= scale_req_m_q;
-            scale_ctx_shift_q <= scale_req_shift_q;
             for (int lane = 0; lane < SA_DIM; lane++) begin
                 automatic int signed abs_diff;
 
@@ -323,27 +359,11 @@ module softmax_scale_pipeline #(
                 end
             end
 
-            scale_prod_valid_q <= scale_ctx_valid_q;
-            scale_prod_last_q <= scale_ctx_last_q;
-            scale_prod_col_q <= scale_ctx_col_q;
-            scale_prod_shift_right_q <= scale_ctx_shift_right;
-            scale_prod_shift_left_q <= scale_ctx_shift_left;
-            scale_prod_shift_low_q <= scale_ctx_shift_low;
-            scale_prod_shift_high_q <= scale_ctx_shift_high;
-            scale_prod_right_drop_q <= scale_ctx_right_drop;
-            scale_prod_round_bias_q <= scale_ctx_round_bias;
-            scale_prod_left_threshold_q <= scale_ctx_left_threshold;
             for (int lane = 0; lane < SA_DIM; lane++) begin
-                scale_product_q[lane] <= scale_ctx_diff_q[lane] * scale_ctx_m_q;
+                scale_product_q[lane]   <= scale_ctx_diff_q[lane] * scale_ctx_m_q;
                 scale_prod_pass_q[lane] <= scale_ctx_pass_q[lane];
             end
 
-            scale_shift_valid_q <= scale_prod_valid_q;
-            scale_shift_last_q <= scale_prod_last_q;
-            scale_shift_col_q <= scale_prod_col_q;
-            scale_shift_shift_right_q <= scale_prod_shift_right_q;
-            scale_shift_shift_left_q <= scale_prod_shift_left_q;
-            scale_shift_shift_high_q <= scale_prod_shift_high_q;
             for (int lane = 0; lane < SA_DIM; lane++) begin
                 scale_shift_value_q[lane] <= scale_product_to_shift_stage(
                     scale_product_q[lane],
@@ -357,12 +377,9 @@ module softmax_scale_pipeline #(
                 scale_shift_pass_q[lane] <= scale_prod_pass_q[lane];
             end
 
-            scale_norm_valid_q <= scale_shift_valid_q;
-            scale_norm_last_q <= scale_shift_last_q;
-            scale_norm_col_q <= scale_shift_col_q;
             for (int lane = 0; lane < SA_DIM; lane++) begin
                 scale_norm_chunk_q[lane] <= scale_out_chunk[lane];
-                scale_norm_pass_q[lane] <= scale_shift_pass_q[lane];
+                scale_norm_pass_q[lane]  <= scale_shift_pass_q[lane];
             end
         end
     end

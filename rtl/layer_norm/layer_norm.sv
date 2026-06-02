@@ -249,6 +249,7 @@ module layer_norm #(
     logic signed [DATA_W-1:0] pipe1_gamma [CHUNK_SIZE];
     logic signed [15:0]       pipe1_beta  [CHUNK_SIZE];
     logic                     pipe1_valid;
+    (* keep = "true" *) logic pipe1_valid_dsp; // replica placed near DSP cluster
 
     logic signed [PROD_W-1:0] pipe2_prod  [CHUNK_SIZE];
     logic signed [DATA_W-1:0] pipe2_gamma [CHUNK_SIZE];
@@ -323,14 +324,16 @@ module layer_norm #(
             reg_isqrt       <= '0;
             reg_acc_sum     <= '0;
             reg_C_lat       <= 13'sd96;
-            valid_out   <= 1'b0;
-            pipe1_valid <= 1'b0;
-            pipe2_valid <= 1'b0;
+            valid_out       <= 1'b0;
+            pipe1_valid     <= 1'b0;
+            pipe1_valid_dsp <= 1'b0;
+            pipe2_valid     <= 1'b0;
             pipe3_valid <= 1'b0;
             pipe4_valid <= 1'b0;
         end else begin
             // Pipeline shift registers (unconditional operation)
-            pipe1_valid <= (current_state == STREAM_OUT);
+            pipe1_valid     <= (current_state == STREAM_OUT);
+            pipe1_valid_dsp <= (current_state == STREAM_OUT); // replica for DSP CE
             pipe2_valid <= pipe1_valid;
             pipe3_valid <= pipe2_valid;
             pipe4_valid <= pipe3_valid;
@@ -416,7 +419,7 @@ module layer_norm #(
             end
         end
 
-        if (pipe1_valid) begin
+        if (pipe1_valid_dsp) begin
             for (int i = 0; i < CHUNK_SIZE; i++) begin
                 pipe2_prod[i]  <= $signed({1'b0, reg_isqrt}) * pipe1_dev[i];
                 pipe2_gamma[i] <= pipe1_gamma[i];
