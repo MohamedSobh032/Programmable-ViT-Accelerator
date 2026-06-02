@@ -5,6 +5,7 @@ vmap work work
 
 vlog -sv ./rtl/sys_array/systolic_pe.sv
 vlog -sv ./rtl/sys_array/shift_chain.sv
+vlog -sv ./rtl/sys_array/triangular_buffer.sv
 vlog -sv ./rtl/sys_array/systolic_array_grid.sv
 vlog -sv ./rtl/sys_array/systolic_array_core.sv
 vlog -sv ./tests/sys_array/tb_systolic_array_core.sv
