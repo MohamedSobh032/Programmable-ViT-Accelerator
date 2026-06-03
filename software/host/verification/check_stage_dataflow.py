@@ -1,17 +1,4 @@
 #!/usr/bin/env python3
-"""Check host-side Swin stage scatter and next-block window packing.
-
-This script validates the Python/application glue around the accelerator:
-
-1. Partition a block-global activation tensor into window `fmib_x_col` payloads.
-2. Scatter per-window accelerator outputs back into a block-global tensor.
-3. Feed that reconstructed tensor into the next block and repack its windows.
-
-It uses generated golden vectors as the stand-in for FPGA-returned window
-outputs. Once the Linux runner can return live bytes, the same scatter/packing
-functions are the path that should sit around it.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -25,6 +12,7 @@ HOST_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HOST_DIR))
 
 from via2_constants import SA_DIM, WINDOW_SIZE
+from via2_mem import clean_mem_line, read_mem_bytes
 
 BLOCK_RE = re.compile(r"s(\d+)_b(\d+)$")
 WINDOW_RE = re.compile(r"w(\d+)$")
@@ -33,23 +21,10 @@ DEFAULT_VECTOR_ROOT = (
 )
 
 
-def clean_line(line: str) -> str:
-    return line.strip().split("//")[0].strip()
-
-
-def read_mem_bytes(path: Path) -> bytes:
-    out = bytearray()
-    for line in path.read_text().splitlines():
-        line = clean_line(line)
-        if line:
-            out.append(int(line, 16) & 0xFF)
-    return bytes(out)
-
-
 def read_mem_indices(path: Path) -> list[int]:
     out: list[int] = []
     for line in path.read_text().splitlines():
-        line = clean_line(line)
+        line = clean_mem_line(line)
         if line:
             out.append(int(line, 16))
     return out

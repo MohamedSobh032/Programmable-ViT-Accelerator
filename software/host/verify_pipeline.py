@@ -1,13 +1,4 @@
 #!/usr/bin/env python3
-"""Step-by-step FPGA and software verification against golden vectors.
-
-Run on Zedboard:
-    python3 verify_pipeline.py
-
-Step 1: PatchEmbed matches golden s0_b0/global_input.mem
-Step 2: Each boundary transition matches golden global_input.mem of next stage
-Step 3: Each FPGA window output matches expected_final.mem
-"""
 import json
 import os
 import sys
@@ -191,9 +182,8 @@ def verify_end_to_end():
 
     state = via2_boundary.load_state_dict(CHECKPOINT)
 
-    # Step A: check PatchEmbed, then seed exact generated stage-0 activation
-    # for the chained vector check. Accelerated PatchEmbed can have tiny
-    # tolerated drift that would otherwise fan out into many block mismatches.
+    # Seed exact stage-0 activation after checking PatchEmbed. Tiny accelerated
+    # PatchEmbed drift would otherwise fan out into many block mismatches.
     image_tensor = via2_preprocess.trace_input_tensor(TRACE)
     activation = via2_preprocess.patch_embed_activation(
         image_tensor=image_tensor, state=state,
@@ -207,7 +197,6 @@ def verify_end_to_end():
 
     activation = expected_pe
 
-    # Step B: Set up FPGA backend and boundary runner
     backend = via2_local_backend.LocalLinuxBackend()
     backend.preload_all_blocks(VECTOR_ROOT)
 
@@ -222,7 +211,6 @@ def verify_end_to_end():
         boundary_precision=os.environ.get("VIA2_BOUNDARY_PRECISION", "fast"),
     )
 
-    # Step C: Run all stages chained together
     try:
         final = orch.run_model(
             vector_root=VECTOR_ROOT,
@@ -240,7 +228,6 @@ def verify_end_to_end():
         print(f"\n  FAIL end-to-end: {e}")
         return False
 
-    # Step D: Check final output
     last_stage = max(orch.stage_ids(VECTOR_ROOT))
     last_block_dir = orch.sorted_stage_blocks(VECTOR_ROOT, last_stage)[-1]
     expected_final = orch.read_mem_bytes(last_block_dir / "expected_global.mem")
@@ -249,7 +236,6 @@ def verify_end_to_end():
         print(f"\n  FAIL final output: {final_mismatches} mismatches")
         return False
 
-    # Step E: Classify
     manifest = json.loads((last_block_dir / "block_manifest.json").read_text())
     classify_state = via2_classify.load_checkpoint_state(CHECKPOINT)
     labels = list(via2_classify.DEFAULT_LABELS)

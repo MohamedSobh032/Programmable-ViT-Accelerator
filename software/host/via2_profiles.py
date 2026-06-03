@@ -1,6 +1,3 @@
-#!/usr/bin/env python3
-"""Model-profile defaults for ViA2 host applications."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass

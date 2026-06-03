@@ -1,10 +1,3 @@
-#!/usr/bin/env python3
-"""Small HTTP backend for the ViA2 application.
-
-The server is intentionally dependency-free. It exposes a small JSON API that
-the frontend can call while the local Zedboard process owns FPGA orchestration.
-"""
-
 from __future__ import annotations
 
 import argparse

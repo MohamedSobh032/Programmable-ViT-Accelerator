@@ -1,31 +1,22 @@
-#!/usr/bin/env python3
-"""Python ctypes wrapper for the NEON C accelerator.
-
-Falls back to numpy if the .so isn't available, so everything works
-on any platform, just slower without the C library.
-"""
-
 from __future__ import annotations
 
 import ctypes
 import os
-import numpy as np
 from pathlib import Path
-from typing import Optional
 
-_lib: Optional[ctypes.CDLL] = None
+import numpy as np
+
+_lib: ctypes.CDLL | None = None
 _available = False
 _load_error: OSError | None = None
 _has_fast_boundary = False
 
-# Try to load the shared library from the same directory as this script
 _so_path = Path(__file__).resolve().parent / "via2_accel.so"
 if "OMP_NUM_THREADS" not in os.environ:
     os.environ["OMP_NUM_THREADS"] = os.environ.get("VIA2_ACCEL_THREADS", "2")
 try:
     _lib = ctypes.CDLL(str(_so_path))
 
-    # --- preprocess_image ---
     _lib.via2_preprocess_image.restype = ctypes.c_int
     _lib.via2_preprocess_image.argtypes = [
         ctypes.c_char_p,    # filepath
@@ -39,7 +30,6 @@ try:
         ctypes.c_void_p,    # out_tensor (float*)
     ]
 
-    # --- boundary_transition ---
     _lib.via2_boundary_transition.restype = None
     _lib.via2_boundary_transition.argtypes = [
         ctypes.c_void_p,    # input (uint8*)
@@ -62,7 +52,6 @@ try:
     except AttributeError:
         _has_fast_boundary = False
 
-    # --- patch_embed ---
     _lib.via2_patch_embed.restype = None
     _lib.via2_patch_embed.argtypes = [
         ctypes.c_void_p,    # image (float*)
@@ -79,7 +68,6 @@ try:
         ctypes.c_int,       # zp
         ctypes.c_void_p,    # output (uint8*)
     ]
-    # --- prepare_fmib ---
     _lib.via2_prepare_fmib.restype = None
     _lib.via2_prepare_fmib.argtypes = [
         ctypes.c_void_p,    # global_act (uint8*)
@@ -90,7 +78,6 @@ try:
         ctypes.c_void_p,    # fmib_out (uint8*)
     ]
 
-    # --- scatter_output ---
     _lib.via2_scatter_output.restype = None
     _lib.via2_scatter_output.argtypes = [
         ctypes.c_void_p,    # global_out (uint8*)
@@ -100,11 +87,9 @@ try:
         ctypes.c_int,       # c_dim
     ]
 
-    # --- run_fpga ---
     _lib.via2_run_fpga.restype = ctypes.c_uint32
     _lib.via2_run_fpga.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
 
-    # --- run_local_block ---
     try:
         _lib.via2_run_local_block.restype = ctypes.c_uint32
         _lib.via2_run_local_block.argtypes = [
@@ -150,7 +135,6 @@ def load_error() -> OSError | None:
 
 
 def _ptr(arr: np.ndarray):
-    """Get a ctypes pointer from a numpy array."""
     return arr.ctypes.data_as(ctypes.c_void_p)
 
 
@@ -171,7 +155,6 @@ def preprocess_image(
     )
     if ret != 0:
         raise ValueError(f"C accelerator failed to load image: {filepath}")
-    # We add the batch dimension here to match (1, 3, 224, 224)
     return out[np.newaxis, ...]
 
 

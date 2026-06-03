@@ -1,14 +1,10 @@
 #!/usr/bin/env python3
-"""Self-test: compare C accelerator output vs numpy for every operation.
-
-Run on the Zedboard:
-    python3 check_accel.py
-"""
+import json
 import sys
 import time
-import json
-import numpy as np
 from pathlib import Path
+
+import numpy as np
 
 HOST_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HOST_DIR))
@@ -42,7 +38,11 @@ def compare(label, got_bytes, expected_bytes):
         print(f"  PASS {label}: PERFECT MATCH ({len(got_bytes)} bytes)")
         return True
     else:
-        print(f"  FAIL {label}: {mismatches} mismatches / {len(got_bytes)} ({mismatches/len(got_bytes)*100:.2f}%), off-by-1: {off1}")
+        mismatch_pct = mismatches / len(got_bytes) * 100
+        print(
+            f"  FAIL {label}: {mismatches} mismatches / {len(got_bytes)} "
+            f"({mismatch_pct:.2f}%), off-by-1: {off1}"
+        )
         return False
 
 def check_patch_embed():
@@ -56,7 +56,6 @@ def check_patch_embed():
     norm_bias = state["patch_embed.norm.bias"].astype(np.float32)
     scale, zp = via2_preprocess.stage0_quant_params(TRACE, SLIM_TRACE)
     
-    # NumPy path
     t0 = time.time()
     np_result = via2_preprocess.patch_embed_activation(
         image_tensor=image_tensor, state=state,
@@ -64,7 +63,6 @@ def check_patch_embed():
     )
     t_np = time.time() - t0
     
-    # C path
     try:
         import via2_accel_wrapper
         if not via2_accel_wrapper.is_available():
@@ -106,7 +104,6 @@ def check_boundary(from_stage, to_stage):
     
     input_bytes = orch.read_mem_bytes(from_block / "expected_global.mem")
     
-    # NumPy path
     x_q = orch.signed_bytes_to_array(input_bytes)
     t0 = time.time()
     np_result = via2_boundary.transition_output(
@@ -117,7 +114,6 @@ def check_boundary(from_stage, to_stage):
     np_bytes = orch.array_to_u8_bytes(np_result)
     t_np = time.time() - t0
     
-    # C path
     try:
         import via2_accel_wrapper
         if not via2_accel_wrapper.is_available():

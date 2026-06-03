@@ -1,10 +1,4 @@
 #!/usr/bin/env python3
-"""Pack ViA2 full-Swin vector directories into runtime binary payloads.
-
-This module emits structured binary buffers plus a manifest that the production
-Linux orchestrator uses to preload each Swin block.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -15,8 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-
 import via2_payload_helper as payload_h
+from via2_mem import read_mem_bytes, read_mem_u32, read_mem_word_rows
 
 
 FORMAT_NAME = "via2-runtime-payload"
@@ -107,18 +101,6 @@ class PackedPayload:
         return tuple(blob for blob in self.blobs if blob.group != "shared")
 
 
-def _read_u8(path: Path) -> bytes:
-    return payload_h.read_mem_u8(str(path))
-
-
-def _read_u32(path: Path) -> list[int]:
-    return payload_h.read_mem_u32(str(path))
-
-
-def _read_words_le(path: Path, byte_width: int) -> list[bytes]:
-    return payload_h.read_mem_words_le(str(path), byte_width)
-
-
 def words_to_le_bytes(words: list[int]) -> bytes:
     return b"".join((word & 0xFFFFFFFF).to_bytes(4, "little") for word in words)
 
@@ -151,7 +133,7 @@ def read_residual_arrays(shared_dir: Path, full_swin: bool) -> dict[str, list[in
 
     arrays: dict[str, list[int]] = {}
     for name, filename, mask in RESIDUAL_MEMS:
-        values = _read_u32(shared_dir / filename)
+        values = read_mem_u32(shared_dir / filename)
         arrays[name] = [(value & mask) for value in values[:2]]
     return arrays
 
@@ -221,13 +203,13 @@ def pack_payload(vec_dir: str | Path, new_block: int | None = None) -> PackedPay
         BufferBlob(
             "fmib_x_col",
             "window",
-            payload_h.pack_fmib(_read_u8(window_dir / "fmib_x_col.mem")),
+            payload_h.pack_fmib(read_mem_bytes(window_dir / "fmib_x_col.mem")),
             "act",
         ),
         BufferBlob(
             "expected_final",
             "reference",
-            _read_u8(window_dir / "expected_final.mem")[
+            read_mem_bytes(window_dir / "expected_final.mem")[
                 : payload_h.M_DIM * payload_h.C_DIM
             ],
         ),
@@ -235,7 +217,7 @@ def pack_payload(vec_dir: str | Path, new_block: int | None = None) -> PackedPay
             "w_q",
             "shared",
             payload_h.pack_weight(
-                _read_u8(shared_dir / "w_q.mem"), payload_h.C_DIM, payload_h.C_DIM
+                read_mem_bytes(shared_dir / "w_q.mem"), payload_h.C_DIM, payload_h.C_DIM
             ),
             SHARED_DDR_SLOTS["w_q"],
         ),
@@ -243,7 +225,7 @@ def pack_payload(vec_dir: str | Path, new_block: int | None = None) -> PackedPay
             "w_k",
             "shared",
             payload_h.pack_weight(
-                _read_u8(shared_dir / "w_k.mem"), payload_h.C_DIM, payload_h.C_DIM
+                read_mem_bytes(shared_dir / "w_k.mem"), payload_h.C_DIM, payload_h.C_DIM
             ),
             SHARED_DDR_SLOTS["w_k"],
         ),
@@ -251,7 +233,7 @@ def pack_payload(vec_dir: str | Path, new_block: int | None = None) -> PackedPay
             "w_v",
             "shared",
             payload_h.pack_weight(
-                _read_u8(shared_dir / "w_v.mem"), payload_h.C_DIM, payload_h.C_DIM
+                read_mem_bytes(shared_dir / "w_v.mem"), payload_h.C_DIM, payload_h.C_DIM
             ),
             SHARED_DDR_SLOTS["w_v"],
         ),
@@ -259,7 +241,7 @@ def pack_payload(vec_dir: str | Path, new_block: int | None = None) -> PackedPay
             "w_o",
             "shared",
             payload_h.pack_weight(
-                _read_u8(shared_dir / "w_o.mem"), payload_h.C_DIM, payload_h.C_DIM
+                read_mem_bytes(shared_dir / "w_o.mem"), payload_h.C_DIM, payload_h.C_DIM
             ),
             SHARED_DDR_SLOTS["w_o"],
         ),
@@ -267,7 +249,7 @@ def pack_payload(vec_dir: str | Path, new_block: int | None = None) -> PackedPay
             "w_m1",
             "shared",
             payload_h.pack_weight(
-                _read_u8(shared_dir / "w_m1.mem"),
+                read_mem_bytes(shared_dir / "w_m1.mem"),
                 payload_h.C_DIM,
                 payload_h.C_MLP_DIM,
             ),
@@ -277,7 +259,7 @@ def pack_payload(vec_dir: str | Path, new_block: int | None = None) -> PackedPay
             "w_m2",
             "shared",
             payload_h.pack_weight(
-                _read_u8(shared_dir / "w_m2.mem"),
+                read_mem_bytes(shared_dir / "w_m2.mem"),
                 payload_h.C_MLP_DIM,
                 payload_h.C_DIM,
             ),
@@ -287,7 +269,7 @@ def pack_payload(vec_dir: str | Path, new_block: int | None = None) -> PackedPay
             "ln1_chunks",
             "shared",
             payload_h.pack_ln(
-                _read_words_le(
+                read_mem_word_rows(
                     shared_dir / "ln1_params.mem", payload_h.ln_param_bytes()
                 )
             ),
@@ -297,7 +279,7 @@ def pack_payload(vec_dir: str | Path, new_block: int | None = None) -> PackedPay
             "ln2_chunks",
             "shared",
             payload_h.pack_ln(
-                _read_words_le(
+                read_mem_word_rows(
                     shared_dir / "ln2_params.mem", payload_h.ln_param_bytes()
                 )
             ),
@@ -312,7 +294,7 @@ def pack_payload(vec_dir: str | Path, new_block: int | None = None) -> PackedPay
                     "b_q",
                     "shared",
                     payload_h.pack_bias32(
-                        _read_u32(shared_dir / "b_q.mem"), payload_h.C_DIM
+                        read_mem_u32(shared_dir / "b_q.mem"), payload_h.C_DIM
                     ),
                     SHARED_DDR_SLOTS["b_q"],
                 ),
@@ -320,7 +302,7 @@ def pack_payload(vec_dir: str | Path, new_block: int | None = None) -> PackedPay
                     "b_k",
                     "shared",
                     payload_h.pack_bias32(
-                        _read_u32(shared_dir / "b_k.mem"), payload_h.C_DIM
+                        read_mem_u32(shared_dir / "b_k.mem"), payload_h.C_DIM
                     ),
                     SHARED_DDR_SLOTS["b_k"],
                 ),
@@ -328,7 +310,7 @@ def pack_payload(vec_dir: str | Path, new_block: int | None = None) -> PackedPay
                     "b_v",
                     "shared",
                     payload_h.pack_bias32(
-                        _read_u32(shared_dir / "b_v.mem"), payload_h.C_DIM
+                        read_mem_u32(shared_dir / "b_v.mem"), payload_h.C_DIM
                     ),
                     SHARED_DDR_SLOTS["b_v"],
                 ),
@@ -336,7 +318,7 @@ def pack_payload(vec_dir: str | Path, new_block: int | None = None) -> PackedPay
                     "b_o",
                     "shared",
                     payload_h.pack_bias32(
-                        _read_u32(shared_dir / "b_o.mem"), payload_h.C_DIM
+                        read_mem_u32(shared_dir / "b_o.mem"), payload_h.C_DIM
                     ),
                     SHARED_DDR_SLOTS["b_o"],
                 ),
@@ -344,7 +326,7 @@ def pack_payload(vec_dir: str | Path, new_block: int | None = None) -> PackedPay
                     "b_m1",
                     "shared",
                     payload_h.pack_bias32(
-                        _read_u32(shared_dir / "b_m1.mem"), payload_h.C_MLP_DIM
+                        read_mem_u32(shared_dir / "b_m1.mem"), payload_h.C_MLP_DIM
                     ),
                     SHARED_DDR_SLOTS["b_m1"],
                 ),
@@ -352,31 +334,31 @@ def pack_payload(vec_dir: str | Path, new_block: int | None = None) -> PackedPay
                     "b_m2",
                     "shared",
                     payload_h.pack_bias32(
-                        _read_u32(shared_dir / "b_m2.mem"), payload_h.C_DIM
+                        read_mem_u32(shared_dir / "b_m2.mem"), payload_h.C_DIM
                     ),
                     SHARED_DDR_SLOTS["b_m2"],
                 ),
                 BufferBlob(
                     "b_rpb",
                     "shared",
-                    payload_h.pack_rpb32(_read_u32(shared_dir / "b_rpb.mem")),
+                    payload_h.pack_rpb32(read_mem_u32(shared_dir / "b_rpb.mem")),
                     SHARED_DDR_SLOTS["b_rpb"],
                 ),
                 BufferBlob(
                     "requant_blob",
                     "shared",
                     payload_h.pack_requant(
-                        _read_u32(shared_dir / "requant_multiplier.mem"),
-                        _read_u32(shared_dir / "requant_shift.mem"),
-                        _read_u32(shared_dir / "requant_zero_point.mem"),
-                        _read_u32(shared_dir / "requant_use_dyadic.mem"),
+                        read_mem_u32(shared_dir / "requant_multiplier.mem"),
+                        read_mem_u32(shared_dir / "requant_shift.mem"),
+                        read_mem_u32(shared_dir / "requant_zero_point.mem"),
+                        read_mem_u32(shared_dir / "requant_use_dyadic.mem"),
                     ),
                     SHARED_DDR_SLOTS["requant_blob"],
                 ),
                 BufferBlob(
                     "gelu_lut",
                     "shared",
-                    _read_u8(shared_dir / "gelu_lut.mem"),
+                    read_mem_bytes(shared_dir / "gelu_lut.mem"),
                     SHARED_DDR_SLOTS["gelu_lut"],
                 ),
             ]
@@ -388,7 +370,7 @@ def pack_payload(vec_dir: str | Path, new_block: int | None = None) -> PackedPay
                     "b_q",
                     "shared",
                     payload_h.pack_bias8(
-                        _read_u8(shared_dir / "b_q.mem"), payload_h.C_DIM
+                        read_mem_bytes(shared_dir / "b_q.mem"), payload_h.C_DIM
                     ),
                     SHARED_DDR_SLOTS["b_q"],
                 ),
@@ -396,7 +378,7 @@ def pack_payload(vec_dir: str | Path, new_block: int | None = None) -> PackedPay
                     "b_k",
                     "shared",
                     payload_h.pack_bias8(
-                        _read_u8(shared_dir / "b_k.mem"), payload_h.C_DIM
+                        read_mem_bytes(shared_dir / "b_k.mem"), payload_h.C_DIM
                     ),
                     SHARED_DDR_SLOTS["b_k"],
                 ),
@@ -404,7 +386,7 @@ def pack_payload(vec_dir: str | Path, new_block: int | None = None) -> PackedPay
                     "b_v",
                     "shared",
                     payload_h.pack_bias8(
-                        _read_u8(shared_dir / "b_v.mem"), payload_h.C_DIM
+                        read_mem_bytes(shared_dir / "b_v.mem"), payload_h.C_DIM
                     ),
                     SHARED_DDR_SLOTS["b_v"],
                 ),
@@ -412,7 +394,7 @@ def pack_payload(vec_dir: str | Path, new_block: int | None = None) -> PackedPay
                     "b_m1",
                     "shared",
                     payload_h.pack_bias8(
-                        _read_u8(shared_dir / "b_m1.mem"), payload_h.C_MLP_DIM
+                        read_mem_bytes(shared_dir / "b_m1.mem"), payload_h.C_MLP_DIM
                     ),
                     SHARED_DDR_SLOTS["b_m1"],
                 ),
@@ -420,7 +402,7 @@ def pack_payload(vec_dir: str | Path, new_block: int | None = None) -> PackedPay
                     "b_m2",
                     "shared",
                     payload_h.pack_bias8(
-                        _read_u8(shared_dir / "b_m2.mem"), payload_h.C_DIM
+                        read_mem_bytes(shared_dir / "b_m2.mem"), payload_h.C_DIM
                     ),
                     SHARED_DDR_SLOTS["b_m2"],
                 ),

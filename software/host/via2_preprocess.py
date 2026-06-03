@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""Image preprocessing and patch embedding for ViA2 host/app runs."""
-
 from __future__ import annotations
 
 import argparse
@@ -9,6 +7,8 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+
+from via2_mem import read_mem_bytes, write_mem_bytes
 
 
 DEFAULT_TRACE = Path("sw_simulation_final") / "quant_trace.json"
@@ -19,24 +19,6 @@ DEFAULT_STD = (0.2470, 0.2435, 0.2616)
 IMG_SIZE = 224
 PATCH_SIZE = 4
 EMBED_DIM = 96
-
-
-def clean_line(line: str) -> str:
-    return line.strip().split("//")[0].strip()
-
-
-def read_mem_bytes(path: Path) -> bytes:
-    out = bytearray()
-    for line in path.read_text().splitlines():
-        line = clean_line(line)
-        if line:
-            out.append(int(line, 16) & 0xFF)
-    return bytes(out)
-
-
-def write_mem_bytes(path: Path, data: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("".join(f"{byte:02x}\n" for byte in data), encoding="utf-8")
 
 
 def load_checkpoint_state(path: Path) -> dict[str, Any]:
@@ -167,8 +149,7 @@ def patch_embed_activation(
     if precision != "exact":
         raise ValueError(f"Unsupported patch precision: {precision}; use exact")
 
-    # Use C+NEON accelerator when available (~2x faster than numpy)
-    # Note: may produce 1-2 off-by-1 vs golden due to ARM float rounding
+    # ARM float rounding can produce a few off-by-one bytes versus golden vectors.
     if use_accel:
         try:
             import via2_accel_wrapper
@@ -180,7 +161,6 @@ def patch_embed_activation(
         except ImportError:
             pass
 
-    # Fallback: numpy path (float32 matches golden exactly)
     B, C_in, H, W = image_tensor.shape
     H_out, W_out = H // PATCH_SIZE, W // PATCH_SIZE
     
@@ -191,12 +171,10 @@ def patch_embed_activation(
     weight_2d = weight.reshape(EMBED_DIM, -1)
     x = patches @ weight_2d.T + bias
 
-    # LayerNorm over embed_dim
     mean = x.mean(axis=-1, keepdims=True)
     var = x.var(axis=-1, keepdims=True)
     x = (x - mean) / np.sqrt(var + 1e-5) * norm_weight + norm_bias
 
-    # Quantize
     q = np.clip(np.round(x / scale) + zero_point, -128, 127).astype(np.int8)
     return q.view(np.uint8).tobytes()
 

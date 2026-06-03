@@ -1,27 +1,4 @@
 #!/usr/bin/env python3
-"""prepack_vectors.py — One-time PC-side conversion of .mem vectors to binary.
-
-Walks every block and window directory under the full_swin_vectors root,
-packs shared weights/biases/params into ready-to-DMA binary blobs, and
-saves per-window config words as raw binary.
-
-The output directory mirrors the original structure but with a 'packed/'
-subdirectory per block and '.bin' files per window:
-
-    full_swin_vectors/
-      s0_b0/
-        packed/
-          wt_q.bin, wt_k.bin, ...  (DDR-ready binary blobs)
-          residual.json
-        w000/config_words.bin
-        w001/config_words.bin
-        ...
-
-Run this once on your PC, then copy the updated full_swin_vectors to the
-SD card. The Zedboard code will detect the packed/ directory and skip all
-.mem parsing.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -35,7 +12,7 @@ HOST_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HOST_DIR))
 
 import via2_payload_pack as payload_pack
-import via2_payload_helper as payload_h
+from via2_mem import read_mem_u32
 
 
 BLOCK_RE_PATTERN = r"s(\d+)_b(\d+)"
@@ -43,7 +20,6 @@ WINDOW_RE_PATTERN = r"w(\d+)"
 
 
 def pack_block(block_dir: Path) -> dict[str, int]:
-    """Pack all shared blobs for a block and save as binary files."""
     import re
 
     packed_dir = block_dir / "packed"
@@ -80,7 +56,6 @@ def pack_block(block_dir: Path) -> dict[str, int]:
 
 
 def pack_window_configs(block_dir: Path) -> int:
-    """Convert per-window config_words.mem to config_words.bin."""
     import re
 
     count = 0
@@ -92,7 +67,7 @@ def pack_window_configs(block_dir: Path) -> int:
         if not mem_path.exists():
             continue
 
-        words = payload_h.read_mem_u32(str(mem_path))[:64]
+        words = read_mem_u32(mem_path)[:64]
         while len(words) < 64:
             words.append(0)
 

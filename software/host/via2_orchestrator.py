@@ -1,19 +1,4 @@
 #!/usr/bin/env python3
-"""Host-side ViA2 full-Swin orchestration scaffold.
-
-This is the PC-side application shape we can point at the Zedboard runner later:
-
-* keep one global activation tensor for the current stage
-* load block-shared payloads once per block
-* send one 7x7 window activation plus per-window config per accelerator run
-* scatter returned window bytes back into the stage-global tensor
-* run stage-boundary PatchMerging in software
-
-The default backend is a golden-vector backend. It stands in for the FPGA by
-returning each window's generated ``expected_final.mem`` bytes, while still
-exercising the application packing/scatter/control flow.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -37,6 +22,11 @@ if str(TOOLS_DIR) not in sys.path:
 import via2_boundary  # noqa: E402
 import via2_classify  # noqa: E402
 from via2_constants import SA_DIM, WINDOW_SIZE  # noqa: E402
+from via2_mem import (  # noqa: E402
+    read_activation_file,
+    read_mem_bytes,
+    read_mem_u32,
+)
 import via2_preprocess  # noqa: E402
 
 
@@ -47,6 +37,7 @@ DEFAULT_VECTOR_ROOT = (
 )
 DEFAULT_TRACE = Path("sw_simulation_final") / "quant_trace.json"
 DEFAULT_CHECKPOINT = Path("sw_simulation_final") / "swin_cifar10_slim.npz"
+
 
 @dataclass(frozen=True)
 class BlockContext:
@@ -117,7 +108,7 @@ class AcceleratorBackend(Protocol):
 
 
 class GoldenVectorBackend:
-    """FPGA stand-in that returns generated expected window outputs."""
+    """Golden-vector backend for host dataflow checks."""
 
     name = "golden"
 
@@ -147,34 +138,6 @@ class GoldenVectorBackend:
                 f"{ref_window_dir}: output size {len(output)} != {job.output_bytes}"
             )
         return output
-
-
-def clean_line(line: str) -> str:
-    return line.strip().split("//")[0].strip()
-
-
-def read_mem_bytes(path: Path) -> bytes:
-    out = bytearray()
-    for line in path.read_text().splitlines():
-        line = clean_line(line)
-        if line:
-            out.append(int(line, 16) & 0xFF)
-    return bytes(out)
-
-
-def read_activation_file(path: Path) -> bytes:
-    if path.suffix.lower() == ".mem":
-        return read_mem_bytes(path)
-    return path.read_bytes()
-
-
-def read_mem_words(path: Path) -> list[int]:
-    out: list[int] = []
-    for line in path.read_text().splitlines():
-        line = clean_line(line)
-        if line:
-            out.append(int(line, 16) & 0xFFFFFFFF)
-    return out
 
 
 def signed_bytes_to_array(raw: bytes) -> np.ndarray:
@@ -329,7 +292,7 @@ def _load_config_words(window_dir: Path) -> list[int]:
     if bin_path.exists():
         raw = bin_path.read_bytes()
         return list(struct.unpack(f"<{len(raw) // 4}I", raw))[:64]
-    return read_mem_words(window_dir / "config_words.mem")[:64]
+    return read_mem_u32(window_dir / "config_words.mem")[:64]
 
 
 _cached_runtime_plans: dict[tuple[str, int, int, int, int, int], BlockRuntimePlan] = {}
@@ -422,7 +385,6 @@ def run_block(
 
     backend.load_block(block)
     output_global = bytearray(block.token_bytes)
-    # Keep as numpy array to avoid repeated bytes-to-numpy conversions in the loop
     global_arr = np.frombuffer(input_global, dtype=np.uint8).reshape(-1, block.c_dim)
     out_arr = np.frombuffer(output_global, dtype=np.uint8).reshape(-1, block.c_dim)
     last_window = len(indices_by_window) - 1
@@ -433,7 +395,6 @@ def run_block(
             )
         last_window = stop_window
 
-    # Check if C accelerator is available for FMIB prep + scatter
     _use_c_fmib = False
     try:
         import via2_accel_wrapper
@@ -532,10 +493,9 @@ def run_block(
             output = future.result()
             wait_time += time.monotonic() - t_wait
             
-            # Submit the next window immediately so the FPGA starts ASAP!
+            # Keep the next FPGA run queued while the previous result scatters.
             future = executor.submit(backend.run_window, current_job)
             
-            # Scatter the previous window concurrently while the next window runs
             t_scatter = time.monotonic()
             _scatter(window_index - 1, output, prev_job)
             scatter_time += time.monotonic() - t_scatter
@@ -759,7 +719,7 @@ class BoundaryRunner:
     def _run_torch(self, from_stage: int, to_stage: int, activation: bytes) -> bytes:
         params = self._boundary_params(from_stage, to_stage)
 
-        # Use C accelerator when available (precision-safe scalar math)
+        # The C path keeps scalar boundary math aligned with the host reference.
         try:
             import via2_accel_wrapper
             if via2_accel_wrapper.is_available():
@@ -776,7 +736,6 @@ class BoundaryRunner:
         except ImportError:
             pass
 
-        # Fallback: numpy path
         result = via2_boundary.transition_output(
             signed_bytes_to_array(activation),
             params["in_h"],

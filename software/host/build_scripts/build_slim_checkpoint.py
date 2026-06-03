@@ -1,6 +1,3 @@
-#!/usr/bin/env python3
-"""Build a minimal .npz with ONLY the arrays the Python host code needs."""
-
 import numpy as np
 from pathlib import Path
 

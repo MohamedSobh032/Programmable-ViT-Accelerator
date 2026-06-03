@@ -1,6 +1,3 @@
-#!/usr/bin/env python3
-"""Build a minimal deployment directory with only the files needed for inference."""
-
 import json
 import shutil
 from pathlib import Path
