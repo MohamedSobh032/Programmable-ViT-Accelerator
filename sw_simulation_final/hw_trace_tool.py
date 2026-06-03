@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 hw_trace_tool.py
 ================
@@ -35,6 +34,7 @@ Defaults
   --log    : quant_trace.log  (summary mode only)
 """
 
+
 import sys
 import struct
 import pickle
@@ -45,9 +45,8 @@ from datetime import datetime
 import torch
 
 
-# ══════════════════════════════════════════════════════════════════════════════
 # SECTION 1 — LOW-LEVEL HEX UTILITIES
-# ══════════════════════════════════════════════════════════════════════════════
+
 
 def _to_unsigned(value: int, bit_width: int) -> int:
     """Signed integer → unsigned two's-complement representation."""
@@ -140,9 +139,8 @@ def format_tensor_hex_block(tensor: torch.Tensor, bit_width: int = None,
     return lines
 
 
-# ══════════════════════════════════════════════════════════════════════════════
 # SECTION 2 — SHARED FORMATTING HELPERS
-# ══════════════════════════════════════════════════════════════════════════════
+
 
 def _sep(char="─", width=90) -> str:
     return char * width
@@ -226,9 +224,8 @@ def _get_tensor(td) -> "torch.Tensor | None":
     return None
 
 
-# ══════════════════════════════════════════════════════════════════════════════
 # SECTION 3 — MODULE SELECTION
-# ══════════════════════════════════════════════════════════════════════════════
+
 
 def select_module(trace: dict, requested: "str | None") -> "tuple[str, dict]":
     """Return (module_name, entry_dict). Interactive fallback if requested is None."""
@@ -261,9 +258,8 @@ def select_module(trace: dict, requested: "str | None") -> "tuple[str, dict]":
     return select_module(trace, raw)
 
 
-# ══════════════════════════════════════════════════════════════════════════════
 # SECTION 4 — MODE 1: FULL TRACE SUMMARY LOG
-# ══════════════════════════════════════════════════════════════════════════════
+
 
 def _precision_summary_lines(mod_type: str) -> list:
     if mod_type == "QLinear":
@@ -458,9 +454,8 @@ def write_summary_log(payload: dict, log_path: Path) -> None:
     print(f"Log written → {log_path}  ({len(lines)} lines)")
 
 
-# ══════════════════════════════════════════════════════════════════════════════
 # SECTION 5 — MODE 2: SINGLE MODULE HEX DUMP
-# ══════════════════════════════════════════════════════════════════════════════
+
 
 def _param_hex_lines(label: str, val, is_float: bool = True, indent: str = "  ") -> list:
     flat = _flatten_numeric(val)
@@ -786,9 +781,8 @@ def write_module_summary_log(entry: dict, mod_name: str,
     out_path.write_text("\n".join(lines), encoding="utf-8")
 
 
-# ══════════════════════════════════════════════════════════════════════════════
 # SECTION 6 — CLI ENTRY POINT
-# ══════════════════════════════════════════════════════════════════════════════
+
 
 def parse_args() -> argparse.Namespace:
     ap = argparse.ArgumentParser(
@@ -809,9 +803,9 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> None:
-    args       = parse_args()
+    args = parse_args()
     trace_path = Path(args.trace)
-    out_dir    = Path(args.outdir)
+    out_dir = Path(args.outdir)
 
     if not trace_path.exists():
         sys.exit(f"ERROR: trace file not found: {trace_path}")
@@ -840,10 +834,10 @@ def main() -> None:
         write_outputs_hex(entry, mod_name, p_hex_out)
         write_module_summary_log(entry, mod_name, p_hex_in, p_hex_out, p_summary)
 
-        print(f"\n  Module  : {mod_name}  ({entry.get('module_type','?')})")
-        print(f"  Written : {p_hex_in}")
-        print(f"           {p_hex_out}")
-        print(f"           {p_summary}")
+        print(f"\nModule  : {mod_name} ({entry.get('module_type','?')})")
+        print(f"Written : {p_hex_in}")
+        print(f"          {p_hex_out}")
+        print(f"          {p_summary}")
 
 
 if __name__ == "__main__":

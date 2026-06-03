@@ -49,5 +49,6 @@ via2_stage*_payload.h
 *.mem
 *.bin
 *.txt
+!requirements.txt
 *.json
 *.log
