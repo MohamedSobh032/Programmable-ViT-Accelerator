@@ -37,7 +37,7 @@ containing:
 ## Architecture
 
 ```
-swin_ptq_project/
+analysis/
 ├── config.py         # Global constants, hyper-parameters, thresholds
 ├── data_loader.py    # CIFAR-10 transforms + DataLoader factory
 ├── model.py          # Swin-Tiny initialisation + param count helpers
@@ -92,7 +92,7 @@ data_loader    model    engine    profiler    quant_ops    recommender    report
 
 ```bash
 # 1. Clone / copy the repository
-cd swin_ptq_project
+cd analysis
 
 # 2. Create and activate a virtual environment (recommended)
 python -m venv .venv
@@ -279,9 +279,3 @@ re-use or mutation across pipeline runs.
 Every quantization technique and metric function in `quant_ops.py`
 is a pure function (tensor in → tensor out) with no side effects,
 making them independently testable.
-
-**Faithful Logic Preservation**  
-No mathematical operation, threshold value, loop structure, or
-formatting string from the original `swin_ptq_analysis.py` has been
-altered.  The pipeline produces bit-for-bit identical output to the
-original monolithic script.
