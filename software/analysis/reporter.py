@@ -1,14 +1,8 @@
 """
-reporter.py
------------
-Markdown report generator for the Swin-PTQ pipeline.
+Markdown report helpers for the Swin-PTQ pipeline.
 
-Single Responsibility: owns all report-construction logic — formatting
-helpers, statistical aggregation functions used *only* for reporting,
-per-section writers, and the top-level ``write_report`` entry-point.
-
-All data is passed in as explicit parameters; this module has zero
-runtime side effects beyond writing the output file.
+The module handles formatting, section assembly, and the final write to disk.
+Everything it needs comes in through function arguments.
 
 Usage
 -----
@@ -51,8 +45,7 @@ from recommender import classify_module
 # ──────────────────────────────────────────────────────────────────────────────
 
 def ff(v: Any, d: int = 3) -> str:
-    """Format a float to ``d`` decimal places; returns ``"N/A"`` or ``"∞"`` for
-    ``None`` / infinity values."""
+    """Format a float, or return a simple placeholder for missing values."""
     if v is None:
         return "N/A"
     if isinstance(v, float) and math.isinf(v):
@@ -61,12 +54,12 @@ def ff(v: Any, d: int = 3) -> str:
 
 
 def pct(n: int, total: int) -> str:
-    """Return ``"N.N%"`` string for ``n / total``."""
+    """Format ``n / total`` as a percentage string."""
     return f"{n/total*100:.1f}%" if total else "0.0%"
 
 
 def tech_label(t: str | None) -> str:
-    """Convert a technique key to a human-readable label string."""
+    """Turn a technique key into a readable label."""
     return {
         "sym_minmax":      "Uniform Symmetric (min-max)",
         "asym_minmax":     "Uniform Asymmetric (min-max)",
@@ -78,7 +71,7 @@ def tech_label(t: str | None) -> str:
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# Statistical aggregation helpers (reporter-only)
+# Report-only aggregation helpers
 # ──────────────────────────────────────────────────────────────────────────────
 
 def group_sqnr(
@@ -86,7 +79,7 @@ def group_sqnr(
     bits: int,
     ptq_results: dict,
 ) -> float:
-    """Mean best-technique activation SQNR at ``bits`` for a group of keys."""
+    """Mean best-technique activation SQNR for a group at ``bits``."""
     vals = [
         ptq_results[k][bits]["sqnr_act"]
         for k in keys
@@ -102,7 +95,7 @@ def group_dyn_range(keys: list[str], agg: dict) -> float:
 
 
 def group_act_std(keys: list[str], agg: dict) -> float:
-    """Mean activation std for a group of module keys."""
+    """Mean activation standard deviation for a group of keys."""
     vals = [agg[k]["act_std"] for k in keys if k in agg]
     return float(np.mean(vals)) if vals else float("nan")
 
@@ -113,7 +106,7 @@ def dominant_technique(
     ptq_results: dict,
     slot: str = "best_act_tech",
 ) -> str:
-    """Most frequently winning technique for ``slot`` at ``bits`` across ``keys``."""
+    """Most common winning technique for ``slot`` at ``bits`` across ``keys``."""
     techs = [
         ptq_results[k][bits].get(slot)
         for k in keys
@@ -128,7 +121,7 @@ def dominant_technique(
 def dominant_wgt_technique(
     keys: list[str], bits: int, ptq_results: dict
 ) -> str:
-    """Dominant best weight technique for ``keys`` at ``bits``."""
+    """Most common winning weight technique for ``keys`` at ``bits``."""
     return dominant_technique(keys, bits, ptq_results, slot="best_wgt_tech")
 
 
@@ -137,7 +130,7 @@ def global_dominant_tech(
     bits: int,
     slot: str = "best_act_tech",
 ) -> str:
-    """Dominant technique across all modules globally."""
+    """Most common winning technique across the whole model."""
     techs = [
         ptq_results[k][bits].get(slot)
         for k in ptq_results
@@ -150,7 +143,7 @@ def global_dominant_tech(
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# FPGA note table
+# FPGA notes
 # ──────────────────────────────────────────────────────────────────────────────
 
 FPGA_NOTES: dict[str, str] = {
@@ -164,7 +157,7 @@ FPGA_NOTES: dict[str, str] = {
     "drop_path": "Identity at inference; pass-through",
 }
 
-# Ordered category metadata used across multiple sections
+# Category metadata shared by several sections
 CATEGORY_META: list[tuple[str, str, str]] = [
     ("norm",      "LayerNorm (`norm1` / `norm2`)",             "3.1"),
     ("softmax",   "Attention Softmax",                          "3.2"),
@@ -208,7 +201,7 @@ def _write_section1(
     calib_batches:   int,
     batch_val:       int,
 ) -> None:
-    """Executive Summary."""
+    """Write the executive summary section."""
     total_mods = len(recommendations)
     n_by_bits  = {
         b: sum(1 for v in recommendations.values() if v["bits"] == b)
@@ -236,7 +229,7 @@ def _write_section1(
     weighted_bits    = sum(recommendations[k]["bits"] for k in recommendations) / total_mods
     mem_ratio_vs_fp32 = 32.0 / weighted_bits
 
-    # Readiness verdict
+    # Decide how ready the model looks
     if mean_sqnr_8 >= 40 and min_sqnr_8 >= 25:
         readiness = "fully ready"
         readiness_note = (
@@ -334,7 +327,7 @@ def _write_section2(
     ptq_results:     dict,
     recommendations: dict,
 ) -> None:
-    """Comprehensive Per-Module Metrics Table."""
+    """Write the per-module metrics table."""
     f.write("## 2. Comprehensive Per-Module Metrics Table\n\n")
     f.write(
         "| Sub-Module | Act Min | Act Max | Dyn Range | Act Std | Wgt Abs-Max "
@@ -386,7 +379,7 @@ def _write_section3(
     recommendations: dict,
     cat_keys:        dict,
 ) -> None:
-    """Justification and Analysis (per-category narratives + trend tables)."""
+    """Write the justification and analysis section."""
     f.write("## 3. Justification and Analysis\n\n")
 
     for cat, title, idx in CATEGORY_META:
@@ -446,7 +439,7 @@ def _write_section3(
             )
         f.write("\n")
 
-        # Data-driven narrative per category
+        # Category-specific narrative
         if cat == "norm":
             sqnr_gap = sq8_g - sq4_g
             f.write(
@@ -593,7 +586,7 @@ def _write_section3(
         )
     f.write("\n")
 
-    # 3.11 Per-module full justifications
+    # 3.11 Optional per-module justifications
     # f.write("### 3.11 Per-Module Detailed Justifications\n\n")
     # for key in sorted(recommendations.keys()):
     #     rec = recommendations[key]
@@ -614,7 +607,7 @@ def _write_section4(
     module_registry: dict,
     cat_keys:        dict,
 ) -> None:
-    """Hardware Deployment Recommendations."""
+    """Write the hardware deployment recommendations section."""
     n_by_bits = {
         b: sum(1 for v in recommendations.values() if v["bits"] == b)
         for b in [4, 6, 8]
@@ -747,7 +740,7 @@ def _write_section4(
         )
     f.write("\n")
 
-    # 4.4 Memory & DSP savings
+    # 4.4 Memory and DSP savings
     # f.write("### 4.4 Memory and DSP Savings vs FP32 Baseline\n\n")
 
     # total_weight_params = sum(
@@ -823,22 +816,8 @@ def write_report(
     batch_val:       int = BATCH_VAL,
     report_path:     str = REPORT_PATH,
 ) -> None:
-    """
-    Compile and write the full Markdown report to ``report_path``.
-
-    Parameters
-    ----------
-    model           : nn.Module      — Fine-tuned Swin Transformer.
-    agg             : dict           — Aggregated stats from ``SwinProfiler``.
-    ptq_results     : dict           — PTQ simulation output.
-    recommendations : dict           — Bit-width recommendations.
-    module_registry : dict           — Key → nn.Module map from profiler.
-    best_val_acc    : float          — Best CIFAR-10 validation accuracy.
-    calib_batches   : int            — Number of calibration batches used.
-    batch_val       : int            — Validation batch size.
-    report_path     : str            — Output file path.
-    """
-    # Build category → keys grouping for the report sections
+    """Build the report sections and write the Markdown file to disk."""
+    # Group module keys by category for the report sections
     cat_keys: dict[str, list[str]] = defaultdict(list)
     for key in recommendations:
         cat_keys[classify_module(key)].append(key)

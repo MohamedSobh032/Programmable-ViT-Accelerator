@@ -1,14 +1,8 @@
 """
-profiler.py
------------
-State-managed forward-hook profiler for the Swin Transformer pipeline.
+Forward-hook profiler for the Swin Transformer pipeline.
 
-Single Responsibility: owns the entire activation-statistics collection
-lifecycle — hook registration, calibration forward passes, raw-stat
-aggregation, and hook cleanup.
-
-All mutable state (profile_stats, hook_handles, module_registry) is
-encapsulated inside ``SwinProfiler`` to prevent cross-module side effects.
+It keeps hook setup, calibration passes, aggregation, and cleanup in one
+place so the rest of the code can just ask for the collected stats.
 
 Usage
 -----
@@ -41,40 +35,15 @@ from config import DEVICE, CALIB_BATCHES, CKPT_PATH
 # ──────────────────────────────────────────────────────────────────────────────
 
 class SwinProfiler:
-    """
-    Collects per-module activation (and weight) statistics for every
-    sub-module inside every ``SwinTransformerBlock`` of a timm Swin model.
+    """Collect activation and weight stats for Swin block sub-modules."""
 
-    Lifecycle
-    ---------
-    1. ``register_hooks()``   — walk the model and attach forward hooks.
-    2. ``run_calibration()``  — run ``CALIB_BATCHES`` forward passes over the
-                                validation loader to populate raw statistics.
-    3. ``aggregate()``        — collapse per-batch lists into scalar summaries
-                                (mean, std, dynamic range, weight stats).
-    4. ``remove_hooks()``     — detach all hook handles to restore the model.
-
-    Attributes
-    ----------
-    module_registry : dict[str, nn.Module]
-        Maps every hooked module key (e.g. ``"L0_B0.norm1"``) to the
-        corresponding ``nn.Module`` instance.
-    """
-
-    # ------------------------------------------------------------------
-    # Construction
-    # ------------------------------------------------------------------
+    # Constructor
 
     def __init__(self, model: nn.Module) -> None:
-        """
-        Parameters
-        ----------
-        model : nn.Module
-            The timm Swin Transformer model to profile.
-        """
+        """Store the model and set up the stat buffers and hook bookkeeping."""
         self._model: nn.Module = model
 
-        # Raw per-batch lists filled by forward hooks
+        # Raw per-batch buffers filled by the hooks
         self._profile_stats: dict[str, dict[str, list[float]]] = (
             collections.defaultdict(lambda: {
                 "act_min":  [],
@@ -84,32 +53,18 @@ class SwinProfiler:
             })
         )
 
-        # Registered hook handles (needed for cleanup)
+        # Hook handles kept around for cleanup
         self._hook_handles: list[Any] = []
 
-        # key → nn.Module map (populated by register_hooks)
+        # Module registry filled by register_hooks
         self.module_registry: dict[str, nn.Module] = {}
 
-    # ------------------------------------------------------------------
-    # Hook construction
-    # ------------------------------------------------------------------
+    # Hook builder
 
     def _make_hook(self, key: str):
-        """
-        Return a forward hook closure that records activation statistics
-        for the sub-module identified by ``key``.
-
-        The hook handles tuple outputs (some timm layers return
-        ``(tensor, ...)``), extracts the first tensor, and appends scalar
-        min / max / std / mean to the raw stats buffer.
-
-        Parameters
-        ----------
-        key : str
-            Unique identifier for the sub-module (e.g. ``"L0_B0.norm1"``).
-        """
+        """Build a forward hook that records activation stats for ``key``."""
         def hook(module: nn.Module, inp: Any, output: Any) -> None:
-            # Unwrap tuple outputs — take the first element if needed
+            # Some layers return tuples; use the first tensor.
             tensor = output[0] if isinstance(output, tuple) else output
             if not isinstance(tensor, torch.Tensor):
                 return
@@ -120,25 +75,10 @@ class SwinProfiler:
             self._profile_stats[key]["act_mean"].append(data.mean().item())
         return hook
 
-    # ------------------------------------------------------------------
     # Hook registration
-    # ------------------------------------------------------------------
 
     def register_hooks(self) -> None:
-        """
-        Walk all ``BasicLayer → SwinTransformerBlock`` instances and attach
-        forward hooks to every monitored sub-module:
-
-        - ``norm1``, ``norm2``  (LayerNorm)
-        - ``attn.qkv``, ``attn.proj``, ``attn.softmax``, ``attn.attn_drop``
-        - ``mlp.fc1``, ``mlp.act``, ``mlp.fc2``
-        - ``drop_path``
-
-        Raises
-        ------
-        AttributeError
-            If the model has no ``layers`` attribute (not a timm Swin model).
-        """
+        """Attach hooks to the Swin blocks and the sub-modules we track."""
         layers_attr = getattr(self._model, "layers", None)
         if layers_attr is None:
             raise AttributeError(
@@ -154,7 +94,7 @@ class SwinProfiler:
             for block_idx, blk in enumerate(blocks_attr):
                 prefix = f"L{layer_idx}_B{block_idx}"
 
-                # LayerNorm 1 & 2 ─────────────────────────────────────
+                # LayerNorm hooks
                 for norm_name in ("norm1", "norm2"):
                     norm = getattr(blk, norm_name, None)
                     if norm is not None:
@@ -164,7 +104,7 @@ class SwinProfiler:
                             norm.register_forward_hook(self._make_hook(key))
                         )
 
-                # Attention sub-modules ───────────────────────────────
+                # Attention hooks
                 attn = getattr(blk, "attn", None)
                 if attn is not None:
                     for sub_name in ("qkv", "proj", "softmax", "attn_drop"):
@@ -176,7 +116,7 @@ class SwinProfiler:
                                 sub.register_forward_hook(self._make_hook(key))
                             )
 
-                # MLP sub-modules ─────────────────────────────────────
+                # MLP hooks
                 mlp = getattr(blk, "mlp", None)
                 if mlp is not None:
                     for sub_name in ("fc1", "act", "fc2"):
@@ -188,7 +128,7 @@ class SwinProfiler:
                                 sub.register_forward_hook(self._make_hook(key))
                             )
 
-                # DropPath (residual stochastic depth) ────────────────
+                # DropPath hook
                 dp = getattr(blk, "drop_path", None)
                 if dp is not None:
                     key = f"{prefix}.drop_path"
@@ -202,24 +142,10 @@ class SwinProfiler:
             f"{len(self.module_registry)} sub-modules."
         )
 
-    # ------------------------------------------------------------------
     # Calibration pass
-    # ------------------------------------------------------------------
 
     def run_calibration(self, val_loader: DataLoader) -> None:
-        """
-        Run up to ``CALIB_BATCHES`` forward passes over ``val_loader``
-        to populate the raw activation statistics buffers.
-
-        Loads the best saved checkpoint from ``CKPT_PATH`` before
-        calibration when the file exists.
-
-        Parameters
-        ----------
-        val_loader : DataLoader
-            Validation DataLoader; only the first ``CALIB_BATCHES``
-            batches are consumed.
-        """
+        """Run a few validation batches to fill the activation buffers."""
         if os.path.exists(CKPT_PATH):
             self._model.load_state_dict(
                 torch.load(CKPT_PATH, map_location=DEVICE)
@@ -237,28 +163,10 @@ class SwinProfiler:
         print(f"Profiling complete. Calibration batches used: {CALIB_BATCHES}")
         print(f"Sub-modules profiled: {len(self._profile_stats)}")
 
-    # ------------------------------------------------------------------
     # Aggregation
-    # ------------------------------------------------------------------
 
     def aggregate(self) -> dict[str, dict[str, Any]]:
-        """
-        Collapse per-batch lists into scalar summary statistics and derive
-        quantization parameters for both activation and weight tensors.
-
-        Computed fields per module key
-        --------------------------------
-        * ``act_min``, ``act_max``, ``act_std``, ``act_mean`` — mean over batches
-        * ``abs_max``   — max(|act_min|, |act_max|)
-        * ``dyn_range`` — act_max − act_min
-        * ``w_min``, ``w_max``, ``w_std``, ``w_abs_max`` — weight stats if
-          the module has a weight tensor; otherwise ``None``.
-
-        Returns
-        -------
-        aggregated : dict[str, dict[str, Any]]
-            Fully aggregated statistics keyed by module name.
-        """
+        """Collapse the collected lists into per-module summary stats."""
         aggregated: dict[str, dict[str, Any]] = {}
 
         for key, st in self._profile_stats.items():
@@ -279,7 +187,7 @@ class SwinProfiler:
                 "dyn_range": dyn_range,
             }
 
-            # Weight statistics (only for modules with a weight tensor)
+            # Weight stats only exist for modules with weights
             mod = self.module_registry.get(key)
             if mod is not None and hasattr(mod, "weight") and mod.weight is not None:
                 w = mod.weight.detach().float()
@@ -295,17 +203,10 @@ class SwinProfiler:
 
         return aggregated
 
-    # ------------------------------------------------------------------
     # Cleanup
-    # ------------------------------------------------------------------
 
     def remove_hooks(self) -> None:
-        """
-        Detach and clear all registered forward hooks.
-
-        Should be called after calibration is complete to avoid
-        interference with subsequent inference or evaluation runs.
-        """
+        """Remove every registered forward hook and clear the handles."""
         for h in self._hook_handles:
             h.remove()
         self._hook_handles.clear()

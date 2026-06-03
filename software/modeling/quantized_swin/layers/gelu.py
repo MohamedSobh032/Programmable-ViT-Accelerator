@@ -1,25 +1,11 @@
 """
 layers/gelu.py
 ==============
-``QIntGELU`` — GELU activation via an exact 64-entry INT8 lookup table.
+``QIntGELU`` maps GELU through a 64-entry INT8 lookup table.
 
-Design
-------
-The LUT is built at ``freeze()`` time by evaluating the **true** GELU
-function at every representative INT8 input code.  At inference time the
-layer performs a single array index — there are zero floating-point
-operations and zero polynomial approximation error relative to the
-calibrated fixed-point representation.
-
-LUT addressing
---------------
-The 256 INT8 codes are linearly bucketed into 64 bins of width 4.
-The bin index for code ``c`` (shifted to ``[0, 255]``) is::
-
-    idx = (c * 64) // 256   ∈ {0, …, 63}
-
-This gives one LUT entry per bin, covering the full INT8 input range with
-a 4× compression factor.
+The table is built at ``freeze()`` time by evaluating the real GELU curve at
+one representative code per bin. At inference time the layer just does a
+table lookup, with no floating-point work.
 """
 
 import math
@@ -46,15 +32,15 @@ class QIntGELU(nn.Module):
     def __init__(self) -> None:
         super().__init__()
 
-        # Observers
+        # Track input and output ranges.
         self._obs_in  = MinMaxObserver("per_tensor")
         self._obs_out = MinMaxObserver("per_tensor")
 
-        # Quantization parameters (populated by freeze())
+        # Quantization parameters filled in by freeze().
         self.s_x = self.z_x = None
         self.s_y = self.z_y = None
 
-        # Hardware LUT (populated by freeze())
+        # LUT built during freeze().
         self._lut_gelu = None
 
         self.calibrated = False
@@ -64,7 +50,7 @@ class QIntGELU(nn.Module):
     # ------------------------------------------------------------------
 
     def calibrate(self, x: torch.Tensor) -> None:
-        """Record statistics from a FP32 activation batch."""
+        """Record stats from one FP32 activation batch."""
         self._obs_in.update(x)
         self._obs_out.update(F.gelu(x))
 
@@ -74,11 +60,10 @@ class QIntGELU(nn.Module):
 
     def freeze(self) -> None:
         """
-        Derive INT8 scales and build the 64-entry GELU LUT.
+        Derive the INT8 scales and build the 64-entry GELU LUT.
 
-        For each of the 64 bins the representative INT8 code is chosen as
-        the mid-point of the bin (``qi = round((i + 0.5) * 256 / 64) - 128``).
-        The float GELU value is evaluated and requantised to the output scale.
+        Each bin uses its midpoint code, then the true GELU value is evaluated
+        and requantized to the output scale.
         """
         self.s_x, self.z_x = self._obs_in.compute_scale_zp(BT_INT8)
         self.s_y, self.z_y = self._obs_out.compute_scale_zp(BT_INT8)
@@ -91,13 +76,13 @@ class QIntGELU(nn.Module):
 
         lut = []
         for i in range(64):
-            # Mid-point INT8 code for bin i
+            # Use the midpoint code for this bin.
             qi   = int(round(((i + 0.5) * 256.0) / 64)) - 128
-            # Dequantise to float
+            # Dequantize back to float.
             x_fp = (qi - z_in) * s_in
-            # Exact GELU
+            # Evaluate the real GELU curve.
             y_fp = x_fp * 0.5 * (1.0 + math.erf(x_fp / sqrt2))
-            # Requantise to output INT8
+            # Quantize back to the output INT8 scale.
             y_q  = round(y_fp / s_out) + z_out
             lut.append(max(BT_INT8.lower_bound, min(BT_INT8.upper_bound, y_q)))
 
@@ -127,6 +112,6 @@ class QIntGELU(nn.Module):
         assert self.calibrated, "QIntGELU must be frozen before INT8 inference."
 
         lut = self._lut_gelu.to(x.device)
-        # Map INT8 code to LUT index: shift to [0,255], then compress to [0,63]
+        # Turn the INT8 code into a 64-entry LUT index.
         idx = (((x.long() + 128).clamp(0, 255) * 64) // 256).clamp(0, 63)
         return lut[idx]

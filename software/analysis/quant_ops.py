@@ -1,24 +1,8 @@
 """
-quant_ops.py
-------------
-Math-heavy library of post-training quantization (PTQ) operations.
+PTQ helpers for the Swin-PTQ analysis pipeline.
 
-Single Responsibility: owns all quantization-related mathematics —
-SQNR / MSE metric computation, the six quantization technique
-implementations, and the simulation runner that evaluates every
-technique across every profiled module.
-
-Contents
---------
-* ``compute_sqnr``           — Signal-to-Quantization-Noise Ratio (dB)
-* ``compute_mse``            — Mean Squared Error
-* ``quant_sym_minmax``       — Technique 1: uniform symmetric min-max
-* ``quant_asym_minmax``      — Technique 2: uniform asymmetric min-max
-* ``quant_percentile_sym``   — Technique 3: percentile-clipped symmetric
-* ``quant_kl_sym``           — Technique 4: KL-divergence minimisation
-* ``quant_pow2_sym``         — Technique 5: power-of-two scale symmetric
-* ``quant_per_channel_sym``  — Technique 6: per-output-channel symmetric
-* ``run_ptq_simulation``     — end-to-end simulation driver
+This module covers the error metrics, the quantization methods, and the
+simulation loop that tries them across the profiled modules.
 
 Usage
 -----
@@ -50,18 +34,7 @@ from config import (
 # ──────────────────────────────────────────────────────────────────────────────
 
 def compute_sqnr(original: torch.Tensor, quantized: torch.Tensor) -> float:
-    """
-    Compute the Signal-to-Quantization-Noise Ratio in decibels.
-
-    SQNR = 10 · log₁₀(E[x²] / E[(x − x̂)²])
-
-    Returns ``float("inf")`` when the noise power is below 1e-14 (lossless).
-
-    Parameters
-    ----------
-    original  : torch.Tensor  — FP32 reference tensor.
-    quantized : torch.Tensor  — Quantized-then-dequantized tensor.
-    """
+    """Compute SQNR in decibels for a reference tensor and a quantized one."""
     signal = original.pow(2).mean()
     noise  = (original - quantized).pow(2).mean()
     if noise < 1e-14:
@@ -70,56 +43,28 @@ def compute_sqnr(original: torch.Tensor, quantized: torch.Tensor) -> float:
 
 
 def compute_mse(original: torch.Tensor, quantized: torch.Tensor) -> float:
-    """
-    Compute Mean Squared Error between ``original`` and ``quantized``.
-
-    Parameters
-    ----------
-    original  : torch.Tensor
-    quantized : torch.Tensor
-    """
+    """Compute mean squared error between two tensors."""
     return (original - quantized).pow(2).mean().item()
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# Internal helper
+# Core helper
 # ──────────────────────────────────────────────────────────────────────────────
 
 def _qsym(x: torch.Tensor, bits: int, scale: float) -> torch.Tensor:
-    """
-    Core symmetric quantize–dequantize given a pre-computed scale.
-
-    Grid: {−qmax, …, 0, …, qmax} where qmax = 2^(bits-1) − 1.
-
-    Parameters
-    ----------
-    x     : torch.Tensor — Input tensor.
-    bits  : int          — Bit-width (e.g. 8, 6, 4).
-    scale : float        — Quantization step size.
-    """
+    """Symmetric quantize-dequantize with a precomputed scale."""
     qmax = 2 ** (bits - 1) - 1
     return (x / scale).round().clamp(-qmax, qmax) * scale
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# Quantization technique library
+# Quantization methods
 # ──────────────────────────────────────────────────────────────────────────────
 
 def quant_sym_minmax(
     x: torch.Tensor, bits: int
 ) -> tuple[torch.Tensor, float, float]:
-    """
-    Technique 1 — Uniform symmetric, min-max scale (zero-point = 0).
-
-    Scale = abs_max(x) / qmax.  Simple and hardware-friendly; vulnerable
-    to outliers that inflate the range.
-
-    Returns
-    -------
-    xq        : torch.Tensor — Quantized tensor.
-    scale     : float
-    zero_point: float        — Always 0.0 for symmetric schemes.
-    """
+    """Uniform symmetric min-max quantization."""
     qmax  = 2 ** (bits - 1) - 1
     scale = x.abs().max().clamp(min=1e-8).item() / qmax
     xq    = _qsym(x, bits, scale)
@@ -129,18 +74,7 @@ def quant_sym_minmax(
 def quant_asym_minmax(
     x: torch.Tensor, bits: int
 ) -> tuple[torch.Tensor, float, float]:
-    """
-    Technique 2 — Uniform asymmetric, min-max range, integer zero-point.
-
-    Captures offset distributions (e.g. ReLU outputs) more efficiently
-    than symmetric quantization at the cost of a non-zero zero-point.
-
-    Returns
-    -------
-    xq        : torch.Tensor
-    scale     : float
-    zero_point: float        — Integer zero-point in the quantized domain.
-    """
+    """Uniform asymmetric min-max quantization."""
     levels = 2 ** bits - 1
     x_min  = x.min().item()
     x_max  = x.max().item()
@@ -155,16 +89,7 @@ def quant_asym_minmax(
 def quant_percentile_sym(
     x: torch.Tensor, bits: int, pct: float = PERCENTILE_CLIP
 ) -> tuple[torch.Tensor, float, float]:
-    """
-    Technique 3 — Symmetric with percentile clipping to suppress outliers.
-
-    The saturation threshold is set to the ``pct``-th percentile of |x|,
-    discarding extreme values that would otherwise widen the range.
-
-    Parameters
-    ----------
-    pct : float — Percentile clip level (default ``PERCENTILE_CLIP = 99.9``).
-    """
+    """Symmetric quantization with percentile clipping."""
     clip  = torch.quantile(x.abs().float(), pct / 100.0).clamp(min=1e-8).item()
     qmax  = 2 ** (bits - 1) - 1
     scale = clip / qmax
@@ -175,26 +100,14 @@ def quant_percentile_sym(
 def quant_kl_sym(
     x: torch.Tensor, bits: int, n_candidates: int = KL_N_CANDIDATES
 ) -> tuple[torch.Tensor, float, float]:
-    """
-    Technique 4 — KL-divergence minimisation (TensorRT-style).
-
-    Searches ``n_candidates`` saturation thresholds to find the one that
-    minimises KL(P_float ‖ P_quant) over a histogram of the activation
-    distribution.  Effective at preserving the distributional shape for
-    activations with heavy tails.
-
-    Parameters
-    ----------
-    n_candidates : int — Number of threshold candidates to evaluate.
-                         Larger values give finer resolution at higher cost.
-    """
+    """Symmetric quantization with KL-based clipping."""
     qmax    = 2 ** (bits - 1) - 1
     abs_max = x.abs().max().item()
     if abs_max < 1e-8:
         return x.clone(), 1e-8, 0.0
 
     hist   = torch.histc(x.float(), bins=KL_N_BINS, min=-abs_max, max=abs_max)
-    hist   = hist + 1e-9                   # Laplace smoothing
+    hist   = hist + 1e-9                   # Keep the histogram non-zero for KL
     p_norm = hist / hist.sum()
 
     best_kl   = float("inf")
@@ -206,11 +119,11 @@ def quant_kl_sym(
 
     for clip_val in candidates.tolist():
         clip_bins = max(1, int(clip_val / bin_width))
-        lo_idx    = mid_bin - clip_bins     # first kept bin (lower half)
-        hi_idx    = mid_bin + clip_bins     # last  kept bin + 1
+        lo_idx    = mid_bin - clip_bins     # First kept bin on the lower side
+        hi_idx    = mid_bin + clip_bins     # Last kept bin + 1
 
         q = hist.clone()
-        # Collapse out-of-range mass into boundary bins
+        # Fold clipped mass into the edge bins
         if lo_idx > 0:
             q[lo_idx]    += q[:lo_idx].sum()
             q[:lo_idx]    = 0.0
@@ -222,7 +135,7 @@ def quant_kl_sym(
             continue
         q_norm = q / q_sum
 
-        # KL only over bins where both p and q are non-zero
+        # Only compare bins that exist in both distributions
         mask = (p_norm > 1e-12) & (q_norm > 1e-12)
         kl   = (p_norm[mask] * (p_norm[mask] / q_norm[mask]).log()).sum().item()
 
@@ -238,20 +151,11 @@ def quant_kl_sym(
 def quant_pow2_sym(
     x: torch.Tensor, bits: int
 ) -> tuple[torch.Tensor, float, float]:
-    """
-    Technique 5 — Power-of-two scale symmetric.
-
-    Constrains the scale to the nearest power of two, replacing
-    floating-point multiplications with logical bit-shifts on FPGA.
-    Scale is rounded *up* (ceil) to avoid under-ranging.
-
-    Hardware benefit: requantisation reduces to a shift register,
-    eliminating one multiplier per processing element.
-    """
+    """Symmetric quantization with a power-of-two scale."""
     qmax    = 2 ** (bits - 1) - 1
     abs_max = x.abs().max().clamp(min=1e-8).item()
     log2_sc = math.log2(abs_max / qmax)
-    scale   = 2.0 ** math.ceil(log2_sc)   # round up → never under-ranges
+    scale   = 2.0 ** math.ceil(log2_sc)   # Round up so the range never shrinks
     xq      = _qsym(x, bits, scale)
     return xq, scale, 0.0
 
@@ -259,18 +163,7 @@ def quant_pow2_sym(
 def quant_per_channel_sym(
     w: torch.Tensor, bits: int
 ) -> tuple[torch.Tensor, float, float]:
-    """
-    Technique 6 — Per-output-channel symmetric (weights only).
-
-    Each output neuron receives its own scale factor, minimising the impact
-    of channel-wise magnitude imbalances that occur in projection layers.
-    Falls back to per-tensor ``quant_sym_minmax`` for 1-D tensors.
-
-    Parameters
-    ----------
-    w    : torch.Tensor — Weight tensor (dim ≥ 2 for per-channel behaviour).
-    bits : int          — Bit-width.
-    """
+    """Per-output-channel symmetric quantization for weights."""
     if w.dim() < 2:
         return quant_sym_minmax(w, bits)
     qmax   = 2 ** (bits - 1) - 1
@@ -284,7 +177,7 @@ def quant_per_channel_sym(
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# Technique dispatch tables
+# Technique lookup tables
 # ──────────────────────────────────────────────────────────────────────────────
 
 _ACT_FN: dict[str, Any] = {
@@ -305,45 +198,14 @@ _WGT_FN: dict[str, Any] = {
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# Simulation runner
+# PTQ simulation runner
 # ──────────────────────────────────────────────────────────────────────────────
 
 def run_ptq_simulation(
     module_registry: dict[str, Any],
     agg_stats: dict[str, dict[str, Any]],
 ) -> dict[str, dict[int, dict[str, Any]]]:
-    """
-    Evaluate all activation and weight quantization techniques at every
-    bit-width for every profiled module.
-
-    For each module a synthetic activation sample of ``ACT_SAMPLE_SIZE``
-    points is drawn from a Gaussian matched to the measured mean and std,
-    then clamped to the measured [act_min, act_max] range.  This gives a
-    representative but deterministic proxy for the real activations.
-
-    Parameters
-    ----------
-    module_registry : dict[str, nn.Module]
-        Maps module keys to their ``nn.Module`` instances.
-    agg_stats : dict[str, dict]
-        Per-module aggregated statistics produced by ``SwinProfiler.aggregate()``.
-
-    Returns
-    -------
-    ptq_results : dict[str, dict[int, dict]]
-        Structure::
-
-            ptq_results[module_key][bits] = {
-                "act_results":   {tech: {"sqnr", "mse", "scale", "zero_point"}},
-                "best_act_tech": str,
-                "sqnr_act":      float,   # convenience alias
-                "mse_act":       float,
-                "wgt_results":   {tech: {"sqnr", "mse", "scale"}} | None,
-                "best_wgt_tech": str | None,
-                "sqnr_wgt":      float | None,
-                "mse_wgt":       float | None,
-            }
-    """
+    """Run every PTQ technique for every profiled module and bit-width."""
     ptq_results: dict[str, dict[int, dict[str, Any]]] = {}
 
     for key, mod in module_registry.items():
@@ -354,7 +216,7 @@ def run_ptq_simulation(
         act_std  = s.get("act_std",    0.3)
         act_mean = s.get("act_mean",   0.0)
 
-        # Synthetic activation sample: Gaussian clamped to measured range
+        # Draw a Gaussian sample and clamp it to the measured range
         rng = torch.randn(ACT_SAMPLE_SIZE) * max(act_std, 1e-6) + act_mean
         rng = rng.clamp(act_min, act_max)
 
@@ -367,7 +229,7 @@ def run_ptq_simulation(
 
         for bits in BIT_WIDTHS:
 
-            # ── Activation techniques ──────────────────────────────────
+            # Activation techniques
             act_results: dict[str, dict[str, Any]] = {}
             for tech in ACT_TECHNIQUES:
                 fn = _ACT_FN[tech]
@@ -390,7 +252,7 @@ def run_ptq_simulation(
 
             best_act = max(act_results, key=lambda t: act_results[t]["sqnr"])
 
-            # ── Weight techniques ──────────────────────────────────────
+            # Weight techniques
             wgt_results: dict[str, dict[str, Any]] | None = None
             best_wgt:    str | None                       = None
 
@@ -434,11 +296,11 @@ def run_ptq_simulation(
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# Internal print helper
+# Sample output helper
 # ──────────────────────────────────────────────────────────────────────────────
 
 def _print_sample(ptq_results: dict) -> None:
-    """Print a quick 3-module sample of PTQ results to stdout."""
+    """Print a short PTQ sample for a few modules."""
     for k in list(ptq_results.keys())[:3]:
         print(f"{k}:")
         for b in BIT_WIDTHS:

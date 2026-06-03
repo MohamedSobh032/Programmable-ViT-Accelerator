@@ -1,7 +1,7 @@
 """
 quantized_swin.models
 =====================
-Transformer component blocks and full model definitions.
+Model blocks, stage wrappers, and full Swin model definitions.
 """
 
 from quantized_swin.models.attention    import QWindowAttention

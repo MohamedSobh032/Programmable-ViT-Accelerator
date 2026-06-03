@@ -1,22 +1,11 @@
 """
 layers/linear.py
 ================
-``QLinear`` — quantized drop-in replacement for ``torch.nn.Linear``.
+``QLinear`` is the quantized stand-in for ``torch.nn.Linear``.
 
-Quantization contract
----------------------
-* **Weights**:     INT8 symmetric per-output-channel (``z_w = 0``).
-* **Activations**: INT8 asymmetric per-tensor.
-* **MAC**:         INT64 accumulation via double-precision matrix multiply —
-                   exact simulation of 32-bit integer products without
-                   hardware int32 overflow.
-* **Bias**:        INT32 range, stored in accumulated-scale units
-                   ``(s_x * s_w)`` per output channel so it can be added
-                   directly to the accumulator.
-
-Requantization uses pre-computed ``(M, shift)`` configuration registers
-derived once at ``freeze()`` via :func:`compute_requant_fixed_point`, making
-the inference path free of floating-point operations.
+Weights stay symmetric INT8 per output channel, activations use an
+asymmetric INT8 map, and the accumulator stays in INT64. Requantization
+uses precomputed ``(M, shift)`` registers so inference stays in integer math.
 """
 
 import torch
@@ -33,7 +22,7 @@ from quantized_swin.utils.arithmetic import (
 
 class QLinear(nn.Linear):
     """
-    Quantized linear layer (weights INT8 symmetric, activations INT8 asymmetric).
+    Quantized linear layer with INT8 symmetric weights and asymmetric activations.
 
     Lifecycle
     ---------
@@ -52,21 +41,21 @@ class QLinear(nn.Linear):
     def __init__(self, in_features: int, out_features: int, bias: bool = True) -> None:
         super().__init__(in_features, out_features, bias)
 
-        # Observers
+        # Track weight, input, and output ranges.
         self._obs_w   = MinMaxObserver("per_channel_weight")
         self._obs_in  = MinMaxObserver("per_tensor")
         self._obs_out = MinMaxObserver("per_tensor")
 
-        # Quantization parameters (populated by freeze())
+        # Quantization parameters filled in by freeze().
         self.s_x = self.z_x = self.zp_x = None
         self.s_w = self.z_w = self.zp_w = None
         self.s_y = self.z_y = self.zp_y = None
 
-        # Integer weights / bias (populated by freeze())
+        # Integer weights and bias filled in by freeze().
         self.w_int     = None   # INT8 quantized weights
-        self.b_int     = None   # INT32-range quantized bias (stored as long)
+        self.b_int     = None   # INT32-range quantized bias stored as long
 
-        # Hardware configuration registers (populated by freeze())
+        # Hardware configuration registers filled in by freeze().
         self.ratio     = None   # float scale ratio used to derive M/shift
         self.M_req     = None   # Q31 fixed-point multiplier
         self.shift_req = None   # right-shift count
@@ -79,7 +68,7 @@ class QLinear(nn.Linear):
 
     def calibrate(self, x: torch.Tensor) -> None:
         """
-        Record statistics from one FP32 activation batch.
+        Record stats from one FP32 activation batch.
 
         Parameters
         ----------
@@ -91,13 +80,13 @@ class QLinear(nn.Linear):
         self._obs_out.update(F.linear(x, self.weight, self.bias))
 
     # ------------------------------------------------------------------
-    # Freeze (converts to integer-only inference mode)
+    # Freeze (switches to integer-only inference mode)
     # ------------------------------------------------------------------
 
     def freeze(self) -> None:
         """
         Derive all quantization parameters and integer weights from the
-        accumulated observer statistics.  Must be called before INT8 inference.
+        collected observer stats. Must run before INT8 inference.
         """
         self.s_x, self.z_x  = self._obs_in.compute_scale_zp(BT_INT8)
         self.zp_x            = self.z_x
@@ -106,23 +95,23 @@ class QLinear(nn.Linear):
         self.s_y, self.z_y  = self._obs_out.compute_scale_zp(BT_INT8)
         self.zp_y            = self.z_y
 
-        # Quantize weights: symmetric per-output-channel, clamp away from
-        # INT8 minimum to prevent overflow in downstream signed arithmetic.
+        # Quantize weights per output channel and avoid the INT8 minimum so
+        # downstream signed arithmetic does not overflow.
         sw         = self.s_w.view(-1, 1)
         self.w_int = torch.round(self.weight / sw).clamp(
             BT_INT8.lower_bound + 1, BT_INT8.upper_bound
         ).to(torch.int8)
 
-        # Quantize bias into accumulated-scale units (s_x * s_w per channel).
-        # Because forward() subtracts z_x before the matmul the standard
-        # z_x * Σ(w) correction term is already eliminated.
+        # Quantize the bias in accumulated-scale units (s_x * s_w per channel).
+        # forward() subtracts z_x before the matmul, so the usual z_x * Σ(w)
+        # correction term is already gone.
         if self.bias is not None:
             s_b        = (self.s_x * self.s_w).view(-1)
             self.b_int = torch.round(self.bias / s_b).long()
         else:
             self.b_int = torch.zeros(self.w_int.shape[0], dtype=torch.long)
 
-        # Hardware configuration registers
+        # Hardware configuration registers.
         self.ratio          = (self.s_x * self.s_w.view(-1)) / self.s_y.clamp(1e-12)
         self.M_req, self.shift_req = compute_requant_fixed_point(self.ratio)
         self.calibrated     = True
@@ -140,8 +129,8 @@ class QLinear(nn.Linear):
         x : torch.Tensor
             FP32 input (``quant=False``) or INT8 tensor (``quant=True``).
         quant : bool
-            When *False* delegates to ``F.linear`` (FP32 mode).
-            When *True* performs the full integer-only inference path.
+            When *False*, delegates to ``F.linear`` in FP32 mode.
+            When *True*, runs the full integer-only inference path.
 
         Returns
         -------
@@ -153,17 +142,17 @@ class QLinear(nn.Linear):
 
         assert self.calibrated, "QLinear must be frozen before INT8 inference."
 
-        # Centre input: uint8 → signed int8 (subtract zero-point)
+        # Center the activation by subtracting the zero-point.
         q   = x.long() - self.z_x.long()
 
-        # INT64 MAC via double-precision simulation (exact INT32 products)
+        # Use double precision to mirror exact INT32 products in INT64.
         w   = self.w_int.to(torch.int64)
         acc = torch.matmul(q.double(), w.double().T).long()
 
-        # Add int32-range bias
+        # Add the int32-range bias.
         acc = acc + self.b_int.to(x.device)
 
-        # Requantize to INT8 output scale using pre-computed hardware registers
+        # Requantize to the INT8 output scale using the precomputed registers.
         vs    = [1] * (acc.ndim - 1) + [-1]
         y_int = requantize_precomputed(
             acc,

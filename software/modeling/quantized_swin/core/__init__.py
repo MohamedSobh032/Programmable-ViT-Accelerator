@@ -1,8 +1,7 @@
 """
 quantized_swin.core
 ===================
-Core quantization primitives: bit-type definitions, min-max observers, and
-lookup-table generation utilities.
+Core quantization helpers: bit types, observers, and LUT utilities.
 """
 
 from quantized_swin.core.bit_types import BitType, BT_INT8, BT_UINT8, BT_INT32

@@ -1,18 +1,12 @@
 """
 core/observers.py
 =================
-``MinMaxObserver`` — stateful running min/max tracker used during the
-calibration pass to compute per-tensor and per-channel quantization
-parameters (scale and zero-point).
+Running min/max observers used during calibration to get scale and zero-point.
 
-Two quantization modes are supported:
+Two modes are supported:
 
-* ``"per_tensor"``          — asymmetric, maps the full floating-point range
-                              to the entire integer code-book.  Zero-point may
-                              be non-zero.  Used for activations.
-* ``"per_channel_weight"``  — symmetric, forces zero-point to 0 per output
-                              channel.  Eliminates the ``z_w * Σx`` correction
-                              term from the MAC accumulator.
+* ``"per_tensor"``         — asymmetric mapping for activations.
+* ``"per_channel_weight"`` — symmetric mapping for per-output-channel weights.
 """
 
 import torch
@@ -21,9 +15,8 @@ from quantized_swin.core.bit_types import BitType
 
 class MinMaxObserver:
     """
-    Tracks the running minimum and maximum of tensors presented via
-    :meth:`update`, then derives the affine quantization parameters
-    ``(scale, zero_point)`` on demand.
+    Tracks min/max values from tensors passed to :meth:`update`, then
+    derives ``(scale, zero_point)`` when asked.
 
     Parameters
     ----------
@@ -38,18 +31,18 @@ class MinMaxObserver:
         self.eps     = torch.finfo(torch.float32).eps
 
     # ------------------------------------------------------------------
-    # Statistics accumulation
+    # Stats collection
     # ------------------------------------------------------------------
 
     def update(self, v: torch.Tensor) -> None:
         """
-        Incorporate tensor *v* into the running min/max statistics.
+        Fold tensor *v* into the running min/max statistics.
 
         Parameters
         ----------
         v : torch.Tensor
-            Arbitrary-shape floating-point tensor.  Detached and cast to
-            ``float32`` before processing.
+            Any floating-point tensor shape.  It is detached and cast to
+            ``float32`` before being used.
         """
         v = v.detach().float()
         if self.mode == "per_channel_weight":
@@ -64,16 +57,15 @@ class MinMaxObserver:
         self.max_val = cur_max if self.max_val is None else torch.max(self.max_val, cur_max)
 
     # ------------------------------------------------------------------
-    # Parameter derivation
+    # Scale / zero-point derivation
     # ------------------------------------------------------------------
 
     def compute_scale_zp(self, bit_type: BitType):
         """
-        Derive ``(scale, zero_point)`` from the accumulated statistics.
+        Derive ``(scale, zero_point)`` from the collected stats.
 
-        Per-channel weights use a **symmetric** mapping (``zero_point = 0``)
-        while per-tensor activations use an **asymmetric** mapping that
-        exploits the full integer range.
+        Per-channel weights stay symmetric with ``zero_point = 0``. Per-
+        tensor activations use the full integer range with an asymmetric map.
 
         Parameters
         ----------
@@ -91,14 +83,14 @@ class MinMaxObserver:
         qmin, qmax = bit_type.lower_bound, bit_type.upper_bound
 
         if self.mode == "per_channel_weight":
-            # Symmetric: zero_point = 0 — eliminates the z_w * Σx correction
-            # term in the MAC accumulator path.
+            # Symmetric path: ``zero_point = 0`` so the MAC path does not need
+            # the ``z_w * Σx`` correction term.
             abs_max = torch.max(-self.min_val, self.max_val)
             scale   = (abs_max / float(qmax)).clamp(self.eps)
             zero_pt = torch.zeros_like(scale).long()
         else:
-            # Asymmetric: maps [min_val, max_val] → [qmin, qmax] to avoid
-            # wasting integer codes on unused regions of the distribution.
+            # Asymmetric path: map ``[min_val, max_val]`` onto ``[qmin, qmax]``
+            # instead of leaving integer codes on the table.
             scale   = ((self.max_val - self.min_val) / float(qmax - qmin)).clamp(self.eps)
             zero_pt = (qmin - torch.round(self.min_val / scale)).clamp(qmin, qmax).long()
 

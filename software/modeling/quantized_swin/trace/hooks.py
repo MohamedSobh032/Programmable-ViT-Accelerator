@@ -1,20 +1,10 @@
 """
 trace/hooks.py
 ==============
-Forward-hook registration for hardware-validation trace collection.
+Forward hooks for the hardware-validation trace.
 
-:func:`register_trace_hooks` attaches ``register_forward_hook`` callbacks
-to every ``QLinear``, ``QIntLayerNorm``, ``QIntGELU``, and ``QIntSoftmax``
-module in the model.  Each hook captures the I/O tensors and calls the
-appropriate builder from :mod:`quantized_swin.trace.builders` to populate
-the module-level :data:`_trace_cache` dict.
-
-Usage pattern
--------------
-1. Call :func:`register_trace_hooks(model)` before the inference pass.
-2. Run ``model(img_single)`` with ``quant=True``.
-3. Iterate over ``_trace_cache`` for the collected entries.
-4. Call ``h.remove()`` on every handle in ``_hook_handles`` after collection.
+``register_trace_hooks`` attaches callbacks to each quantized module, then
+the callbacks capture inputs and outputs for the trace builders.
 """
 
 from __future__ import annotations
@@ -38,12 +28,12 @@ from quantized_swin.trace.builders   import (
 # Module-level state
 # ---------------------------------------------------------------------------
 
-#: Ordered dict populated by hooks during the inference pass.
+#: Ordered dict filled by hooks during the inference pass.
 #: Keys are dotted module names; values are trace entry dicts.
 _trace_cache: OrderedDict = OrderedDict()
 
-#: List of hook handles returned by ``register_forward_hook``.
-#: Callers should iterate this list and call ``.remove()`` after collection.
+#: Hook handles returned by ``register_forward_hook``.
+#: Callers should remove them after collection.
 _hook_handles: list = []
 
 
@@ -55,8 +45,8 @@ def register_trace_hooks(model: nn.Module) -> None:
     """
     Register forward hooks on all traceable quantized modules.
 
-    Existing hooks and cached entries are cleared before registration so
-    this function is safe to call multiple times.
+    Existing hooks and cached entries are cleared first, so it is safe to
+    call this more than once.
 
     Parameters
     ----------
@@ -70,7 +60,7 @@ def register_trace_hooks(model: nn.Module) -> None:
         h.remove()
     _hook_handles.clear()
 
-    # ── Per-type hook closures ──────────────────────────────────────────────
+    # One closure per module type.
 
     def _qlinear_hook(mod, inp, out, name: str):
         x_in  = inp[0].detach().cpu()
@@ -109,7 +99,7 @@ def register_trace_hooks(model: nn.Module) -> None:
             S     = q_exp.sum(dim=-1, keepdim=True).cpu()
         _trace_cache[name] = _build_qintsoftmax_entry(name, mod, x_in, q_exp, S)
 
-    # ── Attach hooks to every matching sub-module ───────────────────────────
+    # Attach hooks to every matching submodule.
     for mname, mod in model.named_modules():
         if isinstance(mod, QLinear):
             _hook_handles.append(

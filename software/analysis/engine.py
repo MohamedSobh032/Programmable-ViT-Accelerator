@@ -1,13 +1,8 @@
 """
-engine.py
----------
-Training and evaluation loop primitives for the Swin-PTQ pipeline.
+Training and evaluation helpers for the Swin-PTQ pipeline.
 
-Single Responsibility: owns the forward / backward pass logic, metric
-accumulation, and the full fine-tuning schedule (warm-up + cosine annealing).
-
-All functions receive every dependency they need as explicit parameters —
-no hidden global state is accessed here.
+This module handles the forward and backward passes, metric tracking, and the
+full fine-tuning schedule. Everything it needs is passed in directly.
 
 Usage
 -----
@@ -36,34 +31,14 @@ from config import (
 )
 
 
-# ──────────────────────────────────────────────────────────────────────────────
-# Evaluation
-# ──────────────────────────────────────────────────────────────────────────────
+# Evaluation loop
 
 def evaluate(
     net: nn.Module,
     loader: DataLoader,
     criterion: nn.Module,
 ) -> tuple[float, float]:
-    """
-    Evaluate ``net`` on ``loader`` and return (mean_loss, accuracy).
-
-    Parameters
-    ----------
-    net : nn.Module
-        The model to evaluate.
-    loader : DataLoader
-        Validation / test DataLoader.
-    criterion : nn.Module
-        Loss function (e.g. CrossEntropyLoss).
-
-    Returns
-    -------
-    avg_loss : float
-        Sample-weighted average loss over the full loader.
-    accuracy : float
-        Fraction of correctly classified samples in [0, 1].
-    """
+    """Run ``net`` on ``loader`` and return mean loss plus accuracy."""
     net.eval()
     total_loss = correct = seen = 0
     with torch.no_grad():
@@ -77,9 +52,7 @@ def evaluate(
     return total_loss / seen, correct / seen
 
 
-# ──────────────────────────────────────────────────────────────────────────────
-# Training step
-# ──────────────────────────────────────────────────────────────────────────────
+# One training epoch
 
 def train_one_epoch(
     net: nn.Module,
@@ -89,30 +62,10 @@ def train_one_epoch(
     scaler: Optional[torch.cuda.amp.GradScaler] = None,
 ) -> tuple[float, float]:
     """
-    Run one full pass over ``loader`` updating ``net`` with ``optimizer``.
+    Run one training pass over ``loader`` and update ``net`` with ``optimizer``.
 
-    AMP mixed-precision is applied when ``scaler`` is provided (CUDA only).
-    Gradient norms are clipped to ``GRAD_CLIP_NORM`` every step.
-
-    Parameters
-    ----------
-    net : nn.Module
-        Model in training mode.
-    loader : DataLoader
-        Training DataLoader.
-    criterion : nn.Module
-        Loss function.
-    optimizer : optim.Optimizer
-        Optimiser (typically AdamW).
-    scaler : GradScaler or None
-        AMP gradient scaler; pass ``None`` for CPU / FP32 runs.
-
-    Returns
-    -------
-    avg_loss : float
-        Sample-weighted average training loss.
-    accuracy : float
-        Training accuracy for this epoch in [0, 1].
+    When ``scaler`` is set, AMP is used on CUDA and gradients are clipped to
+    ``GRAD_CLIP_NORM`` on every step.
     """
     net.train()
     total_loss = correct = seen = 0
@@ -140,9 +93,7 @@ def train_one_epoch(
     return total_loss / seen, correct / seen
 
 
-# ──────────────────────────────────────────────────────────────────────────────
 # Fine-tuning driver
-# ──────────────────────────────────────────────────────────────────────────────
 
 def run_finetuning(
     model: nn.Module,
@@ -150,35 +101,11 @@ def run_finetuning(
     val_loader: DataLoader,
 ) -> tuple[float, list[dict]]:
     """
-    Execute the full fine-tuning schedule and return the best validation
-    accuracy together with the per-epoch training history.
+    Run the full fine-tuning schedule and return the best validation accuracy
+    plus the per-epoch history.
 
-    Schedule
-    --------
-    * **Epoch 1 (warm-up):** Only the classification head is trained;
-      backbone parameters are frozen.
-    * **Epochs 2-N:** All parameters are unfrozen and trained with cosine
-      annealing LR decay.
-
-    The best model checkpoint is saved to ``CKPT_PATH`` whenever validation
-    accuracy improves.
-
-    Parameters
-    ----------
-    model : nn.Module
-        Model on ``DEVICE``.
-    train_loader : DataLoader
-        Training DataLoader.
-    val_loader : DataLoader
-        Validation DataLoader.
-
-    Returns
-    -------
-    best_val_acc : float
-        Best validation accuracy observed across all epochs.
-    history : list[dict]
-        One dict per epoch with keys
-        ``epoch``, ``tr_loss``, ``tr_acc``, ``vl_loss``, ``vl_acc``.
+    Epoch 1 warms up the head only, then the whole model is unfrozen and
+    trained with cosine learning-rate decay.
     """
     criterion = nn.CrossEntropyLoss(label_smoothing=LABEL_SMOOTHING)
     optimizer = optim.AdamW(model.parameters(), lr=LR, weight_decay=WEIGHT_DECAY)
@@ -195,7 +122,7 @@ def run_finetuning(
     best_val_acc: float      = 0.0
 
     for epoch in range(1, NUM_EPOCHS + 1):
-        # Warm-up: freeze backbone for the first WARMUP_EPOCHS epoch(s)
+        # Freeze the backbone during the warm-up epoch(s)
         if epoch <= WARMUP_EPOCHS:
             for name, p in model.named_parameters():
                 p.requires_grad = ("head" in name)

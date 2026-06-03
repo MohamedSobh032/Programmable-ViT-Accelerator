@@ -1,10 +1,7 @@
 """
 quantized_swin.layers
 =====================
-Hardware-faithful quantized operator implementations.
-
-Each module contains exactly one quantized layer class, following the
-Single Responsibility Principle.
+Quantized operator implementations used by the model.
 """
 
 from quantized_swin.layers.linear      import QLinear

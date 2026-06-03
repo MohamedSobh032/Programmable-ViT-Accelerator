@@ -1,20 +1,10 @@
 """
 models/mlp.py
 =============
-``QMlp`` — quantized MLP block: ``QLinear → QIntGELU → QLinear``.
+``QMlp`` is the quantized MLP block: ``QLinear → QIntGELU → QLinear``.
 
-Scale alignment
----------------
-After ``freeze()``, the input quantization parameters of ``fc2`` are
-overridden to match the **output** quantization parameters of ``act``
-(``QIntGELU``).  Without this linkage, a mismatch between the GELU output
-scale and the fc2 input scale can accumulate up to ±128-code error in the
-accumulator — a catastrophic degradation on narrow INT8 ranges.
-
-The overwrite also recomputes ``fc2.b_int``, ``fc2.ratio``, ``fc2.M_req``,
-and ``fc2.shift_req`` to stay consistent with the updated scale/zero-point.
-This is mathematically equivalent to the original single-file implementation
-and must not be changed.
+After ``freeze()``, ``fc2`` reuses the output scale and zero-point from the
+GELU block so the two layers stay aligned.
 """
 
 import torch
@@ -61,10 +51,10 @@ class QMlp(nn.Module):
 
     def calibrate(self, x_fp: torch.Tensor) -> None:
         """
-        Calibrate all three sub-modules from a FP32 activation batch.
+        Calibrate all three submodules from one FP32 activation batch.
 
-        The calibration is performed sequentially through the block to
-        ensure observers see the correct distribution at each stage.
+        The pass runs through the block in order so each observer sees the
+        right distribution.
         """
         h = F.linear(x_fp, self.fc1.weight, self.fc1.bias)
         self.fc1.calibrate(x_fp)
@@ -77,31 +67,31 @@ class QMlp(nn.Module):
 
     def freeze(self) -> None:
         """
-        Freeze all sub-modules and align fc2 input scale to GELU output.
+        Freeze all submodules and align the fc2 input scale to the GELU output.
 
         The alignment step re-derives ``fc2.b_int``, ``fc2.ratio``,
         ``fc2.M_req``, and ``fc2.shift_req`` using ``act.s_y`` / ``act.z_y``
-        as the effective input scale/zero-point for fc2.
+        as the effective input scale and zero-point for fc2.
         """
         self.fc1.freeze()
         self.act.freeze()
         self.fc2.freeze()
 
-        # Link fc2 input quantization to GELU output quantization
+        # Reuse the GELU output quantization for the fc2 input.
         s_gelu = self.act.s_y.clone()
         z_gelu = self.act.z_y.clone()
         self.fc2.s_x  = s_gelu
         self.fc2.z_x  = z_gelu
         self.fc2.zp_x = z_gelu
 
-        # Re-derive fc2 bias (now uses s_gelu instead of fc2._obs_in scale)
+        # Re-derive the fc2 bias with the GELU output scale.
         if self.fc2.bias is not None:
             s_b = (s_gelu * self.fc2.s_w).view(-1)
             self.fc2.b_int = torch.round(self.fc2.bias / s_b).long()
         else:
             self.fc2.b_int = torch.zeros(self.fc2.w_int.shape[0], dtype=torch.long)
 
-        # Re-derive fc2 requantization hardware registers
+        # Recompute the fc2 requantization registers.
         self.fc2.ratio = (
             (s_gelu * self.fc2.s_w.view(-1)) / self.fc2.s_y.clamp(1e-12)
         )

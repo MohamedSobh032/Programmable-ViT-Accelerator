@@ -1,37 +1,25 @@
 """
 core/luts.py
 ============
-Custom mathematical lookup-table (LUT) generators and address-mapping
-helpers used by the hardware-faithful integer LayerNorm implementation.
+Lookup-table helpers used by the integer LayerNorm path.
 
-``_get_log_lut``
-    Builds (and caches) a LUT that approximates ``65536 / sqrt(x)`` using a
-    floating-point logarithm addressing scheme with ``max_exp`` exponent
-    levels and ``mant_bits`` mantissa bits per level.
-
-``_leading_bit_pos``
-    Pure-integer binary search that returns the position of the leading set
-    bit of each element in a long tensor — equivalent to ``floor(log2(x))``.
-    Implemented as a sequence of right-shifts so it is device-agnostic.
-
-``isqrt_log_lut``
-    Computes an approximate integer square-root reciprocal via the LUT above,
-    mapping each input value to a (exponent, mantissa) address pair and
-    returning the stored approximation.
+``_get_log_lut`` builds and caches the reciprocal-square-root table.
+``_leading_bit_pos`` finds the highest set bit using integer shifts.
+``isqrt_log_lut`` ties the two together for the LayerNorm variance path.
 """
 
 import math
 import torch
 
 # ---------------------------------------------------------------------------
-# Module-level LUT cache  (keyed by (max_exp, mant_bits))
+# LUT cache keyed by ``(max_exp, mant_bits)``
 # ---------------------------------------------------------------------------
 _LOG_LUT_CACHE: dict = {}
 
 
 def _get_log_lut(max_exp: int = 34, mant_bits: int = 4) -> torch.Tensor:
     """
-    Build (or retrieve from cache) the ``65536 / sqrt(x)`` approximation LUT.
+    Build or reuse the ``65536 / sqrt(x)`` approximation LUT.
 
     The LUT has ``(max_exp + 1) * 2^mant_bits`` entries.  Entry at address
     ``(e, m)`` encodes the approximate reciprocal square root for the value
@@ -47,9 +35,9 @@ def _get_log_lut(max_exp: int = 34, mant_bits: int = 4) -> torch.Tensor:
     Parameters
     ----------
     max_exp : int
-        Maximum exponent index (inclusive).  Default 34 covers 32-bit integers.
+        Largest exponent index to include.  Default 34 covers 32-bit values.
     mant_bits : int
-        Number of mantissa bits per exponent level.  Default 4 → 16 entries/level.
+        Mantissa bits per exponent level.  Default 4 gives 16 entries per level.
 
     Returns
     -------
@@ -80,9 +68,8 @@ def _leading_bit_pos(x: torch.Tensor) -> torch.Tensor:
     """
     Return the position of the leading set bit for each element of *x*.
 
-    Equivalent to ``floor(log2(x))`` for positive integers.  Implemented as
-    a pure-integer binary search (sequence of conditional right-shifts) so
-    it runs on any device without floating-point instructions.
+    This is the same as ``floor(log2(x))`` for positive integers, but it
+    stays in integer space so it works the same on every device.
 
     Parameters
     ----------
@@ -109,13 +96,13 @@ def isqrt_log_lut(
     mant_bits: int = 4,
 ) -> torch.Tensor:
     """
-    Approximate integer reciprocal square root via log-addressed LUT lookup.
+    Approximate integer reciprocal square root with a log-addressed LUT.
 
     For each element *v* in *var_tensor*:
 
-    1. Clamp to ``[1, ∞)`` and compute the leading-bit position *e*.
-    2. Extract the top ``mant_bits`` mantissa bits *m*.
-    3. Look up ``lut[e * 2^mant_bits + m]`` to obtain ``≈ 65536 / sqrt(v)``.
+    1. Clamp to ``[1, ∞)`` and get the leading-bit position *e*.
+    2. Pull out the top ``mant_bits`` mantissa bits *m*.
+    3. Look up ``lut[e * 2^mant_bits + m]`` to get ``≈ 65536 / sqrt(v)``.
 
     Parameters
     ----------

@@ -1,20 +1,8 @@
 """
-recommender.py
---------------
-Heuristic, data-driven bit-width recommendation engine for the Swin-PTQ
-pipeline.
+Bit-width recommendation helpers for the Swin-PTQ pipeline.
 
-Single Responsibility: classifies profiled sub-modules into functional
-categories and applies SQNR-threshold logic to select the optimal bit-width
-and quantization technique for each module.
-
-Key components
---------------
-* ``classify_module``   — maps a module key string to a category tag
-* ``recommend_bits``    — per-module decision logic (non-linear floors +
-                          SQNR-threshold cascade)
-* ``build_recommendations`` — apply ``recommend_bits`` to all modules and
-                              return the full recommendations dict
+The module groups profiler outputs into simple categories and uses SQNR
+thresholds to pick a bit-width and quantization technique for each one.
 
 Usage
 -----
@@ -37,32 +25,13 @@ from config import SQNR_THRESH, NONLINEAR_FLOOR
 # ──────────────────────────────────────────────────────────────────────────────
 
 def classify_module(key: str) -> str:
-    """
-    Return a short category tag for a module identified by ``key``.
-
-    Category tags
-    -------------
-    ``"norm"``      — LayerNorm (norm1 / norm2)
-    ``"softmax"``   — Attention softmax
-    ``"act"``       — GELU activation (mlp.act)
-    ``"qkv"``       — QKV projection
-    ``"attn_proj"`` — Attention output projection
-    ``"fc1"``       — MLP first linear layer
-    ``"fc2"``       — MLP second linear layer
-    ``"drop_path"`` — Stochastic depth / residual path
-    ``"other"``     — Unrecognised sub-module
-
-    Parameters
-    ----------
-    key : str
-        Module key string, e.g. ``"L0_B1.attn.qkv"``.
-    """
+    """Map a module key to a short category tag."""
     if "norm1" in key or "norm2" in key:
         return "norm"
     if "softmax" in key:
         return "softmax"
     if ".act" in key:
-        return "act"          # GELU
+        return "act"          # GELU activation
     if "qkv" in key:
         return "qkv"
     if "attn.proj" in key:
@@ -85,33 +54,7 @@ def recommend_bits(
     ptq_res: dict[int, dict[str, Any]],
     agg_stats: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
-    """
-    Produce a rich recommendation for a single module.
-
-    Decision flow
-    -------------
-    1. If the module belongs to a non-linear category (``NONLINEAR_FLOOR``),
-       apply the minimum bit-width floor regardless of SQNR and build an
-       explanatory justification string.
-    2. Otherwise perform a cascading SQNR threshold check:
-       * 4-bit if best act SQNR @ 4-bit ≥ ``SQNR_THRESH[4]``
-       * 6-bit if best act SQNR @ 6-bit ≥ ``SQNR_THRESH[6]``
-       * 8-bit otherwise (with per-channel weight note where applicable)
-
-    Parameters
-    ----------
-    key      : str  — Module identifier (e.g. ``"L0_B0.norm1"``).
-    ptq_res  : dict — Per-module PTQ results from ``run_ptq_simulation``.
-    agg_stats: dict — Per-module aggregated stats from ``SwinProfiler.aggregate()``.
-
-    Returns
-    -------
-    rec : dict with keys
-        ``bits``          — Recommended bit-width (4, 6, or 8).
-        ``best_act_tech`` — Best activation quantization technique at ``bits``.
-        ``best_wgt_tech`` — Best weight technique at ``bits`` (or ``None``).
-        ``justification`` — Human-readable, fully data-driven explanation.
-    """
+    """Pick a bit-width and explain the choice for one module."""
     cat = classify_module(key)
     s   = agg_stats.get(key, {})
 
@@ -119,7 +62,7 @@ def recommend_bits(
     act_std   = s.get("act_std",    0.0)
     w_abs_max = s.get("w_abs_max",  None)
 
-    # Convenience inner accessors
+    # Small helpers for reading the PTQ results
     def _sqnr(b: int) -> float:
         return ptq_res.get(b, {}).get("sqnr_act", -999.0)
 
@@ -137,7 +80,7 @@ def recommend_bits(
     wq8 = _sqnr_wgt(8)
     bw8 = _best_wgt(8)
 
-    # ── Non-linear floor check ────────────────────────────────────────────
+    # Non-linear floor check
     nl_floor = NONLINEAR_FLOOR.get(cat, None)
     if nl_floor is not None:
         bits = nl_floor
@@ -179,7 +122,7 @@ def recommend_bits(
             "justification": just,
         }
 
-    # ── Linear / parametric modules: SQNR-driven decision ────────────────
+    # Linear and parametric modules: SQNR-driven decision
     # Check whether per-channel weight quantization beats per-tensor
     pc_wgt_sqnr = (
         (ptq_res.get(8, {}).get("wgt_results") or {})
@@ -264,25 +207,7 @@ def build_recommendations(
     ptq_results:     dict[str, dict[int, dict[str, Any]]],
     agg_stats:       dict[str, dict[str, Any]],
 ) -> dict[str, dict[str, Any]]:
-    """
-    Apply ``recommend_bits`` to every profiled module and return the
-    complete recommendations dictionary.
-
-    Parameters
-    ----------
-    module_registry : dict[str, nn.Module]
-        Keyed module registry from ``SwinProfiler``.
-    ptq_results : dict
-        Simulation output from ``run_ptq_simulation``.
-    agg_stats : dict
-        Aggregated statistics from ``SwinProfiler.aggregate()``.
-
-    Returns
-    -------
-    recommendations : dict[str, dict]
-        One entry per module key, each with
-        ``bits``, ``best_act_tech``, ``best_wgt_tech``, ``justification``.
-    """
+    """Apply the recommendation logic to every profiled module."""
     recommendations: dict[str, dict[str, Any]] = {}
     for key in module_registry:
         recommendations[key] = recommend_bits(
@@ -291,14 +216,14 @@ def build_recommendations(
             agg_stats,
         )
 
-    # Summary print
+    # Print a short summary
     bit_counts = Counter(v["bits"] for v in recommendations.values())
     print("Bit-width distribution across all monitored sub-modules:")
     for b in sorted(bit_counts):
         print(f"  {b}-bit : {bit_counts[b]} modules")
     print()
 
-    # Sample justifications
+    # Show a few sample justifications
     for k in list(recommendations.keys())[:4]:
         r = recommendations[k]
         print(f"[{k}]")

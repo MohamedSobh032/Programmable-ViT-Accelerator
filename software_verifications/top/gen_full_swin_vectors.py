@@ -1,5 +1,4 @@
-#!/usr/bin/env python3
-"""Generate full Swin-Tiny vectors for the top-level RTL scheduler."""
+"""Build the full Swin-Tiny vector set used by the top-level RTL scheduler."""
 
 from __future__ import annotations
 
@@ -20,9 +19,7 @@ import torch
 package_root = Path(__file__).resolve().parents[2] / "software" / "modeling"
 sys.path.insert(0, str(package_root.resolve()))
 
-# ---------------------------------------------------------------------------
-# quantized_swin package imports  (replaces the old notebook-runtime exec hack)
-# ---------------------------------------------------------------------------
+# Imports from quantized_swin. This replaces the old notebook-style exec path.
 from quantized_swin.config import (
     CALIB_BATCHES,
     CHECKPOINT_PATH,
@@ -33,21 +30,16 @@ from quantized_swin.config import (
 from quantized_swin.models.swin_model import build_swin_tiny, replace_swin_blocks
 from quantized_swin.pipeline.data import get_cifar10_loaders
 
-# ---------------------------------------------------------------------------
-# Path constants
-# ---------------------------------------------------------------------------
+# Path constants.
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TOP_DIR   = Path(__file__).resolve().parent
 
-# The SW_SIM_DIR is still referenced for the default trace path and the
-# CIFAR-10 data directory so that relative layout assumptions are preserved.
+# SW_SIM_DIR still anchors the default trace path and CIFAR-10 data directory.
 SW_SIM_DIR    = REPO_ROOT / "software" / "modeling"
 DEFAULT_TRACE = SW_SIM_DIR / "quant_trace.pkl"
 DEFAULT_OUT_DIR = TOP_DIR / "full_swin_vectors"
 
-# ---------------------------------------------------------------------------
-# Quantization / architecture constants
-# ---------------------------------------------------------------------------
+# Quantization and architecture constants.
 WINDOW_SIZE          = 7
 SHIFT_SIZE           = 3
 PHASE_COUNT          = 16
@@ -65,15 +57,13 @@ P_MLP_GEMM2  = 11
 
 BLOCK_NAME_RE = re.compile(r"layers\.(\d+)\.blocks\.(\d+)\.")
 
-# ---------------------------------------------------------------------------
-# LayerNorm golden helper  (kept as a local import to avoid notebook exec)
-# ---------------------------------------------------------------------------
+# LayerNorm golden helper kept local so we do not need notebook-style exec.
 _LN_GOLDEN_PATH = (
     REPO_ROOT / "software_verifications" / "layernorm" / "ln_golden_gen.py"
 )
 
 def _load_pack_cfg_word() -> Any:
-    """Import pack_cfg_word from the standalone layernorm golden script."""
+    """Load pack_cfg_word from the standalone layernorm golden script."""
     import importlib.util
     spec = importlib.util.spec_from_file_location("ln_golden_gen_full", _LN_GOLDEN_PATH)
     if spec is None or spec.loader is None:
@@ -85,9 +75,7 @@ def _load_pack_cfg_word() -> Any:
 pack_cfg_word = _load_pack_cfg_word()
 
 
-# ===========================================================================
-# Data-classes
-# ===========================================================================
+# Data classes.
 
 @dataclass(frozen=True)
 class BlockCapture:
@@ -172,9 +160,7 @@ class Config:
         return (self.m_dim + self.sa_dim - 1) // self.sa_dim
 
 
-# ===========================================================================
-# Tensor / file helpers
-# ===========================================================================
+# Tensor and file helpers.
 
 def tensor_data(entry: dict[str, Any], key: str) -> torch.Tensor:
     value = entry[key]
@@ -241,9 +227,7 @@ def write_i32_vector_padded(path: Path, values: torch.Tensor, cfg: Config) -> No
     write_i32_mem(path, padded_rows(as_int_list(values.to(torch.int64)), cfg.sa_dim, 0))
 
 
-# ===========================================================================
-# Fixed-point helpers (self-contained; mirrors quantized_swin.utils.arithmetic)
-# ===========================================================================
+# Fixed-point helpers that mirror quantized_swin.utils.arithmetic.
 
 def compute_requant_fixed_point(ratio: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     ratio    = ratio.float()
@@ -257,9 +241,7 @@ def compute_requant_fixed_point(ratio: torch.Tensor) -> tuple[torch.Tensor, torc
     return mult, shift
 
 
-# ===========================================================================
-# QLinear weight / bias helpers
-# ===========================================================================
+# QLinear weight and bias helpers.
 
 def qlinear_effective_bias(entry: dict[str, Any], out_slice: slice | None = None) -> torch.Tensor:
     weights  = tensor_data(entry, "q_weights").long()
@@ -278,9 +260,7 @@ def qlinear_weights_hw(entry: dict[str, Any], out_slice: slice | None = None) ->
     return weights.t().contiguous().to(torch.int8)
 
 
-# ===========================================================================
-# Config-word serialisation
-# ===========================================================================
+# Config-word serialization.
 
 def make_config_words(cfg: Config) -> list[int]:
     words = [0] * 64
@@ -307,9 +287,7 @@ def write_config_words(path: Path, words: list[int]) -> None:
     path.write_text("".join(f"{w & 0xFFFFFFFF:08x}\n" for w in words))
 
 
-# ===========================================================================
-# Phase-requant and residual-config serialisation
-# ===========================================================================
+# Phase requantization and residual config serialization.
 
 def write_phase_requant(out_dir: Path, phase_requant: dict[str, list[list[int]]]) -> None:
     for field in ("multiplier", "shift", "zero_point", "use_dyadic"):
@@ -350,11 +328,10 @@ def write_residual_config(out_dir: Path, params: list[dict[str, int]]) -> None:
     write_i8_mem( out_dir / "residual_out_zero_point.mem", [slot["out_zp"] for slot in params])
 
 
-# ===========================================================================
-# Trace payload loader
-# ===========================================================================
+# Trace payload loader.
 
 def load_payload(trace_path: Path) -> dict[str, Any]:
+    """Load the trace payload and make sure it has the expected shape."""
     with trace_path.open("rb") as handle:
         payload = pickle.load(handle)
     if not isinstance(payload, dict) or "trace" not in payload:
@@ -362,9 +339,7 @@ def load_payload(trace_path: Path) -> dict[str, Any]:
     return payload
 
 
-# ===========================================================================
-# Stage-final block reconstruction
-# ===========================================================================
+# Stage-final block reconstruction.
 
 def set_deterministic(seed: int) -> None:
     random.seed(seed)
@@ -381,24 +356,11 @@ def reconstruct_stage_final_blocks(
     checkpoint: Path = CHECKPOINT_PATH,
 ) -> dict[tuple[int, int], BlockCapture]:
     """
-    Re-run calibration through the quantized_swin package to obtain the
-    quantised RPB and z_attn values for every stage-final block.
+    Run calibration through quantized_swin so we can recover the quantized
+    RPB and z_attn values for each stage-final block.
 
-    Previously this function executed raw notebook cell sources at runtime
-    via ``importlib`` + ``exec``.  It now imports directly from the
-    ``quantized_swin`` package, which is the canonical, testable source of
-    truth for all quantization logic.
-
-    Parameters
-    ----------
-    payload : dict
-        Deserialized trace payload from ``quant_trace.pkl``.
-    data_root : str
-        Path to the CIFAR-10 data directory, passed to
-        :func:`~quantized_swin.pipeline.data.get_cifar10_loaders`.
-    checkpoint : Path
-        Path to the fine-tuned CIFAR-10 checkpoint, passed to
-        :meth:`~quantized_swin.models.swin_model.SwinTransformer.load_checkpoint`.
+    This path used to pull in notebook cells with importlib and exec. It now
+    calls the package directly, which is easier to follow and test.
     """
     seed = int(payload.get("metadata", {}).get("seed", SEED))
     set_deterministic(seed)
@@ -409,7 +371,7 @@ def reconstruct_stage_final_blocks(
 
     _, val_loader = get_cifar10_loaders(num_workers=0, data_root=data_root)
 
-    # ── Pass 1: multi-batch calibration ──────────────────────────────────
+    # First pass: run the multi-batch calibration sweep.
     model.model_open_calibrate()
     model.eval()
     with torch.no_grad():
@@ -418,7 +380,7 @@ def reconstruct_stage_final_blocks(
                 break
             model(images.to(DEVICE))
 
-    # ── Pass 2: last-calibrate batch ─────────────────────────────────────
+    # Second pass: feed one last batch for the final calibration step.
     model.model_open_last_calibrate()
     with torch.no_grad():
         for idx, (images, _) in enumerate(val_loader):
@@ -431,7 +393,7 @@ def reconstruct_stage_final_blocks(
     model.model_set_quant(True)
     model.eval()
 
-    # ── Verify QKV trace consistency ─────────────────────────────────────
+    # Check that the reconstructed QKV trace still matches the saved trace.
     trace = payload["trace"]
     qkv_trace = tensor_data(trace["layers.0.blocks.0.attn.qkv"], "q_output").cpu()
 
@@ -486,9 +448,7 @@ def reconstruct_stage_final_blocks(
     return block_capture
 
 
-# ===========================================================================
-# Block-info collection
-# ===========================================================================
+# Block info collection.
 
 def collect_stage_depths(trace: dict[str, Any]) -> dict[int, int]:
     depths: dict[int, int] = {}
@@ -619,9 +579,7 @@ def collect_block_infos(
     return infos
 
 
-# ===========================================================================
-# Phase-requant builder
-# ===========================================================================
+# Phase requant builder.
 
 def build_phase_requant(info: BlockInfo) -> dict[str, list[list[int]]]:
     multipliers = [[1] * MAX_REQUANT_CHANNELS for _ in range(PHASE_COUNT)]
@@ -676,9 +634,7 @@ def build_phase_requant(info: BlockInfo) -> dict[str, list[list[int]]]:
     }
 
 
-# ===========================================================================
-# Residual-config builder
-# ===========================================================================
+# Residual config builder.
 
 def residual_params(info: BlockInfo) -> list[dict[str, int]]:
     def fixed_point(ratio: float) -> tuple[int, int]:
@@ -709,9 +665,7 @@ def residual_params(info: BlockInfo) -> list[dict[str, int]]:
     ]
 
 
-# ===========================================================================
-# RPB helper
-# ===========================================================================
+# RPB helper.
 
 def flatten_rpb_values(rpb_matrix: torch.Tensor, cfg: Config) -> list[int]:
     values: list[int] = []
@@ -721,9 +675,7 @@ def flatten_rpb_values(rpb_matrix: torch.Tensor, cfg: Config) -> list[int]:
     return values
 
 
-# ===========================================================================
-# Per-window Config builder
-# ===========================================================================
+# Per-window config builder.
 
 def make_cfg(info: BlockInfo, window_index: int) -> Config:
     softmax_ratio = float(info.softmax["scale_in"]) / (SOFTMAX_INPUT_RANGE / 255.0)
@@ -755,9 +707,7 @@ def make_cfg(info: BlockInfo, window_index: int) -> Config:
     )
 
 
-# ===========================================================================
-# Vector emission
-# ===========================================================================
+# Vector emission.
 
 def write_scatter_indices(path: Path, indices: list[int]) -> None:
     path.write_text("".join(f"{idx:04x}\n" for idx in indices))
@@ -871,9 +821,7 @@ def emit_window_vectors(info: BlockInfo, block_dir: Path) -> None:
         write_scatter_indices(window_dir / "scatter_indices.mem", scatter_windows[window_index])
 
 
-# ===========================================================================
-# Top-level orchestration
-# ===========================================================================
+# Top-level orchestration.
 
 def emit_vectors(
     payload:    dict[str, Any],
@@ -916,9 +864,7 @@ def emit_vectors(
     (out_dir / "manifest.json").write_text(json.dumps(top_manifest, indent=2) + "\n")
 
 
-# ===========================================================================
-# CLI
-# ===========================================================================
+# CLI.
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)

@@ -1,11 +1,10 @@
 """
 quantized_swin.trace
 ====================
-Hardware-validation trace infrastructure.
+Trace helpers for the hardware-validation pass.
 
-Provides forward-hook registration utilities and per-module entry builders
-that together produce a fully serializable trace payload describing every
-quantized operation performed during a single inference pass.
+The package provides hook registration and per-module builders that turn one
+inference pass into a serializable trace payload.
 """
 
 from quantized_swin.trace.builders import (

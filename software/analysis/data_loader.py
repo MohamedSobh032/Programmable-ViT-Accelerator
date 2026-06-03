@@ -1,11 +1,8 @@
 """
-data_loader.py
---------------
-CIFAR-10 dataset construction, augmentation pipelines, and DataLoader
-initialisation for Swin Transformer Tiny (224×224 input).
+Build the CIFAR-10 loaders used by the Swin-Tiny analysis pipeline.
 
-Single Responsibility: owns everything related to data loading —
-transforms, dataset objects, and DataLoader instances.
+This module stays focused on data work only: transforms, datasets, and the
+DataLoader objects that wrap them.
 
 Usage
 -----
@@ -28,20 +25,13 @@ from config import (
 )
 
 
-# ──────────────────────────────────────────────────────────────────────────────
-# Transform definitions
-# ──────────────────────────────────────────────────────────────────────────────
+# Transform setup
 
 def _build_train_transform() -> transforms.Compose:
-    """
-    Augmentation pipeline for training images.
+    """Training-time transforms.
 
-    Steps:
-      1. Resize to IMAGE_SIZE × IMAGE_SIZE (224) to match Swin-Tiny.
-      2. Random horizontal flip for spatial symmetry augmentation.
-      3. RandAugment (2 ops, magnitude 9) for auto-augment diversity.
-      4. Convert to float tensor in [0, 1].
-      5. Normalise with CIFAR-10 channel statistics.
+    Resize to 224, add a horizontal flip, apply RandAugment, turn the image
+    into a tensor, and finish with CIFAR-10 normalization.
     """
     return transforms.Compose([
         transforms.Resize(IMAGE_SIZE),
@@ -53,13 +43,10 @@ def _build_train_transform() -> transforms.Compose:
 
 
 def _build_val_transform() -> transforms.Compose:
-    """
-    Deterministic pipeline for validation / calibration images.
+    """Validation and calibration transforms.
 
-    Steps:
-      1. Resize to IMAGE_SIZE × IMAGE_SIZE (224).
-      2. Convert to float tensor in [0, 1].
-      3. Normalise with CIFAR-10 channel statistics.
+    This is the same resize-and-normalize path every time, with no random
+    augmentation mixed in.
     """
     return transforms.Compose([
         transforms.Resize(IMAGE_SIZE),
@@ -68,22 +55,13 @@ def _build_val_transform() -> transforms.Compose:
     ])
 
 
-# ──────────────────────────────────────────────────────────────────────────────
-# Public factory
-# ──────────────────────────────────────────────────────────────────────────────
+# Public loader factory
 
 def build_loaders() -> tuple[DataLoader, DataLoader]:
     """
-    Construct and return (train_loader, val_loader) for CIFAR-10.
+    Build and return the CIFAR-10 train and validation loaders.
 
-    Both datasets are downloaded automatically to ``DATA_ROOT`` if absent.
-
-    Returns
-    -------
-    train_loader : DataLoader
-        Shuffled loader with training augmentations.
-    val_loader : DataLoader
-        Ordered loader with deterministic validation transforms.
+    The dataset is downloaded into ``DATA_ROOT`` if it is not already there.
     """
     train_ds = torchvision.datasets.CIFAR10(
         DATA_ROOT,

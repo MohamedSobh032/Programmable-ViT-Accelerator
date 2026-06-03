@@ -1,18 +1,8 @@
 """
-main.py
--------
-Central orchestration entry-point for the Swin Transformer Tiny PTQ pipeline.
+Top-level entry point for the Swin-Tiny PTQ analysis pipeline.
 
-Pipeline stages (executed sequentially)
-----------------------------------------
-1.  Setup           — device / seed configuration (via config.py)
-2.  Data Loading    — CIFAR-10 train + val DataLoaders
-3.  Model Init      — Swin-Tiny with ImageNet weights, CIFAR-10 head
-4.  Fine-Tuning     — Warm-up + cosine LR schedule
-5.  Profiling       — Forward-hook activation statistics collection
-6.  PTQ Simulation  — SQNR / MSE evaluation of 6 quantization techniques
-7.  Recommendations — Heuristic bit-width selection
-8.  Report          — Markdown report generation
+The stages run in order: setup, data loading, model creation, fine-tuning,
+profiling, PTQ simulation, recommendations, and report writing.
 
 Run
 ---
@@ -25,7 +15,7 @@ import torch
 
 warnings.filterwarnings("ignore")
 
-# ── Local modules ──────────────────────────────────────────────────────────
+# Local imports
 from config import (
     DEVICE,
     RANDOM_SEED,
@@ -43,35 +33,35 @@ from reporter      import write_report
 
 
 def main() -> None:
-    """Execute the full Swin-PTQ analysis pipeline."""
+    """Run the full Swin-PTQ analysis pipeline."""
 
     torch.manual_seed(RANDOM_SEED)
     print(f"Using device: {DEVICE}")
     print("=" * 60)
 
-    # ── Stage 1: Data Loading ──────────────────────────────────────────
+    # Stage 1: load data
     print("\n[Stage 1] Loading CIFAR-10 data...")
     train_loader, val_loader = build_loaders()
 
-    # ── Stage 2: Model Initialisation ─────────────────────────────────
+    # Stage 2: create the model
     print("\n[Stage 2] Initialising Swin Transformer Tiny...")
     model = build_model()
 
-    # ── Stage 3: Fine-Tuning ───────────────────────────────────────────
+    # Stage 3: fine-tune the model
     print("\n[Stage 3] Fine-tuning on CIFAR-10...")
     best_val_acc, history = run_finetuning(model, train_loader, val_loader)
 
-    # ── Stage 4: Profiling ─────────────────────────────────────────────
+    # Stage 4: collect profiling data
     print("\n[Stage 4] Registering forward hooks and running calibration...")
     profiler = SwinProfiler(model)
     profiler.register_hooks()
     profiler.run_calibration(val_loader)
 
-    # ── Stage 5: Aggregate statistics ─────────────────────────────────
+    # Stage 5: aggregate the stats
     print("\n[Stage 5] Aggregating activation and weight statistics...")
     agg = profiler.aggregate()
 
-    # Quick sample print
+    # Print a small sample of the aggregated stats
     for k in list(agg.keys())[:4]:
         s = agg[k]
         print(
@@ -86,21 +76,21 @@ def main() -> None:
             )
         print()
 
-    # ── Stage 6: PTQ Simulation ────────────────────────────────────────
+    # Stage 6: run PTQ simulation
     print("\n[Stage 6] Running PTQ simulation (6 techniques × 3 bit-widths)...")
     ptq_results = run_ptq_simulation(profiler.module_registry, agg)
 
-    # ── Stage 7: Bit-width Recommendations ────────────────────────────
+    # Stage 7: build bit-width recommendations
     print("\n[Stage 7] Computing bit-width recommendations...")
     recommendations = build_recommendations(
         profiler.module_registry, ptq_results, agg
     )
 
-    # ── Stage 8: Hook cleanup ──────────────────────────────────────────
+    # Stage 8: remove hooks
     print("\n[Stage 8] Removing forward hooks...")
     profiler.remove_hooks()
 
-    # ── Stage 9: Report Generation ─────────────────────────────────────
+    # Stage 9: write the report
     print("\n[Stage 9] Writing Markdown report...")
     write_report(
         model=model,
@@ -114,7 +104,7 @@ def main() -> None:
         report_path=REPORT_PATH,
     )
 
-    # ── Summary ────────────────────────────────────────────────────────
+    # Final summary
     print()
     print("=" * 60)
     print("Pipeline complete.")

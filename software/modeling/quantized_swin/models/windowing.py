@@ -1,37 +1,28 @@
 """
 models/windowing.py
 ===================
-Shared spatial utility functions for Swin Transformer window operations.
+Small spatial helpers for Swin window operations.
 
-``to_2tuple``
-    Coerces a scalar or sequence to a 2-element tuple.
-
-``window_partition``
-    Rearranges a ``(B, H, W, C)`` feature map into non-overlapping windows
-    of size ``window_size × window_size``.
-
-``window_reverse``
-    Reconstructs the ``(B, H, W, C)`` feature map from windowed tokens.
-
-These helpers are used by both the float ``SwinTransformerBlock`` and the
-quantized ``QSwinBlock`` / ``QWindowAttention``.
+``to_2tuple`` turns a scalar into ``(x, x)``.
+``window_partition`` splits a feature map into windows.
+``window_reverse`` stitches the windows back together.
 """
 
 import torch
 
 
 def to_2tuple(x):
-    """Return ``(x, x)`` if *x* is a scalar, otherwise ``tuple(x)``."""
+    """Return ``(x, x)`` for scalars, otherwise ``tuple(x)``."""
     return tuple(x) if isinstance(x, (list, tuple)) else (x, x)
 
 
-# Alias kept for backward compatibility with internal imports
+# Keep the old name around for internal imports.
 _to_2tuple = to_2tuple
 
 
 def window_partition(x: torch.Tensor, window_size: int) -> torch.Tensor:
     """
-    Partition a spatial feature map into non-overlapping windows.
+    Split a spatial feature map into non-overlapping windows.
 
     Parameters
     ----------
@@ -58,7 +49,7 @@ def window_partition(x: torch.Tensor, window_size: int) -> torch.Tensor:
 
 def window_reverse(windows: torch.Tensor, window_size: int, H: int, W: int) -> torch.Tensor:
     """
-    Reconstruct a spatial feature map from windowed tokens.
+    Rebuild a spatial feature map from windowed tokens.
 
     Parameters
     ----------

@@ -1,21 +1,15 @@
 """
 pipeline/data.py
 ================
-CIFAR-10 dataset loaders with the exact pre-processing pipeline used in the
-original single-file implementation.
+CIFAR-10 loaders that match the preprocessing used by the original script.
 
-Train transforms
-----------------
+Train transforms:
 ``Resize(img_size + 32)`` → ``RandomCrop(img_size)`` →
 ``RandomHorizontalFlip`` → ``ToTensor`` → ``Normalize(mean, std)``
 
-Val transforms
---------------
+Val transforms:
 ``Resize(img_size)`` → ``CenterCrop(img_size)`` →
 ``ToTensor`` → ``Normalize(mean, std)``
-
-The CIFAR-10 download URL is redirected to the Brainchip mirror to avoid
-the original AWS S3 rate-limit issues.
 """
 
 import torchvision
@@ -40,9 +34,9 @@ def get_cifar10_loaders(
     img_size : int
         Target image resolution after resizing/cropping.
     num_workers : int
-        DataLoader worker processes.
+        Number of DataLoader worker processes.
     data_root : str
-        Directory where the dataset is (or will be) stored.
+        Directory where the dataset lives, or will be downloaded to.
 
     Returns
     -------
@@ -66,7 +60,7 @@ def get_cifar10_loaders(
         transforms.Normalize(mean, std),
     ])
 
-    # Mirror URL that avoids AWS S3 rate-limit issues
+    # Use the mirror to avoid AWS S3 throttling.
     torchvision.datasets.CIFAR10.url = (
         "https://data.brainchip.com/dataset-mirror/cifar10/cifar-10-python.tar.gz"
     )

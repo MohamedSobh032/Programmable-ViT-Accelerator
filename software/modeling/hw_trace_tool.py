@@ -1,37 +1,10 @@
 """
 hw_trace_tool.py
 ================
-Unified hardware validation tool for quantized Swin-Transformer traces.
+Hardware trace helper for quantized Swin-Transformer outputs.
 
-Reads quant_trace.pkl produced by quant_swin_hw.ipynb and operates in two modes:
-
-MODE: summary  (default)
-    Generates a full hardware-oriented .log file covering all traced modules:
-    precision flow, memory usage, quantization metadata, tensor statistics,
-    sample integer values, and hardware validation notes.
-
-MODE: module
-    Generates three files for a single selected module:
-      <module>_inputs_weights_biases.hex  — quantized tensors in HEX
-      <module>_outputs.hex                — quantized output tensor in HEX
-      <module>_summary.log                — human-readable precision + hardware notes
-
-Usage
------
-  # Full trace summary log:
-  python hw_trace_tool.py --mode summary
-
-  # Dump a specific module (interactive if --module omitted):
-  python hw_trace_tool.py --mode module --module layers.0.blocks.0.attn.qkv
-
-  # Custom trace file and output directory:
-  python hw_trace_tool.py --mode module --trace my_trace.pkl --module layers.0.blocks.0.attn.qkv --outdir hw_dump/
-
-Defaults
---------
-  --trace  : quant_trace.pkl
-  --outdir : .
-  --log    : quant_trace.log  (summary mode only)
+It reads ``quant_trace.pkl`` and can either write one summary log for the
+whole run or dump the hex files for a single module.
 """
 
 
@@ -45,22 +18,22 @@ from datetime import datetime
 import torch
 
 
-# SECTION 1 — LOW-LEVEL HEX UTILITIES
+# Section 1: low-level hex helpers
 
 
 def _to_unsigned(value: int, bit_width: int) -> int:
-    """Signed integer → unsigned two's-complement representation."""
+    """Convert a signed integer to its unsigned two's-complement form."""
     return int(value) & ((1 << bit_width) - 1)
 
 
 def _int_to_hex(value: int, bit_width: int) -> str:
-    """Zero-padded uppercase hex string (two's-complement for negatives)."""
+    """Format an integer as zero-padded uppercase hex."""
     hex_digits = (bit_width + 3) // 4
     return f"0x{_to_unsigned(value, bit_width):0{hex_digits}X}"
 
 
 def _float_to_hex_ieee754(value: float) -> str:
-    """Float32 IEEE-754 big-endian hex representation. e.g. 1.0 → 0x3F800000"""
+    """Format a float32 as big-endian IEEE-754 hex, like 1.0 → 0x3F800000."""
     return "0x" + struct.pack(">f", float(value)).hex().upper()
 
 
@@ -75,7 +48,7 @@ def _bit_width_of_dtype(dtype) -> int:
 
 
 def tensor_to_hex(tensor: torch.Tensor, bit_width: int = None) -> list:
-    """Convert all tensor elements to hex strings (C-contiguous order)."""
+    """Convert every tensor element to hex strings in C-contiguous order."""
     if bit_width is None:
         bit_width = _bit_width_of_dtype(tensor.dtype)
     flat = tensor.detach().cpu().contiguous().reshape(-1)
@@ -87,9 +60,10 @@ def tensor_to_hex(tensor: torch.Tensor, bit_width: int = None) -> list:
 def format_tensor_hex_block(tensor: torch.Tensor, bit_width: int = None,
                              values_per_line: int = 16, indent: str = "    ") -> list:
     """
-    Format tensor as structured hex lines preserving shape.
-    1-D: plain rows; 2-D: one matrix row per line; 3-D: dim-0 slices;
-    4-D: (out_ch, in_ch) pairs (OIHW layout); 5-D+: leading-dim slices.
+    Format a tensor as structured hex lines while preserving shape.
+
+    1-D tensors use plain rows. 2-D tensors use one row per line. 3-D and up
+    are grouped by leading dimensions so the output stays readable.
     """
     if bit_width is None:
         bit_width = _bit_width_of_dtype(tensor.dtype)
@@ -139,7 +113,7 @@ def format_tensor_hex_block(tensor: torch.Tensor, bit_width: int = None,
     return lines
 
 
-# SECTION 2 — SHARED FORMATTING HELPERS
+# Section 2: shared formatting helpers
 
 
 def _sep(char="─", width=90) -> str:
@@ -224,11 +198,11 @@ def _get_tensor(td) -> "torch.Tensor | None":
     return None
 
 
-# SECTION 3 — MODULE SELECTION
+# Section 3: module selection
 
 
 def select_module(trace: dict, requested: "str | None") -> "tuple[str, dict]":
-    """Return (module_name, entry_dict). Interactive fallback if requested is None."""
+    """Return the selected module name and entry, with interactive fallback."""
     names = list(trace.keys())
     if requested is not None:
         if requested not in trace:
@@ -258,7 +232,7 @@ def select_module(trace: dict, requested: "str | None") -> "tuple[str, dict]":
     return select_module(trace, raw)
 
 
-# SECTION 4 — MODE 1: FULL TRACE SUMMARY LOG
+# Section 4: full trace summary log
 
 
 def _precision_summary_lines(mod_type: str) -> list:
@@ -316,7 +290,7 @@ def write_summary_log(payload: dict, log_path: Path) -> None:
     lines.append(f"  Seed         : {meta.get('seed', 'N/A')}")
     lines.append("")
 
-    # ── Memory summary ─────────────────────────────────────────────────────
+    # Memory summary.
     lines += _header("MEMORY SUMMARY", char="═")
     lines.append(f"  Total parameter memory   : {_fmt_bytes(memory.get('total_param_bytes', 0))}")
     lines.append(f"  Total activation memory  : {_fmt_bytes(memory.get('total_activation_bytes', 0))}")
@@ -334,7 +308,7 @@ def write_summary_log(payload: dict, log_path: Path) -> None:
         )
     lines.append("")
 
-    # ── Per-module detail ──────────────────────────────────────────────────
+    # Per-module detail.
     lines += _header("PER-MODULE DETAIL", char="═")
     lines.append("")
 
@@ -415,7 +389,7 @@ def write_summary_log(payload: dict, log_path: Path) -> None:
         lines.append(f"  Output : {_fmt_bytes(entry.get('act_out_bytes', 0))}")
         lines.append("")
 
-        # Module-specific extras
+        # Extra fields for this module type.
         if mod_type == "QIntLayerNorm":
             lines.append("  ── LayerNorm Integer Constants ──────────────────────────────────")
             lines.append(f"  C (channels) : {entry.get('ln_C','N/A')}")
@@ -454,7 +428,7 @@ def write_summary_log(payload: dict, log_path: Path) -> None:
     print(f"Log written → {log_path}  ({len(lines)} lines)")
 
 
-# SECTION 5 — MODE 2: SINGLE MODULE HEX DUMP
+# Section 5: single-module hex dump
 
 
 def _param_hex_lines(label: str, val, is_float: bool = True, indent: str = "  ") -> list:
@@ -485,7 +459,7 @@ def _param_hex_lines(label: str, val, is_float: bool = True, indent: str = "  ")
 
 
 def write_inputs_weights_biases_hex(entry: dict, mod_name: str, out_path: Path) -> None:
-    """Write <module>_inputs_weights_biases.hex with full HEX-encoded integer data."""
+    """Write the ``<module>_inputs_weights_biases.hex`` dump for one module."""
     mod_type = entry.get("module_type", "Unknown")
     lines    = []
 
@@ -514,7 +488,7 @@ def write_inputs_weights_biases_hex(entry: dict, mod_name: str, out_path: Path) 
         s_data = s_td.get("data") if isinstance(s_td, dict) else s_td
         lines.extend(_param_hex_lines("shift (n)",  s_data, is_float=False))
 
-    # ── Quantized input ──────────────────────────────────────────────────────
+    # Quantized input.
     lines.append("")
     lines += _header("QUANTIZED INPUT TENSOR", char="-")
     qi = _get_tensor(entry.get("q_input"))
@@ -530,7 +504,7 @@ def write_inputs_weights_biases_hex(entry: dict, mod_name: str, out_path: Path) 
         lines.append("")
         lines.extend(format_tensor_hex_block(qi, bit_width=bw, indent="  "))
 
-    # ── Quantized weights ────────────────────────────────────────────────────
+    # Quantized weights.
     lines.append("")
     lines += _header("QUANTIZED WEIGHT TENSOR", char="-")
     qw = _get_tensor(entry.get("q_weights"))
@@ -550,7 +524,7 @@ def write_inputs_weights_biases_hex(entry: dict, mod_name: str, out_path: Path) 
         lines.append("")
         lines.extend(format_tensor_hex_block(qw, bit_width=bw, indent="  "))
 
-    # ── Quantized bias ───────────────────────────────────────────────────────
+    # Quantized bias.
     lines.append("")
     lines += _header("QUANTIZED BIAS TENSOR", char="-")
     qb = _get_tensor(entry.get("q_bias"))
@@ -572,7 +546,7 @@ def write_inputs_weights_biases_hex(entry: dict, mod_name: str, out_path: Path) 
 
 
 def write_outputs_hex(entry: dict, mod_name: str, out_path: Path) -> None:
-    """Write <module>_outputs.hex with exact integer output tensor."""
+    """Write the ``<module>_outputs.hex`` dump for one module."""
     mod_type = entry.get("module_type", "Unknown")
     lines    = []
 
@@ -629,7 +603,7 @@ def write_outputs_hex(entry: dict, mod_name: str, out_path: Path) -> None:
 def write_module_summary_log(entry: dict, mod_name: str,
                              hex_in_path: Path, hex_out_path: Path,
                              out_path: Path) -> None:
-    """Write <module>_summary.log — hardware validation guide for one module."""
+    """Write the ``<module>_summary.log`` guide for one module."""
     mod_type = entry.get("module_type", "Unknown")
     lines    = []
 
@@ -643,7 +617,7 @@ def write_module_summary_log(entry: dict, mod_name: str,
     lines.append(f"    This summary             : {out_path.name}")
     lines.append("")
 
-    # A. Overview
+    # Overview.
     lines += _header("A.  MODULE OVERVIEW", char="─")
     lines.append(f"  Module type  : {mod_type}")
     lines.append(f"  Input shape  : {_fmt_shape(entry.get('input_shape'))}")
@@ -662,12 +636,12 @@ def write_module_summary_log(entry: dict, mod_name: str,
     lines.append(f"  Act out mem  : {_fmt_bytes(entry.get('act_out_bytes',0))}")
     lines.append("")
 
-    # B. Precision
+    # Precision details.
     lines += _header("B.  PRECISION DETAILS", char="─")
     lines.extend(_precision_summary_lines(mod_type))
     lines.append("")
 
-    # C. Quantization scheme
+    # Quantization setup.
     lines += _header("C.  QUANTIZATION SCHEME", char="─")
     s_in   = entry.get("scale_in")
     zp_in  = entry.get("zp_in")
@@ -713,7 +687,7 @@ def write_module_summary_log(entry: dict, mod_name: str,
         lines.append(f"  q_ln2={entry.get('softmax_q_ln2','N/A')}, N_EXP={entry.get('softmax_N_EXP','N/A')}")
     lines.append("")
 
-    # D. Hardware datapath
+    # Hardware datapath.
     lines += _header("D.  HARDWARE DATAPATH SEQUENCE", char="─")
     if mod_type == "QLinear":
         lines.append("  1. q = x_int - z_x                     (centre: uint8 → signed int8)")
@@ -756,7 +730,7 @@ def write_module_summary_log(entry: dict, mod_name: str,
         lines.append("    av_normed = round(acc_av / S)           (integer division)")
     lines.append("")
 
-    # E. Validation guide
+    # How to use the hex files.
     lines += _header("E.  HOW TO USE THE HEX FILES", char="─")
     lines.append(f"  {hex_in_path.name}")
     lines.append("    Feed [QUANTIZED INPUT] into hardware input buffer.")
@@ -781,7 +755,7 @@ def write_module_summary_log(entry: dict, mod_name: str,
     out_path.write_text("\n".join(lines), encoding="utf-8")
 
 
-# SECTION 6 — CLI ENTRY POINT
+# Section 6: CLI entry point
 
 
 def parse_args() -> argparse.Namespace:
@@ -823,7 +797,7 @@ def main() -> None:
         log_path = Path(args.log) if args.log else (out_dir / trace_path.with_suffix(".log").name)
         write_summary_log(payload, log_path)
 
-    else:  # module mode
+    else:  # Module mode.
         mod_name, entry = select_module(trace, args.module)
         safe_name  = mod_name.replace(".", "_").replace("/", "_")
         p_hex_in   = out_dir / f"{safe_name}_inputs_weights_biases.hex"
