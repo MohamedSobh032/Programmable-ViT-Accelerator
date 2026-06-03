@@ -103,6 +103,7 @@ To safely expose the FPGA to Python via memory-mapped I/O, the device tree must 
 
 > [!WARNING]
 > **Bootloader Conflict** The U-Boot bootloader is hardcoded to load the Linux kernel (`image.ub`) at that `0x10000000`. U-Boot detected the reservation and halted the boot process with the error: `** Reading file would overwrite reserved memory **`.
+> 
 > **The Fix:** Ensure the reserved block is mapped to **`0x1E000000`** as shown above. This places our 16MB buffer safely near the top of the board's 512MB RAM, completely avoiding the kernel load area.
 
 ### Step 4: Backend Autostart Integration (Optional)

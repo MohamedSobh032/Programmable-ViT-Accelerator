@@ -1,19 +1,5 @@
-#!/usr/bin/env python3
-# =============================================================================
-# via2_payload_helper.py
-# =============================================================================
-# Shared payload packing helpers used by the production binary payload packer.
-#
-# Layout matches tests/top/tb_system_via_top_vip.sv:
-#   * FMIB:    column-major over C_DIM, then M_TILES x SA_DIM-byte rows
-#   * Weights: chunk-major (output-col tile of SA_DIM, then K rows x SA_DIM)
-#   * Bias:    flat, padded to SA_DIM-byte rows
-#   * LN:      per chunk: gamma (SA_DIM bytes) | beta (SA_DIM int16s)
-#   * Output is verified row-major (M_DIM * C_DIM bytes).
-#
-# =============================================================================
-
-import argparse, json, os, sys
+import json
+import os
 
 from via2_constants import (
     AXI_DATA_W as DEFAULT_AXI_DATA_W,
@@ -22,6 +8,7 @@ from via2_constants import (
     REQUANT_CHANNELS,
     SA_DIM as DEFAULT_SA_DIM,
 )
+import via2_mem
 
 # Swin-T defaults; overridden from vec-dir/manifest.json when present.
 DATA_WIDTH  = DEFAULT_DATA_WIDTH
@@ -57,51 +44,6 @@ def configure_from_manifest(vec_dir):
     M_TILES = (M_DIM + SA_DIM - 1) // SA_DIM
     LN_CHUNKS = int(cfg.get('ln_num_chunks', C_DIM // SA_DIM))
     LN_PARAM_BYTES = (SA_DIM * (DATA_WIDTH + 16) + 7) // 8
-
-
-def read_mem_bytes(path):
-    """Read a flat hex .mem file (one byte per line) into a bytes object."""
-    out = bytearray()
-    with open(path) as f:
-        for ln in f:
-            ln = ln.strip().split('//')[0]
-            if not ln: continue
-            out.append(int(ln, 16) & 0xFF)
-    return bytes(out)
-
-
-def read_mem_words(path, byte_width):
-    """Read a .mem file where each line is a wide hex word (e.g. 48 bytes for LN)."""
-    out = []
-    with open(path) as f:
-        for ln in f:
-            ln = ln.strip().split('//')[0]
-            if not ln: continue
-            v = int(ln, 16)
-            row = bytearray(byte_width)
-            for i in range(byte_width):
-                row[i] = (v >> (8*i)) & 0xFF
-            out.append(bytes(row))
-    return out
-
-
-def read_mem_u8(path):
-    return read_mem_bytes(path)
-
-
-def read_mem_u32(path):
-    out = []
-    with open(path) as f:
-        for ln in f:
-            ln = ln.strip().split('//')[0]
-            if not ln:
-                continue
-            out.append(int(ln, 16) & 0xFFFFFFFF)
-    return out
-
-
-def read_mem_words_le(path, byte_width):
-    return read_mem_words(path, byte_width)
 
 
 def find_layout(vec_dir):
@@ -154,7 +96,7 @@ def configure(window_dir, shared_dir):
         HEAD_DIM = int(cfg.get("head_dim", HEAD_DIM))
         SA_DIM = int(cfg.get("sa_dim", SA_DIM))
 
-    cfg_words = read_mem_u32(os.path.join(window_dir, "config_words.mem"))
+    cfg_words = via2_mem.read_mem_u32(os.path.join(window_dir, "config_words.mem"))
     if len(cfg_words) >= 49:
         M_DIM = int(cfg_words[2])
         C_DIM = int(cfg_words[3])
@@ -176,7 +118,6 @@ def m_tiles():
     return M_TILES
 
 
-# -----------------------------------------------------------------------------
 def pack_fmib(raw):
     """Re-pack raw FMIB bytes into the column-major DDR layout.
     Source:  M_TILES * C_DIM * SA_DIM bytes already in (mt, c, b) order.

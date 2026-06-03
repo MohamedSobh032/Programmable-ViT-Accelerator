@@ -1,13 +1,3 @@
-#!/usr/bin/env python3
-"""Extract only the needed scalar values from quant_trace.json into a tiny file.
-
-The full quant_trace.json is ~5MB and takes ~1.5s to parse on ARM.
-This script creates quant_trace_slim.json (~200 bytes) with just the
-10 scalars needed for inference.
-
-Run once on PC, copy the slim file to SD card alongside the full trace.
-"""
-
 import json
 import sys
 from pathlib import Path
@@ -16,7 +6,7 @@ ROOT = Path(__file__).resolve().parents[3]
 SRC = ROOT / "sw_simulation_final" / "quant_trace.json"
 DST = ROOT / "sw_simulation_final" / "quant_trace_slim.json"
 
-# Block counts per stage (Swin-Tiny CIFAR-10)
+# Block counts per stage (Swin-Tiny)
 STAGE_BLOCKS = {0: 2, 1: 2, 2: 6, 3: 2}
 
 def main():

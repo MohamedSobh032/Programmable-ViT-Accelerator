@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""Final Swin classifier head for ViA2 host/app runs."""
-
 from __future__ import annotations
 
 import argparse
@@ -9,6 +7,8 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+
+from via2_mem import read_activation_file as read_activation
 
 
 DEFAULT_VECTOR_ROOT = Path("software_verifications") / "top" / "full_swin_vectors"
@@ -25,25 +25,6 @@ DEFAULT_LABELS = (
     "ship",
     "truck",
 )
-
-
-def clean_line(line: str) -> str:
-    return line.strip().split("//")[0].strip()
-
-
-def read_mem_bytes(path: Path) -> bytes:
-    out = bytearray()
-    for line in path.read_text().splitlines():
-        line = clean_line(line)
-        if line:
-            out.append(int(line, 16) & 0xFF)
-    return bytes(out)
-
-
-def read_activation(path: Path) -> bytes:
-    if path.suffix.lower() == ".mem":
-        return read_mem_bytes(path)
-    return path.read_bytes()
 
 
 def load_labels(path: Path | None) -> list[str]:

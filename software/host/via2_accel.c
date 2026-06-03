@@ -1,19 +1,3 @@
-/*
- * via2_accel.c — NEON-optimized C accelerator for ViA2 host-side compute.
- *
- * Replaces the two CPU bottlenecks:
- *   1. Boundary transitions (PatchMerging + LayerNorm + Linear)  — called 3×
- *   2. PatchEmbed (Conv2d-as-matmul + LayerNorm + Quantize)       — called 1×
- *
- * Build on Zedboard:
- *   gcc -O3 -mcpu=cortex-a9 -mfpu=neon -mfloat-abi=hard -fopenmp \
- *       -shared -fPIC -o via2_accel.so via2_accel.c -lm
- *
- * Cross-compile from PC:
- *   arm-linux-gnueabihf-gcc -O3 -mcpu=cortex-a9 -mfpu=neon -mfloat-abi=hard -fopenmp \
- *       -shared -fPIC -o via2_accel.so via2_accel.c -lm
- */
-
 #include <stdint.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -34,9 +18,7 @@
   #define EXPORT
 #endif
 
-/* ------------------------------------------------------------------ */
-/*  Image Preprocessing (Decode -> Crop -> Resize -> Normalize)       */
-/* ------------------------------------------------------------------ */
+/* Decode, center-crop, resize, and normalize into CHW float32. */
 EXPORT int via2_preprocess_image(
     const char *filepath, 
     int target_size,
@@ -46,9 +28,8 @@ EXPORT int via2_preprocess_image(
 ) {
     int orig_w, orig_h, channels;
     uint8_t *img = stbi_load(filepath, &orig_w, &orig_h, &channels, 3);
-    if (!img) return -1; // Failed to load
+    if (!img) return -1;
 
-    // Determine crop dimensions (center crop)
     int crop_size = (orig_w < orig_h) ? orig_w : orig_h;
     int offset_x = (orig_w - crop_size) / 2;
     int offset_y = (orig_h - crop_size) / 2;
@@ -97,25 +78,17 @@ EXPORT int via2_preprocess_image(
 #define USE_NEON 0
 #endif
 
-/* ------------------------------------------------------------------ */
-/*  Banker's rounding (round half to even) — matches torch/numpy       */
-/*  rintf uses the current rounding mode, which is FE_TONEAREST        */
-/*  (round half to even) by default on ARM and x86.                    */
-/* ------------------------------------------------------------------ */
-
+/* rintf uses the platform default FE_TONEAREST rounding mode. */
 static inline float bankers_roundf(float x) {
     return rintf(x);
 }
 
+/* Microsecond timer used by optional boundary profiling. */
 static inline uint64_t monotonic_us(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000000ULL + (uint64_t)(ts.tv_nsec / 1000ULL);
 }
-
-/* ------------------------------------------------------------------ */
-/*  NEON helpers                                                       */
-/* ------------------------------------------------------------------ */
 
 #if USE_NEON
 static inline float hsum_f32x4(float32x4_t v) {
@@ -125,12 +98,7 @@ static inline float hsum_f32x4(float32x4_t v) {
 }
 #endif
 
-/* ------------------------------------------------------------------ */
-/*  Matrix multiply: C(M,N) = A(M,K) @ W(N,K)^T                      */
-/*  W is stored row-major as (N,K), we compute dot(A_row, W_row).     */
-/*  All dimensions must be divisible by 4 for NEON fast-path.          */
-/* ------------------------------------------------------------------ */
-
+/* C(M,N) = A(M,K) @ W(N,K)^T; W is stored row-major. */
 static void matmul_at_wt(
     const float *A, int M, int K,
     const float *W, int N,
@@ -374,10 +342,7 @@ static int profile_boundary(void) {
     return cached;
 }
 
-/* ------------------------------------------------------------------ */
-/*  LayerNorm: normalise each row of x(M, D) in-place                  */
-/*  y[i] = (x[i] - mean) / sqrt(var + eps) * weight[i] + bias[i]      */
-/* ------------------------------------------------------------------ */
+/* LayerNorm each row of x(M, D) in-place. */
 
 static void layer_norm(
     float *x, int M, int D,
@@ -387,7 +352,6 @@ static void layer_norm(
     for (int m = 0; m < M; m++) {
         float *row = x + m * D;
 
-        /* Compute mean */
         float sum = 0.0f;
 #if USE_NEON
         if ((D & 3) == 0) {
@@ -402,7 +366,6 @@ static void layer_norm(
         }
         float mean = sum / (float)D;
 
-        /* Compute variance */
         float var_sum = 0.0f;
 #if USE_NEON
         if ((D & 3) == 0) {
@@ -423,7 +386,6 @@ static void layer_norm(
         }
         float inv_std = 1.0f / sqrtf(var_sum / (float)D + eps);
 
-        /* Normalize */
 #if USE_NEON
         if ((D & 3) == 0) {
             float32x4_t vmean = vdupq_n_f32(mean);
@@ -446,19 +408,7 @@ static void layer_norm(
     }
 }
 
-/* ------------------------------------------------------------------ */
-/*  Boundary transition (PatchMerging) — hybrid precision              */
-/*                                                                     */
-/*  Input:  unsigned activation bytes, shape (H*W*C)                   */
-/*  Output: unsigned activation bytes, shape (H/2 * W/2 * 2*C)        */
-/*                                                                     */
-/*  Pipeline: dequant → gather 2x2 → LayerNorm → Linear → requant     */
-/*                                                                     */
-/*  Strategy:                                                          */
-/*    - Dequant + LayerNorm in float64 (precision-critical, tiny)      */
-/*    - Matmul in float32 NEON (speed-critical, dominates runtime)     */
-/*    - Requantize in float64 (precision-critical, tiny)               */
-/* ------------------------------------------------------------------ */
+/* PatchMerging boundary; float64 around LayerNorm/requant keeps golden parity. */
 
 void via2_boundary_transition(
     const uint8_t *input,       /* H*W*C unsigned bytes */
@@ -476,10 +426,9 @@ void via2_boundary_transition(
     int cat_c = in_c * 4;
     int M = out_h * out_w;     /* number of output tokens */
 
-    /* Float64 workspace for dequant + LayerNorm */
+    /* Float64 here matches the reference boundary path. */
     double *merged_d = (double *)malloc(M * cat_c * sizeof(double));
 
-    /* Step 1+2: Dequantize + PatchMerging gather (float64) */
     double d_in_scale = (double)in_scale;
     double d_in_zp = (double)in_zp;
     for (int oh = 0; oh < out_h; oh++) {
@@ -503,7 +452,6 @@ void via2_boundary_transition(
         }
     }
 
-    /* Step 3: LayerNorm in float64 (precision-critical, fast) */
     {
         const double eps = 1e-5;
         int m;
@@ -530,12 +478,11 @@ void via2_boundary_transition(
         merged_f[i] = (float)merged_d[i];
     free(merged_d);
 
-    /* Step 4: Linear — float32 NEON matmul (speed-critical) */
     float *out_f = (float *)malloc(M * out_c * sizeof(float));
     matmul_at_wt(merged_f, M, cat_c, reduction_w, out_c, out_f);
     free(merged_f);
 
-    /* Step 5: Requantize in float64 (precision-critical) */
+    /* Requantize in float64 to match reference rounding. */
     double d_inv_scale = 1.0 / (double)out_scale;
     int total = M * out_c;
     int i;
@@ -633,18 +580,7 @@ void via2_boundary_transition_fast(
     }
 }
 
-/* ------------------------------------------------------------------ */
-/*  PatchEmbed — hybrid precision                                      */
-/*                                                                     */
-/*  Input:  float image (C_in, H, W) in CHW layout                    */
-/*  Output: unsigned activation bytes (H/P * W/P * embed_dim)          */
-/*                                                                     */
-/*  Pipeline: extract patches → matmul+bias → LayerNorm → quantize     */
-/*                                                                     */
-/*  Strategy:                                                          */
-/*    - Patch extraction + matmul in float32 NEON (speed-critical)     */
-/*    - LayerNorm + quantize in float64 (precision-critical)           */
-/* ------------------------------------------------------------------ */
+/* PatchEmbed uses float32 matmul and float64 LayerNorm/quantization. */
 
 void via2_patch_embed(
     const float *image,         /* (c_in, img_h, img_w) CHW */
@@ -662,10 +598,8 @@ void via2_patch_embed(
     int M = h_out * w_out;
     int K = c_in * patch_size * patch_size;
 
-    /* Float32 workspace for patch extraction + matmul */
     float *patches = (float *)malloc(M * K * sizeof(float));
 
-    /* Step 1: Extract patches (float32, simple data gather) */
     for (int ph = 0; ph < h_out; ph++) {
         for (int pw = 0; pw < w_out; pw++) {
             float *patch = patches + (ph * w_out + pw) * K;
@@ -682,17 +616,15 @@ void via2_patch_embed(
         }
     }
 
-    /* Step 2: Linear — float32 NEON matmul (speed-critical: 3136×48×96 MACs) */
     float *x_f = (float *)malloc(M * embed_dim * sizeof(float));
     matmul_at_wt(patches, M, K, weight, embed_dim, x_f);
     free(patches);
 
-    /* Add bias */
     for (int m = 0; m < M; m++)
         for (int n = 0; n < embed_dim; n++)
             x_f[m * embed_dim + n] += bias[n];
 
-    /* Step 3: LayerNorm in float64 (precision-critical, fast) */
+    /* Float64 here matches the Python/reference path. */
     double *x_d = (double *)malloc(M * embed_dim * sizeof(double));
     for (int i = 0; i < M * embed_dim; i++)
         x_d[i] = (double)x_f[i];
@@ -718,7 +650,6 @@ void via2_patch_embed(
         }
     }
 
-    /* Step 4: Quantize in float64 (precision-critical) */
     double inv_scale = 1.0 / (double)scale;
     int total = M * embed_dim;
     int i;
@@ -732,13 +663,7 @@ void via2_patch_embed(
     free(x_d);
 }
 
-/* ------------------------------------------------------------------ */
-/*  Batch FMIB preparation                                             */
-/*                                                                     */
-/*  For each window: extract rows from global activation by index,     */
-/*  pad, reshape to (m_tiles, SA_DIM, c_dim), transpose to             */
-/*  (c_dim, m_tiles, SA_DIM) — all as a direct strided copy.           */
-/* ------------------------------------------------------------------ */
+/* Prepare FMIB window data in accelerator DDR layout. */
 
 void via2_prepare_fmib(
     const uint8_t *global_act,  /* (n_tokens, c_dim) */
@@ -749,12 +674,12 @@ void via2_prepare_fmib(
     int m_tiles = (m_dim + sa_dim - 1) / sa_dim;
     int total = c_dim * m_tiles * sa_dim;
 
-    /* Zero the output (handles padding automatically) */
+    /* Padding lanes must be zeroed before the strided write. */
     memset(fmib_out, 0, total);
 
-    /* Directly scatter into transposed layout:
-     * src[row][c] → dst[c * m_tiles * sa_dim + tile * sa_dim + lane]
-     * where tile = row / sa_dim, lane = row % sa_dim
+    /*
+     * src[row][c] -> dst[c * m_tiles * sa_dim + tile * sa_dim + lane]
+     * with tile = row / sa_dim, lane = row % sa_dim.
      */
     for (int row = 0; row < m_dim; row++) {
         int token_idx = indices[row];
@@ -767,9 +692,7 @@ void via2_prepare_fmib(
     }
 }
 
-/* ------------------------------------------------------------------ */
-/*  Batch scatter: write FPGA output back to global activation         */
-/* ------------------------------------------------------------------ */
+/* Scatter one window of FPGA output back into the global activation. */
 
 void via2_scatter_output(
     uint8_t *global_out,        /* (n_tokens, c_dim) */
@@ -890,9 +813,7 @@ uint32_t via2_run_local_block(
     return status;
 }
 
-/* ------------------------------------------------------------------ */
-/*  FPGA Control & Polling                                            */
-/* ------------------------------------------------------------------ */
+/* FPGA start/done polling. */
 
 uint32_t via2_run_fpga(volatile uint32_t *uio_mem, uint32_t timeout_us) {
     const uint32_t REG_CTRL = 0x00 / 4;

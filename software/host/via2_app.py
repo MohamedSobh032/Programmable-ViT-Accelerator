@@ -1,11 +1,3 @@
-#!/usr/bin/env python3
-"""Application-level ViA2 classification API.
-
-This wraps the lower-level pieces behind one call:
-
-    image -> PatchEmbed -> FPGA/backend orchestration -> final classifier
-"""
-
 from __future__ import annotations
 
 import argparse
