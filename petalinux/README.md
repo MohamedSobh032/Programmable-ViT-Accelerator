@@ -142,8 +142,9 @@ You can run `./build_petalinux.sh <path_to_xsa_directory>` instead of following 
 
 To deploy the new OS to your Zedboard:
 1. Format a MicroSD card as **FAT32**.
-2. Copy the following three generated files to the root of the SD card:
-   - `BOOT.BIN`
-   - `image.ub`
-   - `boot.scr`
-3. Insert the SD card into the Zedboard, power it on, and it will automatically program the FPGA and boot into your custom Linux environment!
+2. Run the following command from the root of the `via-squared` project to gather the OS, application, and model files:
+   ```bash
+   bash petalinux/generate_sd_card.sh
+   ```
+3. Copy all the contents from the newly created `sd_card/` directory directly to the root of your formatted MicroSD card.
+4. Insert the SD card into the Zedboard, power it on, and it will automatically program the FPGA and boot into your custom Linux environment!
