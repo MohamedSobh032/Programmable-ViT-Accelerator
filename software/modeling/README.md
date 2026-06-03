@@ -15,6 +15,8 @@ pip install torch torchvision tqdm numpy
 ```bash
 cd modeling
 python -m quantized_swin.run_pipeline
+# Golden Vectors Generation
+python ../../software_verifications/top/gen_full_swin_vectors.py
 ```
 
 This will:

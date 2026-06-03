@@ -1,0 +1,16 @@
+# ──────────────────────────────────────────────────────────────────────────────
+# Swin-PTQ Analysis — Python dependency pin list
+#
+# Install:   pip install -r requirements.txt
+# Tested on: Python 3.10+, CUDA 11.8/12.1 (CPU fallback supported)
+# ──────────────────────────────────────────────────────────────────────────────
+
+# Deep-learning framework
+torch>=2.1.0
+torchvision>=0.16.0
+
+# timm: pre-trained vision model hub (Swin-Tiny weights)
+timm>=0.9.0
+
+# Numerical computing
+numpy>=1.24.0
