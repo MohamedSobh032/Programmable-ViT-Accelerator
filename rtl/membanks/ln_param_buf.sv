@@ -1,17 +1,32 @@
-// ============================================================================
-// LayerNorm Parameter Buffer (right-sized, DMA-loaded) -- C2 layout
-// ============================================================================
-// 96-deep × 384-bit single BRAM. Each row holds 16× INT8 signed M_gamma
-// (low 128b) + 16× INT16 signed b_int (high 256b) for one chunk.
+// =============================================================================
+// ln_param_buf
+// =============================================================================
+// BRAM store for LayerNorm affine parameters (γ and β).  Holds up to
+// MAX_CHUNKS rows, each carrying CHUNK_SIZE×GAMMA_W γ bytes and
+// CHUNK_SIZE×BETA_W β words packed into a single ROW_W-bit word.
 //
-//   Element i layout inside row:
-//     gamma byte i     : row[i*8 +: 8]            (i = 0..15)
-//     beta  word i     : row[128 + i*16 +: 16]    (i = 0..15)
+// Row layout (one per output chunk c):
+//   bits [c*GAMMA_W +: GAMMA_W]           --> γ_c  (INT8, per-channel scale)
+//   bits [BETA_BASE + c*BETA_W +: BETA_W] --> β_c  (INT16, per-channel offset)
+//   where BETA_BASE = CHUNK_SIZE * GAMMA_W = 128 (for CHUNK_SIZE=16, GAMMA_W=8)
 //
-// Port A: DMA write (one full row, 48 B, per cycle).
-// Port B: LN read (1-cycle synchronous latency to match prefetch logic in
-//         layer_norm.sv). Output unpacked combinationally into element arrays.
-// ============================================================================
+// Write port (DMA):
+//   One full row per write cycle; driven by buffer_subsystem during LN param
+//   preloads.
+//
+// Read port (LN):
+//   1-cycle synchronous latency.  layer_norm.sv accounts for this latency
+//   when issuing read addresses so the correct parameters are available at the
+//   start of the STREAM_OUT FSM phase.
+//   Output is combinationally unpacked from the registered row word.
+//
+// Note: MAX_CHUNKS covers both NORM1 and NORM2 param sets.  agu_core selects
+// the correct base address per-phase so both LN1 and LN2 can be preloaded and
+// independently addressed without BRAM duplication.
+//
+// Upstream: buffer_subsystem (DMA load via wr_en/wr_addr/wr_data)
+// Downstream: layer_norm.sv (gamma_out, beta_out per chunk address)
+// =============================================================================
 
 module ln_param_buf #(
     parameter int DATA_W     = 8,

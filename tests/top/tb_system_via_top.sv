@@ -1,8 +1,8 @@
 // =============================================================================
-// tb_system_via_top — Full-system integration testbench
+// tb_system_via_top - Full-system integration testbench
 // -----------------------------------------------------------------------------
 // Exercises the complete system_top data path using real test vectors:
-//   AXI-Lite → CRF → controller → DMA → buffer_subsystem → via_top → writeback
+//   AXI-Lite --> CRF --> controller --> DMA --> buffer_subsystem --> via_top --> writeback
 // Populates simulated DRAM from via_top_vectors/*.mem files, then verifies
 // the MWU writeback output against expected_final.mem.
 // =============================================================================
@@ -41,7 +41,7 @@ module tb_system_via_top;
     localparam int REQUANT_BEATS_PER_ROW = (REQUANT_ROW_W + AXI_DATA_W - 1) / AXI_DATA_W;
     localparam int REQUANT_PHASE_STRIDE_BEATS = ((REQUANT_CHANNELS + SA_DIM - 1) / SA_DIM) * REQUANT_BEATS_PER_ROW;
 
-    // Memory layout — must match tb_via_top exactly
+    // Memory layout - must match tb_via_top exactly
     localparam int FMIB_ROW_STRIDE = MAX_C_DIM;
     localparam int WT_ROW_STRIDE   = SA_DIM;             // PIPO tile-local row stride
     localparam int BIAS_ROW_STRIDE = RPB_ROW_STRIDE;      // 64
@@ -86,7 +86,7 @@ module tb_system_via_top;
     localparam int LN_PARAM_ROW_W  = SA_DIM * (DATA_WIDTH + 16); // 384b: 16 INT8 M_gamma + 16 INT16 b_int
     localparam int SM_ROW_LEN_W    = $clog2(SM_VECTOR_DIM + 1);
 
-    // Derived AXI packing constants — used everywhere DRAM/sim_dram is
+    // Derived AXI packing constants - used everywhere DRAM/sim_dram is
     // touched so the TB transparently supports any AXI_DATA_W (e.g. 128
     // for ZCU104, 64 for Zedboard).
     localparam int BYTES_PER_BEAT  = AXI_DATA_W / 8;                 // 8 (AXI=64) or 16 (AXI=128)
@@ -95,7 +95,7 @@ module tb_system_via_top;
     localparam int BIAS_WIDTH      = 32;
     localparam int ELEMS_PER_BIAS_BEAT = AXI_DATA_W / BIAS_WIDTH;
     localparam int BIAS_BEATS_PER_ROW = (SA_DIM * BIAS_WIDTH + AXI_DATA_W - 1) / AXI_DATA_W;
-    localparam int DRAM_ADDR_SHIFT = $clog2(BYTES_PER_BEAT);         // byte→word index shift
+    localparam int DRAM_ADDR_SHIFT = $clog2(BYTES_PER_BEAT);         // byte-->word index shift
 
     localparam int MAX_BURST_LEN = 15;
 
@@ -147,7 +147,7 @@ module tb_system_via_top;
     localparam int W_DRAM_BIAS_RPB     = 'hC8;
     localparam int W_DRAM_GELU_LUT     = 'hCC;
 
-    // DRAM base addresses — spaced for the largest staged stage1 payloads.
+    // DRAM base addresses - spaced for the largest staged stage1 payloads.
     localparam logic [31:0] DRAM_WT_Q      = 32'h0001_0000;
     localparam logic [31:0] DRAM_WT_K      = 32'h0004_0000;
     localparam logic [31:0] DRAM_WT_V      = 32'h0007_0000;
@@ -244,7 +244,7 @@ module tb_system_via_top;
     logic                    irq;
 
     // =========================================================================
-    // Simulated DRAM — populated from test vectors in initial block
+    // Simulated DRAM - populated from test vectors in initial block
     // Sized to cover the 4 MB byte range used by the TB regardless of
     // AXI width (DRAM_OUT lives at 0x200000 = 2 MB).
     // =========================================================================
@@ -316,7 +316,7 @@ module tb_system_via_top;
     endfunction
 
     // =========================================================================
-    // MRU AXI4 read slave — burst FSM
+    // MRU AXI4 read slave - burst FSM
     // =========================================================================
     logic        mru_burst_active = 1'b0;
     logic [31:0] mru_addr         = '0;
@@ -348,7 +348,7 @@ module tb_system_via_top;
     end
 
     // =========================================================================
-    // MWU AXI4 write slave — stores writeback data back into sim_dram
+    // MWU AXI4 write slave - stores writeback data back into sim_dram
     // =========================================================================
     logic        mwu_burst_active_w = 1'b0;
     logic [31:0] mwu_wr_addr        = '0;
@@ -370,7 +370,7 @@ module tb_system_via_top;
                 mwu_wr_addr        <= m_axi_mwu_awaddr;
             end
 
-            // Accept W beats — store into sim_dram
+            // Accept W beats - store into sim_dram
             if (m_axi_mwu_wvalid && m_axi_mwu_wready) begin
                 sim_dram[(mwu_wr_addr >> DRAM_ADDR_SHIFT) & (DRAM_WORDS-1)] <= m_axi_mwu_wdata;
                 mwu_wr_addr <= mwu_wr_addr + BYTES_PER_BEAT;
@@ -697,7 +697,7 @@ module tb_system_via_top;
         $display("[TB] Packed BIAS %-5s: %0d beats at 0x%08h", name, beat_idx, base_addr);
     endtask
 
-    // Pack LN params: 384b row = 128b γ + 256b β. With AXI=128 → 3 beats / chunk.
+    // Pack LN params: 384b row = 128b γ + 256b β. With AXI=128 --> 3 beats / chunk.
     //   Beat 0 = γ (bits[127:0])
     //   Beats 1..LN_BEATS_β = β (bits[383:128]) split into AXI_DATA_W slices.
     task automatic pack_ln_to_dram(
@@ -714,7 +714,7 @@ module tb_system_via_top;
         logic [AXI_DATA_W-1:0] word;
         beat_idx = 0;
         for (int ch = 0; ch < num_chunks; ch++) begin
-            // ── γ beats ──
+            //  γ beats 
             for (int s = 0; s < BEATS_GAMMA; s++) begin
                 word = '0;
                 for (int b = 0; b < AXI_DATA_W; b++) begin
@@ -725,7 +725,7 @@ module tb_system_via_top;
                 sim_dram[((base_addr >> DRAM_ADDR_SHIFT) + beat_idx) & (DRAM_WORDS-1)] = word;
                 beat_idx++;
             end
-            // ── β beats ──
+            //  β beats 
             for (int s = 0; s < BEATS_BETA; s++) begin
                 word = '0;
                 for (int b = 0; b < AXI_DATA_W; b++) begin
@@ -1257,7 +1257,7 @@ module tb_system_via_top;
             $display("[TB] IRQ asserted after %0d cycles", timeout_cnt);
         end else begin
             axi_read(AXI_LITE_ADDR_W'(W_STATUS), rd_data);
-            $display("[TB] IRQ timeout — STATUS=0x%08h (busy=%0b done=%0b)",
+            $display("[TB] IRQ timeout - STATUS=0x%08h (busy=%0b done=%0b)",
                      rd_data, rd_data[0], rd_data[1]);
             $display("[TB] Last state: phase=%0d mem_state=%0d",
                      dut.u_via_top.u_controller.state,

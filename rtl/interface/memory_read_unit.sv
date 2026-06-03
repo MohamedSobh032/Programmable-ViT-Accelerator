@@ -1,9 +1,8 @@
 // ============================================================================
-// Memory Read Unit — AXI4 Burst Read Master
+// Memory Read Unit - AXI4 Burst Read Master
 // ============================================================================
 // Reads data from DRAM (via AXI4 HP port) and writes it into an on-chip
-// BRAM buffer. No data transformation — 128-bit AXI beats map directly
-// to 16 INT8 elements per BRAM entry.
+// BRAM buffer.
 //
 // Operation:
 //   1. Control unit pulses `start` with src_addr and num_beats
@@ -29,14 +28,14 @@ module memory_read_unit #(
     input  logic                        rst_n,
     input  logic                        soft_reset,
 
-    // ── Control Interface ──
+    //  Control Interface 
     input  logic                        start,          // pulse to begin
     input  logic [AXI_ADDR_W-1:0]       src_addr,       // DRAM byte address
     input  logic [BUF_ADDR_W-1:0]       num_beats,      // total 128-bit beats
     output logic                        done,
     output logic                        busy,
 
-    // ── AXI4 Read Master — Address Channel ──
+    //  AXI4 Read Master - Address Channel 
     output logic [AXI_ADDR_W-1:0]       m_axi_araddr,
     output logic [7:0]                  m_axi_arlen,    // burst length - 1
     output logic [2:0]                  m_axi_arsize,   // bytes per beat (log2)
@@ -44,19 +43,19 @@ module memory_read_unit #(
     output logic                        m_axi_arvalid,
     input  logic                        m_axi_arready,
 
-    // ── AXI4 Read Master — Data Channel ──
+    //  AXI4 Read Master - Data Channel 
     input  logic [AXI_DATA_W-1:0]       m_axi_rdata,
     input  logic [1:0]                  m_axi_rresp,
     input  logic                        m_axi_rvalid,
     input  logic                        m_axi_rlast,
     output logic                        m_axi_rready,
 
-    // ── Buffer Write Port ──
+    //  Buffer Write Port 
     output logic                        buf_wr_en,
     output logic [BUF_ADDR_W-1:0]       buf_wr_addr,
     output logic [AXI_DATA_W-1:0]       buf_wr_data,
 
-    // ── Error status (sticky; cleared by rst_n or new start) ──
+    //  Error status (sticky; cleared by rst_n or new start) 
     output logic [1:0]                  err_rresp
 );
 
@@ -94,7 +93,7 @@ module memory_read_unit #(
     // =====================================================================
     // Burst length calculation
     //   Three constraints (AXI4 spec + this DMA):
-    //     1. ARLEN field is 8 bits  → max 256 beats per burst.
+    //     1. ARLEN field is 8 bits  --> max 256 beats per burst.
     //     2. Cannot exceed beats_remaining.
     //     3. Burst MUST NOT cross a 4KB address boundary.
     //   burst_len_next = min(255, beats_remaining-1, boundary_beats-1).
@@ -129,7 +128,7 @@ module memory_read_unit #(
                             : cap_boundary;
 
     // =====================================================================
-    // Buffer write — direct passthrough from AXI data channel
+    // Buffer write - direct passthrough from AXI data channel
     // =====================================================================
     assign buf_wr_data = m_axi_rdata;
     assign buf_wr_en   = (state == S_R_RECV) && m_axi_rvalid;
@@ -163,9 +162,9 @@ module memory_read_unit #(
 
             case (state)
 
-                // ─────────────────────────────────────────────
+                // 
                 // IDLE: Wait for start command
-                // ─────────────────────────────────────────────
+                // 
                 S_IDLE: begin
                     busy <= 1'b0;
                     if (start) begin
@@ -179,9 +178,9 @@ module memory_read_unit #(
                     end
                 end
 
-                // ─────────────────────────────────────────────
+                // 
                 // CALC: Compute burst length for next burst
-                // ─────────────────────────────────────────────
+                // 
                 S_CALC: begin
                     if (beats_total == '0) begin
                         state <= S_DONE;
@@ -191,18 +190,18 @@ module memory_read_unit #(
                     end
                 end
 
-                // ─────────────────────────────────────────────
+                // 
                 // AR_SEND: Issue AXI read address
-                // ─────────────────────────────────────────────
+                // 
                 S_AR_SEND: begin
                     if (m_axi_arready) begin
                         state <= S_R_RECV;
                     end
                 end
 
-                // ─────────────────────────────────────────────
+                // 
                 // R_RECV: Receive data beats, write to buffer
-                // ─────────────────────────────────────────────
+                // 
                 S_R_RECV: begin
                     if (m_axi_rvalid) begin
                         // Write this beat to buffer
@@ -223,7 +222,7 @@ module memory_read_unit #(
                             if (beats_done + 1'b1 >= beats_total
                                 || m_axi_rresp != 2'b00
                                 || err_rresp   != 2'b00) begin
-                                // All beats transferred, or error — stop.
+                                // All beats transferred, or error - stop.
                                 state <= S_DONE;
                             end else begin
                                 // More bursts needed
@@ -233,9 +232,9 @@ module memory_read_unit #(
                     end
                 end
 
-                // ─────────────────────────────────────────────
+                // 
                 // DONE: Pulse done, return to idle
-                // ─────────────────────────────────────────────
+                // 
                 S_DONE: begin
                     done  <= 1'b1;
                     busy  <= 1'b0;

@@ -1,5 +1,39 @@
 import pc_datapath_pkg::*;
 
+// =============================================================================
+// non_linear_block
+// =============================================================================
+// Post-GEMM activation dispatcher for the ViA² processing_core.
+// Receives SA_DIM-wide INT8 streams from the systolic array epilogue or the
+// feature map input buffer, routes them through the appropriate non-linear
+// activation unit, and emits a tagged output stream for AB writeback.
+//
+// Supported operations (nl_op_e):
+//   NL_OP_PASS       - passthrough (no activation, used for P_PROJ result flow)
+//   NL_OP_LAYER_NORM - I-BERT C2 layer normalization (layer_norm module)
+//   NL_OP_RELU       - element-wise ReLU (relu_vector)
+//   NL_OP_GELU       - LUT-based GELU (gelu_vector)
+//   NL_OP_SOFTMAX    - chunked INT8 softmax (softmax_chunked_engine)
+//
+// Input sources:
+//   post_data  - SA epilogue stream (P_QKV/P_MLP phases)
+//   fmib_data  - FMIB row read (P_NORM1 phase, feeds layer_norm)
+//   ob_data    - OB row read (P_S softmax scores)
+//   nl_direct  - when 1, selects ob_data; when 0, selects post_data or fmib_data
+//
+// Pipeline arbitration:
+//   ReLU and GELU share a 1-cycle unary pipeline.
+//   Layer norm is a multi-cycle FSM (state machine inside layer_norm).
+//   Softmax is a 3-state chunked engine with busy_window / matrix_done handshake.
+//   The NLB asserts nl_busy whenever any operation is in progress.
+//
+// Output:
+//   nl_out_valid / nl_out_meta / nl_out_data - consumed by processing_core
+//   to write the result back to the Activation Buffer at (meta.row, meta.col).
+//
+// Upstream: processing_core (nl_in_valid, nl_op, post/fmib/ob_data)
+// Downstream: processing_core (nl_out --> AB write port)
+// =============================================================================
 module non_linear_block #(
     parameter int DATA_WIDTH      = 8,
     parameter int SA_DIM          = 16,

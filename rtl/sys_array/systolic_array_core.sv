@@ -1,3 +1,37 @@
+// =============================================================================
+// systolic_array_core
+// =============================================================================
+// Integrates the PE grid (systolic_array_grid) with a pair of triangular_buffer
+// skew networks to implement a full output-stationary systolic matrix multiply.
+//
+// Wavefront alignment:
+//   The A (row) and B (column) inputs must arrive at each PE on the same beat
+//   for the accumulation to be correct.  Because a data beat enters the array
+//   at the boundary and propagates one PE per clock, position (r, c) receives
+//   its beat r+c cycles after it is injected.  The triangular_buffer delays
+//   each row-r A input by r clocks and each col-c B input by c clocks, so
+//   both operands meet at the correct PE simultaneously.
+//
+// A-payload packing:
+//   The tile_last flag must skew with its associated data so the PE at (r, c)
+//   sees tile_last at the same cycle as the data - not r cycles earlier.
+//   a_payload_in[r] = { feed_last, sign_ext(a_feed[r]) } packs both into a
+//   single (DATA_WIDTH+2)-wide vector through the triangular_buffer, which
+//   then unpacks a_skew_vld / a_last_skew on the output side.
+//
+// a_unsigned mode:
+//   For the S_prob × V phase the A input is INT8 unsigned (softmax output,
+//   range [0,255]).  Zero-extension ({1'b0, a_feed[r]}) ensures the signed
+//   PE multiplication treats the operand correctly without altering the PE.
+//
+// clear_acc_skew_q:
+//   A one-cycle delayed version of clear_acc flushed through the triangular
+//   buffer valid pipeline to prevent the skew registers from holding stale
+//   valid markers between tiles.
+//
+// Upstream: systolic_array_driver (skewed feed vectors, validity, tile control)
+// Downstream: systolic_array_grid (PE boundary inputs, clear)
+// =============================================================================
 module systolic_array_core #(
     parameter int ROW,
     parameter int COL,
@@ -25,6 +59,8 @@ module systolic_array_core #(
 
     logic [ROW-1:0]               a_in_valid;
     logic [COL-1:0]               b_in_valid;
+    // Pack tile_last into the MSBit+1 of the A payload so it skews through the
+    // triangular_buffer together with the data sample.
     logic signed [DATA_WIDTH+1:0] a_payload_in  [ROW];
     logic signed [DATA_WIDTH+1:0] a_payload_out [ROW];
     logic signed [DATA_WIDTH:0]   a_skew_out [ROW];
@@ -32,6 +68,8 @@ module systolic_array_core #(
     logic [ROW-1:0]               a_last_skew;
     logic signed [DATA_WIDTH-1:0] b_skew_out [COL];
     logic [COL-1:0]               b_skew_vld;
+    // One-cycle delayed clear_acc pushed through the skew buffer's valid path
+    // to drain any in-flight validity markers before the next tile begins.
     logic                         clear_acc_skew_q;
 
     always_ff @(posedge clk) begin
@@ -42,11 +80,13 @@ module systolic_array_core #(
     end
 
     assign a_in_valid = {ROW{feed_valid}};
+    // col_active masks out unused columns for non-square tiles (K < SA_DIM).
     assign b_in_valid = {COL{feed_valid}} & col_active;
 
     always_comb begin
         for (int r = 0; r < ROW; r++) begin
             automatic logic signed [DATA_WIDTH:0] a_feed_ext;
+            // a_unsigned=1 in P_V (softmax probabilities are unsigned INT8).
             a_feed_ext = a_unsigned
                        ? $signed({1'b0, a_feed[r]})
                        : $signed({a_feed[r][DATA_WIDTH-1], a_feed[r]});

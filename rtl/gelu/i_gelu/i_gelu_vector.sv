@@ -3,7 +3,7 @@
 // =============================================================================
 // Parallel I-BERT GELU activation for VECTOR_SIZE elements.
 //
-// Pure activation unit — no requantization.
+// Pure activation unit - no requantization.
 // All instances share the same runtime constants (q_scale, q_b, q_upper)
 // which are loaded once per layer by the Control Unit.
 //

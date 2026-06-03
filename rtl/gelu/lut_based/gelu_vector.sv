@@ -1,3 +1,17 @@
+// =============================================================================
+// gelu_vector
+// =============================================================================
+// VECTOR_SIZE-wide wrapper around gelu_lut_based.  Adds a single registered
+// output pipeline stage so that data_out / valid_out are synchronous and the
+// LUT read (combinational in gelu_lut_based) meets timing.
+//
+// Latency: 1 cycle (gelu_lut_based is combinational; single FF stage here).
+//
+// The DMA write port (gelu_lut_wr_*) is passed through directly to gelu_lut_based.
+//
+// Upstream: non_linear_block gelu_consume path
+// Downstream: non_linear_block output (written to AB via nl_pipe)
+// =============================================================================
 module gelu_vector #(
     parameter int VECTOR_SIZE = 16,
     parameter int DATA_WIDTH  = 8,

@@ -1,11 +1,31 @@
 // =============================================================================
-// systolic_array_driver (v3 — Overlapped Feed/Drain)
+// systolic_array_driver
 // =============================================================================
-// Wraps systolic_array_core with:
-//   1. SRAM-style streaming memory interface (no flat matrix ports).
-//   2. Continuous K-dimension feeding with one-tile feed/drain overlap.
-//   3. Serialized result output (one tile-row per cycle).
-//   4. M/N spatial tiling for arbitrarily large matrices.
+// Top-level memory-interface wrapper for systolic_array_core.  Converts flat
+// (M, N, K) tiled matrix multiply requests into time-multiplexed BRAM reads
+// and routes tile outputs to the downstream result bus.
+//
+// BRAM read latency compensation:
+//   systolic_array_controller issues feed_valid one cycle before the data is
+//   needed.  a_row_data and b_col_data arrive with one read-latency cycle.
+//   Two pipeline stages (issue-->q and q-->pipe) absorb this latency so the PE
+//   grid sees valid data on the exact cycle it expects it.
+//
+//   a_feed / b_feed:  combinational: mask off inactive rows/cols with 0
+//   *_q registers:    capture controller issue signals
+//   *_pipe registers: data arrives here from BRAM (aligned to feed_valid_pipe)
+//
+// M/N/K capture:
+//   M_size_run, N_size_run, K_size_run are latched from the input ports on the
+//   cycle start_mul fires to keep the dimensions stable for the entire multiply.
+//
+// Result mux (res_data):
+//   Per-column, drain_bank_lane[c] selects acc_bank1 or acc_bank0 for column c
+//   to match the tile that has just retired.  write_row indexes the M axis.
+//   res_row_addr = drain_m_offset + write_row, res_col_addr = drain_n_offset.
+//
+// Upstream: matrix_multiply_unit (start_mul, M/N/K, feed_valid, a/b BRAMs)
+// Downstream: matmul_epilogue_pipeline (res_data/row/col/valid/last)
 // =============================================================================
 
 module systolic_array_driver #(
@@ -87,21 +107,25 @@ module systolic_array_driver #(
     logic [ROW_IDX_W-1:0]              done_row_index;
     logic [COL_IDX_W-1:0]              done_col_index;
 
-    // B-stationary mode keeps a B column tile fixed while A row tiles stream
-    // across it. The controller latches this per run so launch, retire, and
-    // prefetch address ownership stay phase-stable.
+    // B-stationary mode: a B column tile is held while A row tiles stream across
+    // it.  The controller captures n_major_order on start_mul so that all tile
+    // sequencing remains consistent even if the port value changes mid-multiply.
 
     assign sa_start_req = start_mul && !soft_reset;
 
     always_comb begin
+        // Address generation: combinationally derived from controller offsets.
+        // feed_count advances each K-beat; feed_*_offset changes per tile.
         a_row_addr = feed_m_offset;
-        a_col_addr = feed_count;
-        b_row_addr = feed_count;
-        b_col_addr = feed_n_offset;
-        b_req_col_addr = feed_req_n_offset;
+        a_col_addr = feed_count;          // K index for A (row offset into weight col)
+        b_row_addr = feed_count;          // K index for B (row into weight matrix)
+        b_col_addr = feed_n_offset;       // N tile base for B
+        b_req_col_addr = feed_req_n_offset; // Look-ahead N address for WT PIPO prefetch
     end
 
     always_comb begin
+        // Mask inactive rows/cols with zero so partial-tile PE rows/cols do not
+        // accumulate garbage from uninitialised BRAM entries.
         a_feed[0] = a_row_data[0];
         for (int r = 1; r < ROW; r++)
             a_feed[r] = row_active_q[r] ? a_row_data[r] : '0;
@@ -110,7 +134,7 @@ module systolic_array_driver #(
             b_feed[c] = col_active_q[c] ? b_col_data[c] : '0;
     end
 
-    // Result output mux
+    // Result output mux - selects the committed accumulator bank per column.
     always_comb begin
         res_row_addr = drain_m_offset + write_row;
         res_col_addr = drain_n_offset;
@@ -157,6 +181,9 @@ module systolic_array_driver #(
         .busy            (busy)
     );
 
+    // Two-stage input pipeline to compensate for BRAM read latency.
+    // Stage 1 (q): controller issue signals
+    // Stage 2 (pipe): BRAM output arrives here, aligned with feed_valid_pipe
     always_ff @(posedge clk) begin
         if (!rst_n || soft_reset) begin
             feed_valid_q <= '0;

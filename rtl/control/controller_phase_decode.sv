@@ -1,3 +1,26 @@
+// =============================================================================
+// controller_phase_decode
+// =============================================================================
+// Purely combinational per-phase decode of all datapath control signals.
+// Given the current phase_id_t state, the CRF dimensions, and handshake
+// status from SA/NL, produces the complete set of SA parameters and NL
+// mode/valid controls for processing_core.
+//
+// Key per-phase overrides from the default GEMM baseline:
+//   P_QKV_{Q,K,V}: si_mode=2'b01 (AB_B×WT), bias add, write OB
+//   P_S:           si_mode=2'b10 (AB_A×AB_B), n=M, k=head_dim, a_unsigned
+//   P_V:           si_mode=2'b10, a_unsigned, read softmax A, write OB, H-layout
+//   P_PROJ:        si_mode=2'b01, bias add, write FMIB (residual path)
+//   P_NORM1:       NL-only phase - NL valid gated by LN load readiness
+//   P_MLP_GEMM1/2: GELU/ReLU epilogue, residual mux, H-layout AB
+//   P_WRITEBACK:   no SA (output_enable=0)
+//
+// ctrl_nl_valid is asserted when both NL is not busy and the SA pipeline has
+// produced output (sa_res_valid, sa_res_last) or the LN load is not pending.
+//
+// Upstream: controller_phase_fsm (state), CRF (cfg_*), SA/NL status signals
+// Downstream: processing_core (all ctrl_* signals)
+// =============================================================================
 // Combinational decode for the active controller phase.
 // Produces SA dimensions, compute modes, and NL pacing controls.
 module controller_phase_decode #(

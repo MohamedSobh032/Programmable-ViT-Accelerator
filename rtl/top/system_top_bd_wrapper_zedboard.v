@@ -8,7 +8,7 @@
 // Differences vs the ZCU104 wrapper:
 //   * AXI HP data buses are 64 bits wide (Zynq-7000 S_AXI_HP* maxes at 64 b),
 //     so MRU rdata, MWU wdata, and wstrb are halved.
-//   * AXI_DATA_W parameter to system_top is 64 → buffer_subsystem and
+//   * AXI_DATA_W parameter to system_top is 64 --> buffer_subsystem and
 //     dram_address_handler use BEATS_PER_ROW = 2 / ELEMS_PER_BEAT = 8.
 //   * AXI-Lite control plane stays 32 bits (PS-PL GP0).
 // =============================================================================
@@ -17,7 +17,7 @@ module system_top_bd_wrapper_zedboard (
     input  wire        clk,
     input  wire        rst_n,
 
-    // ── AXI4-Lite slave (control plane) ────────────────────────────────────
+    //  AXI4-Lite slave (control plane) 
     input  wire [7:0]  s_axi_awaddr,
     input  wire        s_axi_awvalid,
     output wire        s_axi_awready,
@@ -36,7 +36,7 @@ module system_top_bd_wrapper_zedboard (
     output wire        s_axi_rvalid,
     input  wire        s_axi_rready,
 
-    // ── AXI4 master (MRU read) — 64-bit data ────────────────────────────────
+    //  AXI4 master (MRU read) - 64-bit data 
     output wire [31:0] m_axi_mru_araddr,
     output wire [7:0]  m_axi_mru_arlen,
     output wire [2:0]  m_axi_mru_arsize,
@@ -53,7 +53,7 @@ module system_top_bd_wrapper_zedboard (
     input  wire        m_axi_mru_rlast,
     output wire        m_axi_mru_rready,
 
-    // ── AXI4 master (MWU write) — 64-bit data ───────────────────────────────
+    //  AXI4 master (MWU write) - 64-bit data 
     output wire [31:0] m_axi_mwu_awaddr,
     output wire [7:0]  m_axi_mwu_awlen,
     output wire [2:0]  m_axi_mwu_awsize,
@@ -73,11 +73,11 @@ module system_top_bd_wrapper_zedboard (
     input  wire        m_axi_mwu_bvalid,
     output wire        m_axi_mwu_bready,
 
-    // ── Level-sensitive interrupt to PS ────────────────────────────────────
+    //  Level-sensitive interrupt to PS 
     output wire        irq
 );
 
-    // ── AXI4 sideband defaults (not driven by system_top) ─────────────────
+    //  AXI4 sideband defaults (not driven by system_top) 
     // MRU (read channel)
     assign m_axi_mru_arlock  = 1'b0;          // Normal access
     assign m_axi_mru_arcache = 4'b0011;       // Normal Non-cacheable Bufferable
@@ -90,9 +90,9 @@ module system_top_bd_wrapper_zedboard (
     assign m_axi_mwu_awprot  = 3'b000;
     assign m_axi_mwu_awqos   = 4'b0000;
 
-    // ── Parameter overrides (Swin config, identical to ZCU104 except AXI_DATA_W)
+    //  Parameter overrides (Swin config, identical to ZCU104 except AXI_DATA_W)
     // The depths, strides, and buffer base addresses are architectural and
-    // independent of the AXI port width. Only AXI_DATA_W changes — that
+    // independent of the AXI port width. Only AXI_DATA_W changes - that
     // propagates ELEMS_PER_BEAT and BEATS_PER_ROW through buffer_subsystem
     // and dram_address_handler.
     system_top #(
@@ -108,7 +108,7 @@ module system_top_bd_wrapper_zedboard (
         // AXI
         .AXI_LITE_ADDR_W (8),
         .AXI_LITE_DATA_W (32),
-        .AXI_DATA_W      (64),      // ← Zedboard S_AXI_HP is 64-bit
+        .AXI_DATA_W      (64),
         .AXI_ADDR_W      (32),
         .BUF_ADDR_W      (16),
         

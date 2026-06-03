@@ -8,7 +8,7 @@
 //   1. Write every config register via AXI-Lite
 //   2. Check each CRF output port matches the written value
 //   3. Read every config register back via AXI-Lite, verify data
-//   4. Test CTRL.START → start_pulse generation
+//   4. Test CTRL.START --> start_pulse generation
 //   5. Test CTRL.START ignored when busy
 //   6. Test STATUS readback (busy, done_latch, err)
 // =============================================================================
@@ -50,7 +50,7 @@ module tb_axilite_crf;
     logic                       rvalid;
     logic                       rready;
 
-    // axilite_regs ↔ control_register_file
+    // axilite_regs <--> control_register_file
     logic                       cfg_wr_en;
     logic [ADDR_WIDTH-1:0]      cfg_wr_addr;
     logic [DATA_WIDTH-1:0]      cfg_wr_data;
@@ -411,7 +411,7 @@ module tb_axilite_crf;
 
         $display("");
         $display("============================================================");
-        $display("  TEST 3: CTRL.START → start_pulse (one-cycle pulse)");
+        $display("  TEST 3: CTRL.START --> start_pulse (one-cycle pulse)");
         $display("============================================================");
 
         begin
@@ -423,7 +423,7 @@ module tb_axilite_crf;
             // By the time axi_write returns (includes extra cycle), it is
             // already cleared. We can verify it went low:
             check("start_pulse cleared", start_pulse, 1'b0);
-            $display("       (start_pulse was a 1-cycle pulse — cleared by now)");
+            $display("       (start_pulse was a 1-cycle pulse - cleared by now)");
         end
 
 
@@ -498,7 +498,7 @@ module tb_axilite_crf;
 
         $display("");
         $display("============================================================");
-        $display("  TEST 6: Overwrite — update a register with new value");
+        $display("  TEST 6: Overwrite - update a register with new value");
         $display("============================================================");
 
         begin
@@ -533,7 +533,7 @@ module tb_axilite_crf;
     // =========================================================================
     initial begin
         #100_000;
-        $display("[TIMEOUT] Simulation exceeded 100us — aborting");
+        $display("[TIMEOUT] Simulation exceeded 100us - aborting");
         $finish;
     end
 

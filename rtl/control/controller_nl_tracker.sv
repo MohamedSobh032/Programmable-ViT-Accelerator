@@ -1,3 +1,33 @@
+// =============================================================================
+// controller_nl_tracker
+// =============================================================================
+// Non-linear block beat-position tracker.  Generates (nl_in_row, nl_in_col)
+// and (nl_out_row, nl_out_col) in element units, and the done flags that
+// signal the phase FSM when all input / output beats have been consumed.
+//
+// Two independent counters advance under different conditions:
+//   In-counter  (nl_in_row/col):  increments on ctrl_nl_valid
+//                                 (NL input data presented each cycle)
+//   Out-counter (nl_out_row/col): increments on nl_out_valid
+//                                 (NL output data written to AB each cycle)
+//
+// Row vs column advance:
+//   Tile counters wrap at last_tile and increment row on wrap.
+//   The AG-exposed column = tile_index << SA_DIM_SHIFT (element units).
+//
+// Per-phase profiles (last_tile_for_phase):
+//   Most SA phases:  last_tile = (C - 1) >> SA_DIM_SHIFT  (C channels)
+//   P_NORM1 (LN):   last_tile = cfg_ln_num_chunks - 1 (chunk-counted)
+//   P_S (softmax):  last_tile = SM_VECTOR_DIM >> SA_DIM_SHIFT
+//   P_V:            last_tile = head_dim >> SA_DIM_SHIFT
+//   P_WRITEBACK:    never wraps (NEVER_WRAP_TILE sentinel)
+//
+// nl_tracker_phase_clear resets both counters on phase exit for phases
+// whose NL beat sequence restarts at phase entry.
+//
+// Upstream: controller_phase_fsm (phase_clear), phase_decode (ctrl_nl_valid)
+// Downstream: agu_core (nl_in/out row/col), controller_phase_context (nl_in_done)
+// =============================================================================
 (* keep_hierarchy = "soft" *) module controller_nl_tracker #(
     parameter int DIM_WIDTH      = 16,
     parameter int SA_DIM         = 16,

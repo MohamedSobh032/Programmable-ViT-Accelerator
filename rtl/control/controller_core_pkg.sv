@@ -1,3 +1,30 @@
+// =============================================================================
+// controller_core_pkg
+// =============================================================================
+// Shared package for all controller submodules.
+//
+// Defines:
+//   phase_id_t  --> 4-bit enum of the 15 execution phases in a Swin block:
+//                 P_IDLE -> P_FMIB_LOAD -> P_NORM1 -> P_QKV_{Q,K,V} ->
+//                 [P_S -> P_V] × num_heads -> P_PROJ -> P_NORM1 -> P_NORM2 ->
+//                 P_MLP_GEMM1 -> P_MLP_GEMM2 -> P_WRITEBACK -> P_DONE
+//
+//   xfer_type_t --> 3-bit enum of the 7 DMA transfer classes dispatched by
+//                 controller_dma_sequencer to mem_controller.
+//
+//   Helper predicates (functions used by FSM, decode, and NL tracker):
+//     is_sa_phase()            --> phase involves systolic array compute
+//     is_nl_phase()            --> phase involves non-linear block (LN/GELU/Softmax)
+//     is_sa_writeback_phase()  --> SA result goes to AB (Q/K/V/V)
+//     is_sa_stream_nl_phase()  --> NL consumes SA stream output
+//     is_sa_direct_nl_phase()  --> SA output goes directly to NL (no AB)
+//     uses_nl_counters()       --> phase increments NL row/col beat counters
+//     phase_waits_for_nl_drain()--> phase FSM waits for NL drain to complete
+//     needs_wt_load()          --> phase requires a weight PIPO DMA prefetch
+//     resolve_ln_dma_phase()   --> disambiguates NORM1 vs NORM2 LN tag for DMA
+//                                (PROJ->NORM1 is re-tagged as NORM2 to avoid
+//                                 confusing prefetch completion tracking)
+// =============================================================================
 // Shared controller phase encodings and helper predicates.
 // These helpers intentionally capture controller intent in one place so the
 // phase FSM, decode path, NL tracker, DMA sequencer, and AGU stay aligned.

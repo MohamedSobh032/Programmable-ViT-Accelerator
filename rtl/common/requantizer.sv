@@ -1,95 +1,43 @@
-module requantizer #(
-    parameter int NUM_ELEMENTS = 16,
-    parameter int IN_WIDTH     = 32,
-    parameter int MULT_WIDTH   = 32,
-    parameter int OUT_WIDTH    = 8
-) (
-    input  logic                                    clk,
-    input  logic                                    rst_n,
-
-    // Control
-    input  logic [7:0]                              right_shift,
-    input  logic signed [MULT_WIDTH-1:0]            multiplier,
-    input  logic signed [OUT_WIDTH-1:0]             zero_point,
-    input  logic                                    use_dyadic,
-
-    input  logic signed [IN_WIDTH-1:0]              data_in  [NUM_ELEMENTS],
-    input  logic                                    valid_in,
-
-    output logic signed [OUT_WIDTH-1:0]             data_out [NUM_ELEMENTS],
-    output logic                                    valid_out
-);
-
-    logic [7:0]                           right_shift_vec [NUM_ELEMENTS];
-    logic signed [MULT_WIDTH-1:0]         multiplier_vec  [NUM_ELEMENTS];
-    logic signed [OUT_WIDTH-1:0]          zero_point_vec  [NUM_ELEMENTS];
-    logic                                 use_dyadic_vec  [NUM_ELEMENTS];
-
-    always_comb begin
-        for (int i = 0; i < NUM_ELEMENTS; i++) begin
-            right_shift_vec[i] = right_shift;
-            multiplier_vec[i]  = multiplier;
-            zero_point_vec[i]  = zero_point;
-            use_dyadic_vec[i]  = use_dyadic;
-        end
-    end
-
-    requantizer_vector #(
-        .NUM_ELEMENTS (NUM_ELEMENTS),
-        .IN_WIDTH     (IN_WIDTH),
-        .MULT_WIDTH   (MULT_WIDTH),
-        .OUT_WIDTH    (OUT_WIDTH)
-    ) u_requantizer_vector (
-        .clk         (clk),
-        .rst_n       (rst_n),
-        .right_shift (right_shift_vec),
-        .multiplier  (multiplier_vec),
-        .zero_point  (zero_point_vec),
-        .use_dyadic  (use_dyadic_vec),
-        .data_in     (data_in),
-        .valid_in    (valid_in),
-        .data_out    (data_out),
-        .valid_out   (valid_out)
-    );
-
-endmodule
-
-
 module requantizer_vector #(
     parameter int NUM_ELEMENTS = 16,
     parameter int IN_WIDTH     = 32,
     parameter int MULT_WIDTH   = 32,
     parameter int OUT_WIDTH    = 8
 ) (
-    input  logic                                    clk,
-    input  logic                                    rst_n,
+    input  logic                            clk,
+    input  logic                            rst_n,
 
-    input  logic [7:0]                              right_shift [NUM_ELEMENTS],
-    input  logic signed [MULT_WIDTH-1:0]            multiplier  [NUM_ELEMENTS],
-    input  logic signed [OUT_WIDTH-1:0]             zero_point  [NUM_ELEMENTS],
-    input  logic                                    use_dyadic  [NUM_ELEMENTS],
+    input  logic [7:0]                      right_shift [NUM_ELEMENTS],
+    input  logic signed [MULT_WIDTH-1:0]    multiplier  [NUM_ELEMENTS],
+    input  logic signed [OUT_WIDTH-1:0]     zero_point  [NUM_ELEMENTS],
+    input  logic                            use_dyadic  [NUM_ELEMENTS],
 
-    input  logic signed [IN_WIDTH-1:0]              data_in     [NUM_ELEMENTS],
-    input  logic                                    valid_in,
+    input  logic signed [IN_WIDTH-1:0]      data_in     [NUM_ELEMENTS],
+    input  logic                            valid_in,
 
-    output logic signed [OUT_WIDTH-1:0]             data_out    [NUM_ELEMENTS],
-    output logic                                    valid_out
+    output logic signed [OUT_WIDTH-1:0]     data_out    [NUM_ELEMENTS],
+    output logic                            valid_out
 );
 
     localparam int PRODUCT_W = IN_WIDTH + MULT_WIDTH;
-    localparam int ROUND_W   = PRODUCT_W + 1;
+    localparam int ROUND_W   = PRODUCT_W + 1;  // + 1 for the round-bit guard
 
+    // Stage-1 flop outputs (post-multiply)
     logic signed [PRODUCT_W-1:0] product_q     [NUM_ELEMENTS];
     logic signed [IN_WIDTH-1:0]  passthrough_q [NUM_ELEMENTS];
     logic [7:0]                  right_shift_q [NUM_ELEMENTS];
     logic signed [OUT_WIDTH-1:0] zero_point_q  [NUM_ELEMENTS];
     logic                        use_dyadic_q  [NUM_ELEMENTS];
     logic                        valid_q;
+
+    // Stage-2 flop outputs (post-shift and round)
     logic signed [ROUND_W-1:0]   rounded_q     [NUM_ELEMENTS];
     logic signed [OUT_WIDTH-1:0] zero_point_qq [NUM_ELEMENTS];
     logic                        use_dyadic_qq [NUM_ELEMENTS];
     logic                        valid_shift_q;
 
+    // Saturation helper: clamp a wide signed value to the OUT_WIDTH signed range.
+    // Synthesis infers comparators against the max/min constants.
     function automatic logic signed [OUT_WIDTH-1:0] saturate_to_out(
         input logic signed [ROUND_W-1:0] value
     );
@@ -107,7 +55,8 @@ module requantizer_vector #(
         end
     endfunction
 
-    // Payload flops stay resetless; valid_q/valid_shift_q/valid_out flush the pipeline.
+    // Payload flops stay resetless; valid_q/valid_shift_q/valid_out flush the
+    // pipeline on reset so downstream state is never corrupted by stale data.
     always_ff @(posedge clk) begin
         if (!rst_n) begin
             valid_q <= 1'b0;
@@ -123,6 +72,10 @@ module requantizer_vector #(
         end
     end
 
+    // Stage 2 - Arithmetic right-shift + round-half-up.
+    // Guard bit is product_ext[shift_amt - 1], added before the shift result
+    // to implement ties-away-from-zero rounding.  When use_dyadic == 0,
+    // the raw input is shifted directly (no multiply) to serve the residual path.
     always_ff @(posedge clk) begin
         if (!rst_n) begin
             valid_shift_q <= 1'b0;
@@ -158,6 +111,11 @@ module requantizer_vector #(
         end
     end
 
+    // Stage 3 - Zero-point offset and saturating clip.
+    // zero_point is sign-extended to ROUND_W before addition so that both
+    // positive (unsigned output bias) and negative (signed re-centering)
+    // offsets are handled uniformly.  The saturate_to_out function provides
+    // the final OUT_WIDTH clamp.
     always_ff @(posedge clk) begin
         if (!rst_n) begin
             valid_out <= 1'b0;

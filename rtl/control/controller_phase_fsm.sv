@@ -1,3 +1,29 @@
+// =============================================================================
+// controller_phase_fsm
+// =============================================================================
+// Phase state machine for a complete Swin Transformer block execution.
+// Owns the state register and next-state combinational logic.
+//
+// Phase sequence:
+//   P_IDLE --> P_FMIB_LOAD --> P_NORM1 --> P_QKV_Q --> P_QKV_K --> P_QKV_V
+//         --> [P_S --> P_V] × num_heads --> P_PROJ --> P_NORM1 (NORM2)
+//         --> P_MLP_GEMM1 --> P_MLP_GEMM2 --> P_WRITEBACK --> P_DONE --> P_IDLE
+//
+// Advancement conditions per phase:
+//   SA phases      : sa_phase_done && !sa_busy
+//   SA+WB phases   : sa_phase_advance && sa_writeback_done
+//   NL phases      : nl_phase_done && !nl_busy
+//   P_FMIB_LOAD    : fmib_load_done (DMA complete)
+//   P_WRITEBACK    : writeback_done
+//   P_V loop exit  : last_head (all heads processed)
+//
+// phase_change is a 1-cycle combinational pulse whenever state transitions.
+// nl_tracker_phase_clear resets NL row/col counters on phase exit for
+// phases whose NL beat sequence must restart on the next entry.
+//
+// Upstream: controller_core (aggregates sub-module done signals)
+// Downstream: controller_phase_context (state, phase_change), nl_tracker (phase_clear)
+// =============================================================================
 // Main Swin-controller phase machine.
 // Owns state progression plus the top-level busy/done run handshake.
 module controller_phase_fsm (

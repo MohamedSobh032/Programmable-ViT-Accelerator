@@ -1,3 +1,24 @@
+// =============================================================================
+// attnmask_chunk
+// =============================================================================
+// Per-chunk combinational attention mask for Swin Transformer shifted window.
+// Applies the causal (shifted window) masking rule to a VECTOR_SIZE-wide
+// chunk of attention scores before the softmax max-tracking stage.
+//
+// Masking rule (shifted window, use_shift_win == 1):
+//   A score (query_idx, key_idx) is unmasked only when query and key tokens
+//   belong to the same "shift region" within the attention window:
+//     - Row region:  (idx / WINDOW_SIZE_M) >= WINDOW_SIZE_M - SHIFT_SIZE_S
+//     - Col region:  (idx % WINDOW_SIZE_M) >= WINDOW_SIZE_M - SHIFT_SIZE_S
+//   The is_last_row_win / is_last_col_win flags gate row/col region checks
+//   independently, matching the Swin shifted-window locality constraint.
+//
+// When use_shift_win == 0 all active lanes pass through unmasked.
+// Inactive lanes (key_idx ≥ VECTOR_DIM) are always set to MIN_VAL = INT8_MIN.
+//
+// Upstream: softmax_chunk_mask_stage (provides col_base_i, row_i, lane_active)
+// Downstream: softmax_chunk_mask_stage (data_out fed to max-reduction tree)
+// =============================================================================
 module attnmask_chunk #(
     parameter int VECTOR_SIZE,
     parameter int DATA_WIDTH,

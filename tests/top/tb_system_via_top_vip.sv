@@ -1,5 +1,5 @@
 // =============================================================================
-// tb_system_via_top_vip — Zynq-7 VIP full-system integration testbench
+// tb_system_via_top_vip - Zynq-7 VIP full-system integration testbench
 //                          (Zedboard / xc7z020 / 64-bit AXI)
 // -----------------------------------------------------------------------------
 // Mirror of tb_zynq_vip.sv but targeting the Zedboard BD wrapper
@@ -55,10 +55,10 @@ module tb_system_via_top_vip;
     localparam int REQUANT_PAD_W   = ((REQUANT_ROW_W + AXI_DATA_W - 1) / AXI_DATA_W) * AXI_DATA_W;
     localparam int REQUANT_BEATS_PER_ROW = (REQUANT_ROW_W + AXI_DATA_W - 1) / AXI_DATA_W;
     localparam int REQUANT_PHASE_STRIDE_BEATS = ((REQUANT_CHANNELS + SA_DIM - 1) / SA_DIM) * REQUANT_BEATS_PER_ROW;
-    // Derived AXI packing constants — used everywhere DRAM/sim_dram is
+    // Derived AXI packing constants - used everywhere DRAM/sim_dram is
     // touched so the TB transparently supports any AXI_DATA_W (e.g. 128
     // for ZCU104, 64 for Zedboard).
-    localparam int DRAM_ADDR_SHIFT = $clog2(BYTES_PER_BEAT);         // byte→word index shift
+    localparam int DRAM_ADDR_SHIFT = $clog2(BYTES_PER_BEAT);         // byte-->word index shift
 
     localparam int TIMEOUT_CYCLES  = 4_000_000;
 
@@ -160,7 +160,7 @@ module tb_system_via_top_vip;
     assign clk = DUT.zedboard_via_bd_i.zynq_ps.FCLK_CLK0;
 
     // -------------------------------------------------------------------------
-    // Writeback capture — 64-bit beats, 2 beats per SA-row (16 bytes)
+    // Writeback capture - 64-bit beats, 2 beats per SA-row (16 bytes)
     // -------------------------------------------------------------------------
     localparam int WB_MAX_ROWS  = (M_DIM * MAX_C_DIM + SA_DIM - 1) / SA_DIM;
     localparam int WB_MAX_BEATS = WB_MAX_ROWS * BEATS_PER_ROW;
@@ -278,7 +278,7 @@ module tb_system_via_top_vip;
     endtask
 
     // =========================================================================
-    // DRAM packing helpers — backdoor write_mem with 16-byte rows.
+    // DRAM packing helpers - backdoor write_mem with 16-byte rows.
     // The DDR backdoor is fabric-AXI-width independent: write 16 bytes to a
     // 16-byte-aligned address; the design's MRU will fetch them as 2x 64-bit
     // beats over the HP bus.
@@ -664,7 +664,7 @@ module tb_system_via_top_vip;
         // and the slave's internal FSMs use this reset.  Without a
         // negedge of (PS_PORB & PS_SRSTB), those FSM state regs stay
         // at X and the slave never responds to AR (RVALID never fires)
-        // — fpga_soft_reset() only touches fabric_rst_n which drives
+        // - fpga_soft_reset() only touches fabric_rst_n which drives
         // unconnected fpga_hp_sN_reset_n outputs and does NOT reset
         // the AXI HP slave logic.  So we drive PS_PORB / PS_SRSTB
         // low->high here BEFORE doing the soft reset.
@@ -732,9 +732,9 @@ module tb_system_via_top_vip;
                     if (readback[bi] === 1'bx) x_bits++;
             end
             if (x_bits == 0)
-                $display("[TB] DDR backdoor OK — VIP DDR populated, no X bits");
+                $display("[TB] DDR backdoor OK - VIP DDR populated, no X bits");
             else
-                $display("[TB] DDR backdoor WARN — %0d X bits in first 4 rows", x_bits);
+                $display("[TB] DDR backdoor WARN - %0d X bits in first 4 rows", x_bits);
         end
 
         // -----------------------------------------------------------
@@ -810,7 +810,7 @@ module tb_system_via_top_vip;
             $display("[TB] IRQ asserted after %0d cycles", timeout_cnt);
         else begin
             axi_read(AXI_LITE_ADDR_W'(W_STATUS), rd_data);
-            $display("[TB] IRQ TIMEOUT — STATUS=0x%08h busy=%0b done=%0b phase=%0d mem_state=%0d",
+            $display("[TB] IRQ TIMEOUT - STATUS=0x%08h busy=%0b done=%0b phase=%0d mem_state=%0d",
                 rd_data, rd_data[0], rd_data[1],
                 DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.u_via_top.u_controller.state,
                 DUT.zedboard_via_bd_i.system_top_0.inst.u_system_top.u_via_top.u_controller.mem_state);
@@ -918,7 +918,7 @@ module tb_system_via_top_vip;
     // Hard timeout safety
     initial begin
         #(TIMEOUT_CYCLES * 10ns + 200_000ns);
-        $display("[TB] HARD TIMEOUT — simulation exceeded budget");
+        $display("[TB] HARD TIMEOUT - simulation exceeded budget");
         $fatal(1, "tb_system_via_top_vip: hard timeout");
     end
 

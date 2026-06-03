@@ -1,3 +1,12 @@
+// =============================================================================
+// relu_vector
+// =============================================================================
+// VECTOR_SIZE-wide parallel ReLU.  Instantiates one base_relu per lane;
+// there is no shared state so the entire array is purely combinational.
+//
+// Upstream: non_linear_block unary_consume path
+// Downstream: non_linear_block pipeline output --> AB/OB write
+// =============================================================================
 module relu_vector #(
     parameter int DATA_WIDTH = 8,
     parameter int VECTOR_SIZE = 16

@@ -1,5 +1,26 @@
 `timescale 1ns / 1ps
 
+// =============================================================================
+// sigma_lut
+// =============================================================================
+// Combinational 2D LUT that implements the final softmax normalisation:
+//   out_i = exp_i / sum(exp_j)
+// approximated as a joint lookup over {MSBs(exp_i), MSBs(sum)}.
+//
+// Address formation (2D --> 1D ROM):
+//   addr = {idx_sum[ADDR2_WIDTH-1:0], idx_element[ADDR1_WIDTH-1:0]}
+//   where idx_sum = MSBs of sum_in, idx_element = MSBs of in_vector[i].
+//   Default: ADDR1_WIDTH=4, ADDR2_WIDTH=6 --> 10-bit address, 1024 entries.
+//
+// The sum index is shared across all VECTOR_SIZE lanes (one MSB extraction).
+// The element index is per-lane.
+//
+// ROM contents loaded from sigma_lut.mem.
+// (* rom_style = "distributed" *) - combinational, zero latency.
+//
+// Upstream: softmax_chunked_engine SM_DRAIN state
+// Downstream: softmax_chunked_engine final INT8 probability output
+// =============================================================================
 module sigma_lut #(
     parameter int DATA_WIDTH  = 8,
     parameter int SUM_WIDTH   = 16,

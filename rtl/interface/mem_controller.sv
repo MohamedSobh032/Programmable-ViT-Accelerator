@@ -13,19 +13,19 @@
 //      buffer-read port to the correct buffer in the buffer_subsystem,
 //      based on the current transfer target.
 //
-// ── Interface to Control Unit ───────────────────────────────────────────────
+//  Interface to Control Unit 
 //
 //   The control unit issues simple commands:
 //     xfer_start  = 1-cycle pulse
 //     xfer_type   = 3-bit transfer type:
-//                   000: MRU → FMIB     (Feature Map Input Buffer / activations)
-//                   001: MRU → WT       (Weights buffer)
-//                   010: MRU → BIAS     (Bias buffer)
-//                   011: MRU → LN param (LayerNorm parameter buffer; assembled
+//                   000: MRU --> FMIB     (Feature Map Input Buffer / activations)
+//                   001: MRU --> WT       (Weights buffer)
+//                   010: MRU --> BIAS     (Bias buffer)
+//                   011: MRU --> LN param (LayerNorm parameter buffer; assembled
 //                                        by buffer_subsystem from 2-beat pairs)
-//                   100: MWU ← AB       (Activation Buffer write-back to DRAM)
-//                   101: MRU → requant  (packed requant rows via buffer_subsystem)
-//                   110: MRU → GELU LUT (packed INT8 LUT beats via buffer_subsystem)
+//                   100: MWU <-- AB       (Activation Buffer write-back to DRAM)
+//                   101: MRU --> requant  (packed requant rows via buffer_subsystem)
+//                   110: MRU --> GELU LUT (packed INT8 LUT beats via buffer_subsystem)
 //     xfer_addr   = DRAM byte address
 //     xfer_len    = number of 128-bit beats
 //
@@ -35,7 +35,7 @@
 //
 //   The mem_controller translates this into the specific MRU/MWU interface.
 //
-// ── Buffer Port Assignment ──────────────────────────────────────────────────
+//  Buffer Port Assignment 
 //
 //   MRU always writes to Port A of the target buffer.
 //   MWU always reads from Port B of buf_out (AB readback path).
@@ -53,7 +53,7 @@ module mem_controller #(
     input  logic                        rst_n,
     input  logic                        soft_reset,
 
-    // ── From Control Unit ───────────────────────────────────────────────────
+    //  From Control Unit 
     input  logic                        xfer_start,
     input  logic [2:0]                  xfer_type,      // 000=FMIB, 001=WT, 010=BIAS, 011=LN, 100=write, 101=requant, 110=GELU LUT
     input  logic [AXI_ADDR_W-1:0]       xfer_addr,      // DRAM address
@@ -68,7 +68,7 @@ module mem_controller #(
     //   [3:2] = MWU BRESP latch
     output logic [3:0]                  xfer_err,
 
-    // ── MRU AXI4 Read Master (directly wired to AXI HP port) ────────────────
+    //  MRU AXI4 Read Master (directly wired to AXI HP port) 
     output logic [AXI_ADDR_W-1:0]       mru_m_axi_araddr,
     output logic [7:0]                  mru_m_axi_arlen,
     output logic [2:0]                  mru_m_axi_arsize,
@@ -82,7 +82,7 @@ module mem_controller #(
     input  logic                        mru_m_axi_rlast,
     output logic                        mru_m_axi_rready,
 
-    // ── MWU AXI4 Write Master (directly wired to AXI HP port) ───────────────
+    //  MWU AXI4 Write Master (directly wired to AXI HP port) 
     output logic [AXI_ADDR_W-1:0]       mwu_m_axi_awaddr,
     output logic [7:0]                  mwu_m_axi_awlen,
     output logic [2:0]                  mwu_m_axi_awsize,
@@ -100,7 +100,7 @@ module mem_controller #(
     input  logic                        mwu_m_axi_bvalid,
     output logic                        mwu_m_axi_bready,
 
-    // ── Buffer Port A: MRU writes (MUXed to target buffer) ──────────────────
+    //  Buffer Port A: MRU writes (MUXed to target buffer) 
     output logic                        buf_act_a_wr_en,
     output logic [AXI_DATA_W-1:0]       buf_act_a_wr_data,
 
@@ -110,7 +110,7 @@ module mem_controller #(
     output logic                        buf_bias_a_wr_en,
     output logic [AXI_DATA_W-1:0]       buf_bias_a_wr_data,
 
-    // ── MWU ↔ buffer_subsystem streaming handshake ─────────────────────────
+    //  MWU <--> buffer_subsystem streaming handshake 
     // mwu_beat_idx is the MWU's beat counter (0,1,2,...) for the current
     // write transfer. Step strobes mirror the MWU rd_ptr updates so the
     // buffer_subsystem can keep its AB row/col state registered.
@@ -119,7 +119,7 @@ module mem_controller #(
     output logic                        mwu_rd_rewind,
     input  logic [AXI_DATA_W-1:0]       buf_out_b_rd_data,
 
-    // ── Strap signals to buffer_subsystem ───────────────────────────────────
+    //  Strap signals to buffer_subsystem 
     output logic                        unpack_start,   // 1-cycle pulse: MRU xfer beginning
     output logic                        pack_start,     // 1-cycle pulse: MWU xfer beginning
     output logic [2:0]                  unpack_type     // current xfer_type (combinational)
@@ -181,9 +181,9 @@ module mem_controller #(
 
         if (xfer_start) begin
             if (xfer_type == 3'b100)
-                mwu_start = 1'b1;  // Write: MWU ← AB
+                mwu_start = 1'b1;  // Write: MWU <-- AB
             else
-                mru_start = 1'b1;  // Read: MRU → target buffer
+                mru_start = 1'b1;  // Read: MRU --> target buffer
         end
     end
 
@@ -191,10 +191,10 @@ module mem_controller #(
     assign xfer_busy = mru_busy | mwu_busy;
     assign xfer_err  = {mwu_err_bresp, mru_err_rresp};
 
-    // ── Strap pulses to buffer_subsystem ────────────────────────────────────
-    // unpack_start fires when an MRU xfer launches (DMA→compute: unpack AXI
+    //  Strap pulses to buffer_subsystem 
+    // unpack_start fires when an MRU xfer launches (DMA-->compute: unpack AXI
     // beats into SA_DIM-wide BRAM rows).
-    // pack_start fires when an MWU xfer launches (compute→DMA: pack SA_DIM
+    // pack_start fires when an MWU xfer launches (compute-->DMA: pack SA_DIM
     // rows into AXI beats).
     // unpack_type exposes the live transfer type so the buffer_subsystem
     // unpacker can route the assembled rows to the right processing_core BRAM.
@@ -222,12 +222,12 @@ module mem_controller #(
         buf_bias_a_wr_data= mru_buf_wr_data;
 
         case (xfer_type_r)
-            3'b000:  buf_act_a_wr_en  = mru_buf_wr_en;  // MRU → FMIB
-            3'b001:  buf_wt_a_wr_en   = mru_buf_wr_en;  // MRU → WT
-            3'b010:  buf_bias_a_wr_en = mru_buf_wr_en;  // MRU → BIAS
-            3'b011:  buf_wt_a_wr_en   = mru_buf_wr_en;  // MRU → LN params (via WT channel)
-            3'b101:  buf_wt_a_wr_en   = mru_buf_wr_en;  // MRU → requant params (via WT channel)
-            3'b110:  buf_wt_a_wr_en   = mru_buf_wr_en;  // MRU → GELU LUT (via WT channel)
+            3'b000:  buf_act_a_wr_en  = mru_buf_wr_en;  // MRU --> FMIB
+            3'b001:  buf_wt_a_wr_en   = mru_buf_wr_en;  // MRU --> WT
+            3'b010:  buf_bias_a_wr_en = mru_buf_wr_en;  // MRU --> BIAS
+            3'b011:  buf_wt_a_wr_en   = mru_buf_wr_en;  // MRU --> LN params (via WT channel)
+            3'b101:  buf_wt_a_wr_en   = mru_buf_wr_en;  // MRU --> requant params (via WT channel)
+            3'b110:  buf_wt_a_wr_en   = mru_buf_wr_en;  // MRU --> GELU LUT (via WT channel)
             default: ;  // 3'b100 = MWU write transfer, MRU not used
         endcase
     end

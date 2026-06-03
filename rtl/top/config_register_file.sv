@@ -4,13 +4,12 @@
 // Centralized register storage for all ViA² accelerator configuration.
 //
 // Written by axilite_regs via a simple write port (cfg_wr_en / addr / data).
-// Read back by axilite_regs via a combinational read port (cfg_rd_addr →
-// cfg_rd_data).
+// Read back by axilite_regs via a combinational read port (cfg_rd_addr --> cfg_rd_data).
 //
 // Word indices 0 and 1 (CTRL / STATUS) are handled inside axilite_regs and
 // never appear here.
 //
-// ── Register Map ───────────────────────────────────────────────────────────
+//  Register Map 
 //
 //   Word  Offset  Name                   Width   Description
 //   ----  ------  ---------------------  ------  ----------------------------
@@ -61,16 +60,16 @@ module control_register_file #(
     input  logic                        rst_n,
     input  logic                        soft_reset,
 
-    // ── Write port (from axilite_regs) ──────────────────────────────────────
+    //  Write port (from axilite_regs) 
     input  logic                        cfg_wr_en,
     input  logic [CFG_ADDR_W-1:0]       cfg_wr_addr,    // word index
     input  logic [CFG_DATA_W-1:0]       cfg_wr_data,
 
-    // ── Read port (to axilite_regs, combinational) ──────────────────────────
+    //  Read port (to axilite_regs, combinational) 
     input  logic [CFG_ADDR_W-1:0]       cfg_rd_addr,    // word index
     output logic [CFG_DATA_W-1:0]       cfg_rd_data,
 
-    // ── Configuration Outputs ───────────────────────────────────────────────
+    //  Configuration Outputs 
     // Layer dimensions
     output logic [DIM_WIDTH-1:0]        cfg_m_dim,
     output logic [DIM_WIDTH-1:0]        cfg_c_dim,
@@ -306,7 +305,7 @@ module control_register_file #(
     end
 
     // =========================================================================
-    // Register read (combinational — zero-latency readback for axilite_regs)
+    // Register read (combinational - zero-latency readback for axilite_regs)
     // =========================================================================
     always_comb begin
         case (cfg_rd_addr)

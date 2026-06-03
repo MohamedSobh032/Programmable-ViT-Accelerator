@@ -17,13 +17,13 @@
 //
 //   Word  Offset  Name        Handling
 //   ----  ------  ----------  ------------------------------------------------
-//     0   0x00    CTRL        Local — [0]=START (pulse, ignored when BUSY),
+//     0   0x00    CTRL        Local - [0]=START (pulse, ignored when BUSY),
 //                                     [1]=SOFT_RESET (pulse),
 //                                     [2]=ERR_CLEAR  (pulse, W1C status bits),
 //                                     [3]=IRQ_EN     (R/W, gates irq output)
-//     1   0x04    STATUS      Local — [0]=BUSY, [1]=DONE_LATCH,
+//     1   0x04    STATUS      Local - [0]=BUSY, [1]=DONE_LATCH,
 //                                     [17:16]=MRU RRESP, [19:18]=MWU BRESP
-//   2-22  0x08+   Config      Forwarded → control_register_file
+//   2-22  0x08+   Config      Forwarded --> control_register_file
 //
 // AXI-Lite Protocol 
 //
@@ -89,7 +89,7 @@ module axilite_regs #(
 );
 
     // =========================================================================
-    // Write handshake — capture AW and W independently
+    // Write handshake - capture AW and W independently
     // =========================================================================
     logic                       aw_captured, w_captured;
     logic [ADDR_WIDTH-1:0]      aw_addr_r;
@@ -141,7 +141,7 @@ module axilite_regs #(
     logic [ADDR_WIDTH-1:0] wr_word;
     assign wr_word = aw_addr_r >> 2;                      // word-aligned index
 
-    // ---- CTRL register (word 0) — self-clearing pulses ----------------------
+    // ---- CTRL register (word 0) - self-clearing pulses ----------------------
     logic start_raw;
     logic err_clear;
     logic irq_en;
@@ -185,7 +185,7 @@ module axilite_regs #(
             done_latch <= 1'b0;
             err_latch  <= 4'b0;
         end else begin
-            // DONE latch — set-dominant; cleared by ERR_CLEAR
+            // DONE latch - set-dominant; cleared by ERR_CLEAR
             if (err_clear)     done_latch <= 1'b0;
             if (done)          done_latch <= 1'b1;
 

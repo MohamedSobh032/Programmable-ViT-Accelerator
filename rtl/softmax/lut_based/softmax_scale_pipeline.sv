@@ -1,3 +1,33 @@
+// =============================================================================
+// softmax_scale_pipeline
+// =============================================================================
+// 5-stage pipeline that scales each score element (x_i − row_max) by a
+// runtime-configurable quantized scale factor before the exp_lut lookup.
+//
+// This implements:  scaled_i = round( (x_i − max) × M / 2^S )
+// where M = input_scale_m_i (INT32) and S = input_scale_shift_i (INT8).
+// The result is clamped to [0, MAX_CODE] so that exp_lut receives a valid
+// address regardless of rounding artefacts.
+//
+// Pipeline stages:
+//   S0 (scale_req_*_q)   : register input vector, row_max, scale params
+//   S1 (scale_ctx_*_q)   : compute diff = x_i − max (signed, DIFF_WIDTH)
+//   S2 (scale_prod_*_q)  : multiply diff × M, pre-compute shift decomposition:
+//                           shift_right vs shift_left, high/low shift bits
+//   S3 (scale_shift_*_q) : partial right-shift by low bits, left-shift branch
+//   S4 (scale_norm_*_q)  : final high-bit shift + clamp to [0, MAX_CODE]
+//
+// Shift decomposition (SHIFT_LOW_BITS = 3):
+//   The full shift S is split into (S_high, S_low) so the right-shift hardware
+//   can be pipelined across S3/S4 rather than requiring a wide barrel shifter.
+//   If S ≤ 0 the operation becomes a left shift (for very small scale factors).
+//
+// out_last_o: high when the last SA_DIM-wide chunk of the row has been processed,
+//   triggering the softmax_chunked_engine to transition SM_EXP --> SM_DRAIN.
+//
+// Upstream: softmax_chunked_engine SM_EXP state (masked_row_i, pass_row_i)
+// Downstream: exp_lut --> softmax_chunked_engine exp accumulation
+// =============================================================================
 module softmax_scale_pipeline #(
     parameter int DATA_WIDTH = 8,
     parameter int SA_DIM = 16,

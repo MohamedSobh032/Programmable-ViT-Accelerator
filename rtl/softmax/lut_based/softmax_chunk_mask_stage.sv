@@ -1,3 +1,28 @@
+// =============================================================================
+// softmax_chunk_mask_stage
+// =============================================================================
+// Combinational per-chunk stage that (1) applies the shifted-window attention
+// mask and (2) computes the per-chunk running maximum via a binary reduction tree.
+//
+// Stage in the softmax_chunked_engine SM_CAPTURE pipeline:
+//   Input: raw SA_DIM-wide score chunk at (row, col_base)
+//   Output: masked scores + pass_mask + chunk_max
+//
+// Attention mask:
+//   Delegates to attnmask_chunk for the Swin shifted-window masking logic.
+//   lane_active is set only for lanes where (col_base + i) < VECTOR_DIM to
+//   clip the last chunk in a VECTOR_DIM-aligned row that doesn't fill SA_DIM.
+//
+// Per-chunk max reduction tree:
+//   Binary tournament tree with MAX_TREE_LEVELS = log2(SA_DIM) levels.
+//   Inactive or masked lanes are seeded with MIN_VAL so they never win.
+//   chunk_max_o is the max of all unmasked active lanes in this chunk.
+//   softmax_chunked_engine accumulates chunk_max_o across all chunks of a
+//   row to produce the row maximum needed for numerically stable softmax.
+//
+// Upstream: softmax_chunked_engine SM_CAPTURE state
+// Downstream: softmax_chunked_engine (chunk_max_o accumulates into row_max)
+// =============================================================================
 module softmax_chunk_mask_stage #(
     parameter int DATA_WIDTH = 8,
     parameter int SA_DIM = 16,

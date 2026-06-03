@@ -5,7 +5,7 @@
 // mem_controller) and the compute domain (SA_DIM-wide INT8 row arrays in
 // processing_core's linearised BRAMs).
 //
-//  MRU Unpacker (DMA → Compute) 
+//  MRU Unpacker (DMA --> Compute) 
 //
 //   The MRU delivers 128-bit beats sequentially. Each processing_core BRAM
 //   row is SA_DIM × 8 bits wide. When SA_DIM > 16, a single row spans
@@ -14,19 +14,19 @@
 //   The unpacker accumulates BEATS_PER_ROW beats in a shift buffer, then
 //   commits the assembled row to the correct processing_core BRAM via the
 //   (row, col) write interface. The base address is supplied externally by
-//   the AGU and wired directly to the processing_core write port — this
+//   the AGU and wired directly to the processing_core write port - this
 //   block only owns row/col counting. If BEATS_PER_ROW = 1 (e.g.
 //   SA_DIM=16), each beat is committed immediately with no buffering.
 //
 //   Routing by xfer_type:
-//     000 → FMIB  (fmib_wr_*)
-//     001 → WT    (wt_wr_*)
-//     010 → BIAS  (bias_wr_*)
-//     011 → LN param buffer (BEATS_PER_ROW γ-beats then BEATS_PER_ROW β-beats
+//     000 --> FMIB  (fmib_wr_*)
+//     001 --> WT    (wt_wr_*)
+//     010 --> BIAS  (bias_wr_*)
+//     011 --> LN param buffer (BEATS_PER_ROW γ-beats then BEATS_PER_ROW β-beats
 //                            assembled into one (γ ‖ β) row)
-//     101 → requant parameter buffer (packed multiplier/shift/zp/dyadic rows)
+//     101 --> requant parameter buffer (packed multiplier/shift/zp/dyadic rows)
 //
-//  MWU Packer (Compute → DMA) 
+//  MWU Packer (Compute --> DMA) 
 //
 //   The MWU reads 128-bit beats from the chip. The packer reads a full
 //   SA_DIM-wide row from the Activation Buffer (AB Port C via ab_out_data),
@@ -113,8 +113,8 @@ module buffer_subsystem #(
     input  logic [DIM_W-1:0]                  cfg_c_mlp_dim,
 
     //  Strap from mem_controller 
-    input  logic                              unpack_start,  // MRU xfer begins (DMA→compute)
-    input  logic                              pack_start,    // MWU xfer begins (compute→DMA)
+    input  logic                              unpack_start,  // MRU xfer begins (DMA-->compute)
+    input  logic                              pack_start,    // MWU xfer begins (compute-->DMA)
     input  logic [2:0]                        unpack_type,   // 000/001/010/011 selector
     input  logic [3:0]                        unpack_target_phase, // controller P_* phase id (live)
     input  logic [DIM_W-1:0]                  unpack_wt_tile_col,
@@ -139,24 +139,24 @@ module buffer_subsystem #(
 
     //  Compute side: to processing_core preload write ports 
 
-    // FMIB preload (xfer_type=000) — base wired externally by AGU
+    // FMIB preload (xfer_type=000) - base wired externally by AGU
     output logic                              fmib_wr_en,
     output logic [FMIB_ADDR_W-1:0]            fmib_wr_row_addr,
     output logic [FMIB_ADDR_W-1:0]            fmib_wr_col_addr,
     output logic signed [DATA_WIDTH-1:0]      fmib_wr_data [SA_DIM],
 
-    // WT preload (xfer_type=001) — base wired externally by AGU
+    // WT preload (xfer_type=001) - base wired externally by AGU
     output logic                              wt_wr_en,
     output logic [WT_ADDR_W-1:0]              wt_wr_row_addr,
     output logic signed [DATA_WIDTH-1:0]      wt_wr_data [SA_DIM],
 
-    // BIAS preload (xfer_type=010) — base wired externally by AGU
+    // BIAS preload (xfer_type=010) - base wired externally by AGU
     output logic                              bias_wr_en,
     output logic [BIAS_ADDR_W-1:0]            bias_wr_row_addr,
     output logic [BIAS_ADDR_W-1:0]            bias_wr_col_addr,
     output logic signed [BIAS_WIDTH-1:0]      bias_wr_data [SA_DIM],
 
-    // AB readback (MWU packer source — xfer_type=100). Base wired
+    // AB readback (MWU packer source - xfer_type=100). Base wired
     // externally by AGU; this block only emits the row/col counter.
     output logic [AB_ADDR_W-1:0]              ab_rd_row_c,
     output logic [AB_ADDR_W-1:0]              ab_rd_col_c,
@@ -274,7 +274,7 @@ module buffer_subsystem #(
     // unpack_busy clearing: drop on next unpack_start (simple heuristic;
     // TB-driven so no harm if it stays high until next transfer).
 
-    //  Convert active beats → SA_DIM-wide INT8 row 
+    //  Convert active beats --> SA_DIM-wide INT8 row 
     // For the commit cycle: beats 0..N-2 come from beat_buf (already stored
     // on previous cycles), beat N-1 (the last) comes directly from
     // dma_beat_data to avoid the 1-cycle register delay.
@@ -348,13 +348,13 @@ module buffer_subsystem #(
     // garbage. Zero those lanes here so downstream BRAMs (and ultimately
     // the systolic array via row_active/col_active masking) see clean
     // input. The vector axis depends on commit_type:
-    //   FMIB  (MODE_COL): vector spans rows  → use fmib_row_q
-    //   WT    (MODE_ROW): vector spans cols  → use wt_col_q
-    //   BIAS  (MODE_ROW): vector spans cols  → use bias_col_q
+    //   FMIB  (MODE_COL): vector spans rows  --> use fmib_row_q
+    //   WT    (MODE_ROW): vector spans cols  --> use wt_col_q
+    //   BIAS  (MODE_ROW): vector spans cols  --> use bias_col_q
     // The wrap dimension depends on the channel:
-    //   FMIB  (MODE_COL): rows  → cfg_m_dim
-    //   WT    (MODE_ROW): cols  → wt_n_out   (cfg_c_dim or cfg_c_mlp_dim)
-    //   BIAS  (MODE_ROW): cols  → bias_n_out (cfg_c_dim or cfg_c_mlp_dim)
+    //   FMIB  (MODE_COL): rows  --> cfg_m_dim
+    //   WT    (MODE_ROW): cols  --> wt_n_out   (cfg_c_dim or cfg_c_mlp_dim)
+    //   BIAS  (MODE_ROW): cols  --> bias_n_out (cfg_c_dim or cfg_c_mlp_dim)
     logic [DIM_W:0]   fmib_valid_lanes;
     logic [DIM_W:0]   wt_valid_lanes;
     logic [DIM_W:0]   bias_valid_lanes;
@@ -416,7 +416,7 @@ module buffer_subsystem #(
     //   WT:   N_out = cfg_c_mlp_dim for P_MLP_GEMM1, else cfg_c_dim.
     //   BIAS: N_out = cfg_c_mlp_dim for P_MLP_GEMM1, else cfg_c_dim.
     //         Since the AGU always reads bias at row=0, BIAS never wraps
-    //         the row counter — col simply increments to N_out and stops.
+    //         the row counter - col simply increments to N_out and stops.
     always_ff @(posedge clk) begin
         if (!rst_n || soft_reset) begin
             unpack_phase_q  <= '0;
@@ -446,12 +446,12 @@ module buffer_subsystem #(
                 // The wrap conditions use `>=` so non-multiple wrap dim
                 // still wraps cleanly. The LHS comparison is left at full
                 // width (no narrow cast) so the `+ SA_DIM` carry never
-                // gets truncated to the address-width modulus — that
+                // gets truncated to the address-width modulus - that
                 // truncation would make the wrap silently miss when
                 // (col_q + SA_DIM) overflows the address width (e.g.
                 // BIAS_ADDR_W=6 with col_q=48: 48+16=64 ≡ 0 mod 64).
                 unique case (commit_type)
-                    3'b000: begin // FMIB — MODE_COL: row += SA_DIM, wrap on M_DIM
+                    3'b000: begin // FMIB - MODE_COL: row += SA_DIM, wrap on M_DIM
                         if ((fmib_row_q + SA_DIM) >= cfg_m_dim) begin
                             fmib_row_q <= '0;
                             fmib_col_q <= fmib_col_q + 1'b1;
@@ -459,11 +459,11 @@ module buffer_subsystem #(
                             fmib_row_q <= fmib_row_q + SA_DIM;
                         end
                     end
-                    3'b001: begin // WT tile — one SA_DIM-wide column tile, row-major within the tile
+                    3'b001: begin // WT tile - one SA_DIM-wide column tile, row-major within the tile
                         wt_row_q <= wt_row_q + 1'b1;
                         wt_col_q <= '0;
                     end
-                    3'b010: begin // BIAS — linear vectors or 2-D RPB correction rows
+                    3'b010: begin // BIAS - linear vectors or 2-D RPB correction rows
                         if ((bias_col_q + SA_DIM) >= bias_n_out) begin
                             bias_col_q <= '0;
                             if (unpack_phase_q == PH_S)
@@ -499,15 +499,15 @@ module buffer_subsystem #(
 
         if (commit_row) begin
             unique case (commit_type)
-                3'b000: begin  // → FMIB (MODE_COL)
+                3'b000: begin  // --> FMIB (MODE_COL)
                     fmib_wr_en        = 1'b1;
                     fmib_wr_data      = fmib_row_elems;
                 end
-                3'b001: begin  // → WT (MODE_ROW)
+                3'b001: begin  // --> WT (MODE_ROW)
                     wt_wr_en        = 1'b1;
                     wt_wr_data      = wt_row_elems;
                 end
-                3'b010: begin  // → BIAS (MODE_ROW)
+                3'b010: begin  // --> BIAS (MODE_ROW)
                     bias_wr_en        = 1'b1;
                     bias_wr_data      = bias_row_elems;
                 end
@@ -641,7 +641,7 @@ module buffer_subsystem #(
         end
     end
 
-    // Registered reset for ln param buffers (breaks long route state0 → FDRE/R)
+    // Registered reset for ln param buffers (breaks long route state0 --> FDRE/R)
     always_ff @(posedge clk)
         ln_buf_rst_q <= soft_reset || !rst_n;
 
@@ -843,7 +843,7 @@ module buffer_subsystem #(
     // rd_ptr in S_AW_SEND so that by S_PF the live `bir` is one ahead of
     // the data we're slicing. Register `bir` so the slice index matches
     // the BRAM-read cycle. For BEATS_PER_ROW=1 (AXI=128) `bir` is always
-    // 0 and this register is a no-op — both modes work.
+    // 0 and this register is a no-op - both modes work.
     logic [PACK_BEAT_W-1:0] bir_q;
     always_ff @(posedge clk) begin
         if (!rst_n || soft_reset) bir_q <= '0;

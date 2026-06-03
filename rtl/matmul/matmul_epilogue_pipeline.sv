@@ -1,3 +1,40 @@
+// =============================================================================
+// matmul_epilogue_pipeline
+// =============================================================================
+// Post-SA processing pipeline that transforms each SA drain row (SA_DIM wide
+// INT32 values) into INT8 output activations ready for the activation buffer
+// (AB) or the output buffer (OB).
+//
+// Pipeline stages (cycle-by-cycle, lower latency paths first):
+//   S0 (sa_pipe_*_q): Register the raw SA result row and decode control signals.
+//   S1 (twa_result_*_q): two_way_adder bias-add result; also latches requant params.
+//      For P_S, relative-position-bias from BIAS buffer is added here.
+//   S2-S4 (twa_requant_valid): requantizer_vector - 3-cycle INT32-->INT8 pipeline.
+//      The _q/_qq/_qqq suffix chain tracks the row/col/OB addresses alongside.
+//   S5 (post_prep_*_q): Residual centering - subtract zero_point to bring values
+//      back to a zero-mean domain before the cross-path scale multiply.
+//   S6 (post_pipe_*_q): Residual multiply - multiply centered A and B residuals
+//      by their respective integer-quantized scale factors.
+//   S7 (post_shift_*_q): Residual shift - arithmetic right-shift each product
+//      by its respective shift amount.
+//   S8 (post_sum_*_q): Sum residual and main path; add out_zero_point.
+//   S9 (out_*_o): Saturating clip to DATA_WIDTH bits (output stage).
+//
+// Residual selector (residual_sel_i):
+//   2'b00 - no residual (pure SA-->requant path)
+//   2'b01 - FMIB residual: adds the original input feature map (X before LN1)
+//            Used for P_PROJ (X + Attention(X))
+//   2'b10 - AB residual: adds NORM1 output (X after LN1) from the activation buf
+//            Used for P_MLP_GEMM2 (X' + MLP(X'))
+//
+// P_S special case:
+//   The TWA stage is repurposed: post_bias_add_i=1 adds the relative-position-
+//   bias stored in the BIAS buffer to raw Q·Kᵀ attention scores before requant.
+//
+// Upstream: systolic_array_driver (acc_data_i/row/col, acc_valid/last)
+//           processing_core (bias, requant params, residual data)
+// Downstream: processing_core (out_data_o written to OB or FMIB)
+// =============================================================================
 module matmul_epilogue_pipeline #(
     parameter int DATA_WIDTH = 8,
     parameter int ACC_WIDTH = 32,

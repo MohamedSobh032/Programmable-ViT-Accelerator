@@ -1,3 +1,40 @@
+// =============================================================================
+// controller_dma_sequencer
+// =============================================================================
+// Multi-phase DMA scheduler.  Monitors the phase state machine and issues
+// DMA commands to mem_controller in a sequenced order, including prefetching
+// the next phase's resources while the current phase executes.
+//
+// Internal FSM states (MEM_*):
+//   MEM_IDLE       --> decide which transfer to issue next
+//   MEM_FMIB_ISSUE --> start FMIB (activation) load, then MEM_FMIB_WAIT
+//   MEM_FMIB_WAIT  --> wait for FMIB load to complete
+//   MEM_WT_ISSUE/WAIT   --> weight PIPO slot load
+//   MEM_BIAS_ISSUE/WAIT --> bias load
+//   MEM_LN_ISSUE/WAIT   --> LayerNorm parameter load
+//   MEM_WB_ISSUE/WAIT   --> AB write-back to DRAM (P_WRITEBACK)
+//   MEM_RQ_ISSUE/WAIT   --> requant parameter PIPO slot load
+//   MEM_GELU_ISSUE/WAIT --> GELU LUT load
+//
+// Weight PIPO management:
+//   Two WT slots (slot0/slot1) double-buffer the weight tiles.
+//   wt_slot_valid[0:1] track which slots contain valid data.
+//   wt_wr_slot selects which slot the next DMA write targets.
+//   When a new WT phase starts, if the required tile column matches a
+//   pre-fetched slot, no new DMA is needed; otherwise the MEM FSM issues one.
+//
+// Requant PIPO management:
+//   Two requant slots double-buffer packed (multiplier/shift/zp/dyadic) rows.
+//   requant_slot_valid, _phase, _row_base track slot occupancy.
+//   Each SA tile column triggers a DMA fetch for the matching requant row.
+//
+// DMA done signals (wt_load_done, bias_load_done, ln_load_done,
+// requant_load_done, fmib_load_done, writeback_done) are one-cycle pulses
+// consumed by controller_phase_context to gate SA start and NL enable.
+//
+// Upstream: controller_phase_fsm (state, next_state, phase_change)
+// Downstream: mem_controller (xfer_start, xfer_type), processing_core (wt/requant slots)
+// =============================================================================
 module controller_dma_sequencer #(
     parameter int DIM_WIDTH = 16,
     parameter int SA_DIM    = 16

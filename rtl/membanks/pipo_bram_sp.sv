@@ -1,3 +1,25 @@
+// =============================================================================
+// pipo_bram_sp
+// =============================================================================
+// Ping-pong single-port BRAM (2 slots) for weight and requant double-buffering.
+// One slot is actively written by the DMA engine while the other is being read
+// by the systolic array feed path.  Slot selection is explicit: the DMA writes
+// to wr_slot and the SA reads from rd_slot.
+//
+// Physical organisation:
+//   WIDTH_ELEMENTS banks, each with two independent SLOT_DEPTH-deep arrays
+//   (slot0_mem, slot1_mem).  The rd_slot selection is registered (rd_slot_q)
+//   to match the one-cycle synchronous BRAM read latency so the output data
+//   correctly identifies which bank it came from.
+//
+// Simulation visibility:
+//   A combined `mem[2*SLOT_DEPTH]` flat array shadows the two slot arrays in
+//   simulation-only (`ifdef SIMULATION) for easy waveform inspection.  It is
+//   not synthesised.
+//
+// Upstream: buffer_subsystem (DMA preload path)
+// Downstream: matrix_multiply_unit (weight PIPO) / processing_core (requant PIPO)
+// =============================================================================
 module pipo_bram_sp #(
     parameter int SLOT_DEPTH,
     parameter int WIDTH_ELEMENTS,

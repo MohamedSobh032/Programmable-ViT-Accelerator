@@ -1,18 +1,27 @@
-// ============================================================================
+// =============================================================================
 // systolic_input_selector
-// ----------------------------------------------------------------------------
-// Combinational source selector for Systolic Array A/B inputs.
+// =============================================================================
+// Combinational source mux for the systolic array A (row) and B (column)
+// input vectors.  Selected by a 2-bit mode control:
 //
-// Source options:
-//   2'b00: FMIB * Weights path             (post-normalization)
-//   2'b01: Activation Port B * Weights path (pre-normalization)
-//   2'b10: Activation Port A * Activation Port B path (projection)
+//   mode 2'b00 - FMIB (feature-map input buffer) × Weights
+//                Used for P_NORM1 (direct layer-norm output fed into SA)
 //
-// Notes:
-// - A output is SA_ROW-wide, B output is SA_COL-wide.
-// - Activation/Residual inputs are SA_COL-wide; A path consumes the first
-//   SA_ROW lanes and zero-fills if SA_ROW > SA_COL.
-// ============================================================================
+//   mode 2'b01 - AB port-B × Weights
+//                Used for P_QKV_Q/K/V, P_PROJ, P_MLP_GEMM1/2 (AB_B = post-norm
+//                activations held in the activation buffer)
+//
+//   mode 2'b10 - AB port-A × AB port-B
+//                Used for P_S (Q×Kᵀ score: A=Q, B=Kᵀ) and P_V (S_prob×V:
+//                A=softmax outputs, B=V vectors).  a_unsigned=1 in P_V.
+//
+// The A output is SA_DIM wide (row operands).  For modes 00/01 the A path
+// takes fmib_input or activation_input_2 respectively; for mode 10 it takes
+// activation_input_1 (the A-port slice of AB).
+//
+// Upstream: systolic_array_driver request (via processing_core port wiring)
+// Downstream: systolic_array_driver a_row_data / b_col_data inputs
+// =============================================================================
 
 module systolic_input_selector #(
     parameter int SA_DIM,
@@ -38,6 +47,7 @@ module systolic_input_selector #(
             else
                 a_out[i] = fmib_input[i];
 
+            // B always comes from weights unless mode==2'b10 (AB×AB multiply).
             if (mode[1])
                 b_out[i] = activation_input_2[i];
             else

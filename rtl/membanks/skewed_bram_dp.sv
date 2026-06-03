@@ -1,3 +1,42 @@
+// =============================================================================
+// skewed_bram_dp
+// =============================================================================
+// Bank-interleaved dual-port BRAM supporting two access modes (ROW and COL)
+// on each of its three logical ports (write, read-A, read-B).  Used as the
+// underlying physical memory for FMIB and (optionally) the activation buffer.
+//
+// Bank structure:
+//   WIDTH_ELEMENTS physical BRAMs, each DEPTH-deep.  Element i of any
+//   WIDTH_ELEMENTS-wide row lives in bank i, but the row within that bank
+//   depends on the (base, row, col) coordinates and the current mode.
+//
+// Skew / lane-rotate addressing:
+//   bank_offset = base + row + col (mod WIDTH_ELEMENTS).
+//   For bank b, lane_idx = b − offset (modular subtraction wraps at
+//   WIDTH_ELEMENTS).  This rotation allows any alignment-arbitrary slice of a
+//   row to be read in a single cycle: e.g. elements [col .. col+WIDTH-1] map
+//   to consecutive physical banks without any multiplexing overhead.
+//
+// MODE_ROW vs MODE_COL:
+//   MODE_ROW (0): address computed as row × ROW_WORDS + (col + lane_idx) / WIDTH_ELEMENTS.
+//                 Used for row-major activation reads (SA A-input, AB readback).
+//   MODE_COL (1): address computed with per-lane row stride to support
+//                 column-major writes.  Used by FMIB DMA preload (weights arrive
+//                 column-by-column from the DMA engine).
+//
+// Port-A arbitration:
+//   Port A is shared between write and read-A.  Write takes priority: when
+//   wr_en is asserted, port_a_addr uses wr_addr_bank and the read-A output
+//   forwards the written data.  rd_a_offset_q tracks the effective offset so
+//   the post-read rotation (rd_a_data lane mux) is correct.
+//
+// Read-B port:
+//   Port B is independent; rd_b_offset_q ensures the lane-rotation mux on
+//   rd_b_data correctly maps the bank order to the requested element order.
+//
+// Upstream: processing_core (DMA preload write; FMIB read by SA input selector)
+// Downstream: systolic_input_selector (FMIB row), host readback (AB read-B)
+// =============================================================================
 module skewed_bram_dp #(
     parameter int DEPTH,
     parameter int WIDTH_ELEMENTS,
@@ -40,14 +79,20 @@ module skewed_bram_dp #(
     localparam int ROW_WORDS  = (ROW_STRIDE + WIDTH_ELEMENTS - 1) / WIDTH_ELEMENTS;
     localparam int ELEM_ADDR_W = 2 * ADDR_WIDTH + 1;
 
+    // Bank offset: the modular rotation base for lane assignment.
+    // Adding base + row + col keeps element 0 of each vector in bank
+    // ((base + row + col) mod WIDTH_ELEMENTS) so that arbitrary column-aligned
+    // reads map one element per bank without collisions.
     logic [BANK_SEL_W-1:0] wr_offset;
     logic [BANK_SEL_W-1:0] rd_a_offset;
     logic [BANK_SEL_W-1:0] rd_b_offset;
+    // Registered offsets delayed one cycle to match BRAM read latency.
     logic [BANK_SEL_W-1:0] rd_a_offset_q;
     logic [BANK_SEL_W-1:0] rd_b_offset_q;
     logic signed [DATA_WIDTH-1:0] bank_a_rd_flat [WIDTH_ELEMENTS];
     logic signed [DATA_WIDTH-1:0] bank_b_rd_flat [WIDTH_ELEMENTS];
 
+    // bank_offset: offset = base + row + col (truncated to BANK_SEL_W bits)
     function automatic logic [BANK_SEL_W-1:0] bank_offset(
         input logic [ADDR_WIDTH-1:0] base_addr,
         input logic [ADDR_WIDTH-1:0] row_addr,

@@ -1,3 +1,36 @@
+// =============================================================================
+// systolic_pe
+// =============================================================================
+// A single processing element (PE) in the output-stationary systolic array.
+//
+// Each PE performs:
+//   mac_sum = acc_live + sign_extend(a_in) * sign_extend(b_in)
+//
+// The `a_unsigned` mode in the parent core sign-extends a zero bit into a_in
+// before it reaches this PE (see systolic_array_core), so all arithmetic here
+// is always signed × signed.
+//
+// Dual-bank accumulator (ping-pong):
+//   Two accumulator banks allow consecutive tiles on the same (row, col) to
+//   compute simultaneously: while the SA is computing tile N+1, the PE holds
+//   the committed result of tile N in the inactive bank without stalling the
+//   drain path.  The `active_bank` register toggles on every tile_last beat.
+//
+//   acc_bank0 / acc_bank1 are the committed partial sums; acc_live is the
+//   running accumulator within the current K-dimension tile.
+//
+// tile_done output:
+//   Pulses for exactly one cycle when tile_last_in AND a_valid_in (the final
+//   K beat of the current tile is being processed).  systolic_array_controller
+//   monitors pe_done[last_row][last_col] as the tile completion signal.
+//
+// Data forwarding:
+//   a_out / b_out propagate a_in / b_in to the adjacent PE without modification,
+//   sustaining the wavefront across the full ROW×COL grid.
+//
+// Upstream: systolic_array_grid (boundary assignments)
+// Downstream: systolic_array_grid (a_bus, b_bus; drain mux in systolic_array_driver)
+// =============================================================================
 module systolic_pe #(
     parameter int DATA_WIDTH,
     parameter int ACC_WIDTH
@@ -36,15 +69,22 @@ module systolic_pe #(
     logic signed [ACC_WIDTH-1:0]    acc_live;
     (* use_dsp = "yes" *) logic signed [ACC_WIDTH-1:0] mac_sum;
 
+    // local_valid: both operands present this cycle - gates accumulation.
+    // local_last:  a_valid AND tile_last - commits the running accumulator.
+    // bank*_we:    writes the committed sum into the correct inactive bank.
     assign local_valid = a_valid_in && b_valid_in;
     assign local_last  = a_valid_in && tile_last_in;
     assign bank0_we    = local_last && local_valid && !active_bank;
     assign bank1_we    = local_last && local_valid &&  active_bank;
 
+    // b is zero-extended by one bit so the signed multiply matches the
+    // (DATA_WIDTH+1)-wide a_in (which carries a sign-extension guard bit).
     assign b_mac     = $signed({b_in[DATA_WIDTH-1], b_in});
     assign product   = a_in * b_mac;
     assign mac_addend = ACC_WIDTH'(product);
     assign mac_sum   = acc_live + mac_addend;
+    // tile_done pulses only when clear_acc is deasserted - suppresses spurious
+    // done pulses during the accumulator flush that precedes each new matrix.
     assign tile_done = !clear_acc && local_last && local_valid;
 
     always_ff @(posedge clk) begin

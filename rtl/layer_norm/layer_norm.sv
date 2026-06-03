@@ -1,19 +1,41 @@
-// ============================================================================
-// LayerNorm Module -- C2 datapath (locked design)
-// ============================================================================
+// =============================================================================
+// layer_norm
+// =============================================================================
+// Integer-only LayerNorm INT8 quantized activations.
 // Bit-exact partner to software_verifications/layernorm/ln_golden_gen.py
 //   layer_norm_op_c2().
 //
-// Design points:
-//   * Input/output zero-points (z_x, z_y) applied at FIFO read / output add
-//   * I-BERT integer variance:  var = C * Σq² − (Σq)²
-//   * 40-bit saturating variance, 16-bit Q0.16 isqrt via 560-entry log LUT
-//   * Per-LN global γ shift n_gamma; signed Q1.7 INT8 M_gamma; INT16 b_int
-//   * 2-cycle MATH_PIPE
+// Algorithm:
+//   1. Accumulate centered sums:  Σq  = Σ(x_i − z_x),  Σq² = Σ(x_i − z_x)²
+//   2. Integer variance (I-BERT):  var = C·Σq² − (Σq)²
+//      (avoids floating-point mean; C = total number of elements = num_chunks×CHUNK_SIZE)
+//   3. isqrt lookup:  isqrt_val = LUT(var)  [16-bit Q0.16 approximation]
+//   4. Per-element output:
+//        y_i = sat8( (M_gamma × (x_i − z_x) × isqrt_val >> n_gamma) + b_int + z_y )
 //
-// Streaming chunk I/O: CHUNK_SIZE INT8 elements per cycle.
-// FSM: IDLE → LOAD_ACC → MATH_PIPE → STREAM_OUT → IDLE
-// ============================================================================
+// I/O streaming:
+//   Input and output both use CHUNK_SIZE-wide beats (one SA_DIM-wide element
+//   per cycle).  The module must buffer the entire input row to re-stream it
+//   after computing the variance.  The row FIFO (max_chunks × CHUNK_SIZE INT8)
+//   stores the centered input while the variance is being computed.
+//
+// FSM:
+//   IDLE --> LOAD_ACC: consume input chunks, accumulate Σq / Σq², write row FIFO
+//   LOAD_ACC --> LOAD_ACC_FLUSH: last chunk entered; one-cycle gap
+//   LOAD_ACC_FLUSH --> MATH_PIPE: compute C·Σq² and (Σq)²
+//   MATH_PIPE (2 cycles): cycle 0 computes C·Σq² and (Σq)²;
+//                          cycle 1 forms var, issues LUT lookup
+//   MATH_PIPE --> STREAM_OUT: emit scaled INT8 per chunk using row FIFO + γ/β
+//   STREAM_OUT --> IDLE: last chunk emitted; ready for the next row
+//
+// Parameters:
+//   cfg_z_x:   input  zero-point (applied before accumulation as centered offset)
+//   cfg_z_y:   output zero-point (added to final y_i before saturation)
+//   cfg_n_gamma: global right-shift for the (M_gamma × norm × isqrt) product
+//
+// Upstream: non_linear_block (fmib_data for LN input X; cfg_* from controller)
+// Downstream: non_linear_block (valid_out / data_out written back to AB)
+// =============================================================================
 
 module layer_norm #(
     parameter int DATA_W      = 8,
@@ -110,9 +132,9 @@ module layer_norm #(
 
     // ====================================================================
     // Accumulators (signed, sized for worst case C=1536, q∈[-255,254])
-    //   |Σq|       ≤ 1536 * 255   ≈ 2^19   → 32-bit safe
-    //   Σq²        ≤ 1536 * 65025 ≈ 2^27   → 32-bit safe
-    //   C * Σq²    ≤ 1536 * 2^27  ≈ 2^37.5 → need 40-bit
+    //   |Σq|       ≤ 1536 * 255   ≈ 2^19   --> 32-bit safe
+    //   Σq²        ≤ 1536 * 65025 ≈ 2^27   --> 32-bit safe
+    //   C * Σq²    ≤ 1536 * 2^27  ≈ 2^37.5 --> need 40-bit
     // ====================================================================
     logic signed [31:0]  acc_sum;
     logic signed [31:0]  acc_sum_sq;
@@ -239,7 +261,7 @@ module layer_norm #(
     //   prod_g = prod * M_gamma (signed INT8)            (signed, ~52b)
     //   total_s= 16 + n_gamma                            (5..36)
     //   shift  = (prod_g + (1 << (total_s-1))) >>> total_s
-    //   y_int  = shift + b_int + z_y                     → clamp INT8
+    //   y_int  = shift + b_int + z_y                     --> clamp INT8
     // ====================================================================
     localparam int DEV_W    = 32;
     localparam int PROD_W   = 56;

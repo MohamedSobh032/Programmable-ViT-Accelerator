@@ -1,3 +1,21 @@
+// =============================================================================
+// triangular_buffer
+// =============================================================================
+// Skew network that staggers a TRIANGULAR_DIM-wide input vector so that data
+// element [i] arrives at the systolic PE grid exactly i cycles after element
+// [0].  This implements the classic "diagonal wavefront" feed pattern required
+// for correct outer-product accumulation across a square array of PEs.
+//
+// Structural composition: one shift_chain per lane, where lane i has a depth
+// of exactly i registers.  Lane 0 is a passthrough (CHAIN_LEN=0).
+//
+// Both A (row feed) and B (column feed) paths use their own triangular_buffer
+// instance inside systolic_array_core.  DATA_WIDTH is widened by 2 bits for
+// the A path to carry the tile_last flag alongside the data sample.
+//
+// Upstream: systolic_array_core
+// Downstream: systolic_array_grid (PE boundary inputs)
+// =============================================================================
 module triangular_buffer #(
     parameter int DATA_WIDTH,
     parameter int TRIANGULAR_DIM

@@ -1,3 +1,32 @@
+// =============================================================================
+// bias_active_cache
+// =============================================================================
+// Synchronous single-port BRAM (inferred as block RAM) used as the bias
+// parameter store for all SA output phases.  Each bias word is WIDTH_ELEMENTS
+// INT-DATA_WIDTH signed values wide - one value per SA output column.
+//
+// Addressing:
+//   Physical address = row × ROW_WORDS + (col / WIDTH_ELEMENTS)
+//   where ROW_WORDS = ceil(ROW_STRIDE / WIDTH_ELEMENTS).
+//   The constant-multiplier `mul_const_words` function implements row × ROW_WORDS
+//   as a shift-add tree (synthesises cleanly when ROW_WORDS is a compile-time
+//   parameter).
+//
+// Write-read forwarding:
+//   When a write and read target the same physical address on the same cycle
+//   the write data is forwarded directly to rd_data, preventing the one-cycle
+//   read-old-data artefact that block-RAM WRITE_FIRST mode would otherwise
+//   produce.  This matters during back-to-back DMA loads followed immediately
+//   by SA feed.
+//
+// Usage in the system:
+//   DMA preloads bias via the buffer_subsystem staging interface.  The SA
+//   epilogue pipeline reads bias synchronously on each result row drain.
+//   Bias is shared across all phases (separate row addresses per phase).
+//
+// Upstream: buffer_subsystem (DMA write path)
+// Downstream: matmul_epilogue_pipeline (bias add in two_way_adder)
+// =============================================================================
 module bias_active_cache #(
     parameter int CACHE_DEPTH,
     parameter int WIDTH_ELEMENTS,
@@ -22,6 +51,9 @@ module bias_active_cache #(
     localparam int ROW_WORDS  = (ROW_STRIDE + WIDTH_ELEMENTS - 1) / WIDTH_ELEMENTS;
     localparam int ELEM_ADDR_W = 2 * COORD_ADDR_W + 1;
 
+    // mul_const_words: compile-time constant multiplier implemented as a shift-
+    // add tree so the synthesiser can reduce it to a few adders rather than a
+    // full multiplier.
     function automatic logic [ELEM_ADDR_W-1:0] mul_const_words(
         input logic [ELEM_ADDR_W-1:0] value,
         input int                     words

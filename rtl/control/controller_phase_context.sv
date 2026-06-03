@@ -1,3 +1,38 @@
+// =============================================================================
+// controller_phase_context
+// =============================================================================
+// Sequential phase bookkeeping module.  Generates the latency-critical SA
+// start pulse and manages head tracking, norm-stage routing, and the
+// readiness checks for all preloaded resources (WT/bias/LN/requant).
+//
+// Key responsibilities:
+//   SA start pulse (ctrl_sa_start):
+//     Pulses on the clock edge when the controller enters an SA phase AND
+//     all required preloads (WT, bias, requant) are already done.
+//     Separate readiness checks distinguish: entering from WT load vs idle,
+//     entering from a prior phase where the load overlapped.
+//
+//   Head iteration (active_head_id, active_head_col):
+//     On each P_V --> P_S backward edge, increments the head counter by 1.
+//     active_head_col = active_head_id × cfg_head_dim_eff.
+//     Resets to 0 on phase_change into P_QKV_Q.
+//
+//   Norm-stage routing (norm_stage_is_mlp):
+//     Tracks whether the current P_NORM1 entry came from P_PROJ (--> MLP path)
+//     or from P_QKV_V (--> attention path). Used by phase_fsm to fork after NORM1.
+//
+//   LN load gating (ln_load_pending):
+//     Asserted after the LN DMA starts; cleared when ln_load_done is received
+//     for the correct phase. Prevents ctrl_nl_valid from firing prematurely.
+//
+//   SA softmax/attention mat start (ctrl_am_start_mat):
+//     One-cycle pulse to softmax_chunked_engine when P_S begins and the
+//     softmax window is not yet busy.
+//
+// Upstream: controller_phase_fsm (state, next_state, phase_change),
+//           controller_dma_sequencer (done signals per resource)
+// Downstream: controller_phase_fsm (sa_phase_done), processing_core (ctrl_sa_start)
+// =============================================================================
 // Sequential phase bookkeeping for the controller.
 // Tracks SA completion, head iteration, norm-stage selection, LN gating, and
 // the latency-sensitive entry pulses consumed by the datapath.

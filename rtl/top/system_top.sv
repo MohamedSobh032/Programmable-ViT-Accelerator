@@ -1,12 +1,39 @@
+// =============================================================================
+// system_top
+// =============================================================================
+// Full ViA² system integrator.  Instantiates:
+//   via_top          - controller_core + agu_core + processing_core
+//   interface_top    - axilite_regs + mem_controller + buffer_subsystem +
+//                       dram_address_handler
+//   control_register_file - AXI-Lite-programmed config registers
+//
+// Clock / reset topology:
+//   All logic shares a single clk.  Soft reset (from axilite_regs) propagates
+//   to rst_n_mem and rst_n_buf domains independently via registered pipeline.
+//
+// BRAM depth derivation (all formulas in parameter defaults):
+//   FMIB_DEPTH = M_TILES_MAX × SA_DIM × C_CHUNKS_MAX
+//   WT_DEPTH   = 2 × C_MLP_MAX  (two-slot PIPO, max-channel envelope)
+//   BIAS_DEPTH = max(C_MLP_CHUNKS_MAX, RPB_HEAD_WORDS)
+//   OB_DEPTH   = M_MAX × C_CHUNKS_MAX
+//   AB_DEPTH   = AB_H_SLOT_WORDS + AB_C_SLOT_WORDS
+//
+// AXI port sizing:
+//   AXI_DATA_W=128 (ZCU104) or 64 (Zedboard, set by the board wrapper).
+//   dram_address_handler uses ELEMS_PER_BEAT = AXI_DATA_W / DATA_WIDTH.
+//
+// Upstream: system_top_bd_wrapper_zedboard.v (Zynq PS AXI connections)
+// Downstream: DRAM HP port (m_axi_*), PS control plane (s_axi_*), IRQ
+// =============================================================================
 module system_top #(
-    // ── Datapath ────────────────────────────────────────────────────────────
+    //  Datapath 
     parameter int DATA_WIDTH      = 8,
     parameter int ACC_WIDTH       = 32,
     parameter int DIM_WIDTH       = 16,
     parameter int BIAS_WIDTH      = 32,
     parameter int SA_DIM          = 16,
 
-    // ── Maximum runtime shape envelope (bench formulas mirrored here) ─────
+    //  Maximum runtime shape envelope (bench formulas mirrored here) 
     parameter int M_MAX           = 49,
     parameter int C_MAX           = 768,
     parameter int C_MLP_MAX       = 3072,
@@ -20,7 +47,7 @@ module system_top #(
     parameter int RPB_HEAD_WORDS  = SM_VECTOR_DIM * RPB_ROW_WORDS,
     parameter int REQUANT_CHANNELS = C_MLP_MAX,
 
-    // ── via_top BRAM depths (must match processing_core) ────────────────────
+    //  via_top BRAM depths (must match processing_core) 
     parameter int FMIB_DEPTH      = M_TILES_MAX * SA_DIM * C_CHUNKS_MAX,
     parameter int WT_DEPTH        = 2 * C_MLP_MAX,
     parameter int BIAS_DEPTH      = (C_MLP_CHUNKS_MAX > RPB_HEAD_WORDS) ? C_MLP_CHUNKS_MAX : RPB_HEAD_WORDS,
@@ -29,7 +56,7 @@ module system_top #(
     parameter int AB_H_SLOT_WORDS = M_MAX * C_MLP_CHUNKS_MAX,
     parameter int AB_DEPTH        = AB_H_SLOT_WORDS + AB_C_SLOT_WORDS,
 
-    // ── Memory map (forwarded to via_top) ────────────────────────────────
+    //  Memory map (forwarded to via_top) 
     // (declared here so address-width formulas below can use ROW_STRIDE)
     parameter int FMIB_ROW_STRIDE = C_MAX,
     parameter int WT_ROW_STRIDE   = SA_DIM,
@@ -49,7 +76,7 @@ module system_top #(
     parameter int OB_ADDR_W       = $clog2(OB_DEPTH),
     parameter int AB_ADDR_W       = $clog2(AB_DEPTH),
 
-    // ── LN / SoftMax shape ──────────────────────────────────────────────────
+    //  LN / SoftMax shape 
     parameter int LN_MAX_CHUNKS   = C_MAX / SA_DIM,
     parameter int LN_PARAM_DEPTH  = 1024,
     parameter int LN_CHUNK_CNT_W  = $clog2(LN_MAX_CHUNKS + 1),
@@ -57,7 +84,7 @@ module system_top #(
     parameter int LN_PARAM_ROW_W  = SA_DIM * (DATA_WIDTH + 16),
     parameter int SM_ROW_LEN_W    = $clog2(SM_VECTOR_DIM + 1),
 
-    // ── AXI ─────────────────────────────────────────────────────────────────
+    //  AXI 
     parameter int AXI_LITE_ADDR_W = 8,        // 256 B  / 64 regs
     parameter int AXI_LITE_DATA_W = 32,
     parameter int AXI_DATA_W      = 64,
@@ -70,7 +97,7 @@ module system_top #(
     parameter int CFG_ADDR_W      = AXI_LITE_ADDR_W,
     parameter int CFG_DATA_W      = AXI_LITE_DATA_W,
 
-    // ── Memory map (forwarded to via_top) ────────────────────────────────
+    //  Memory map (forwarded to via_top) 
     parameter int FMIB_X_BASE     = 0,
     parameter int BIAS_Q_BASE     = 0,
     parameter int BIAS_K_BASE     = C_CHUNKS_MAX,
@@ -93,7 +120,7 @@ module system_top #(
     input  logic                          clk,
     input  logic                          rst_n,
 
-    // ── AXI4-Lite slave (control plane) ────────────────────────────────────
+    //  AXI4-Lite slave (control plane) 
     input  logic [AXI_LITE_ADDR_W-1:0]    s_axi_awaddr,
     input  logic                          s_axi_awvalid,
     output logic                          s_axi_awready,
@@ -112,7 +139,7 @@ module system_top #(
     output logic                          s_axi_rvalid,
     input  logic                          s_axi_rready,
 
-    // ── AXI4 master (MRU read) ─────────────────────────────────────────────
+    //  AXI4 master (MRU read) 
     output logic [AXI_ADDR_W-1:0]         m_axi_mru_araddr,
     output logic [7:0]                    m_axi_mru_arlen,
     output logic [2:0]                    m_axi_mru_arsize,
@@ -125,7 +152,7 @@ module system_top #(
     input  logic                          m_axi_mru_rlast,
     output logic                          m_axi_mru_rready,
 
-    // ── AXI4 master (MWU write) ────────────────────────────────────────────
+    //  AXI4 master (MWU write) 
     output logic [AXI_ADDR_W-1:0]         m_axi_mwu_awaddr,
     output logic [7:0]                    m_axi_mwu_awlen,
     output logic [2:0]                    m_axi_mwu_awsize,
@@ -141,22 +168,22 @@ module system_top #(
     input  logic                          m_axi_mwu_bvalid,
     output logic                          m_axi_mwu_bready,
 
-    // ── Level-sensitive interrupt to PS ────────────────────────────────────
+    //  Level-sensitive interrupt to PS 
     output logic                          irq
 );
 
     // =========================================================================
-    // ── Internal nets ───────────────────────────────────────────────────────
+    //  Internal nets 
     // =========================================================================
 
-    // interface_top ↔ control_register_file (CRF bridge)
+    // interface_top <--> control_register_file (CRF bridge)
     logic                       cfg_wr_en;
     logic [CFG_ADDR_W-1:0]      cfg_wr_addr;
     logic [CFG_DATA_W-1:0]      cfg_wr_data;
     logic [CFG_ADDR_W-1:0]      cfg_rd_addr;
     logic [CFG_DATA_W-1:0]      cfg_rd_data;
 
-    // interface_top ↔ via_top / reset domain
+    // interface_top <--> via_top / reset domain
     logic                       start_pulse;
     logic                       soft_reset;
     logic                       acc_busy;
@@ -273,7 +300,7 @@ module system_top #(
     localparam int REQUANT_PARAM_ADDR_W = (REQUANT_SLOT_DEPTH > 1) ? $clog2(REQUANT_SLOT_DEPTH) : 1;
     localparam int REQUANT_ROW_W        = SA_DIM * (32 + 8 + DATA_WIDTH + 1);
 
-    // interface_top ↔ via_top (BRAM preload write ports)
+    // interface_top <--> via_top (BRAM preload write ports)
     logic                                 fmib_wr_en;
     logic [FMIB_ADDR_W-1:0]               fmib_wr_row_addr;
     logic [FMIB_ADDR_W-1:0]               fmib_wr_col_addr;
@@ -299,16 +326,16 @@ module system_top #(
     logic [DATA_WIDTH-1:0]                gelu_lut_wr_beat_idx;
     logic [AXI_DATA_W-1:0]                gelu_lut_wr_data;
 
-    // interface_top ↔ via_top (AB read-back)
+    // interface_top <--> via_top (AB read-back)
     logic [AB_ADDR_W-1:0]                 ab_rd_row;
     logic [AB_ADDR_W-1:0]                 ab_rd_col;
     logic signed [DATA_WIDTH-1:0]         ab_rd_data [SA_DIM];
 
-    // interface_top ↔ via_top (DMA handshake)
+    // interface_top <--> via_top (DMA handshake)
     logic                       xfer_done;
     logic                       xfer_busy;
 
-    // via_top → interface_top (controller-driven DMA strap)
+    // via_top --> interface_top (controller-driven DMA strap)
     logic                       via_xfer_start;
     logic [2:0]                 via_xfer_type;
     logic [3:0]                 via_xfer_mem_phase;
@@ -317,9 +344,7 @@ module system_top #(
     logic                       via_xfer_requant_wr_slot;
     logic [DIM_WIDTH-1:0]       via_active_head_id;
 
-    // =========================================================================
-    // ── Reset structure ─────────────────────────────────────────────────────
-    // =========================================================================
+    //  Reset structure 
     always_ff @(posedge clk) begin
         if (!rst_n) begin
             rst_n_cfg        <= 1'b0;
@@ -447,9 +472,7 @@ module system_top #(
         end
     end
 
-    // =========================================================================
-    // ── control_register_file ───────────────────────────────────────────────
-    // =========================================================================
+    //  control_register_file 
     control_register_file #(
         .DIM_WIDTH        (DIM_WIDTH),
         .REQUANT_CHANNELS (REQUANT_CHANNELS),
@@ -516,9 +539,6 @@ module system_top #(
         .cfg_dram_gelu_lut      (cfg_dram_gelu_lut)
     );
 
-    // =========================================================================
-    // ── via_top (accelerator) ───────────────────────────────────────────────
-    // =========================================================================
     via_top #(
         .DATA_WIDTH      (DATA_WIDTH),
         .ACC_WIDTH       (ACC_WIDTH),
@@ -585,33 +605,33 @@ module system_top #(
         .done   (acc_done),
 
         // Runtime configuration (from system_top CRF)
-    .cfg_M                  (cfg_m_dim_q),
-    .cfg_C                  (cfg_c_dim_q),
-    .cfg_C_mlp              (cfg_c_mlp_dim_q),
-    .cfg_num_heads          (cfg_num_heads_q),
-    .cfg_head_dim           (cfg_head_dim_q),
-    .cfg_use_relu           (cfg_use_relu_q),
-    .cfg_new_block          (cfg_new_block_q),
-    .cfg_residual_enable    (cfg_residual_enable_q),
-    .cfg_residual_a_multiplier(cfg_residual_a_multiplier_q),
-    .cfg_residual_a_shift   (cfg_residual_a_shift_q),
-    .cfg_residual_a_zero_point(cfg_residual_a_zero_point_q),
-    .cfg_residual_b_multiplier(cfg_residual_b_multiplier_q),
-    .cfg_residual_b_shift   (cfg_residual_b_shift_q),
-    .cfg_residual_b_zero_point(cfg_residual_b_zero_point_q),
-    .cfg_residual_out_zero_point(cfg_residual_out_zero_point_q),
-    .cfg_ln_num_chunks      (cfg_ln_num_chunks_q),
-    .cfg_ln1_z_x            (cfg_ln1_z_x_q),
-    .cfg_ln1_z_y            (cfg_ln1_z_y_q),
-    .cfg_ln1_n_gamma        (cfg_ln1_n_gamma_q),
-    .cfg_ln2_z_x            (cfg_ln2_z_x_q),
-    .cfg_ln2_z_y            (cfg_ln2_z_y_q),
-    .cfg_ln2_n_gamma        (cfg_ln2_n_gamma_q),
-    .cfg_am_use_shift_win   (cfg_am_use_shift_win_q),
-    .cfg_am_is_last_row_win (cfg_am_is_last_row_win_q),
-    .cfg_am_is_last_col_win (cfg_am_is_last_col_win_q),
-    .cfg_softmax_input_scale_m(cfg_softmax_input_scale_m_q),
-    .cfg_softmax_input_scale_shift(cfg_softmax_input_scale_shift_q),
+        .cfg_M                  (cfg_m_dim_q),
+        .cfg_C                  (cfg_c_dim_q),
+        .cfg_C_mlp              (cfg_c_mlp_dim_q),
+        .cfg_num_heads          (cfg_num_heads_q),
+        .cfg_head_dim           (cfg_head_dim_q),
+        .cfg_use_relu           (cfg_use_relu_q),
+        .cfg_new_block          (cfg_new_block_q),
+        .cfg_residual_enable    (cfg_residual_enable_q),
+        .cfg_residual_a_multiplier(cfg_residual_a_multiplier_q),
+        .cfg_residual_a_shift   (cfg_residual_a_shift_q),
+        .cfg_residual_a_zero_point(cfg_residual_a_zero_point_q),
+        .cfg_residual_b_multiplier(cfg_residual_b_multiplier_q),
+        .cfg_residual_b_shift   (cfg_residual_b_shift_q),
+        .cfg_residual_b_zero_point(cfg_residual_b_zero_point_q),
+        .cfg_residual_out_zero_point(cfg_residual_out_zero_point_q),
+        .cfg_ln_num_chunks      (cfg_ln_num_chunks_q),
+        .cfg_ln1_z_x            (cfg_ln1_z_x_q),
+        .cfg_ln1_z_y            (cfg_ln1_z_y_q),
+        .cfg_ln1_n_gamma        (cfg_ln1_n_gamma_q),
+        .cfg_ln2_z_x            (cfg_ln2_z_x_q),
+        .cfg_ln2_z_y            (cfg_ln2_z_y_q),
+        .cfg_ln2_n_gamma        (cfg_ln2_n_gamma_q),
+        .cfg_am_use_shift_win   (cfg_am_use_shift_win_q),
+        .cfg_am_is_last_row_win (cfg_am_is_last_row_win_q),
+        .cfg_am_is_last_col_win (cfg_am_is_last_col_win_q),
+        .cfg_softmax_input_scale_m(cfg_softmax_input_scale_m_q),
+        .cfg_softmax_input_scale_shift(cfg_softmax_input_scale_shift_q),
 
         // FMIB preload (from buffer_subsystem)
         .fmib_wr_en        (fmib_wr_en),
@@ -643,7 +663,7 @@ module system_top #(
         .gelu_lut_wr_beat_idx  (gelu_lut_wr_beat_idx),
         .gelu_lut_wr_data      (gelu_lut_wr_data),
 
-        // AB read-back path — base driven by AGU inside via_top (AB_OUT_BASE)
+        // AB read-back path - base driven by AGU inside via_top (AB_OUT_BASE)
         .ab_rd_row  (ab_rd_row),
         .ab_rd_col  (ab_rd_col),
         .ab_rd_data (ab_rd_data),
@@ -660,9 +680,7 @@ module system_top #(
         .ctrl_active_head_id    (via_active_head_id)
     );
 
-    // =========================================================================
-    // ── interface_top ────────────────────────────────────────────────────────
-    // =========================================================================
+    //  interface_top 
     interface_top #(
         .DATA_WIDTH           (DATA_WIDTH),
         .BIAS_WIDTH           (BIAS_WIDTH),
@@ -765,7 +783,7 @@ module system_top #(
         .acc_busy      (acc_busy),
         .acc_done      (acc_done),
 
-        // CFG values from CRF → dram_address_handler & buffer_subsystem
+        // CFG values from CRF --> dram_address_handler & buffer_subsystem
         .cfg_m_dim          (cfg_m_dim_q),
         .cfg_c_dim          (cfg_c_dim_q),
         .cfg_c_mlp_dim      (cfg_c_mlp_dim_q),
@@ -800,11 +818,11 @@ module system_top #(
         .via_xfer_requant_wr_slot (via_xfer_requant_wr_slot),
         .via_active_head_id       (via_active_head_id),
 
-        // DMA status → via_top
+        // DMA status --> via_top
         .xfer_done  (xfer_done),
         .xfer_busy  (xfer_busy),
 
-        // BRAM preload → via_top
+        // BRAM preload --> via_top
         .fmib_wr_en       (fmib_wr_en),
         .fmib_wr_row_addr (fmib_wr_row_addr),
         .fmib_wr_col_addr (fmib_wr_col_addr),
@@ -832,7 +850,7 @@ module system_top #(
         .gelu_lut_wr_beat_idx (gelu_lut_wr_beat_idx),
         .gelu_lut_wr_data     (gelu_lut_wr_data),
 
-        // AB read-back ↔ via_top
+        // AB read-back <--> via_top
         .ab_rd_row  (ab_rd_row),
         .ab_rd_col  (ab_rd_col),
         .ab_rd_data (ab_rd_data)

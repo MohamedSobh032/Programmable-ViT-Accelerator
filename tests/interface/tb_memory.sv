@@ -1,7 +1,7 @@
 // ============================================================================
-// tb_memory — Testbench for Memory Read/Write Units
+// tb_memory - Testbench for Memory Read/Write Units
 // ============================================================================
-// Tests the round-trip: MRU reads from simulated DRAM → BRAM buffer →
+// Tests the round-trip: MRU reads from simulated DRAM --> BRAM buffer -->
 // MWU writes to a different DRAM location. Compares source and destination.
 //
 // Uses a simple AXI slave model (combinational, no wait states) to simulate
@@ -33,14 +33,14 @@ module tb_memory;
     // =====================================================================
     logic clk, rst_n;
 
-    // ── MRU control ──
+    //  MRU control 
     logic                       mru_start;
     logic [AXI_ADDR_W-1:0]      mru_src_addr;
     logic [BUF_ADDR_W-1:0]      mru_num_beats;
     logic                       mru_done;
     logic                       mru_busy;
 
-    // ── MRU AXI signals ──
+    //  MRU AXI signals 
     logic [AXI_ADDR_W-1:0]      mru_araddr;
     logic [7:0]                 mru_arlen;
     logic [2:0]                 mru_arsize;
@@ -53,19 +53,19 @@ module tb_memory;
     wire                        mru_rlast;      // driven by assign (AXI slave)
     logic                       mru_rready;
 
-    // ── MRU buffer write port ──
+    //  MRU buffer write port 
     logic                       mru_buf_wr_en;
     logic [BUF_ADDR_W-1:0]      mru_buf_wr_addr;
     logic [AXI_DATA_W-1:0]      mru_buf_wr_data;
 
-    // ── MWU control ──
+    //  MWU control 
     logic                       mwu_start;
     logic [AXI_ADDR_W-1:0]      mwu_dst_addr;
     logic [BUF_ADDR_W-1:0]      mwu_num_beats;
     logic                       mwu_done;
     logic                       mwu_busy;
 
-    // ── MWU AXI signals ──
+    //  MWU AXI signals 
     logic [AXI_ADDR_W-1:0]      mwu_awaddr;
     logic [7:0]                 mwu_awlen;
     logic [2:0]                 mwu_awsize;
@@ -81,11 +81,11 @@ module tb_memory;
     logic                       mwu_bvalid;
     logic                       mwu_bready;
 
-    // ── MWU buffer read port ──
+    //  MWU buffer read port 
     logic [BUF_ADDR_W-1:0]      mwu_buf_rd_addr;
     logic [AXI_DATA_W-1:0]      mwu_buf_rd_data;
 
-    // ── Shared BRAM buffer ──
+    //  Shared BRAM buffer 
     logic [BUF_ADDR_W-1:0]      bram_rd_addr;
     logic [AXI_DATA_W-1:0]      bram_rd_data;
 
@@ -117,7 +117,7 @@ module tb_memory;
         end
     end
 
-    // ── AXI Read Slave (for MRU) ──
+    //  AXI Read Slave (for MRU) 
     // Simple FSM with combinational outputs to avoid nonblocking races.
     typedef enum logic [1:0] {
         RD_IDLE,
@@ -167,14 +167,14 @@ module tb_memory;
         end
     end
 
-    // Combinational outputs — no nonblocking races
+    // Combinational outputs - no nonblocking races
     assign mru_arready = (rd_state == RD_IDLE) && !rd_active;
     assign mru_rvalid  = rd_active;
     assign mru_rdata   = sim_dram[rd_addr_reg[19:4]];
     assign mru_rlast   = rd_active && (rd_burst_cnt == rd_burst_len);
     assign mru_rresp   = 2'b00;
 
-    // ── AXI Write Slave (for MWU) ──
+    //  AXI Write Slave (for MWU) 
     typedef enum logic [1:0] {
         WR_AW_IDLE,
         WR_W_RECV,
@@ -234,7 +234,7 @@ module tb_memory;
     // DUT Instantiations
     // =====================================================================
 
-    // On-chip BRAM buffer — inline simple dual-port model.
+    // On-chip BRAM buffer - inline simple dual-port model.
     // The synth-target `bram_dp` uses an array-of-elements port shape, but
     // this TB drives flat 128-bit vectors directly from MRU/MWU. We model a
     // 1W/1R synchronous-read BRAM here (write on Port A, read on Port B).
@@ -338,10 +338,8 @@ module tb_memory;
         rst_n = 1;
         repeat(2) @(posedge clk);
 
-        // ═══════════════════════════════════════════════════════════
-        // TEST 1: MRU reads from DRAM → BRAM
-        // ═══════════════════════════════════════════════════════════
-        $display("\n=== TEST 1: MRU Read (DRAM → BRAM) ===");
+        // TEST 1: MRU reads from DRAM --> BRAM
+        $display("\n=== TEST 1: MRU Read (DRAM --> BRAM) ===");
         $display("    Reading %0d beats from DRAM addr 0x%08h", TEST_BEATS, SRC_ADDR);
 
         @(posedge clk);
@@ -377,11 +375,9 @@ module tb_memory;
         else
             $display("    FAIL: %0d mismatches found.", errors);
 
-        // ═══════════════════════════════════════════════════════════
-        // TEST 2: MWU writes from BRAM → DRAM (different address)
-        // ═══════════════════════════════════════════════════════════
+        // TEST 2: MWU writes from BRAM --> DRAM (different address)
         errors = 0;
-        $display("\n=== TEST 2: MWU Write (BRAM → DRAM) ===");
+        $display("\n=== TEST 2: MWU Write (BRAM --> DRAM) ===");
         $display("    Writing %0d beats to DRAM addr 0x%08h", TEST_BEATS, DST_ADDR);
 
         @(posedge clk);
@@ -415,9 +411,7 @@ module tb_memory;
         else
             $display("    FAIL: %0d mismatches found.", errors);
 
-        // ═══════════════════════════════════════════════════════════
-        // TEST 3: Small transfer (edge case — 1 beat, always from beat 0)
-        // ═══════════════════════════════════════════════════════════
+        // TEST 3: Small transfer (edge case - 1 beat, always from beat 0)
         errors = 0;
         $display("\n=== TEST 3: Small Transfer (1 beat) ===");
 
@@ -442,9 +436,7 @@ module tb_memory;
             errors++;
         end
 
-        // ═══════════════════════════════════════════════════════════
         // Summary
-        // ═══════════════════════════════════════════════════════════
         $display("\n========================================");
         if (errors == 0)
             $display("  ALL TESTS PASSED");

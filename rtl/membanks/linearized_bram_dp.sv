@@ -1,3 +1,29 @@
+// =============================================================================
+// linearized_bram_dp
+// =============================================================================
+// Dual-port BRAM that exposes a three-component (base, row, col) address space
+// and linearises it to a flat word address:
+//
+//   word_addr = base + row × ROW_WORDS + (col / WIDTH_ELEMENTS)
+//
+// where ROW_WORDS = ceil(ROW_STRIDE / WIDTH_ELEMENTS).
+//
+// WIDTH_ELEMENTS elements are stored/read simultaneously (one bank per lane).
+// col is assumed to already be aligned to a WIDTH_ELEMENTS boundary; the
+// right-shift drops the within-word offset.
+//
+// The row × ROW_WORDS multiplication is implemented as a shift-add tree
+// (mul_const_words) so it synthesises without requiring a hardware multiplier.
+//
+// Port-A (write) and Port-B (read) operate independently; no forwarding.
+//
+// Used for:
+//   - OB (output buffer): stores INT8 SA epilogue outputs per row/tile
+//   - Retained slots in the processing_core residual path
+//
+// Upstream: matmul_epilogue_pipeline (OB write)
+// Downstream: non_linear_block (OB readback for passthrough/softmax path)
+// =============================================================================
 module linearized_bram_dp #(
     parameter int DEPTH,
     parameter int WIDTH_ELEMENTS,

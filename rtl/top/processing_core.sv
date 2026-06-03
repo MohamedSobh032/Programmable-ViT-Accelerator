@@ -1,5 +1,35 @@
 import pc_datapath_pkg::*;
 
+// =============================================================================
+// processing_core
+// =============================================================================
+// Complete on-chip compute cluster for a ViA² Swin Transformer block.
+// Integrates all BRAM buffers, the systolic array (SA), and the non-linear
+// block (NLB) with their address generation and data-routing fabric.
+//
+// On-chip memories:
+//   FMIB  - Feature Map Input Buffer (C-layout linearized BRAM, holds X)
+//   WT    - Weights PIPO (two-slot ping-pong for overlap DMA + compute)
+//   BIAS  - Bias active cache (bias_active_cache for two_way_adder)
+//   OB    - Output Buffer (activation_buffer_compact, holds SA tile rows)
+//   AB    - Activation Buffer (skewed_bram_dp with C+H layouts)
+//   RQ    - Requant param PIPO (per-channel M/S/Z per SA column)
+//   LN    - LN param buffer (γ/β per chunk)
+//
+// SA datapath:
+//   FMIB/AB --> systolic_input_selector --> triangular_buffer --> SA grid
+//   --> two_way_adder (bias) --> matmul_epilogue_pipeline (requant + residual)
+//   --> OB or FMIB write (via ctrl_sa_out_write_ob / ctrl_sa_out_write_fmib)
+//
+// NL datapath:
+//   OB/FMIB/AB --> non_linear_block (LN/ReLU/GELU/Softmax) --> AB write
+//
+// All controller signals (ctrl_*) arrive from controller_core via via_top.
+// All address signals (agu_*) arrive from agu_core via via_top.
+//
+// Upstream: controller_core (ctrl_*), agu_core (agu_*), buffer_subsystem (wr_*)
+// Downstream: buffer_subsystem (ab_out_data for MWU readback), nl output valid
+// =============================================================================
 module processing_core #(
     // ---- Global parameters ----
     parameter int DATA_WIDTH,
@@ -668,7 +698,7 @@ module processing_core #(
         .H_ROW_STRIDE   (AB_H_ROW_STRIDE)
     ) u_act_buf (
         .clk               (clk),
-        // Write port: NL block output → AB.
+        // Write port: NL block output --> AB.
         .wr_en             (nl_out_valid),
         .wr_mode           (MODE_ROW),
         .wr_use_h_layout   (ctrl_ab_wr_use_h_layout),

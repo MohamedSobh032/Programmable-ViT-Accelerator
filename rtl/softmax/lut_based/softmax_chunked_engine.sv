@@ -1,3 +1,44 @@
+// =============================================================================
+// softmax_chunked_engine
+// =============================================================================
+// Streaming INT8 softmax for a VECTOR_DIM-wide attention row, processed in
+// SA_DIM-wide chunks.  Implements numerically stable softmax:
+//   out_i = exp((x_i - max) * scale) / sum_j exp((x_j - max) * scale)
+//
+// Three-state FSM:
+//
+//   SM_CAPTURE:
+//     Receives score_valid_i beats (one SA_DIM-wide chunk per cycle).
+//     On each beat: applies attention mask (attnmask_chunk) and computes
+//     per-chunk max (binary tree), stores masked row in masked_row_q[].
+//     Tracks running row_max across all chunks (capture_row_max_q).
+//     On last chunk beat: latches row_max into active_row_max_q,
+//     transitions to SM_EXP, and re-issues the entire row through
+//     softmax_scale_pipeline + exp_lut to accumulate the exp sum.
+//
+//   SM_EXP:
+//     Issues all CEIL(VECTOR_DIM / SA_DIM) chunks through softmax_scale_pipeline
+//     (5-cycle pipeline: diff = x_i - max, scale, multiply M, right-shift).
+//     exp_lut applies the LUT: exp_i = exp_lut[scaled_diff[MSBs]].
+//     Per-chunk exp partial sums are accumulated into row_sum_q via a
+//     parallel binary sum-tree (exp_sum_tree).
+//     On scale_out_last: row_sum_q holds total exp sum; transition SM_DRAIN.
+//
+//   SM_DRAIN:
+//     Re-issues all stored exp values through sigma_lut for the final
+//     division: out_i = sigma_lut[{MSBs(sum), MSBs(exp_i)}].
+//     Emits (out_valid_o, out_row_o, out_col_o, out_data_o) per chunk.
+//     After CEIL(VECTOR_DIM / SA_DIM) drain beats: increment drained_row_count_q.
+//     After all rows of the window: assert matrix_done_o, return SM_CAPTURE.
+//
+// busy_window_o:
+//   High whenever a softmax window is in-flight (SM_EXP, SM_DRAIN) or the
+//   final capture beat of SM_CAPTURE is being presented.  Controller waits
+//   for ~busy_window_o before starting the next attention window.
+//
+// Upstream: systolic_array_controller (P_S tile drain --> score_valid_i)
+// Downstream: activation_buffer (out_data_o written back per row chunk)
+// =============================================================================
 module softmax_chunked_engine #(
     parameter int DATA_WIDTH = 8,
     parameter int SA_DIM = 16,

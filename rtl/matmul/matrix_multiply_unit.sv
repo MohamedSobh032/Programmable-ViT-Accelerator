@@ -1,3 +1,35 @@
+// =============================================================================
+// matrix_multiply_unit  (MMU)
+// =============================================================================
+// Top-level matrix multiply wrapper: integrates systolic_array_driver and
+// matmul_epilogue_pipeline and adds weight (WT) and requantization (RQ) PIPO
+// slot readiness checks that gate SA feeding.
+//
+// WT slot readiness:
+//   controller_dma_sequencer preloads weights into one of two PIPO slots keyed
+//   by the N-dimension column base (ctrl_wt_slot*_col).  Before the SA issues
+//   a B feed beat the MMU checks whether a valid slot with a matching column
+//   offset exists.  wt_feed_valid_o is deasserted (holding back sa_feed_valid
+//   from the driver) until the correct slot is resident.
+//   This enables the SA to start as soon as the DMA preload completes even if
+//   DRAM latency varies, without hard timing dependencies.
+//
+// Requant slot readiness:
+//   Per-output-row requantization parameters are preloaded in SA_DIM-row
+//   windows, also double-buffered in two slots keyed by (phase, row_base).
+//   requant_feed_valid_o gates the SA in a similar fashion.
+//   requant_req_row_base is the look-ahead row base (from sa_b_req_col_addr)
+//   so the requant ready check runs one cycle ahead of actual consumption.
+//   The ready signal is registered (requant_req_ready_q) to meet timing.
+//
+// Requant read address:
+//   requant_rd_row_idx = sa_res_col_addr >> log2(SA_DIM): maps the SA drain
+//   column coordinate to a row-of-requant-params index.
+//   requant_rd_addr = requant_rd_row_idx within the active slot.
+//
+// Upstream: processing_core (A/B input data, bias, requant, residual params)
+// Downstream: processing_core (out_data_o: INT8 result row to OB or AB)
+// =============================================================================
 import pc_datapath_pkg::*;
 
 module matrix_multiply_unit #(
@@ -136,12 +168,17 @@ module matrix_multiply_unit #(
     end
 
     assign wt_phase_active     = (ctrl_si_mode == SI_SRC_AB_WT) && !ctrl_pv_read_softmax_a;
+    // Slot readiness: the controller tags each slot with the N col-offset it holds.
+    // The SA may begin feeding only when the slot matching sa_b_req_col_addr is valid.
     assign wt_req_slot0_ready  = ctrl_wt_slot_valid[0] && (ctrl_wt_slot0_col == sa_b_req_col_addr);
     assign wt_req_slot1_ready  = ctrl_wt_slot_valid[1] && (ctrl_wt_slot1_col == sa_b_req_col_addr);
     assign wt_req_ready        = wt_req_slot0_ready || wt_req_slot1_ready;
+    // Read-time slot hit: sa_b_col_addr is the actual address sent to the BRAM.
     assign wt_rd_slot0_hit     = ctrl_wt_slot_valid[0] && (ctrl_wt_slot0_col == sa_b_col_addr);
     assign wt_rd_slot1_hit     = ctrl_wt_slot_valid[1] && (ctrl_wt_slot1_col == sa_b_col_addr);
+    // wt_feed_valid_o passes through sa_feed_valid when WT not required or slot ready.
     assign wt_feed_valid_o     = !wt_phase_active || wt_req_ready;
+    // Prefer slot0; slot1 wins only if slot0 miss and slot1 hit.
     assign wt_read_slot        = wt_rd_slot1_hit && !wt_rd_slot0_hit;
     assign wt_read_active      = sa_busy && wt_phase_active;
     assign requant_read_active = sa_busy;

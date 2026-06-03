@@ -1,3 +1,31 @@
+// =============================================================================
+// systolic_array_grid
+// =============================================================================
+// ROW × COL mesh of systolic_pe instances connected by horizontal A-buses and
+// vertical B-buses to form the classic output-stationary array topology.
+//
+// Data flow:
+//   • A vectors (activations / Q / Z) enter from the left boundary and flow
+//     right, one column per clock.  Each row shares a single A operand.
+//   • B vectors (weights / K-transposed / V) enter from the top boundary and
+//     flow downward.  Each column shares a single B operand.
+//   • Accumulated products (acc_bank0, acc_bank1) are drained column-by-column
+//     by systolic_array_driver once a tile is committed.
+//
+// clear_acc fanout mitigation:
+//   A registered copy of clear_acc (clear_acc_pe_q[r][c]) is created with a
+//   dont_touch attribute to prevent Vivado from collapsing the fanout tree.
+//   Each PE sees its own dedicated register, keeping hold-time margins uniform
+//   across the full grid even at high DIM values.
+//
+// tile_done routing:
+//   The controller designates one "sentinel" PE at (done_row_index, done_col_index),
+//   usually the bottom-right active PE in the current tile.  tile_done from that
+//   PE is the completion signal consumed by systolic_array_controller.
+//
+// Upstream: systolic_array_core (skewed inputs, validity, clear)
+// Downstream: systolic_array_driver (acc_bank0/1 drain, tile_done)
+// =============================================================================
 module systolic_array_grid #(
     parameter int ROW,
     parameter int COL,
@@ -28,6 +56,9 @@ module systolic_array_grid #(
     logic                         a_last  [ROW][COL+1];
     logic                         b_vld   [ROW+1][COL];
     logic                         pe_done [ROW][COL];
+    // Per-PE registered clear_acc: prevents Vivado from merging the shared
+    // clear_acc wire into a high-fanout tree, which would create STA closure
+    // issues across a large PE grid.
     (* dont_touch = "true" *) logic clear_acc_pe_q [ROW][COL];
 
     always_ff @(posedge clk) begin
@@ -50,6 +81,7 @@ module systolic_array_grid #(
     genvar gc;
 
     generate
+        // Wire left-edge A inputs and top-edge B inputs from the boundary arrays.
         for (gr = 0; gr < ROW; gr++) begin : GEN_A_BOUNDARY
             assign a_bus[gr][0] = a_in[gr];
             assign a_vld[gr][0] = a_valid_in[gr];
@@ -61,6 +93,7 @@ module systolic_array_grid #(
             assign b_vld[0][gc] = b_valid_in[gc];
         end
 
+        // Route the sentinel PE done flag to the grid output.
         assign tile_done = pe_done[done_row_index][done_col_index];
 
         for (gr = 0; gr < ROW; gr++) begin : GEN_ROW

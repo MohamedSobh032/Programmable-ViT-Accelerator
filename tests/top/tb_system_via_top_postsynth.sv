@@ -1,5 +1,5 @@
 // =============================================================================
-// tb_system_via_top_postsynth — Post-Synthesis Functional Simulation TB
+// tb_system_via_top_postsynth - Post-Synthesis Functional Simulation TB
 //                               (Zedboard / xc7z020 / 64-bit AXI)
 // -----------------------------------------------------------------------------
 // This testbench is a variant of tb_system_via_top_vip.sv intended *only* for
@@ -21,7 +21,7 @@
 //   * The PS7 IP wrapper at `zedboard_via_bd_i.zynq_ps`. Its `inst` (and the
 //     PS7 VIP backdoor APIs `write_mem`, `read_mem`, `write_data`,
 //     `read_data`, `fpga_soft_reset`) are preserved because processing_system7
-//     is a hard IP with no synthesizable netlist — Vivado keeps the VIP/TLM
+//     is a hard IP with no synthesizable netlist - Vivado keeps the VIP/TLM
 //     sim model in both behavioural and post-synth functional sim flows.
 //   * Top-level clock / reset wires: `zynq_ps_FCLK_CLK0`,
 //     `zynq_ps_FCLK_RESET0_N`, `rst_zynq_ps_100M_peripheral_aresetn`.
@@ -178,7 +178,7 @@ module tb_system_via_top_postsynth;
     assign clk = DUT.zedboard_via_bd_i.zynq_ps_FCLK_CLK0;
 
     // =========================================================================
-    // Writeback capture — boundary signal, present in the netlist.
+    // Writeback capture - boundary signal, present in the netlist.
     // =========================================================================
     localparam int WB_MAX_ROWS  = (M_DIM * MAX_C_DIM + SA_DIM - 1) / SA_DIM;
     localparam int WB_MAX_BEATS = WB_MAX_ROWS * BEATS_PER_ROW;
@@ -270,7 +270,7 @@ module tb_system_via_top_postsynth;
     endtask
 
     // =========================================================================
-    // DRAM packing helpers — identical to behavioural TB.
+    // DRAM packing helpers - identical to behavioural TB.
     // =========================================================================
     task automatic pack_fmib_to_dram();
         int c_dim;
@@ -641,9 +641,9 @@ module tb_system_via_top_postsynth;
                     if (readback[bi] === 1'bx) x_bits++;
             end
             if (x_bits == 0)
-                $display("[TB] DDR backdoor OK — VIP DDR populated, no X bits");
+                $display("[TB] DDR backdoor OK - VIP DDR populated, no X bits");
             else
-                $display("[TB] DDR backdoor WARN — %0d X bits in first 4 rows", x_bits);
+                $display("[TB] DDR backdoor WARN - %0d X bits in first 4 rows", x_bits);
         end
 
         // Step 4: Program CRF
@@ -714,7 +714,7 @@ module tb_system_via_top_postsynth;
             $display("[TB] IRQ asserted after %0d cycles", timeout_cnt);
         else begin
             axi_read(AXI_LITE_ADDR_W'(W_STATUS), rd_data);
-            $display("[TB] IRQ TIMEOUT — STATUS=0x%08h busy=%0b done=%0b",
+            $display("[TB] IRQ TIMEOUT - STATUS=0x%08h busy=%0b done=%0b",
                 rd_data, rd_data[0], rd_data[1]);
             errors++;
         end
@@ -791,7 +791,7 @@ module tb_system_via_top_postsynth;
     // Hard timeout safety
     initial begin
         #(TIMEOUT_CYCLES * 10ns + 200_000ns);
-        $display("[TB] HARD TIMEOUT — simulation exceeded budget");
+        $display("[TB] HARD TIMEOUT - simulation exceeded budget");
         $fatal(1, "tb_system_via_top_postsynth: hard timeout");
     end
 

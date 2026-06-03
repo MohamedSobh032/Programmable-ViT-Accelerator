@@ -1,3 +1,29 @@
+// =============================================================================
+// gelu_lut_based
+// =============================================================================
+// Lookup-table based GELU for VECTOR_SIZE parallel INT8 lanes.  Each element
+// is mapped through a RAM-based LUT whose contents are loaded at runtime from
+// DRAM via the DMA engine, enabling per-model exact GELU approximations.
+//
+// LUT indexing:
+//   The INT8 input is reinterpreted as unsigned (by adding ADDR_BIAS = 0x80),
+//   then the top LUT_ADDR_W = DATA_WIDTH - 2 bits select the LUT row.
+//   The bottom 2 bits are discarded (coarser granularity; 64 entries per sign).
+//
+// Bank organisation:
+//   The LUT is partitioned into LOAD_ELEMS = LOAD_BUS_W / DATA_WIDTH banks,
+//   each ROW_DEPTH = 2^(LUT_ADDR_W - log2(LOAD_ELEMS)) deep.
+//   DMA writes LOAD_ELEMS entries per beat; the beat index selects the row.
+//   All VECTOR_SIZE lanes share the same bank structure with independent
+//   distributed-RAM instances per (lane, bank) pair.
+//   (* ram_style = "distributed" *) keeps the LUT in LUT-RAM for low latency.
+//
+// Latency: combinational (single-cycle LUT read, no registers in this module).
+//   gelu_vector adds one registered output stage on top.
+//
+// Upstream: gelu_vector (provides data_in; DMA path provides write port)
+// Downstream: gelu_vector (output register stage)
+// =============================================================================
 module gelu_lut_based #(
     parameter int DATA_WIDTH  = 8,
     parameter int VECTOR_SIZE = 16,

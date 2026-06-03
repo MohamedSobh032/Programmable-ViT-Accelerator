@@ -1,16 +1,31 @@
-// ============================================================================
-// Requant Parameter Buffer (DMA-loaded, 2-slot ping-pong)
-// ============================================================================
-// Stores one packed requant row per SA_DIM output channels. Each row packs:
-//   - SA_DIM x INT32 multipliers
-//   - SA_DIM x UINT8 shifts
-//   - SA_DIM x INT8 zero-points
-//   - SA_DIM x 1-bit dyadic flags
+// =============================================================================
+// requant_param_buf
+// =============================================================================
+// Ping-pong (2-slot) parameter store for the per-channel requantization
+// coefficients consumed by requantizer_vector in matmul_epilogue_pipeline.
 //
-// Two logical slots are provided so the controller can prefetch the next
-// phase's requant parameters while the current phase is still consuming the
-// active slot.
-// ============================================================================
+// Each slot holds SLOT_DEPTH rows; each row carries SA_DIM packed tuples:
+//   [lane*32 +: 32]                      --> INT32 multiplier  (dyadic M)
+//   [SHIFT_BASE + lane*8 +: 8]           --> UINT8 right-shift (dyadic S)
+//   [ZP_BASE + lane*DATA_WIDTH +: DW]    --> INT8 zero-point   (dyadic Z)
+//   [DYADIC_BASE + lane]                 --> 1-bit use_dyadic flag
+//
+// Slot selection:
+//   wr_slot / rd_slot index the physical address as
+//   phys_addr = (slot ? SLOT_DEPTH : 0) + row_addr.
+//   This allows controller_dma_sequencer to prefetch one slot while the
+//   requantizer_vector drains the other without arbitration.
+//
+// Implementation choice - distributed RAM:
+//   Block-RAM inference was avoided because write-read port semantics (TDP
+//   RAMB36 WRITE_FIRST) caused post-synth functional simulation divergence from
+//   RTL.  At SLOT_DEPTH=SA_DIM the memory is small (32×392 bits) so LUT-RAM
+//   cost is negligible.  Initialized to zero so unloaded entries produce
+//   defined (zero-multiply passthrough) outputs in simulation.
+//
+// Upstream: buffer_subsystem (DMA load of requant params)
+// Downstream: matmul_epilogue_pipeline (per-lane requantizer_vector control)
+// =============================================================================
 
 module requant_param_buf #(
     parameter int SA_DIM          = 16,

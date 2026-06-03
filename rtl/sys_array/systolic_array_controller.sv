@@ -1,3 +1,41 @@
+// =============================================================================
+// systolic_array_controller
+// =============================================================================
+// Tile-level issue/drain FSM for the output-stationary systolic array.  Given
+// an (M × N × K) matrix multiply request it decomposes the computation into
+// ROW-high × COL-wide tiles, issues them one at a time (or with one-step
+// overlap), and drains their results row-by-row to the epilogue pipeline.
+//
+// Tile pipeline (3-slot):
+//   retire_wait   - tile currently being computed (waiting for tile_done from PE grid)
+//   retire_pending - tile that has finished feeding but must wait for retire_wait
+//   ready_queue   - tile that has drain-committed metadata ready but no drain slot yet
+//
+//   A new tile is "launched" into feed_tile and simultaneously advances
+//   {next_issue_m_offset, next_issue_n_offset} to the following tile.
+//   On the last K-beat (feed_last_beat), the feed_tile is promoted into
+//   retire_wait (or retire_pending if retire_wait is occupied), enabling the
+//   accumulator bank flip inside each PE on that same cycle.
+//
+// Overlap condition (core_overlap_safe):
+//   When K > COL, two consecutive tiles are guaranteed to use different PE
+//   accumulator banks (they alternate between bank0 and bank1 via launch_bank).
+//   can_launch_follow fires on the last K-beat of the in-flight tile, injecting
+//   the next tile immediately without a dead cycle.
+//
+// B-stationary vs row-major traversal:
+//   n_major_order=1 --> advance M tiles within each N column (B-matrix reuse,
+//   used for weight-stationary attention phases).
+//   n_major_order=0 --> advance N tiles within each M row.
+//
+// drain_bank_lane_q:
+//   COL-wide register, all bits set to retire_wait_tile.bank, that selects the
+//   correct PE accumulator bank for the drain mux in systolic_array_driver.
+//   Marked (* dont_touch *) to preserve per-column register copies for fanout.
+//
+// Upstream: systolic_array_driver (start_mul, feed_ready, tile_done)
+// Downstream: systolic_array_driver (feed offsets, active masks, drain control)
+// =============================================================================
 module systolic_array_controller #(
     parameter int ROW,
     parameter int COL,
@@ -37,24 +75,24 @@ module systolic_array_controller #(
 );
 
     typedef struct packed {
-        logic [DIM_WIDTH-1:0] m_offset;
-        logic [DIM_WIDTH-1:0] n_offset;
-        logic [ROW-1:0]       row_active;
-        logic [COL-1:0]       col_active;
-        logic [ROW_IDX_W-1:0] last_row;
-        logic [COL_IDX_W-1:0] last_col;
-        logic                 bank;
-        logic                 last_tile;
+        logic [DIM_WIDTH-1:0] m_offset;   // row base of this tile within M
+        logic [DIM_WIDTH-1:0] n_offset;   // col base of this tile within N
+        logic [ROW-1:0]       row_active; // which PE rows contribute (partial last tile)
+        logic [COL-1:0]       col_active; // which PE cols contribute (partial last tile)
+        logic [ROW_IDX_W-1:0] last_row;   // index of the highest active PE row
+        logic [COL_IDX_W-1:0] last_col;   // index of the highest active PE col
+        logic                 bank;       // PE accumulator bank to read after retire
+        logic                 last_tile;  // set if no further tiles follow in this multiply
     } tile_meta_t;
 
     logic                 clear_active;
     logic                 run_active;
     logic                 feed_active;
-    logic                 b_stationary_run;
-    logic                 next_issue_valid;
-    logic [DIM_WIDTH-1:0] next_issue_m_offset;
-    logic [DIM_WIDTH-1:0] next_issue_n_offset;
-    logic                 launch_bank;
+    logic                 b_stationary_run;      // captured n_major_order for this multiply
+    logic                 next_issue_valid;       // a next tile is queued to be launched
+    logic [DIM_WIDTH-1:0] next_issue_m_offset;   // M base of the queued next tile
+    logic [DIM_WIDTH-1:0] next_issue_n_offset;   // N base of the queued next tile
+    logic                 launch_bank;            // alternates 0<-->1 on each tile launch
     tile_meta_t           feed_tile;
     logic                 retire_wait_valid;
     tile_meta_t           retire_wait_tile;
@@ -65,24 +103,34 @@ module systolic_array_controller #(
     logic                 drain_active;
     tile_meta_t           drain_tile;
 
+    // Combinational next-tile advance. issue_advance_* points to the tile
+    // one step beyond next_issue - pre-computed so that launch_follow can
+    // pipe both simultaneously without a bubble.
     logic [DIM_WIDTH-1:0] issue_advance_m_offset;
     logic [DIM_WIDTH-1:0] issue_advance_n_offset;
     logic                 issue_advance_valid;
-    tile_meta_t           issue_tile;
+    tile_meta_t           issue_tile;          // combinational descriptor of next_issue tile
     logic [ROW_IDX_W-1:0] retire_done_row;
     logic                 start_accept;
     logic                 retire_wait_done;
-    logic                 feed_step;
-    logic                 feed_last_beat;
-    logic                 feed_retire_request;
-    logic                 feed_retire_pending;
-    logic                 drain_last_row;
+    logic                 feed_step;           // feed beat fires this cycle
+    logic                 feed_last_beat;      // last K-beat of the current feed tile
+    logic                 feed_retire_request; // feed tile wants retire_wait slot
+    logic                 feed_retire_pending; // feed tile must go to retire_pending (slot busy)
+    logic                 drain_last_row;      // draining the last row of the current drain tile
+    // core_overlap_safe: K > COL guarantees consecutive tiles use opposite banks.
     logic                 core_overlap_safe;
     logic                 launch_path_available;
+    // can_launch_idle:   restart from a completely idle feed path
+    // can_launch_follow: overlap launch on the last beat of the current tile
     logic                 can_launch_idle;
     logic                 can_launch_follow;
+    // All COL bits set to retire_wait_tile.bank, driving the per-column drain
+    // mux in systolic_array_driver.  (* dont_touch *) prevents fanout collapsing.
     (* dont_touch = "true" *) logic [COL-1:0] drain_bank_lane_q;
 
+    // Shadow "what the world looks like after this cycle's step" signals, used
+    // to detect run_complete in a single always_comb block.
     logic                 feed_active_after_run;
     logic                 next_issue_valid_after_run;
     logic                 retire_wait_valid_after_run;
@@ -91,6 +139,9 @@ module systolic_array_controller #(
     logic                 drain_active_after_run;
     logic                 run_complete_after_step;
 
+    // issue_advance_* computes the tile coordinates one step ahead of
+    // next_issue_* so that a follow-launch can simultaneously update the
+    // "queued next" pointer without introducing a stall cycle.
     always_comb begin
         issue_advance_m_offset = next_issue_m_offset;
         issue_advance_n_offset = next_issue_n_offset;
@@ -149,6 +200,8 @@ module systolic_array_controller #(
     assign feed_retire_request   = feed_active && feed_step && feed_last_beat;
     assign feed_retire_pending   = feed_retire_request && retire_wait_valid;
     assign drain_last_row        = drain_active && (write_row == DIM_WIDTH'(drain_tile.last_row));
+    // Two tiles can run back-to-back only when K > COL; otherwise they would
+    // race to write the same accumulator bank and corrupt partial sums.
     assign core_overlap_safe     = (K_size > DIM_WIDTH'(COL));
     assign launch_path_available = !drain_active || drain_last_row || core_overlap_safe;
     assign can_launch_idle       = run_active && !feed_active && next_issue_valid
@@ -158,6 +211,8 @@ module systolic_array_controller #(
     assign can_launch_follow     = next_issue_valid && !retire_wait_valid
                                  && !retire_pending_valid && !ready_queue_valid
                                  && core_overlap_safe && launch_path_available && feed_ready;
+    // In B-stationary mode the sentinel PE is at (last_row, last_col) of the
+    // tile; in row-major mode only last_col matters.
     assign retire_done_row       = b_stationary_run ? retire_wait_tile.last_row : '0;
     assign retire_wait_done      = retire_wait_valid && tile_done;
 

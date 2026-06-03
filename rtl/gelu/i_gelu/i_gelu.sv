@@ -2,7 +2,7 @@
 // Module  : i_gelu
 // Paper   : "I-BERT: Integer-only BERT Quantization" (Kim et al., 2021)
 //
-// ── What it computes ─────────────────────────────────────────────────────────
+//  What it computes 
 //
 //   GELU(x) = x * 1/2 * (1 + erf(x / sqrt(2)))
 //
@@ -17,7 +17,7 @@
 //   This differs from "h-GELU" (sigmoid variant x*sigma(1.702x)).  The I-BERT
 //   erf-based polynomial achieves <= 1.8e-2 max error vs. the true GELU.
 //
-// ── Pure activation unit ─────────────────────────────────────────────────────
+//  Pure activation unit 
 //
 //   This module computes ONLY the GELU activation.  It does NOT perform
 //   requantization (INT32->INT8).  Requantization is handled separately
@@ -26,7 +26,7 @@
 //   Input:  INT32 (signed, from SA accumulator / two_way_adder)
 //   Output: INT32 (signed, GELU-activated value in accumulator scale)
 //
-// ── Runtime-configurable design ──────────────────────────────────────────────
+//  Runtime-configurable design 
 //
 //   The SA accumulator scale S_acc = S_act * S_wt varies per layer.
 //   All quantization-dependent constants are loaded at runtime via ports:
@@ -39,7 +39,7 @@
 //   The polynomial coefficient |a| = 0.2888 is a hardware constant because
 //   it depends only on the erf approximation shape, not the scale.
 //
-// ── Pipeline (3 cycles, fully pipelined) ─────────────────────────────────────
+//  Pipeline (3 cycles, fully pipelined) 
 //
 //   Cycle 0: z = (q_in * q_scale) >>> 8, compute |z| and sgn(z)
 //   Cycle 1: L(z) = sgn(z) * [1 - |a| * (clip(|z|, q_upper) + q_b)^2]  (Q16)

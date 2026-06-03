@@ -1,3 +1,23 @@
+// =============================================================================
+// controller_core
+// =============================================================================
+// Top-level orchestration module for the ViA² Swin Transformer accelerator.
+// Instantiates and wires all five controller sub-modules:
+//
+//   controller_phase_fsm      - Phase state machine (state register + transitions)
+//   controller_phase_decode   - Combinational decode of SA dims, NL modes per phase
+//   controller_phase_context  - Sequential bookkeeping: SA-start pulse, head tracking,
+//                               LN gating, requant/WT/bias readiness checks
+//   controller_nl_tracker     - Row/col NL beat counters, in-done/out-done detection
+//   controller_dma_sequencer  - DMA command scheduler: FMIB/WT/bias/LN/requant/WB
+//
+// The module's output ports wire directly to processing_core (SA control, NL control,
+// buffer addressing, epilogue selector) and interface_top (DMA request, xfer_type,
+// mem addressing).
+//
+// Upstream: via_top (start pulse, cfg_* config words from CRF)
+// Downstream: processing_core (ctrl_*), mem_controller (xfer_*), agu_core (phase_id)
+// =============================================================================
 module controller_core #(
     parameter int DIM_WIDTH      = 16,
     parameter int SA_DIM         = 16,

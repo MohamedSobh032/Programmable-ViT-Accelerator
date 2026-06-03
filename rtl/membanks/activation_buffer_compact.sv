@@ -1,3 +1,40 @@
+// =============================================================================
+// activation_buffer_compact
+// =============================================================================
+// Triple-port (1 write + 2 read) banked activation buffer supporting two
+// physical address layouts: C-layout (attention channel dimension) and
+// H-layout (MLP hidden dimension), selected independently per port.
+//
+// Bank organisation:
+//   WIDTH_ELEMENTS physical SP BRAMs.  Element e of any WIDTH_ELEMENTS-wide
+//   word lives in bank (e mod WIDTH_ELEMENTS).  Rotating the bank selection
+//   by col_offset allows arbitrary SA_DIM-aligned column reads in a single
+//   cycle with no inter-bank arbitration.
+//
+// Layout selection (*_use_h_layout):
+//   C-layout: ROW_WORDS = ceil(C_ROW_STRIDE / WIDTH_ELEMENTS)
+//             Used for Q/K/V/S/Z/PROJ data stored in channel order.
+//   H-layout: ROW_WORDS = ceil(H_ROW_STRIDE / WIDTH_ELEMENTS)
+//             Used for MLP hidden activations (wider row stride).
+//   Both layouts coexist in the same physical BRAM address space, segmented
+//   by the base address provided to each access.
+//
+// Port-A arbitration:
+//   Write takes priority over read-A; both share the physical BRAM Port-A.
+//   When a write and read-A collide on the same address the write data is
+//   forwarded.  rd_a_offset_q tracks which offset was active so the output
+//   rotation is correct even on forwarded cycles.
+//
+// Lane-rotate addressing:
+//   wr_lane_idx = BANK_ID − wr_offset (modular subtraction, BANK_SEL_W bits).
+//   This rotation maps element 0 of the requested column to bank (base+row+col)
+//   so that any aligned WIDTH_ELEMENTS-wide slice can be accessed in one cycle.
+//
+// Upstream: matmul_epilogue_pipeline (writes SA outputs to Q/K/V/S/Z/MLP slots)
+//           non_linear_block (writes softmax output back to S_prob slot)
+// Downstream: systolic_input_selector (read-A = SA A input, read-B = SA B input)
+//             agu_core manages base addresses per slot per phase
+// =============================================================================
 module activation_buffer_compact #(
     parameter int DEPTH,
     parameter int WIDTH_ELEMENTS,

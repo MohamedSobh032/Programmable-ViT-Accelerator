@@ -1,3 +1,32 @@
+// =============================================================================
+// agu_core (Address Generation Unit)
+// =============================================================================
+// Purely combinational base-address ROM + pass-through for all on-chip BRAM
+// port addresses in processing_core.
+//
+// For each execution phase the controller broadcasts, agu_core looks up the
+// correct BRAM slot base addresses (FMIB, WT, BIAS, OB, AB) and drives them
+// to processing_core. The NL row/col counters from controller_nl_tracker are
+// passed straight through as-is (agu_core adds the per-phase AB/OB base).
+//
+// Address layout (AB activation buffer, in row units):
+//   AB_Q_BASE   = 0       Q = head × head_dim rows
+//   AB_K_BASE   = 49      K
+//   AB_V_BASE   = 98      V
+//   AB_S_BASE   = 147     softmax attention scores
+//   AB_Z_BASE   = 196     V-output (attention output Z)
+//   AB_N1_BASE  = 245     post-NORM1 activations (X_norm)
+//   AB_H_BASE   = 294     MLP hidden layer output
+//   AB_OUT_BASE = 678     final block output
+//
+// WT PIPO base address:
+//   wt_wr_slot selects which of the two PIPO slots receives the next DMA write.
+//   active_head_col is added to the WT base for multi-head phases so each head
+//   fetches its own column slice of the weight matrix.
+//
+// Upstream: controller_core (phase_id, wt_wr_slot, active_head_col, nl_in/out)
+// Downstream: processing_core (all agu_rd_* / agu_wr_* addresses)
+// =============================================================================
 (* keep_hierarchy = "soft" *) module agu_core #(
     parameter int FMIB_ADDR_W,
     parameter int WT_ADDR_W,
@@ -46,8 +75,7 @@
 
     // NL row/col addresses sourced from controller_core. Element units;
     // column counters are multiples of SA_DIM. The AGU is a pure
-    // base-address ROM and forwards these straight through to OB-read /
-    // AB-write outputs.
+    // base-address ROM and forwards these straight through to OB-read / AB-write outputs.
     input  logic [DIM_WIDTH-1:0]       nl_in_row,
     input  logic [DIM_WIDTH-1:0]       nl_in_col,
     input  logic [DIM_WIDTH-1:0]       nl_out_row,

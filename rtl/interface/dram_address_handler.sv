@@ -1,3 +1,29 @@
+// =============================================================================
+// dram_address_handler
+// =============================================================================
+// Combinational DRAM address and beat-count generator.  For each DMA transfer
+// type the controller_dma_sequencer requests, this module drives the correct
+// (xfer_addr, xfer_len) pair into mem_controller.
+//
+// Address computation per xfer_type:
+//   000 (FMIB / activations):  cfg_dram_act, len = M × C / ELEMS_PER_BEAT
+//   001 (weights):             per-phase base (cfg_dram_wt_{q,k,...}) +
+//                               tile column offset: wt_tile_byte_offset =
+//                               mem_wt_tile_col × C × SA_DIM bytes
+//   010 (bias):                per-phase base (cfg_dram_bias_{q,k,...}),
+//                               len = SA_DIM / ELEMS_PER_BEAT
+//   011 (LN params):           cfg_dram_ln_{norm1,norm2},
+//                               len = ln_num_chunks × 2 × BEATS_PER_ROW
+//   100 (AB write-back):       cfg_dram_out, len = M × C_out / ELEMS_PER_BEAT
+//   101 (requant params):      cfg_dram_requant + requant_row_base offset
+//   110 (GELU LUT):            cfg_dram_gelu_lut, len = LUT_SIZE / ELEMS_PER_BEAT
+//
+// Beat-count portability:
+//   Length formulas divide by ELEMS_PER_BEAT = AXI_DATA_W / DATA_WIDTH.
+//
+// Upstream: controller_dma_sequencer (drives xfer_type, mem_wt_tile_col, etc.)
+// Downstream: mem_controller (receives xfer_addr, xfer_len)
+// =============================================================================
 module dram_address_handler #(
     parameter AXI_ADDR_W = 32,
     parameter BUF_ADDR_W = 16,
@@ -9,7 +35,7 @@ module dram_address_handler #(
     parameter SM_VECTOR_DIM = 49,
     parameter AXI_DATA_W = 128,
     parameter int REQUANT_CHANNELS = 384,
-    // Number of INT8 elements packed in one AXI beat. For (AXI=128,DATA=8) → 16,
+    // Number of INT8 elements packed in one AXI beat. For (AXI=128,DATA=8) --> 16,
     // which happens to equal SA_DIM=16 on the ZCU104 build. On smaller PS-PL
     // ports (e.g. Zedboard's 64-bit S_AXI_HP) it is 8 and a single SA_DIM-wide
     // logical row spans BEATS_PER_ROW > 1 beats. Length formulas below MUST
@@ -211,12 +237,12 @@ module dram_address_handler #(
         end
     end
 
-    // Phase encoding — must match controller_core localparams exactly.
+    // Phase encoding - must match controller_core localparams exactly.
     localparam logic [3:0] VT_P_IDLE       = 4'd0;
     localparam logic [3:0] VT_P_QKV_Q      = 4'd1;
     localparam logic [3:0] VT_P_QKV_K      = 4'd2;
     localparam logic [3:0] VT_P_QKV_V      = 4'd3;
-    localparam logic [3:0] VT_P_S          = 4'd4;   // no DMA — uses existing FMIB/AB
+    localparam logic [3:0] VT_P_S          = 4'd4;   // no DMA - uses existing FMIB/AB
     localparam logic [3:0] VT_P_ATTN_SM    = 4'd5;   // no DMA
     localparam logic [3:0] VT_P_V          = 4'd6;   // no DMA
     localparam logic [3:0] VT_P_PROJ       = 4'd7;
@@ -261,13 +287,13 @@ module dram_address_handler #(
     // visible during review.
     //
     // xfer_type encoding (matches controller_core):
-    //   3'b000  FMIB     — activation window,       triggered on VT_P_FMIB_LOAD
-    //   3'b001  WT       — weight matrix,            triggered on Q/K/V/PROJ/GEMM1/GEMM2
-    //   3'b010  BIAS     — bias vector,              triggered on Q/K/V/GEMM1/GEMM2 (no PROJ bias)
-    //   3'b011  LN       — LayerNorm gamma+beta,     triggered on NORM1/NORM2
-    //   3'b100  WRITEBACK— AB_OUT → DRAM,            triggered on VT_P_WRITEBACK
-    //   3'b101  REQUANT  — packed per-row requant tables for SA phases
-    //   3'b110  GELU     — packed 256xINT8 LUT,      triggered before FMIB when cfg_new_block=1
+    //   3'b000  FMIB     - activation window,       triggered on VT_P_FMIB_LOAD
+    //   3'b001  WT       - weight matrix,            triggered on Q/K/V/PROJ/GEMM1/GEMM2
+    //   3'b010  BIAS     - bias vector,              triggered on Q/K/V/GEMM1/GEMM2 (no PROJ bias)
+    //   3'b011  LN       - LayerNorm gamma+beta,     triggered on NORM1/NORM2
+    //   3'b100  WRITEBACK- AB_OUT --> DRAM,            triggered on VT_P_WRITEBACK
+    //   3'b101  REQUANT  - packed per-row requant tables for SA phases
+    //   3'b110  GELU     - packed 256xINT8 LUT,      triggered before FMIB when cfg_new_block=1
     always_comb begin
         xfer_addr         = '0;
         via_xfer_len_wide = '0;
@@ -368,8 +394,8 @@ module dram_address_handler #(
 
             // ---- LN: load LayerNorm gamma+beta params -----------------------------------
             // C2 layout: per chunk we deliver
-            //   γ chunk = SA_DIM × INT8  = SA_DIM*8  bits  → ceil(.../AXI_DATA_W) beats
-            //   β chunk = SA_DIM × INT16 = SA_DIM*16 bits  → ceil(.../AXI_DATA_W) beats
+            //   γ chunk = SA_DIM × INT8  = SA_DIM*8  bits  --> ceil(.../AXI_DATA_W) beats
+            //   β chunk = SA_DIM × INT16 = SA_DIM*16 bits  --> ceil(.../AXI_DATA_W) beats
             // Per-chunk beats = γ_beats + β_beats; total = num_chunks × per-chunk.
             // For AXI=128: 1 + 2 = 3 beats / chunk. For AXI=64: 2 + 4 = 6.
             3'b011: begin

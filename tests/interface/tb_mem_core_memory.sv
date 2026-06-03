@@ -1,12 +1,12 @@
 // ============================================================================
-// tb_mem_core_memory — Integration TB: mem_controller + buffer_subsystem +
+// tb_mem_core_memory - Integration TB: mem_controller + buffer_subsystem +
 //                                       processing_core (memory path only)
 // ============================================================================
 // Purpose
 //   Verify that mem_controller correctly moves data between simulated DRAM
 //   and processing_core's internal buffers via the buffer_subsystem
 //   width-reshape bridge.  Datapath / control logic inside processing_core
-//   is NOT exercised — the systolic array, NL block, SA-driver, softmax,
+//   is NOT exercised - the systolic array, NL block, SA-driver, softmax,
 //   and AGU/controller ports are tied to safe defaults.
 //
 // Architecture under test (current, SA_DIM-based square array):
@@ -14,21 +14,21 @@
 //        ↕ 128-bit DMA beats + straps
 //   buffer_subsystem  (width reshape: beat accumulator / packer)
 //        ↕ SA_DIM-wide INT8 rows (base,row,col)
-//   processing_core   (BRAM arrays only — compute idle)
+//   processing_core   (BRAM arrays only - compute idle)
 //
 // Tests
-//   T1  MRU → FMIB   (xfer_type=000) — verify DMA path + write pulses
-//   T2  MRU → WT     (xfer_type=001) — verify BRAM contents element-by-element
-//   T3  MRU → BIAS   (xfer_type=010) — verify BRAM contents element-by-element
-//   T4  MRU → LN     (xfer_type=011) — verify LN param buffer memory
-//   T5  AB round-trip: TB-seed AB BRAM, then MWU ← AB (xfer_type=100)
-//       — compare destination DRAM vs pre-seeded source
+//   T1  MRU --> FMIB   (xfer_type=000) - verify DMA path + write pulses
+//   T2  MRU --> WT     (xfer_type=001) - verify BRAM contents element-by-element
+//   T3  MRU --> BIAS   (xfer_type=010) - verify BRAM contents element-by-element
+//   T4  MRU --> LN     (xfer_type=011) - verify LN param buffer memory
+//   T5  AB round-trip: TB-seed AB BRAM, then MWU <-- AB (xfer_type=100)
+//       - compare destination DRAM vs pre-seeded source
 //
 // Note on T1 (FMIB):
 //   FMIB uses COLUMN_MAJOR access pattern. The current buffer_subsystem writes
 //   with (row=commit_row_idx, col=0), which means multiple committed rows
-//   map to the same BRAM physical word (rows 0..SA_DIM-1 all → word 0).
-//   T1 only verifies the surviving word(s) — the last SA_DIM rows written to
+//   map to the same BRAM physical word (rows 0..SA_DIM-1 all --> word 0).
+//   T1 only verifies the surviving word(s) - the last SA_DIM rows written to
 //   each physical word.
 //
 // Self-describing pattern
@@ -204,7 +204,7 @@ module tb_mem_core_memory;
     logic [BIAS_ADDR_W-1:0]           bs_bias_wr_col_addr;
     logic signed [DATA_WIDTH-1:0]     bs_bias_wr_data [SA_DIM];
 
-    // AB readback (MWU packer source) — base supplied externally (AGU)
+    // AB readback (MWU packer source) - base supplied externally (AGU)
     logic [AB_ADDR_W-1:0]             bs_ab_rd_row_c;
     logic [AB_ADDR_W-1:0]             bs_ab_rd_col_c;
     logic signed [DATA_WIDTH-1:0]     pc_ab_out_data [SA_DIM];
@@ -493,7 +493,7 @@ module tb_mem_core_memory;
         .bias_wr_col_addr (bs_bias_wr_col_addr),
         .bias_wr_data     (bs_bias_wr_data),
 
-        // ---- AGU base addresses + modes (idle — compute not used) ----
+        // ---- AGU base addresses + modes (idle - compute not used) ----
         .agu_rd_fmib_base      ('0),
         .agu_rd_fmib_mode      (1'b0),
         .agu_rd_fmib_resid_base('0),
@@ -570,7 +570,7 @@ module tb_mem_core_memory;
         return byte'((beat_idx * 16 + elem) ^ tag);
     endfunction
 
-    // ── BRAM peek helpers ──────────────────────────────────────────────────
+    //  BRAM peek helpers 
     // Generate-block instances cannot be indexed with a variable; each
     // function below uses a case statement with literal bank indices.
 
@@ -700,13 +700,11 @@ module tb_mem_core_memory;
         rst_n = 1;
         repeat (3) @(posedge clk);
 
-        // ─────────────────────────────────────────────────────────────────
-        // T1: MRU → FMIB (xfer_type=000) — full element-by-element verify
-        // ─────────────────────────────────────────────────────────────────
+        // T1: MRU --> FMIB (xfer_type=000) - full element-by-element verify
         // FMIB uses COLUMN_MAJOR: buffer_subsystem sweeps col_addr so each
         // DMA row maps to a unique physical BRAM word.
         //   linearizer: elem = col * SA_DIM + 0 = idx * 16
-        //               word = idx * 16 / 16 = idx  → BRAM[idx]
+        //   word = idx * 16 / 16 = idx  --> BRAM[idx]
         test_errors = 0;
         clear_wr_counts = 1; #1; clear_wr_counts = 0;
         $display("\n=== T1: MRU -> FMIB (xfer_type=000) %0d beats / %0d rows ===",
@@ -730,7 +728,7 @@ module tb_mem_core_memory;
         end
 
         // Full element-by-element verify with skewed-bank inverse mapping.
-        // FMIB writes mode=COL with cfg_m_dim=SA_DIM=16 → each beat r maps
+        // FMIB writes mode=COL with cfg_m_dim=SA_DIM=16 --> each beat r maps
         // to (row=0, col=r). Lane c lands at:
         //   bank = (0 + r + c) & (SA_DIM-1)
         //   addr = 0 + c + (r >> WORD_SHIFT)   (ROW_WORDS=1, WORD_SHIFT=4)
@@ -751,16 +749,14 @@ module tb_mem_core_memory;
         $display("    T1: %0d errors", test_errors);
         total_errors += test_errors;
 
-        // ─────────────────────────────────────────────────────────────────
-        // T2: MRU → WT (xfer_type=001) — full element-by-element verify
-        // ─────────────────────────────────────────────────────────────────
+        // T2: MRU --> WT (xfer_type=001) - full element-by-element verify
         test_errors = 0;
         $display("\n=== T2: MRU -> WT (xfer_type=001) %0d beats / %0d rows ===",
                  T2_BEATS, T2_ROWS);
         do_xfer(3'b001, T2_SRC_ADDR, BUF_ADDR_W'(T2_BEATS));
         repeat(2) @(posedge clk);
 
-        // WT writes mode=ROW with cfg_m_dim=SA_DIM=16 → each beat r maps
+        // WT writes mode=ROW with cfg_m_dim=SA_DIM=16 --> each beat r maps
         // to (row=r, col=0). Lane c lands at:
         //   bank = (r + 0 + c) & (SA_DIM-1)
         //   addr = r * ROW_WORDS + ((0 + c) >> WORD_SHIFT) = r   (for c < 16)
@@ -786,16 +782,14 @@ module tb_mem_core_memory;
         $display("    T2: %0d errors", test_errors);
         total_errors += test_errors;
 
-        // ─────────────────────────────────────────────────────────────────
-        // T3: MRU → BIAS (xfer_type=010) — full element-by-element verify
-        // ─────────────────────────────────────────────────────────────────
+        // T3: MRU --> BIAS (xfer_type=010) - full element-by-element verify
         test_errors = 0;
         $display("\n=== T3: MRU -> BIAS (xfer_type=010) %0d beats / %0d rows ===",
                  T3_BEATS, T3_ROWS);
         do_xfer(3'b010, T3_SRC_ADDR, BUF_ADDR_W'(T3_BEATS));
         repeat(2) @(posedge clk);
 
-        // BIAS writes mode=ROW with cfg_m_dim=SA_DIM=16 → same mapping as WT.
+        // BIAS writes mode=ROW with cfg_m_dim=SA_DIM=16 --> same mapping as WT.
         for (int r = 0; r < T3_ROWS; r++) begin
             for (int c = 0; c < SA_DIM; c++) begin
                 automatic int bank = (r + c) & (SA_DIM-1);
@@ -818,9 +812,7 @@ module tb_mem_core_memory;
         $display("    T3: %0d errors", test_errors);
         total_errors += test_errors;
 
-        // ─────────────────────────────────────────────────────────────────
-        // T4: MRU → LN param buffer (xfer_type=011)
-        // ─────────────────────────────────────────────────────────────────
+        // T4: MRU --> LN param buffer (xfer_type=011)
         test_errors = 0;
         $display("\n=== T4: MRU -> LN param buf (xfer_type=011) %0d beats / %0d chunks ===",
                  T4_BEATS, T4_CHUNKS);
@@ -830,7 +822,7 @@ module tb_mem_core_memory;
         // LN param buffer: u_pc.u_ln_param_buf.mem[chunk] is LN_PARAM_ROW_W bits.
         // buffer_subsystem assembles 2 beats per chunk:
         //   ln_param_wr_data = {beta_beat, gamma_beat}
-        //   → mem[chunk] = {β_128b, γ_128b}
+        //   --> mem[chunk] = {β_128b, γ_128b}
         // So: gamma[c] = mem[chunk][c*8 +: 8], beta[c] = mem[chunk][(16+c)*8 +: 8]
         for (int chunk = 0; chunk < T4_CHUNKS; chunk++) begin
             for (int c = 0; c < SA_DIM; c++) begin
@@ -864,16 +856,14 @@ module tb_mem_core_memory;
         $display("    T4: %0d errors", test_errors);
         total_errors += test_errors;
 
-        // ─────────────────────────────────────────────────────────────────
-        // T5: MWU ← AB round-trip (xfer_type=100)
+        // T5: MWU <-- AB round-trip (xfer_type=100)
         //     Write known data to AB BRAM, then MWU reads it back to DRAM.
-        // ─────────────────────────────────────────────────────────────────
         test_errors = 0;
         $display("\n=== T5: MWU <- AB round-trip (xfer_type=100) %0d beats / %0d rows ===",
                  T5_BEATS, T5_ROWS);
 
         // Seed the Activation Buffer BRAM directly using the skewed mapping.
-        // Port C reads at (row=R, col=0, mode=ROW): lane c → mem[(R+c)&15][R].
+        // Port C reads at (row=R, col=0, mode=ROW): lane c --> mem[(R+c)&15][R].
         // To make logical (r,c) round-trip cleanly, store at that location.
         for (int r = 0; r < T5_ROWS; r++) begin
             for (int c = 0; c < SA_DIM; c++) begin
@@ -917,9 +907,7 @@ module tb_mem_core_memory;
         $display("    T5: %0d errors", test_errors);
         total_errors += test_errors;
 
-        // ─────────────────────────────────────────────────────────────────
         // Summary
-        // ─────────────────────────────────────────────────────────────────
         $display("\n========================================");
         if (total_errors == 0)
             $display("  ALL TESTS PASSED");

@@ -1,9 +1,8 @@
 // ============================================================================
-// Memory Write Unit — AXI4 Burst Write Master
+// Memory Write Unit - AXI4 Burst Write Master
 // ============================================================================
 // Reads data from an on-chip BRAM buffer and writes it to DRAM via the
-// AXI4 HP port. No data transformation — BRAM entries map directly to
-// 128-bit AXI write beats.
+// AXI4 HP port.
 //
 // BRAM Pipeline: Uses two prefetch states (PF_ADDR + PF_CAPTURE) to
 // correctly handle the 1-cycle BRAM read latency. After each accepted
@@ -22,7 +21,7 @@ module memory_write_unit #(
     input  logic                        rst_n,
     input  logic                        soft_reset,
 
-    // ── Control Interface ──
+    //  Control Interface 
     input  logic                        start,
     input  logic [AXI_ADDR_W-1:0]       dst_addr,
     input  logic [BUF_ADDR_W-1:0]       num_beats,
@@ -30,7 +29,7 @@ module memory_write_unit #(
     output logic                        done,
     output logic                        busy,
 
-    // ── AXI4 Write Master — Address Channel ──
+    //  AXI4 Write Master - Address Channel 
     output logic [AXI_ADDR_W-1:0]       m_axi_awaddr,
     output logic [7:0]                  m_axi_awlen,
     output logic [2:0]                  m_axi_awsize,
@@ -38,25 +37,25 @@ module memory_write_unit #(
     output logic                        m_axi_awvalid,
     input  logic                        m_axi_awready,
 
-    // ── AXI4 Write Master — Data Channel ──
+    //  AXI4 Write Master - Data Channel 
     output logic [AXI_DATA_W-1:0]       m_axi_wdata,
     output logic [AXI_DATA_W/8-1:0]     m_axi_wstrb,
     output logic                        m_axi_wvalid,
     output logic                        m_axi_wlast,
     input  logic                        m_axi_wready,
 
-    // ── AXI4 Write Master — Response Channel ──
+    //  AXI4 Write Master - Response Channel 
     input  logic [1:0]                  m_axi_bresp,
     input  logic                        m_axi_bvalid,
     output logic                        m_axi_bready,
 
-    // ── Buffer Read Port ──
+    //  Buffer Read Port 
     output logic [BUF_ADDR_W-1:0]       buf_rd_addr,
     output logic                        buf_rd_advance,
     output logic                        buf_rd_rewind,
     input  logic [AXI_DATA_W-1:0]       buf_rd_data,
 
-    // ── Error status (sticky; cleared by rst_n or new start) ──
+    //  Error status (sticky; cleared by rst_n or new start) 
     output logic [1:0]                  err_bresp
 );
 
