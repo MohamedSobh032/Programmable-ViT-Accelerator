@@ -1,8 +1,6 @@
 # quantized_swin
 
-**Enterprise-grade modular Python package for hardware-faithful INT8 quantization of Swin Transformer models.**
-
-This package refactors a monolithic notebook implementation into a clean, Single-Responsibility-Principle-compliant architecture while preserving **exact mathematical and functional parity** with the original. Every quantization formula, bit-shifting operation, fixed-point integer conversion, lookup-table address computation, and calibration routine is identical to the source.
+**Modular Python package for hardware-faithful INT8 quantization of Swin Transformer models.**
 
 ---
 
@@ -22,8 +20,6 @@ This package refactors a monolithic notebook implementation into a clean, Single
 5. [Hardware Execution Model](#hardware-execution-model)
 6. [Dependency Stack](#dependency-stack)
 7. [Configuration Reference](#configuration-reference)
-8. [Execution Instructions](#execution-instructions)
-9. [Extending the Package](#extending-the-package)
 
 ---
 
@@ -345,7 +341,7 @@ All dependencies are standard and available on PyPI. No CUDA is required; the mo
 
 ---
 
-## Configuration Specs
+## Configuration Reference
 
 To change any global setting, edit **`quantized_swin/config.py`** only. The rest of the package reads from there.
 
@@ -362,99 +358,3 @@ APPROX_SOFTMAX_KWARGS = dict(
 ```
 
 Changing any of these values invalidates cached LUTs; clear `QIntSoftmax._CPU_LUT_CACHE` and `QIntSoftmax._DEVICE_LUT_CACHE` and re-run `freeze_blocks()`.
-
----
-
-## Execution Instructions
-
-### 1. Install dependencies
-
-```bash
-pip install torch torchvision tqdm numpy
-```
-
-### 2. Run the full pipeline
-
-```bash
-cd quantized_swin
-python run_pipeline.py
-```
-
-This will:
-
-- Download CIFAR-10 (~170 MB) to `./data/` on first run.
-- Download Swin-Tiny pretrained weights (~112 MB) to `./swin_tiny_pretrained.pth` on first run.
-- Fine-tune for `FINETUNE_EPOCHS` epochs **only** if `swin_cifar10_best.pth` does not exist.
-- Run two-pass calibration, freeze all blocks, evaluate FP32 and INT8 accuracy.
-- Print a per-layer SNR / CosSim diagnostic table.
-- Export the hardware-validation trace to `quant_trace.pkl`.
-
-### 3. Load the trace for inspection
-
-```python
-import pickle
-with open("quant_trace.pkl", "rb") as f:
-    payload = pickle.load(f)
-
-trace  = payload["trace"]          # OrderedDict of per-module entries
-memory = payload["memory"]         # Param + activation memory breakdown
-logits = payload["logits"]         # Model output on the trace image
-
-for name, entry in trace.items():
-    print(name, entry["module_type"], entry["input_shape"], entry["output_shape"])
-```
-
-### 4. Run individual stages programmatically
-
-```python
-import torch
-from quantized_swin.config          import DEVICE, NUM_CLASSES
-from quantized_swin.models.swin_model import build_swin_tiny, replace_swin_blocks
-from quantized_swin.pipeline.data    import get_cifar10_loaders
-from quantized_swin.pipeline.evaluate import evaluate
-
-# Build and fine-tune / load
-model = build_swin_tiny(num_classes=NUM_CLASSES, pretrained=True).to(DEVICE)
-model.load_checkpoint("swin_cifar10_best.pth")
-
-# Calibrate
-_, val_loader = get_cifar10_loaders()
-replace_swin_blocks(model)
-model.model_open_calibrate()
-model.eval()
-with torch.no_grad():
-    for i, (imgs, _) in enumerate(val_loader):
-        if i >= 10: break
-        model(imgs.to(DEVICE))
-model.model_open_last_calibrate()
-with torch.no_grad():
-    for i, (imgs, _) in enumerate(val_loader):
-        if i >= 1: break
-        model(imgs.to(DEVICE))
-model.model_close_calibrate()
-model.freeze_blocks()
-
-# Evaluate
-model.model_set_quant(True)
-acc = evaluate(model, val_loader, DEVICE, desc="INT8 eval")
-print(f"INT8 accuracy: {acc:.2f}%")
-```
-
----
-
-## Extending the Package
-
-### Adding a new quantized layer
-
-1. Create `quantized_swin/layers/my_layer.py` with a class that implements `calibrate()`, `freeze()`, and `forward(x, quant=False)`.
-2. Export from `quantized_swin/layers/__init__.py`.
-3. Add a builder function in `quantized_swin/trace/builders.py`.
-4. Register a hook in `quantized_swin/trace/hooks.py`.
-
-### Changing the dataset
-
-Replace `get_cifar10_loaders` in `pipeline/data.py` with a function returning `(train_loader, val_loader)`. Update `NUM_CLASSES` in `config.py`.
-
-### Changing the model backbone
-
-Replace `build_swin_tiny` in `models/swin_model.py`. Any model whose `SwinTransformerBlock` instances are compatible with `replace_swin_blocks` will work without further changes.
