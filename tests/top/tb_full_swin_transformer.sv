@@ -250,7 +250,7 @@ module tb_full_swin_transformer;
     localparam int DATA_WIDTH      = 8;
     localparam int ACC_WIDTH       = 32;
     localparam int DIM_WIDTH       = 16;
-    localparam int SA_DIM          = 16;
+    localparam int SA_DIM          = 8;
     localparam int BIAS_WIDTH      = 32;
 
     localparam int WINDOW_SIZE     = 7;
@@ -299,9 +299,9 @@ module tb_full_swin_transformer;
     localparam int MAX_GLOBAL_ELEMS = MAX_TOKENS * MAX_C_DIM;
 
     localparam int CLK_PERIOD       = 10;
-    localparam int TIMEOUT_CYCLES   = 2_000_000;
+    localparam int TIMEOUT_CYCLES   = 10_000_000;
     localparam int AXI_TIMEOUT_CYCLES = 200_000;
-    localparam int WINDOW_WATCHDOG_CYCLES = 5_000_000;
+    localparam int WINDOW_WATCHDOG_CYCLES = 10_000_000;
     localparam int BLOCK_WATCHDOG_CYCLES  = 50_000_000;
     localparam int WATCHDOG_CYCLES  = 200_000_000;
 
@@ -783,9 +783,11 @@ module tb_full_swin_transformer;
         axi_write(stage_slot, AXI_LITE_ADDR_W'(W_CTRL), 32'h0000_0008);
     endtask
 
+    // Per-window edge flags (matches via2_local_backend.run_window AXI writes).
     task automatic program_window_edge_cfg(input int stage_slot);
         axi_write(stage_slot, AXI_LITE_ADDR_W'(W_AM_IS_LAST_ROW_WIN), cfg_words[23]);
         axi_write(stage_slot, AXI_LITE_ADDR_W'(W_AM_IS_LAST_COL_WIN), cfg_words[24]);
+        //axi_write(stage_slot, AXI_LITE_ADDR_W'(W_NEW_BLOCK),          cfg_words[41]);
     endtask
 
     task automatic pack_requant_to_dram(

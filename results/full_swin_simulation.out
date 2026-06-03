@@ -1,0 +1,1875 @@
+# do sim/top/run_tb_full_swin_transformer.do
+# 
+# vlib work
+# ** Warning: (vlib-34) Library already exists at "work".
+# Errors: 0, Warnings: 1
+# vmap work work
+# QuestaSim-64 vmap 2021.1 Lib Mapping Utility 2021.01 Jan 19 2021
+# vmap work work 
+# Modifying modelsim.ini
+# ** Error: 捁散獳椠⁳敤楮摥മ
+# S
+#        Unable to replace existing ini file (modelsim.ini).  File can not be renamed.
+# 
+# vlog -sv ./rtl/common/requantizer.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:05 on Jun 03,2026
+# vlog -sv ./rtl/common/requantizer.sv 
+# -- Compiling module requantizer_vector
+# ** Warning: ./rtl/common/requantizer.sv(10): (vlog-13314) Defaulting port 'right_shift' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/common/requantizer.sv(11): (vlog-13314) Defaulting port 'multiplier' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/common/requantizer.sv(12): (vlog-13314) Defaulting port 'zero_point' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/common/requantizer.sv(13): (vlog-13314) Defaulting port 'use_dyadic' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/common/requantizer.sv(15): (vlog-13314) Defaulting port 'data_in' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# 
+# Top level modules:
+# 	requantizer_vector
+# End time: 20:47:06 on Jun 03,2026, Elapsed time: 0:00:01
+# Errors: 0, Warnings: 5
+# 
+# vlog -sv ./rtl/membanks/pipo_bram_sp.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:06 on Jun 03,2026
+# vlog -sv ./rtl/membanks/pipo_bram_sp.sv 
+# -- Compiling module pipo_bram_sp
+# ** Warning: ./rtl/membanks/pipo_bram_sp.sv(35): (vlog-13314) Defaulting port 'wr_data' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# 
+# Top level modules:
+# 	pipo_bram_sp
+# End time: 20:47:06 on Jun 03,2026, Elapsed time: 0:00:00
+# Errors: 0, Warnings: 1
+# vlog -sv ./rtl/membanks/linearized_bram_dp.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:06 on Jun 03,2026
+# vlog -sv ./rtl/membanks/linearized_bram_dp.sv 
+# -- Compiling module linearized_bram_dp
+# ** Warning: ./rtl/membanks/linearized_bram_dp.sv(40): (vlog-13314) Defaulting port 'wr_data' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# 
+# Top level modules:
+# 	linearized_bram_dp
+# End time: 20:47:07 on Jun 03,2026, Elapsed time: 0:00:01
+# Errors: 0, Warnings: 1
+# vlog -sv ./rtl/membanks/skewed_bram_dp.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:07 on Jun 03,2026
+# vlog -sv ./rtl/membanks/skewed_bram_dp.sv 
+# -- Compiling module skewed_bram_dp
+# ** Warning: ./rtl/membanks/skewed_bram_dp.sv(59): (vlog-13314) Defaulting port 'wr_data' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/membanks/skewed_bram_dp.sv(178): (vlog-2583) [SVCHK] - Extra checking for conflicts with always_comb and always_latch variables is done at vopt time.
+# ** Warning: ./rtl/membanks/skewed_bram_dp.sv(179): (vlog-2583) [SVCHK] - Extra checking for conflicts with always_comb and always_latch variables is done at vopt time.
+# ** Warning: ./rtl/membanks/skewed_bram_dp.sv(180): (vlog-2583) [SVCHK] - Extra checking for conflicts with always_comb and always_latch variables is done at vopt time.
+# ** Warning: ./rtl/membanks/skewed_bram_dp.sv(182): (vlog-2583) [SVCHK] - Extra checking for conflicts with always_comb and always_latch variables is done at vopt time.
+# ** Warning: ./rtl/membanks/skewed_bram_dp.sv(183): (vlog-2583) [SVCHK] - Extra checking for conflicts with always_comb and always_latch variables is done at vopt time.
+# ** Warning: ./rtl/membanks/skewed_bram_dp.sv(184): (vlog-2583) [SVCHK] - Extra checking for conflicts with always_comb and always_latch variables is done at vopt time.
+# ** Warning: ./rtl/membanks/skewed_bram_dp.sv(186): (vlog-2583) [SVCHK] - Extra checking for conflicts with always_comb and always_latch variables is done at vopt time.
+# ** Warning: ./rtl/membanks/skewed_bram_dp.sv(195): (vlog-2583) [SVCHK] - Extra checking for conflicts with always_comb and always_latch variables is done at vopt time.
+# ** Warning: ./rtl/membanks/skewed_bram_dp.sv(204): (vlog-2583) [SVCHK] - Extra checking for conflicts with always_comb and always_latch variables is done at vopt time.
+# ** Warning: ./rtl/membanks/skewed_bram_dp.sv(213): (vlog-2583) [SVCHK] - Extra checking for conflicts with always_comb and always_latch variables is done at vopt time.
+# 
+# Top level modules:
+# 	skewed_bram_dp
+# End time: 20:47:07 on Jun 03,2026, Elapsed time: 0:00:00
+# Errors: 0, Warnings: 11
+# vlog -sv ./rtl/membanks/bias_active_cache.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:07 on Jun 03,2026
+# vlog -sv ./rtl/membanks/bias_active_cache.sv 
+# -- Compiling module bias_active_cache
+# ** Warning: ./rtl/membanks/bias_active_cache.sv(43): (vlog-13314) Defaulting port 'wr_data' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# 
+# Top level modules:
+# 	bias_active_cache
+# End time: 20:47:08 on Jun 03,2026, Elapsed time: 0:00:01
+# Errors: 0, Warnings: 1
+# vlog -sv ./rtl/membanks/activation_buffer_compact.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:08 on Jun 03,2026
+# vlog -sv ./rtl/membanks/activation_buffer_compact.sv 
+# -- Compiling module activation_buffer_compact
+# ** Warning: ./rtl/membanks/activation_buffer_compact.sv(55): (vlog-13314) Defaulting port 'wr_data' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/membanks/activation_buffer_compact.sv(188): (vlog-2583) [SVCHK] - Extra checking for conflicts with always_comb and always_latch variables is done at vopt time.
+# ** Warning: ./rtl/membanks/activation_buffer_compact.sv(189): (vlog-2583) [SVCHK] - Extra checking for conflicts with always_comb and always_latch variables is done at vopt time.
+# ** Warning: ./rtl/membanks/activation_buffer_compact.sv(190): (vlog-2583) [SVCHK] - Extra checking for conflicts with always_comb and always_latch variables is done at vopt time.
+# ** Warning: ./rtl/membanks/activation_buffer_compact.sv(192): (vlog-2583) [SVCHK] - Extra checking for conflicts with always_comb and always_latch variables is done at vopt time.
+# ** Warning: ./rtl/membanks/activation_buffer_compact.sv(193): (vlog-2583) [SVCHK] - Extra checking for conflicts with always_comb and always_latch variables is done at vopt time.
+# ** Warning: ./rtl/membanks/activation_buffer_compact.sv(194): (vlog-2583) [SVCHK] - Extra checking for conflicts with always_comb and always_latch variables is done at vopt time.
+# ** Warning: ./rtl/membanks/activation_buffer_compact.sv(195): (vlog-2583) [SVCHK] - Extra checking for conflicts with always_comb and always_latch variables is done at vopt time.
+# ** Warning: ./rtl/membanks/activation_buffer_compact.sv(196): (vlog-2583) [SVCHK] - Extra checking for conflicts with always_comb and always_latch variables is done at vopt time.
+# ** Warning: ./rtl/membanks/activation_buffer_compact.sv(197): (vlog-2583) [SVCHK] - Extra checking for conflicts with always_comb and always_latch variables is done at vopt time.
+# ** Warning: ./rtl/membanks/activation_buffer_compact.sv(199): (vlog-2583) [SVCHK] - Extra checking for conflicts with always_comb and always_latch variables is done at vopt time.
+# ** Warning: ./rtl/membanks/activation_buffer_compact.sv(200): (vlog-2583) [SVCHK] - Extra checking for conflicts with always_comb and always_latch variables is done at vopt time.
+# ** Warning: ./rtl/membanks/activation_buffer_compact.sv(201): (vlog-2583) [SVCHK] - Extra checking for conflicts with always_comb and always_latch variables is done at vopt time.
+# ** Warning: ./rtl/membanks/activation_buffer_compact.sv(203): (vlog-2583) [SVCHK] - Extra checking for conflicts with always_comb and always_latch variables is done at vopt time.
+# ** Warning: ./rtl/membanks/activation_buffer_compact.sv(212): (vlog-2583) [SVCHK] - Extra checking for conflicts with always_comb and always_latch variables is done at vopt time.
+# ** Warning: ./rtl/membanks/activation_buffer_compact.sv(221): (vlog-2583) [SVCHK] - Extra checking for conflicts with always_comb and always_latch variables is done at vopt time.
+# ** Warning: ./rtl/membanks/activation_buffer_compact.sv(230): (vlog-2583) [SVCHK] - Extra checking for conflicts with always_comb and always_latch variables is done at vopt time.
+# 
+# Top level modules:
+# 	activation_buffer_compact
+# End time: 20:47:08 on Jun 03,2026, Elapsed time: 0:00:00
+# Errors: 0, Warnings: 17
+# 
+# vlog -sv ./rtl/sys_array/shift_chain.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:08 on Jun 03,2026
+# vlog -sv ./rtl/sys_array/shift_chain.sv 
+# -- Compiling module shift_chain
+# 
+# Top level modules:
+# 	shift_chain
+# End time: 20:47:08 on Jun 03,2026, Elapsed time: 0:00:00
+# Errors: 0, Warnings: 0
+# vlog -sv ./rtl/sys_array/triangular_buffer.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:08 on Jun 03,2026
+# vlog -sv ./rtl/sys_array/triangular_buffer.sv 
+# -- Compiling module triangular_buffer
+# ** Warning: ./rtl/sys_array/triangular_buffer.sv(26): (vlog-13314) Defaulting port 'data_in' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# 
+# Top level modules:
+# 	triangular_buffer
+# End time: 20:47:09 on Jun 03,2026, Elapsed time: 0:00:01
+# Errors: 0, Warnings: 1
+# vlog -sv ./rtl/sys_array/systolic_pe.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:09 on Jun 03,2026
+# vlog -sv ./rtl/sys_array/systolic_pe.sv 
+# -- Compiling module systolic_pe
+# 
+# Top level modules:
+# 	systolic_pe
+# End time: 20:47:09 on Jun 03,2026, Elapsed time: 0:00:00
+# Errors: 0, Warnings: 0
+# vlog -sv ./rtl/sys_array/systolic_input_selector.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:09 on Jun 03,2026
+# vlog -sv ./rtl/sys_array/systolic_input_selector.sv 
+# -- Compiling module systolic_input_selector
+# ** Warning: ./rtl/sys_array/systolic_input_selector.sv(32): (vlog-13314) Defaulting port 'fmib_input' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/sys_array/systolic_input_selector.sv(33): (vlog-13314) Defaulting port 'weights_input' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/sys_array/systolic_input_selector.sv(34): (vlog-13314) Defaulting port 'activation_input_1' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/sys_array/systolic_input_selector.sv(35): (vlog-13314) Defaulting port 'activation_input_2' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# 
+# Top level modules:
+# 	systolic_input_selector
+# End time: 20:47:10 on Jun 03,2026, Elapsed time: 0:00:01
+# Errors: 0, Warnings: 4
+# vlog -sv ./rtl/sys_array/systolic_array_grid.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:10 on Jun 03,2026
+# vlog -sv ./rtl/sys_array/systolic_array_grid.sv 
+# -- Compiling module systolic_array_grid
+# ** Warning: ./rtl/sys_array/systolic_array_grid.sv(43): (vlog-13314) Defaulting port 'a_in' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/sys_array/systolic_array_grid.sv(44): (vlog-13314) Defaulting port 'b_in' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# 
+# Top level modules:
+# 	systolic_array_grid
+# End time: 20:47:10 on Jun 03,2026, Elapsed time: 0:00:00
+# Errors: 0, Warnings: 2
+# vlog -sv ./rtl/sys_array/systolic_array_core.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:10 on Jun 03,2026
+# vlog -sv ./rtl/sys_array/systolic_array_core.sv 
+# -- Compiling module systolic_array_core
+# ** Warning: ./rtl/sys_array/systolic_array_core.sv(53): (vlog-13314) Defaulting port 'a_feed' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/sys_array/systolic_array_core.sv(54): (vlog-13314) Defaulting port 'b_feed' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# 
+# Top level modules:
+# 	systolic_array_core
+# End time: 20:47:11 on Jun 03,2026, Elapsed time: 0:00:01
+# Errors: 0, Warnings: 2
+# vlog -sv ./rtl/sys_array/systolic_array_controller.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:11 on Jun 03,2026
+# vlog -sv ./rtl/sys_array/systolic_array_controller.sv 
+# -- Compiling module systolic_array_controller
+# 
+# Top level modules:
+# 	systolic_array_controller
+# End time: 20:47:11 on Jun 03,2026, Elapsed time: 0:00:00
+# Errors: 0, Warnings: 0
+# vlog -sv ./rtl/sys_array/systolic_array_driver.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:11 on Jun 03,2026
+# vlog -sv ./rtl/sys_array/systolic_array_driver.sv 
+# -- Compiling module systolic_array_driver
+# ** Warning: ./rtl/sys_array/systolic_array_driver.sv(54): (vlog-13314) Defaulting port 'a_row_data' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/sys_array/systolic_array_driver.sv(60): (vlog-13314) Defaulting port 'b_col_data' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# 
+# Top level modules:
+# 	systolic_array_driver
+# End time: 20:47:11 on Jun 03,2026, Elapsed time: 0:00:00
+# Errors: 0, Warnings: 2
+# vlog -sv ./rtl/sys_array/two_way_adder.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:11 on Jun 03,2026
+# vlog -sv ./rtl/sys_array/two_way_adder.sv 
+# -- Compiling module two_way_adder
+# ** Warning: ./rtl/sys_array/two_way_adder.sv(29): (vlog-13314) Defaulting port 'sa_output' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/sys_array/two_way_adder.sv(30): (vlog-13314) Defaulting port 'bias' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# 
+# Top level modules:
+# 	two_way_adder
+# End time: 20:47:12 on Jun 03,2026, Elapsed time: 0:00:01
+# Errors: 0, Warnings: 2
+# 
+# vlog -sv ./rtl/relu/base_relu.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:12 on Jun 03,2026
+# vlog -sv ./rtl/relu/base_relu.sv 
+# -- Compiling module base_relu
+# 
+# Top level modules:
+# 	base_relu
+# End time: 20:47:12 on Jun 03,2026, Elapsed time: 0:00:00
+# Errors: 0, Warnings: 0
+# vlog -sv ./rtl/relu/relu_vector.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:12 on Jun 03,2026
+# vlog -sv ./rtl/relu/relu_vector.sv 
+# -- Compiling module relu_vector
+# ** Warning: ./rtl/relu/relu_vector.sv(14): (vlog-13314) Defaulting port 'data_in' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# 
+# Top level modules:
+# 	relu_vector
+# End time: 20:47:12 on Jun 03,2026, Elapsed time: 0:00:00
+# Errors: 0, Warnings: 1
+# vlog -sv ./rtl/gelu/lut_based/gelu_lut_based.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:12 on Jun 03,2026
+# vlog -sv ./rtl/gelu/lut_based/gelu_lut_based.sv 
+# -- Compiling module gelu_lut_based
+# ** Warning: ./rtl/gelu/lut_based/gelu_lut_based.sv(33): (vlog-13314) Defaulting port 'in_vector' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/gelu/lut_based/gelu_lut_based.sv(82): (vlog-2583) [SVCHK] - Extra checking for conflicts with always_comb and always_latch variables is done at vopt time.
+# ** Warning: ./rtl/gelu/lut_based/gelu_lut_based.sv(83): (vlog-2583) [SVCHK] - Extra checking for conflicts with always_comb and always_latch variables is done at vopt time.
+# ** Warning: ./rtl/gelu/lut_based/gelu_lut_based.sv(83): (vlog-2583) [SVCHK] - Extra checking for conflicts with always_comb and always_latch variables is done at vopt time.
+# ** Warning: ./rtl/gelu/lut_based/gelu_lut_based.sv(85): (vlog-2583) [SVCHK] - Extra checking for conflicts with always_comb and always_latch variables is done at vopt time.
+# 
+# Top level modules:
+# 	gelu_lut_based
+# End time: 20:47:13 on Jun 03,2026, Elapsed time: 0:00:01
+# Errors: 0, Warnings: 5
+# vlog -sv ./rtl/gelu/lut_based/gelu_vector.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:13 on Jun 03,2026
+# vlog -sv ./rtl/gelu/lut_based/gelu_vector.sv 
+# -- Compiling module gelu_vector
+# ** Warning: ./rtl/gelu/lut_based/gelu_vector.sv(26): (vlog-13314) Defaulting port 'data_in' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# 
+# Top level modules:
+# 	gelu_vector
+# End time: 20:47:13 on Jun 03,2026, Elapsed time: 0:00:00
+# Errors: 0, Warnings: 1
+# vlog -sv ./rtl/layer_norm/isqrt_log_lut.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:13 on Jun 03,2026
+# vlog -sv ./rtl/layer_norm/isqrt_log_lut.sv 
+# -- Compiling module isqrt_log_lut
+# 
+# Top level modules:
+# 	isqrt_log_lut
+# End time: 20:47:14 on Jun 03,2026, Elapsed time: 0:00:01
+# Errors: 0, Warnings: 0
+# vlog -sv ./rtl/membanks/ln_param_buf.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:14 on Jun 03,2026
+# vlog -sv ./rtl/membanks/ln_param_buf.sv 
+# -- Compiling module ln_param_buf
+# 
+# Top level modules:
+# 	ln_param_buf
+# End time: 20:47:14 on Jun 03,2026, Elapsed time: 0:00:00
+# Errors: 0, Warnings: 0
+# vlog -sv ./rtl/layer_norm/layer_norm.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:14 on Jun 03,2026
+# vlog -sv ./rtl/layer_norm/layer_norm.sv 
+# -- Compiling module layer_norm
+# ** Warning: ./rtl/layer_norm/layer_norm.sv(58): (vlog-13314) Defaulting port 'chunk_in' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/layer_norm/layer_norm.sv(66): (vlog-13314) Defaulting port 'param_gamma' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/layer_norm/layer_norm.sv(67): (vlog-13314) Defaulting port 'param_beta' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# 
+# Top level modules:
+# 	layer_norm
+# End time: 20:47:15 on Jun 03,2026, Elapsed time: 0:00:01
+# Errors: 0, Warnings: 3
+# vlog -sv ./rtl/softmax/lut_based/attnmask_chunk.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:15 on Jun 03,2026
+# vlog -sv ./rtl/softmax/lut_based/attnmask_chunk.sv 
+# -- Compiling module attnmask_chunk
+# ** Warning: ./rtl/softmax/lut_based/attnmask_chunk.sv(35): (vlog-13314) Defaulting port 'lane_active_i' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/softmax/lut_based/attnmask_chunk.sv(36): (vlog-13314) Defaulting port 'data_in' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# 
+# Top level modules:
+# 	attnmask_chunk
+# End time: 20:47:15 on Jun 03,2026, Elapsed time: 0:00:00
+# Errors: 0, Warnings: 2
+# vlog -sv ./rtl/softmax/lut_based/exp_lut.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:15 on Jun 03,2026
+# vlog -sv ./rtl/softmax/lut_based/exp_lut.sv 
+# -- Compiling module exp_lut
+# ** Warning: ./rtl/softmax/lut_based/exp_lut.sv(31): (vlog-13314) Defaulting port 'in_vector' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# 
+# Top level modules:
+# 	exp_lut
+# End time: 20:47:15 on Jun 03,2026, Elapsed time: 0:00:00
+# Errors: 0, Warnings: 1
+# vlog -sv ./rtl/softmax/lut_based/sigma_lut.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:15 on Jun 03,2026
+# vlog -sv ./rtl/softmax/lut_based/sigma_lut.sv 
+# -- Compiling module sigma_lut
+# ** Warning: ./rtl/softmax/lut_based/sigma_lut.sv(32): (vlog-13314) Defaulting port 'in_vector' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# 
+# Top level modules:
+# 	sigma_lut
+# End time: 20:47:16 on Jun 03,2026, Elapsed time: 0:00:01
+# Errors: 0, Warnings: 1
+# vlog -sv ./rtl/softmax/lut_based/softmax_chunk_mask_stage.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:16 on Jun 03,2026
+# vlog -sv ./rtl/softmax/lut_based/softmax_chunk_mask_stage.sv 
+# -- Compiling module softmax_chunk_mask_stage
+# ** Warning: ./rtl/softmax/lut_based/softmax_chunk_mask_stage.sv(40): (vlog-13314) Defaulting port 'data_i' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# 
+# Top level modules:
+# 	softmax_chunk_mask_stage
+# End time: 20:47:16 on Jun 03,2026, Elapsed time: 0:00:00
+# Errors: 0, Warnings: 1
+# vlog -sv ./rtl/softmax/lut_based/softmax_scale_pipeline.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:16 on Jun 03,2026
+# vlog -sv ./rtl/softmax/lut_based/softmax_scale_pipeline.sv 
+# -- Compiling module softmax_scale_pipeline
+# ** Warning: ./rtl/softmax/lut_based/softmax_scale_pipeline.sv(43): (vlog-13314) Defaulting port 'masked_row_i' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/softmax/lut_based/softmax_scale_pipeline.sv(44): (vlog-13314) Defaulting port 'pass_row_i' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# 
+# Top level modules:
+# 	softmax_scale_pipeline
+# End time: 20:47:17 on Jun 03,2026, Elapsed time: 0:00:01
+# Errors: 0, Warnings: 2
+# vlog -sv ./rtl/softmax/lut_based/softmax_chunked_engine.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:17 on Jun 03,2026
+# vlog -sv ./rtl/softmax/lut_based/softmax_chunked_engine.sv 
+# -- Compiling module softmax_chunked_engine
+# ** Warning: ./rtl/softmax/lut_based/softmax_chunked_engine.sv(65): (vlog-13314) Defaulting port 'score_data_i' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# 
+# Top level modules:
+# 	softmax_chunked_engine
+# End time: 20:47:17 on Jun 03,2026, Elapsed time: 0:00:00
+# Errors: 0, Warnings: 1
+# 
+# vlog -sv ./rtl/interface/memory_read_unit.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:17 on Jun 03,2026
+# vlog -sv ./rtl/interface/memory_read_unit.sv 
+# -- Compiling module memory_read_unit
+# 
+# Top level modules:
+# 	memory_read_unit
+# End time: 20:47:18 on Jun 03,2026, Elapsed time: 0:00:01
+# Errors: 0, Warnings: 0
+# vlog -sv ./rtl/interface/memory_write_unit.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:18 on Jun 03,2026
+# vlog -sv ./rtl/interface/memory_write_unit.sv 
+# -- Compiling module memory_write_unit
+# 
+# Top level modules:
+# 	memory_write_unit
+# End time: 20:47:18 on Jun 03,2026, Elapsed time: 0:00:00
+# Errors: 0, Warnings: 0
+# vlog -sv ./rtl/interface/mem_controller.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:18 on Jun 03,2026
+# vlog -sv ./rtl/interface/mem_controller.sv 
+# -- Compiling module mem_controller
+# 
+# Top level modules:
+# 	mem_controller
+# End time: 20:47:18 on Jun 03,2026, Elapsed time: 0:00:00
+# Errors: 0, Warnings: 0
+# vlog -sv ./rtl/interface/buffer_subsystem.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:18 on Jun 03,2026
+# vlog -sv ./rtl/interface/buffer_subsystem.sv 
+# -- Compiling module buffer_subsystem
+# ** Warning: ./rtl/interface/buffer_subsystem.sv(163): (vlog-13314) Defaulting port 'ab_out_data' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# 
+# Top level modules:
+# 	buffer_subsystem
+# End time: 20:47:19 on Jun 03,2026, Elapsed time: 0:00:01
+# Errors: 0, Warnings: 1
+# vlog -sv ./rtl/interface/dram_address_handler.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:19 on Jun 03,2026
+# vlog -sv ./rtl/interface/dram_address_handler.sv 
+# -- Compiling module dram_address_handler
+# 
+# Top level modules:
+# 	dram_address_handler
+# End time: 20:47:19 on Jun 03,2026, Elapsed time: 0:00:00
+# Errors: 0, Warnings: 0
+# 
+# vlog -sv ./rtl/interface/axilite_regs.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:19 on Jun 03,2026
+# vlog -sv ./rtl/interface/axilite_regs.sv 
+# -- Compiling module axilite_regs
+# 
+# Top level modules:
+# 	axilite_regs
+# End time: 20:47:20 on Jun 03,2026, Elapsed time: 0:00:01
+# Errors: 0, Warnings: 0
+# vlog -sv ./rtl/top/config_register_file.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:20 on Jun 03,2026
+# vlog -sv ./rtl/top/config_register_file.sv 
+# -- Compiling module control_register_file
+# 
+# Top level modules:
+# 	control_register_file
+# End time: 20:47:20 on Jun 03,2026, Elapsed time: 0:00:00
+# Errors: 0, Warnings: 0
+# vlog -sv ./rtl/control/controller_core_pkg.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:20 on Jun 03,2026
+# vlog -sv ./rtl/control/controller_core_pkg.sv 
+# -- Compiling package controller_core_pkg
+# 
+# Top level modules:
+# 	--none--
+# End time: 20:47:21 on Jun 03,2026, Elapsed time: 0:00:01
+# Errors: 0, Warnings: 0
+# vlog -sv ./rtl/control/controller_phase_fsm.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:21 on Jun 03,2026
+# vlog -sv ./rtl/control/controller_phase_fsm.sv 
+# -- Compiling module controller_phase_fsm
+# -- Importing package controller_core_pkg
+# 
+# Top level modules:
+# 	controller_phase_fsm
+# End time: 20:47:21 on Jun 03,2026, Elapsed time: 0:00:00
+# Errors: 0, Warnings: 0
+# vlog -sv ./rtl/control/controller_phase_context.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:21 on Jun 03,2026
+# vlog -sv ./rtl/control/controller_phase_context.sv 
+# -- Compiling module controller_phase_context
+# -- Importing package controller_core_pkg
+# 
+# Top level modules:
+# 	controller_phase_context
+# End time: 20:47:21 on Jun 03,2026, Elapsed time: 0:00:00
+# Errors: 0, Warnings: 0
+# vlog -sv ./rtl/control/controller_phase_decode.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:21 on Jun 03,2026
+# vlog -sv ./rtl/control/controller_phase_decode.sv 
+# -- Compiling module controller_phase_decode
+# -- Importing package controller_core_pkg
+# 
+# Top level modules:
+# 	controller_phase_decode
+# End time: 20:47:22 on Jun 03,2026, Elapsed time: 0:00:01
+# Errors: 0, Warnings: 0
+# vlog -sv ./rtl/control/controller_nl_tracker.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:22 on Jun 03,2026
+# vlog -sv ./rtl/control/controller_nl_tracker.sv 
+# -- Compiling module controller_nl_tracker
+# -- Importing package controller_core_pkg
+# -- Compiling module controller_stream_counter
+# 
+# Top level modules:
+# 	controller_nl_tracker
+# End time: 20:47:22 on Jun 03,2026, Elapsed time: 0:00:00
+# Errors: 0, Warnings: 0
+# vlog -sv ./rtl/control/controller_dma_sequencer.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:22 on Jun 03,2026
+# vlog -sv ./rtl/control/controller_dma_sequencer.sv 
+# -- Compiling module controller_dma_sequencer
+# -- Importing package controller_core_pkg
+# -- Compiling module controller_dma_xfer_fsm
+# -- Compiling module controller_dma_phase_requests
+# -- Compiling module controller_dma_weight_prefetch
+# -- Compiling module controller_dma_requant_prefetch
+# -- Compiling module controller_dma_request_arbiter
+# 
+# Top level modules:
+# 	controller_dma_sequencer
+# End time: 20:47:23 on Jun 03,2026, Elapsed time: 0:00:01
+# Errors: 0, Warnings: 0
+# vlog -sv ./rtl/control/controller_core.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:23 on Jun 03,2026
+# vlog -sv ./rtl/control/controller_core.sv 
+# -- Compiling module controller_core
+# -- Importing package controller_core_pkg
+# 
+# Top level modules:
+# 	controller_core
+# End time: 20:47:23 on Jun 03,2026, Elapsed time: 0:00:00
+# Errors: 0, Warnings: 0
+# vlog -sv ./rtl/control/agu_core.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:23 on Jun 03,2026
+# vlog -sv ./rtl/control/agu_core.sv 
+# -- Compiling module agu_core
+# -- Importing package controller_core_pkg
+# 
+# Top level modules:
+# 	agu_core
+# End time: 20:47:24 on Jun 03,2026, Elapsed time: 0:00:01
+# Errors: 0, Warnings: 0
+# 
+# vlog -sv ./rtl/top/pc_datapath_pkg.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:24 on Jun 03,2026
+# vlog -sv ./rtl/top/pc_datapath_pkg.sv 
+# -- Compiling package pc_datapath_pkg
+# 
+# Top level modules:
+# 	--none--
+# End time: 20:47:24 on Jun 03,2026, Elapsed time: 0:00:00
+# Errors: 0, Warnings: 0
+# vlog -sv ./rtl/top/non_linear_block.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:25 on Jun 03,2026
+# vlog -sv ./rtl/top/non_linear_block.sv 
+# ** Warning: ./rtl/top/non_linear_block.sv(51): (vlog-13314) Defaulting port 'softmax_cfg' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/top/non_linear_block.sv(52): (vlog-13314) Defaulting port 'layer_norm_cfg' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/top/non_linear_block.sv(56): (vlog-13314) Defaulting port 'nl_meta' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/top/non_linear_block.sv(61): (vlog-13314) Defaulting port 'post_data' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/top/non_linear_block.sv(62): (vlog-13314) Defaulting port 'fmib_data' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/top/non_linear_block.sv(63): (vlog-13314) Defaulting port 'ob_data' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/top/non_linear_block.sv(67): (vlog-13314) Defaulting port 'ln_param_gamma' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/top/non_linear_block.sv(68): (vlog-13314) Defaulting port 'ln_param_beta' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# -- Compiling package non_linear_block_sv_unit
+# -- Importing package pc_datapath_pkg
+# -- Compiling module non_linear_block
+# ** Warning: ./rtl/top/non_linear_block.sv(51): (vlog-13314) Defaulting port 'softmax_cfg' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/top/non_linear_block.sv(52): (vlog-13314) Defaulting port 'layer_norm_cfg' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/top/non_linear_block.sv(56): (vlog-13314) Defaulting port 'nl_meta' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/top/non_linear_block.sv(61): (vlog-13314) Defaulting port 'post_data' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/top/non_linear_block.sv(62): (vlog-13314) Defaulting port 'fmib_data' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/top/non_linear_block.sv(63): (vlog-13314) Defaulting port 'ob_data' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/top/non_linear_block.sv(67): (vlog-13314) Defaulting port 'ln_param_gamma' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/top/non_linear_block.sv(68): (vlog-13314) Defaulting port 'ln_param_beta' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# 
+# Top level modules:
+# 	non_linear_block
+# End time: 20:47:25 on Jun 03,2026, Elapsed time: 0:00:00
+# Errors: 0, Warnings: 16
+# vlog -sv ./rtl/membanks/requant_param_buf.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:25 on Jun 03,2026
+# vlog -sv ./rtl/membanks/requant_param_buf.sv 
+# -- Compiling module requant_param_buf
+# 
+# Top level modules:
+# 	requant_param_buf
+# End time: 20:47:25 on Jun 03,2026, Elapsed time: 0:00:00
+# Errors: 0, Warnings: 0
+# vlog -sv ./rtl/matmul/matmul_epilogue_pipeline.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:25 on Jun 03,2026
+# vlog -sv ./rtl/matmul/matmul_epilogue_pipeline.sv 
+# -- Compiling module matmul_epilogue_pipeline
+# ** Warning: ./rtl/matmul/matmul_epilogue_pipeline.sv(58): (vlog-13314) Defaulting port 'acc_data_i' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/matmul/matmul_epilogue_pipeline.sv(62): (vlog-13314) Defaulting port 'bias_data_i' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/matmul/matmul_epilogue_pipeline.sv(63): (vlog-13314) Defaulting port 'residual_fmib_data_i' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/matmul/matmul_epilogue_pipeline.sv(65): (vlog-13314) Defaulting port 'requant_multiplier_i' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/matmul/matmul_epilogue_pipeline.sv(66): (vlog-13314) Defaulting port 'requant_shift_i' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/matmul/matmul_epilogue_pipeline.sv(67): (vlog-13314) Defaulting port 'requant_zero_point_i' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/matmul/matmul_epilogue_pipeline.sv(68): (vlog-13314) Defaulting port 'requant_use_dyadic_i' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/matmul/matmul_epilogue_pipeline.sv(70): (vlog-13314) Defaulting port 'residual_enable_i' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/matmul/matmul_epilogue_pipeline.sv(71): (vlog-13314) Defaulting port 'residual_a_multiplier_i' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/matmul/matmul_epilogue_pipeline.sv(72): (vlog-13314) Defaulting port 'residual_a_shift_i' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/matmul/matmul_epilogue_pipeline.sv(73): (vlog-13314) Defaulting port 'residual_a_zero_point_i' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/matmul/matmul_epilogue_pipeline.sv(74): (vlog-13314) Defaulting port 'residual_b_multiplier_i' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/matmul/matmul_epilogue_pipeline.sv(75): (vlog-13314) Defaulting port 'residual_b_shift_i' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/matmul/matmul_epilogue_pipeline.sv(76): (vlog-13314) Defaulting port 'residual_b_zero_point_i' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/matmul/matmul_epilogue_pipeline.sv(77): (vlog-13314) Defaulting port 'residual_out_zero_point_i' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# 
+# Top level modules:
+# 	matmul_epilogue_pipeline
+# End time: 20:47:26 on Jun 03,2026, Elapsed time: 0:00:01
+# Errors: 0, Warnings: 15
+# vlog -sv ./rtl/matmul/matrix_multiply_unit.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:26 on Jun 03,2026
+# vlog -sv ./rtl/matmul/matrix_multiply_unit.sv 
+# ** Warning: ./rtl/matmul/matrix_multiply_unit.sv(73): (vlog-13314) Defaulting port 'ctrl_residual_enable' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/matmul/matrix_multiply_unit.sv(74): (vlog-13314) Defaulting port 'ctrl_residual_a_multiplier' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/matmul/matrix_multiply_unit.sv(75): (vlog-13314) Defaulting port 'ctrl_residual_a_shift' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/matmul/matrix_multiply_unit.sv(76): (vlog-13314) Defaulting port 'ctrl_residual_a_zero_point' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/matmul/matrix_multiply_unit.sv(77): (vlog-13314) Defaulting port 'ctrl_residual_b_multiplier' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/matmul/matrix_multiply_unit.sv(78): (vlog-13314) Defaulting port 'ctrl_residual_b_shift' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/matmul/matrix_multiply_unit.sv(79): (vlog-13314) Defaulting port 'ctrl_residual_b_zero_point' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/matmul/matrix_multiply_unit.sv(80): (vlog-13314) Defaulting port 'ctrl_residual_out_zero_point' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/matmul/matrix_multiply_unit.sv(85): (vlog-13314) Defaulting port 'mat_a_data_i' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/matmul/matrix_multiply_unit.sv(86): (vlog-13314) Defaulting port 'mat_b_data_i' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/matmul/matrix_multiply_unit.sv(87): (vlog-13314) Defaulting port 'bias_rd_data' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/matmul/matrix_multiply_unit.sv(88): (vlog-13314) Defaulting port 'fmib_resid_rd_data' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/matmul/matrix_multiply_unit.sv(89): (vlog-13314) Defaulting port 'requant_multiplier_row' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/matmul/matrix_multiply_unit.sv(90): (vlog-13314) Defaulting port 'requant_shift_row' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/matmul/matrix_multiply_unit.sv(91): (vlog-13314) Defaulting port 'requant_zero_point_row' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/matmul/matrix_multiply_unit.sv(92): (vlog-13314) Defaulting port 'requant_use_dyadic_row' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# -- Compiling package matrix_multiply_unit_sv_unit
+# -- Importing package pc_datapath_pkg
+# -- Compiling module matrix_multiply_unit
+# ** Warning: ./rtl/matmul/matrix_multiply_unit.sv(73): (vlog-13314) Defaulting port 'ctrl_residual_enable' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/matmul/matrix_multiply_unit.sv(74): (vlog-13314) Defaulting port 'ctrl_residual_a_multiplier' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/matmul/matrix_multiply_unit.sv(75): (vlog-13314) Defaulting port 'ctrl_residual_a_shift' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/matmul/matrix_multiply_unit.sv(76): (vlog-13314) Defaulting port 'ctrl_residual_a_zero_point' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/matmul/matrix_multiply_unit.sv(77): (vlog-13314) Defaulting port 'ctrl_residual_b_multiplier' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/matmul/matrix_multiply_unit.sv(78): (vlog-13314) Defaulting port 'ctrl_residual_b_shift' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/matmul/matrix_multiply_unit.sv(79): (vlog-13314) Defaulting port 'ctrl_residual_b_zero_point' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/matmul/matrix_multiply_unit.sv(80): (vlog-13314) Defaulting port 'ctrl_residual_out_zero_point' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/matmul/matrix_multiply_unit.sv(85): (vlog-13314) Defaulting port 'mat_a_data_i' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/matmul/matrix_multiply_unit.sv(86): (vlog-13314) Defaulting port 'mat_b_data_i' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/matmul/matrix_multiply_unit.sv(87): (vlog-13314) Defaulting port 'bias_rd_data' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/matmul/matrix_multiply_unit.sv(88): (vlog-13314) Defaulting port 'fmib_resid_rd_data' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/matmul/matrix_multiply_unit.sv(89): (vlog-13314) Defaulting port 'requant_multiplier_row' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/matmul/matrix_multiply_unit.sv(90): (vlog-13314) Defaulting port 'requant_shift_row' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/matmul/matrix_multiply_unit.sv(91): (vlog-13314) Defaulting port 'requant_zero_point_row' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/matmul/matrix_multiply_unit.sv(92): (vlog-13314) Defaulting port 'requant_use_dyadic_row' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# 
+# Top level modules:
+# 	matrix_multiply_unit
+# End time: 20:47:26 on Jun 03,2026, Elapsed time: 0:00:00
+# Errors: 0, Warnings: 32
+# vlog -sv ./rtl/top/processing_core.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:26 on Jun 03,2026
+# vlog -sv ./rtl/top/processing_core.sv 
+# ** Warning: ./rtl/top/processing_core.sv(98): (vlog-13314) Defaulting port 'fmib_wr_data' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/top/processing_core.sv(104): (vlog-13314) Defaulting port 'wt_wr_data' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/top/processing_core.sv(110): (vlog-13314) Defaulting port 'bias_wr_data' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/top/processing_core.sv(211): (vlog-13314) Defaulting port 'ctrl_residual_enable' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/top/processing_core.sv(212): (vlog-13314) Defaulting port 'ctrl_residual_a_multiplier' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/top/processing_core.sv(213): (vlog-13314) Defaulting port 'ctrl_residual_a_shift' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/top/processing_core.sv(214): (vlog-13314) Defaulting port 'ctrl_residual_a_zero_point' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/top/processing_core.sv(215): (vlog-13314) Defaulting port 'ctrl_residual_b_multiplier' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/top/processing_core.sv(216): (vlog-13314) Defaulting port 'ctrl_residual_b_shift' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/top/processing_core.sv(217): (vlog-13314) Defaulting port 'ctrl_residual_b_zero_point' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/top/processing_core.sv(218): (vlog-13314) Defaulting port 'ctrl_residual_out_zero_point' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# -- Compiling package processing_core_sv_unit
+# -- Importing package pc_datapath_pkg
+# -- Compiling module processing_core
+# ** Warning: ./rtl/top/processing_core.sv(98): (vlog-13314) Defaulting port 'fmib_wr_data' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/top/processing_core.sv(104): (vlog-13314) Defaulting port 'wt_wr_data' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/top/processing_core.sv(110): (vlog-13314) Defaulting port 'bias_wr_data' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/top/processing_core.sv(211): (vlog-13314) Defaulting port 'ctrl_residual_enable' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/top/processing_core.sv(212): (vlog-13314) Defaulting port 'ctrl_residual_a_multiplier' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/top/processing_core.sv(213): (vlog-13314) Defaulting port 'ctrl_residual_a_shift' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/top/processing_core.sv(214): (vlog-13314) Defaulting port 'ctrl_residual_a_zero_point' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/top/processing_core.sv(215): (vlog-13314) Defaulting port 'ctrl_residual_b_multiplier' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/top/processing_core.sv(216): (vlog-13314) Defaulting port 'ctrl_residual_b_shift' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/top/processing_core.sv(217): (vlog-13314) Defaulting port 'ctrl_residual_b_zero_point' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/top/processing_core.sv(218): (vlog-13314) Defaulting port 'ctrl_residual_out_zero_point' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# 
+# Top level modules:
+# 	processing_core
+# End time: 20:47:27 on Jun 03,2026, Elapsed time: 0:00:01
+# Errors: 0, Warnings: 22
+# vlog -sv ./rtl/top/via_top.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:27 on Jun 03,2026
+# vlog -sv ./rtl/top/via_top.sv 
+# -- Compiling module via_top
+# ** Warning: ./rtl/top/via_top.sv(105): (vlog-13314) Defaulting port 'cfg_residual_enable' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/top/via_top.sv(106): (vlog-13314) Defaulting port 'cfg_residual_a_multiplier' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/top/via_top.sv(107): (vlog-13314) Defaulting port 'cfg_residual_a_shift' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/top/via_top.sv(108): (vlog-13314) Defaulting port 'cfg_residual_a_zero_point' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/top/via_top.sv(109): (vlog-13314) Defaulting port 'cfg_residual_b_multiplier' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/top/via_top.sv(110): (vlog-13314) Defaulting port 'cfg_residual_b_shift' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/top/via_top.sv(111): (vlog-13314) Defaulting port 'cfg_residual_b_zero_point' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/top/via_top.sv(112): (vlog-13314) Defaulting port 'cfg_residual_out_zero_point' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/top/via_top.sv(130): (vlog-13314) Defaulting port 'fmib_wr_data' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/top/via_top.sv(135): (vlog-13314) Defaulting port 'wt_wr_data' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# ** Warning: ./rtl/top/via_top.sv(141): (vlog-13314) Defaulting port 'bias_wr_data' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# 
+# Top level modules:
+# 	via_top
+# End time: 20:47:27 on Jun 03,2026, Elapsed time: 0:00:00
+# Errors: 0, Warnings: 11
+# vlog -sv ./rtl/interface/interface_top.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:27 on Jun 03,2026
+# vlog -sv ./rtl/interface/interface_top.sv 
+# -- Compiling module interface_top
+# ** Warning: ./rtl/interface/interface_top.sv(201): (vlog-13314) Defaulting port 'ab_rd_data' kind to 'var' rather than 'wire' due to default compile option setting of -svinputport=relaxed.
+# 
+# Top level modules:
+# 	interface_top
+# End time: 20:47:28 on Jun 03,2026, Elapsed time: 0:00:01
+# Errors: 0, Warnings: 1
+# vlog -sv ./rtl/top/system_top.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:28 on Jun 03,2026
+# vlog -sv ./rtl/top/system_top.sv 
+# -- Compiling module system_top
+# 
+# Top level modules:
+# 	system_top
+# End time: 20:47:28 on Jun 03,2026, Elapsed time: 0:00:00
+# Errors: 0, Warnings: 0
+# 
+# vlog -sv ./tests/top/tb_full_swin_transformer.sv
+# QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
+# Start time: 20:47:28 on Jun 03,2026
+# vlog -sv ./tests/top/tb_full_swin_transformer.sv 
+# -- Compiling module system_top_stage_node
+# -- Compiling module tb_full_swin_transformer
+# 
+# Top level modules:
+# 	tb_full_swin_transformer
+# End time: 20:47:29 on Jun 03,2026, Elapsed time: 0:00:01
+# Errors: 0, Warnings: 0
+# 
+# set sim_args {}
+# for {set i 1} {$i <= $argc} {incr i} {
+# 	set arg [set $i]
+# 	if {[string match "+*" $arg]} {
+# 		lappend sim_args $arg
+# 	}
+# }
+# eval vsim -wlf vsim.wlf -voptargs=+acc work.tb_full_swin_transformer $sim_args
+# vsim -wlf vsim.wlf -voptargs="+acc" work.tb_full_swin_transformer 
+# Start time: 20:47:29 on Jun 03,2026
+# ** Note: (vsim-8009) Loading existing optimized design _opt7
+# //  Questa Sim-64
+# //  Version 2021.1 win64 Jan 19 2021
+# //
+# //  Copyright 1991-2021 Mentor Graphics Corporation
+# //  All Rights Reserved.
+# //
+# //  QuestaSim and its associated documentation contain trade
+# //  secrets and commercial or financial information that are the property of
+# //  Mentor Graphics Corporation and are privileged, confidential,
+# //  and exempt from disclosure under the Freedom of Information Act,
+# //  5 U.S.C. Section 552. Furthermore, this information
+# //  is prohibited from disclosure under the Trade Secrets Act,
+# //  18 U.S.C. Section 1905.
+# //
+# Loading sv_std.std
+# Loading work.tb_full_swin_transformer(fast)
+# Loading work.system_top_stage_node(fast)
+# Loading work.system_top(fast)
+# Loading work.control_register_file(fast)
+# Loading work.via_top(fast)
+# Loading work.controller_core_pkg(fast)
+# Loading work.controller_core(fast)
+# Loading work.controller_phase_fsm(fast)
+# Loading work.controller_phase_context(fast)
+# Loading work.controller_nl_tracker(fast)
+# Loading work.controller_stream_counter(fast)
+# Loading work.controller_phase_decode(fast)
+# Loading work.controller_dma_sequencer(fast)
+# Loading work.controller_dma_phase_requests(fast)
+# Loading work.controller_dma_weight_prefetch(fast)
+# Loading work.controller_dma_requant_prefetch(fast)
+# Loading work.controller_dma_request_arbiter(fast)
+# Loading work.controller_dma_xfer_fsm(fast)
+# Loading work.agu_core(fast)
+# Loading work.pc_datapath_pkg(fast)
+# Loading work.processing_core_sv_unit(fast)
+# Loading work.processing_core(fast)
+# Loading work.ln_param_buf(fast)
+# Loading work.requant_param_buf(fast)
+# Loading work.skewed_bram_dp(fast)
+# Loading work.pipo_bram_sp(fast)
+# Loading work.bias_active_cache(fast)
+# Loading work.systolic_input_selector(fast)
+# Loading work.matrix_multiply_unit_sv_unit(fast)
+# Loading work.matrix_multiply_unit(fast)
+# Loading work.systolic_array_driver(fast)
+# Loading work.systolic_array_controller(fast)
+# Loading work.systolic_array_core(fast)
+# Loading work.triangular_buffer(fast)
+# Loading work.shift_chain(fast)
+# Loading work.shift_chain(fast__1)
+# Loading work.shift_chain(fast__2)
+# Loading work.shift_chain(fast__3)
+# Loading work.shift_chain(fast__4)
+# Loading work.shift_chain(fast__5)
+# Loading work.shift_chain(fast__6)
+# Loading work.shift_chain(fast__7)
+# Loading work.triangular_buffer(fast__1)
+# Loading work.shift_chain(fast__8)
+# Loading work.shift_chain(fast__9)
+# Loading work.shift_chain(fast__10)
+# Loading work.shift_chain(fast__11)
+# Loading work.shift_chain(fast__12)
+# Loading work.shift_chain(fast__13)
+# Loading work.shift_chain(fast__14)
+# Loading work.shift_chain(fast__15)
+# Loading work.systolic_array_grid(fast)
+# Loading work.systolic_pe(fast)
+# Loading work.matmul_epilogue_pipeline(fast)
+# Loading work.two_way_adder(fast)
+# Loading work.requantizer_vector(fast)
+# Loading work.linearized_bram_dp(fast)
+# Loading work.non_linear_block_sv_unit(fast)
+# Loading work.non_linear_block(fast)
+# Loading work.relu_vector(fast)
+# Loading work.base_relu(fast)
+# Loading work.gelu_vector(fast)
+# Loading work.gelu_lut_based(fast)
+# Loading work.layer_norm(fast)
+# Loading work.isqrt_log_lut(fast)
+# Loading work.softmax_chunked_engine(fast)
+# Loading work.softmax_chunk_mask_stage(fast)
+# Loading work.attnmask_chunk(fast)
+# Loading work.softmax_scale_pipeline(fast)
+# Loading work.exp_lut(fast)
+# Loading work.sigma_lut(fast)
+# Loading work.activation_buffer_compact(fast)
+# Loading work.interface_top(fast)
+# Loading work.axilite_regs(fast)
+# Loading work.mem_controller(fast)
+# Loading work.memory_read_unit(fast)
+# Loading work.memory_write_unit(fast)
+# Loading work.buffer_subsystem(fast)
+# Loading work.dram_address_handler(fast)
+# run -all
+# ** Warning: (vsim-3534) [FOFIR] - Failed to open file "isqrt_log_rom.mem" for reading.
+# No such file or directory. (errno = ENOENT)    : ./rtl/layer_norm/isqrt_log_lut.sv(56)
+#    Time: 0 ps  Iteration: 0  Instance: /tb_full_swin_transformer/u_dut/dut/u_via_top/u_processing_core/u_nl_block/u_ln/u_isqrt_log_lut
+# ** Warning: (vsim-3534) [FOFIR] - Failed to open file "exp_lut.mem" for reading.
+# No such file or directory. (errno = ENOENT)    : ./rtl/softmax/lut_based/exp_lut.sv(46)
+#    Time: 0 ps  Iteration: 0  Instance: /tb_full_swin_transformer/u_dut/dut/u_via_top/u_processing_core/u_nl_block/u_softmax_engine/u_exp_lut
+# ** Warning: (vsim-3534) [FOFIR] - Failed to open file "sigma_lut.mem" for reading.
+# No such file or directory. (errno = ENOENT)    : ./rtl/softmax/lut_based/sigma_lut.sv(50)
+#    Time: 0 ps  Iteration: 0  Instance: /tb_full_swin_transformer/u_dut/dut/u_via_top/u_processing_core/u_nl_block/u_softmax_engine/u_sigma_lut
+# [TB] tb_full_swin_transformer: full-system test start
+# [TB] Loading full-system vectors from software_verifications/top/full_swin_vectors
+# [TB] Start point: stage=0 block=0 window=0
+# [TB] Deployable host-feed mode: enabled
+# [TB] >>> Stage 0 Block 0: H=56 C=96 Cmlp=384 heads=3 shift=0
+# [TB] Loading shared block vectors from software_verifications/top/full_swin_vectors/s0_b0
+# [TB] Packed WT Q    : 1152 beats at 0x00100000
+# [TB] Packed WT K    : 1152 beats at 0x00200000
+# [TB] Packed WT V    : 1152 beats at 0x00300000
+# [TB] Packed WT PROJ : 1152 beats at 0x00400000
+# [TB] Packed WT MLP1 : 4608 beats at 0x00500000
+# [TB] Packed WT MLP2 : 4608 beats at 0x00800000
+# [TB] Packed BIAS Q    : 48 beats at 0x00b00000
+# [TB] Packed BIAS K    : 48 beats at 0x00b10000
+# [TB] Packed BIAS V    : 48 beats at 0x00b20000
+# [TB] Packed BIAS PROJ : 48 beats at 0x00b30000
+# [TB] Packed BIAS MLP1 : 192 beats at 0x00b40000
+# [TB] Packed BIAS MLP2 : 48 beats at 0x00b50000
+# [TB] Packed LN NORM1: 36 beats at 0x00bc0000
+# [TB] Packed LN NORM2: 36 beats at 0x00bd0000
+# [TB] Packed GELU LUT: stage=0 beats=8 addr=0x00c30000 from software_verifications/top/full_swin_vectors/s0_b0/gelu_lut.mem
+# [TB] Packed REQUANT stage=0 phase=0: 0 beats at 0x00be0000
+# [TB] Packed REQUANT stage=0 phase=1: 84 beats at 0x00be5400
+# [TB] Packed REQUANT stage=0 phase=2: 84 beats at 0x00bea800
+# [TB] Packed REQUANT stage=0 phase=3: 84 beats at 0x00befc00
+# [TB] Packed REQUANT stage=0 phase=4: 49 beats at 0x00bf5000
+# [TB] Packed REQUANT stage=0 phase=5: 0 beats at 0x00bfa400
+# [TB] Packed REQUANT stage=0 phase=6: 28 beats at 0x00bff800
+# [TB] Packed REQUANT stage=0 phase=7: 84 beats at 0x00c04c00
+# [TB] Packed REQUANT stage=0 phase=8: 0 beats at 0x00c0a000
+# [TB] Packed REQUANT stage=0 phase=9: 336 beats at 0x00c0f400
+# [TB] Packed REQUANT stage=0 phase=10: 0 beats at 0x00c14800
+# [TB] Packed REQUANT stage=0 phase=11: 84 beats at 0x00c19c00
+# [TB] Packed REQUANT stage=0 phase=12: 0 beats at 0x00c1f000
+# [TB] Packed REQUANT stage=0 phase=13: 0 beats at 0x00c24400
+# [TB] Packed REQUANT stage=0 phase=14: 0 beats at 0x00c29800
+# [TB] Packed REQUANT stage=0 phase=15: 0 beats at 0x00c2ec00
+# [TB] Host loaded activation seed from software_verifications/top/full_swin_vectors/s0_b0/global_input.mem (301056 elems)
+# [TB] Packed BIAS RPB  : 4116 beats at 0x00b60000
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w000
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w0: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w001
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w1: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w002
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w2: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w003
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w3: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w004
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w4: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w005
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w5: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w006
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w6: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w007
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w7: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w008
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w8: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w009
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w9: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w010
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w10: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w011
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w11: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w012
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w12: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w013
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w13: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w014
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w14: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w015
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w15: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w016
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w16: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w017
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w17: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w018
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w18: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w019
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w19: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w020
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w20: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w021
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w21: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w022
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w22: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w023
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w23: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w024
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w24: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w025
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w25: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w026
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w26: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w027
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w27: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w028
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w28: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w029
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w29: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w030
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w30: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w031
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w31: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w032
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w32: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w033
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w33: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w034
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w34: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w035
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w35: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w036
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w36: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w037
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w37: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w038
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w38: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w039
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w39: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w040
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w40: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w041
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w41: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w042
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w42: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w043
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w43: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w044
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w44: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w045
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w45: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w046
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w46: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w047
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w47: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w048
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w48: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w049
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w49: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w050
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w50: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w051
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w51: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w052
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w52: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w053
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w53: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w054
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w54: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w055
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w55: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w056
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w56: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w057
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w57: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w058
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w58: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w059
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w59: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w060
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w60: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w061
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w61: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w062
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w62: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b0/w063
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b0 w63: PASS
+# [TB] INPUT_GLOBAL compare s0 b0: mismatches=0 visit_errors=0
+# [TB] OUTPUT_GLOBAL compare s0 b0: mismatches=0 visit_errors=0
+# [TB] Host committed RTL block output as next activation tensor (301056 elems)
+# [TB] >>> Stage 0 Block 1: H=56 C=96 Cmlp=384 heads=3 shift=3
+# [TB] Loading shared block vectors from software_verifications/top/full_swin_vectors/s0_b1
+# [TB] Packed WT Q    : 1152 beats at 0x00100000
+# [TB] Packed WT K    : 1152 beats at 0x00200000
+# [TB] Packed WT V    : 1152 beats at 0x00300000
+# [TB] Packed WT PROJ : 1152 beats at 0x00400000
+# [TB] Packed WT MLP1 : 4608 beats at 0x00500000
+# [TB] Packed WT MLP2 : 4608 beats at 0x00800000
+# [TB] Packed BIAS Q    : 48 beats at 0x00b00000
+# [TB] Packed BIAS K    : 48 beats at 0x00b10000
+# [TB] Packed BIAS V    : 48 beats at 0x00b20000
+# [TB] Packed BIAS PROJ : 48 beats at 0x00b30000
+# [TB] Packed BIAS MLP1 : 192 beats at 0x00b40000
+# [TB] Packed BIAS MLP2 : 48 beats at 0x00b50000
+# [TB] Packed LN NORM1: 36 beats at 0x00bc0000
+# [TB] Packed LN NORM2: 36 beats at 0x00bd0000
+# [TB] Packed GELU LUT: stage=0 beats=8 addr=0x00c30000 from software_verifications/top/full_swin_vectors/s0_b1/gelu_lut.mem
+# [TB] Packed REQUANT stage=0 phase=0: 0 beats at 0x00be0000
+# [TB] Packed REQUANT stage=0 phase=1: 84 beats at 0x00be5400
+# [TB] Packed REQUANT stage=0 phase=2: 84 beats at 0x00bea800
+# [TB] Packed REQUANT stage=0 phase=3: 84 beats at 0x00befc00
+# [TB] Packed REQUANT stage=0 phase=4: 49 beats at 0x00bf5000
+# [TB] Packed REQUANT stage=0 phase=5: 0 beats at 0x00bfa400
+# [TB] Packed REQUANT stage=0 phase=6: 28 beats at 0x00bff800
+# [TB] Packed REQUANT stage=0 phase=7: 84 beats at 0x00c04c00
+# [TB] Packed REQUANT stage=0 phase=8: 0 beats at 0x00c0a000
+# [TB] Packed REQUANT stage=0 phase=9: 336 beats at 0x00c0f400
+# [TB] Packed REQUANT stage=0 phase=10: 0 beats at 0x00c14800
+# [TB] Packed REQUANT stage=0 phase=11: 84 beats at 0x00c19c00
+# [TB] Packed REQUANT stage=0 phase=12: 0 beats at 0x00c1f000
+# [TB] Packed REQUANT stage=0 phase=13: 0 beats at 0x00c24400
+# [TB] Packed REQUANT stage=0 phase=14: 0 beats at 0x00c29800
+# [TB] Packed REQUANT stage=0 phase=15: 0 beats at 0x00c2ec00
+# [TB] Packed BIAS RPB  : 4116 beats at 0x00b60000
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w000
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w0: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w001
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w1: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w002
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w2: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w003
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w3: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w004
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w4: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w005
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w5: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w006
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w6: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w007
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w7: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w008
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w8: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w009
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w9: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w010
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w10: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w011
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w11: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w012
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w12: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w013
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w13: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w014
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w14: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w015
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w15: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w016
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w16: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w017
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w17: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w018
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w18: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w019
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w19: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w020
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w20: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w021
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w21: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w022
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w22: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w023
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w23: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w024
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w24: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w025
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w25: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w026
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w26: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w027
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w27: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w028
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w28: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w029
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w29: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w030
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w30: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w031
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w31: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w032
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w32: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w033
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w33: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w034
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w34: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w035
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w35: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w036
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w36: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w037
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w37: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w038
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w38: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w039
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w39: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w040
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w40: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w041
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w41: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w042
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w42: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w043
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w43: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w044
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w44: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w045
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w45: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w046
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w46: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w047
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w47: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w048
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w48: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w049
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w49: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w050
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w50: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w051
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w51: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w052
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w52: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w053
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w53: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w054
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w54: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w055
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w55: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w056
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w56: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w057
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w57: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w058
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w58: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w059
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w59: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w060
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w60: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w061
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w61: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w062
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w62: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s0_b1/w063
+# [TB] Packed FMIB: 672 beats at 0x00c40000
+# [TB] Window compare s0 b1 w63: PASS
+# [TB] INPUT_GLOBAL compare s0 b1: mismatches=0 visit_errors=0
+# [TB] OUTPUT_GLOBAL compare s0 b1: mismatches=0 visit_errors=0
+# [TB] Host committed RTL block output as next activation tensor (301056 elems)
+# [TB] Stage 0 complete. Host transition to stage 1 uses the exported patch-merge tensor for s1_b0/global_input.mem.
+# [TB] >>> Stage 1 Block 0: H=28 C=192 Cmlp=768 heads=6 shift=0
+# [TB] Loading shared block vectors from software_verifications/top/full_swin_vectors/s1_b0
+# [TB] Packed WT Q    : 4608 beats at 0x00100000
+# [TB] Packed WT K    : 4608 beats at 0x00200000
+# [TB] Packed WT V    : 4608 beats at 0x00300000
+# [TB] Packed WT PROJ : 4608 beats at 0x00400000
+# [TB] Packed WT MLP1 : 18432 beats at 0x00500000
+# [TB] Packed WT MLP2 : 18432 beats at 0x00800000
+# [TB] Packed BIAS Q    : 96 beats at 0x00b00000
+# [TB] Packed BIAS K    : 96 beats at 0x00b10000
+# [TB] Packed BIAS V    : 96 beats at 0x00b20000
+# [TB] Packed BIAS PROJ : 96 beats at 0x00b30000
+# [TB] Packed BIAS MLP1 : 384 beats at 0x00b40000
+# [TB] Packed BIAS MLP2 : 96 beats at 0x00b50000
+# [TB] Packed LN NORM1: 72 beats at 0x00bc0000
+# [TB] Packed LN NORM2: 72 beats at 0x00bd0000
+# [TB] Packed GELU LUT: stage=1 beats=8 addr=0x00c30000 from software_verifications/top/full_swin_vectors/s1_b0/gelu_lut.mem
+# [TB] Packed REQUANT stage=1 phase=0: 0 beats at 0x00be0000
+# [TB] Packed REQUANT stage=1 phase=1: 168 beats at 0x00be5400
+# [TB] Packed REQUANT stage=1 phase=2: 168 beats at 0x00bea800
+# [TB] Packed REQUANT stage=1 phase=3: 168 beats at 0x00befc00
+# [TB] Packed REQUANT stage=1 phase=4: 49 beats at 0x00bf5000
+# [TB] Packed REQUANT stage=1 phase=5: 0 beats at 0x00bfa400
+# [TB] Packed REQUANT stage=1 phase=6: 28 beats at 0x00bff800
+# [TB] Packed REQUANT stage=1 phase=7: 168 beats at 0x00c04c00
+# [TB] Packed REQUANT stage=1 phase=8: 0 beats at 0x00c0a000
+# [TB] Packed REQUANT stage=1 phase=9: 672 beats at 0x00c0f400
+# [TB] Packed REQUANT stage=1 phase=10: 0 beats at 0x00c14800
+# [TB] Packed REQUANT stage=1 phase=11: 168 beats at 0x00c19c00
+# [TB] Packed REQUANT stage=1 phase=12: 0 beats at 0x00c1f000
+# [TB] Packed REQUANT stage=1 phase=13: 0 beats at 0x00c24400
+# [TB] Packed REQUANT stage=1 phase=14: 0 beats at 0x00c29800
+# [TB] Packed REQUANT stage=1 phase=15: 0 beats at 0x00c2ec00
+# [TB] Host loaded activation seed from software_verifications/top/full_swin_vectors/s1_b0/global_input.mem (150528 elems)
+# [TB] Packed BIAS RPB  : 8232 beats at 0x00b60000
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s1_b0/w000
+# [TB] Packed FMIB: 1344 beats at 0x00c40000
+# [TB] Window compare s1 b0 w0: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s1_b0/w001
+# [TB] Packed FMIB: 1344 beats at 0x00c40000
+# [TB] Window compare s1 b0 w1: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s1_b0/w002
+# [TB] Packed FMIB: 1344 beats at 0x00c40000
+# [TB] Window compare s1 b0 w2: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s1_b0/w003
+# [TB] Packed FMIB: 1344 beats at 0x00c40000
+# [TB] Window compare s1 b0 w3: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s1_b0/w004
+# [TB] Packed FMIB: 1344 beats at 0x00c40000
+# [TB] Window compare s1 b0 w4: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s1_b0/w005
+# [TB] Packed FMIB: 1344 beats at 0x00c40000
+# [TB] Window compare s1 b0 w5: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s1_b0/w006
+# [TB] Packed FMIB: 1344 beats at 0x00c40000
+# [TB] Window compare s1 b0 w6: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s1_b0/w007
+# [TB] Packed FMIB: 1344 beats at 0x00c40000
+# [TB] Window compare s1 b0 w7: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s1_b0/w008
+# [TB] Packed FMIB: 1344 beats at 0x00c40000
+# [TB] Window compare s1 b0 w8: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s1_b0/w009
+# [TB] Packed FMIB: 1344 beats at 0x00c40000
+# [TB] Window compare s1 b0 w9: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s1_b0/w010
+# [TB] Packed FMIB: 1344 beats at 0x00c40000
+# [TB] Window compare s1 b0 w10: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s1_b0/w011
+# [TB] Packed FMIB: 1344 beats at 0x00c40000
+# [TB] Window compare s1 b0 w11: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s1_b0/w012
+# [TB] Packed FMIB: 1344 beats at 0x00c40000
+# [TB] Window compare s1 b0 w12: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s1_b0/w013
+# [TB] Packed FMIB: 1344 beats at 0x00c40000
+# [TB] Window compare s1 b0 w13: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s1_b0/w014
+# [TB] Packed FMIB: 1344 beats at 0x00c40000
+# [TB] Window compare s1 b0 w14: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s1_b0/w015
+# [TB] Packed FMIB: 1344 beats at 0x00c40000
+# [TB] Window compare s1 b0 w15: PASS
+# [TB] INPUT_GLOBAL compare s1 b0: mismatches=0 visit_errors=0
+# [TB] OUTPUT_GLOBAL compare s1 b0: mismatches=0 visit_errors=0
+# [TB] Host committed RTL block output as next activation tensor (150528 elems)
+# [TB] >>> Stage 1 Block 1: H=28 C=192 Cmlp=768 heads=6 shift=3
+# [TB] Loading shared block vectors from software_verifications/top/full_swin_vectors/s1_b1
+# [TB] Packed WT Q    : 4608 beats at 0x00100000
+# [TB] Packed WT K    : 4608 beats at 0x00200000
+# [TB] Packed WT V    : 4608 beats at 0x00300000
+# [TB] Packed WT PROJ : 4608 beats at 0x00400000
+# [TB] Packed WT MLP1 : 18432 beats at 0x00500000
+# [TB] Packed WT MLP2 : 18432 beats at 0x00800000
+# [TB] Packed BIAS Q    : 96 beats at 0x00b00000
+# [TB] Packed BIAS K    : 96 beats at 0x00b10000
+# [TB] Packed BIAS V    : 96 beats at 0x00b20000
+# [TB] Packed BIAS PROJ : 96 beats at 0x00b30000
+# [TB] Packed BIAS MLP1 : 384 beats at 0x00b40000
+# [TB] Packed BIAS MLP2 : 96 beats at 0x00b50000
+# [TB] Packed LN NORM1: 72 beats at 0x00bc0000
+# [TB] Packed LN NORM2: 72 beats at 0x00bd0000
+# [TB] Packed GELU LUT: stage=1 beats=8 addr=0x00c30000 from software_verifications/top/full_swin_vectors/s1_b1/gelu_lut.mem
+# [TB] Packed REQUANT stage=1 phase=0: 0 beats at 0x00be0000
+# [TB] Packed REQUANT stage=1 phase=1: 168 beats at 0x00be5400
+# [TB] Packed REQUANT stage=1 phase=2: 168 beats at 0x00bea800
+# [TB] Packed REQUANT stage=1 phase=3: 168 beats at 0x00befc00
+# [TB] Packed REQUANT stage=1 phase=4: 49 beats at 0x00bf5000
+# [TB] Packed REQUANT stage=1 phase=5: 0 beats at 0x00bfa400
+# [TB] Packed REQUANT stage=1 phase=6: 28 beats at 0x00bff800
+# [TB] Packed REQUANT stage=1 phase=7: 168 beats at 0x00c04c00
+# [TB] Packed REQUANT stage=1 phase=8: 0 beats at 0x00c0a000
+# [TB] Packed REQUANT stage=1 phase=9: 672 beats at 0x00c0f400
+# [TB] Packed REQUANT stage=1 phase=10: 0 beats at 0x00c14800
+# [TB] Packed REQUANT stage=1 phase=11: 168 beats at 0x00c19c00
+# [TB] Packed REQUANT stage=1 phase=12: 0 beats at 0x00c1f000
+# [TB] Packed REQUANT stage=1 phase=13: 0 beats at 0x00c24400
+# [TB] Packed REQUANT stage=1 phase=14: 0 beats at 0x00c29800
+# [TB] Packed REQUANT stage=1 phase=15: 0 beats at 0x00c2ec00
+# [TB] Packed BIAS RPB  : 8232 beats at 0x00b60000
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s1_b1/w000
+# [TB] Packed FMIB: 1344 beats at 0x00c40000
+# [TB] Window compare s1 b1 w0: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s1_b1/w001
+# [TB] Packed FMIB: 1344 beats at 0x00c40000
+# [TB] Window compare s1 b1 w1: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s1_b1/w002
+# [TB] Packed FMIB: 1344 beats at 0x00c40000
+# [TB] Window compare s1 b1 w2: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s1_b1/w003
+# [TB] Packed FMIB: 1344 beats at 0x00c40000
+# [TB] Window compare s1 b1 w3: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s1_b1/w004
+# [TB] Packed FMIB: 1344 beats at 0x00c40000
+# [TB] Window compare s1 b1 w4: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s1_b1/w005
+# [TB] Packed FMIB: 1344 beats at 0x00c40000
+# [TB] Window compare s1 b1 w5: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s1_b1/w006
+# [TB] Packed FMIB: 1344 beats at 0x00c40000
+# [TB] Window compare s1 b1 w6: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s1_b1/w007
+# [TB] Packed FMIB: 1344 beats at 0x00c40000
+# [TB] Window compare s1 b1 w7: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s1_b1/w008
+# [TB] Packed FMIB: 1344 beats at 0x00c40000
+# [TB] Window compare s1 b1 w8: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s1_b1/w009
+# [TB] Packed FMIB: 1344 beats at 0x00c40000
+# [TB] Window compare s1 b1 w9: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s1_b1/w010
+# [TB] Packed FMIB: 1344 beats at 0x00c40000
+# [TB] Window compare s1 b1 w10: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s1_b1/w011
+# [TB] Packed FMIB: 1344 beats at 0x00c40000
+# [TB] Window compare s1 b1 w11: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s1_b1/w012
+# [TB] Packed FMIB: 1344 beats at 0x00c40000
+# [TB] Window compare s1 b1 w12: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s1_b1/w013
+# [TB] Packed FMIB: 1344 beats at 0x00c40000
+# [TB] Window compare s1 b1 w13: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s1_b1/w014
+# [TB] Packed FMIB: 1344 beats at 0x00c40000
+# [TB] Window compare s1 b1 w14: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s1_b1/w015
+# [TB] Packed FMIB: 1344 beats at 0x00c40000
+# [TB] Window compare s1 b1 w15: PASS
+# [TB] INPUT_GLOBAL compare s1 b1: mismatches=0 visit_errors=0
+# [TB] OUTPUT_GLOBAL compare s1 b1: mismatches=0 visit_errors=0
+# [TB] Host committed RTL block output as next activation tensor (150528 elems)
+# [TB] Stage 1 complete. Host transition to stage 2 uses the exported patch-merge tensor for s2_b0/global_input.mem.
+# [TB] >>> Stage 2 Block 0: H=14 C=384 Cmlp=1536 heads=12 shift=0
+# [TB] Loading shared block vectors from software_verifications/top/full_swin_vectors/s2_b0
+# [TB] Packed WT Q    : 18432 beats at 0x00100000
+# [TB] Packed WT K    : 18432 beats at 0x00200000
+# [TB] Packed WT V    : 18432 beats at 0x00300000
+# [TB] Packed WT PROJ : 18432 beats at 0x00400000
+# [TB] Packed WT MLP1 : 73728 beats at 0x00500000
+# [TB] Packed WT MLP2 : 73728 beats at 0x00800000
+# [TB] Packed BIAS Q    : 192 beats at 0x00b00000
+# [TB] Packed BIAS K    : 192 beats at 0x00b10000
+# [TB] Packed BIAS V    : 192 beats at 0x00b20000
+# [TB] Packed BIAS PROJ : 192 beats at 0x00b30000
+# [TB] Packed BIAS MLP1 : 768 beats at 0x00b40000
+# [TB] Packed BIAS MLP2 : 192 beats at 0x00b50000
+# [TB] Packed LN NORM1: 144 beats at 0x00bc0000
+# [TB] Packed LN NORM2: 144 beats at 0x00bd0000
+# [TB] Packed GELU LUT: stage=2 beats=8 addr=0x00c30000 from software_verifications/top/full_swin_vectors/s2_b0/gelu_lut.mem
+# [TB] Packed REQUANT stage=2 phase=0: 0 beats at 0x00be0000
+# [TB] Packed REQUANT stage=2 phase=1: 336 beats at 0x00be5400
+# [TB] Packed REQUANT stage=2 phase=2: 336 beats at 0x00bea800
+# [TB] Packed REQUANT stage=2 phase=3: 336 beats at 0x00befc00
+# [TB] Packed REQUANT stage=2 phase=4: 49 beats at 0x00bf5000
+# [TB] Packed REQUANT stage=2 phase=5: 0 beats at 0x00bfa400
+# [TB] Packed REQUANT stage=2 phase=6: 28 beats at 0x00bff800
+# [TB] Packed REQUANT stage=2 phase=7: 336 beats at 0x00c04c00
+# [TB] Packed REQUANT stage=2 phase=8: 0 beats at 0x00c0a000
+# [TB] Packed REQUANT stage=2 phase=9: 1344 beats at 0x00c0f400
+# [TB] Packed REQUANT stage=2 phase=10: 0 beats at 0x00c14800
+# [TB] Packed REQUANT stage=2 phase=11: 336 beats at 0x00c19c00
+# [TB] Packed REQUANT stage=2 phase=12: 0 beats at 0x00c1f000
+# [TB] Packed REQUANT stage=2 phase=13: 0 beats at 0x00c24400
+# [TB] Packed REQUANT stage=2 phase=14: 0 beats at 0x00c29800
+# [TB] Packed REQUANT stage=2 phase=15: 0 beats at 0x00c2ec00
+# [TB] Host loaded activation seed from software_verifications/top/full_swin_vectors/s2_b0/global_input.mem (75264 elems)
+# [TB] Packed BIAS RPB  : 16464 beats at 0x00b60000
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s2_b0/w000
+# [TB] Packed FMIB: 2688 beats at 0x00c40000
+# [TB] Window compare s2 b0 w0: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s2_b0/w001
+# [TB] Packed FMIB: 2688 beats at 0x00c40000
+# [TB] Window compare s2 b0 w1: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s2_b0/w002
+# [TB] Packed FMIB: 2688 beats at 0x00c40000
+# [TB] Window compare s2 b0 w2: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s2_b0/w003
+# [TB] Packed FMIB: 2688 beats at 0x00c40000
+# [TB] Window compare s2 b0 w3: PASS
+# [TB] INPUT_GLOBAL compare s2 b0: mismatches=0 visit_errors=0
+# [TB] OUTPUT_GLOBAL compare s2 b0: mismatches=0 visit_errors=0
+# [TB] Host committed RTL block output as next activation tensor (75264 elems)
+# [TB] >>> Stage 2 Block 1: H=14 C=384 Cmlp=1536 heads=12 shift=3
+# [TB] Loading shared block vectors from software_verifications/top/full_swin_vectors/s2_b1
+# [TB] Packed WT Q    : 18432 beats at 0x00100000
+# [TB] Packed WT K    : 18432 beats at 0x00200000
+# [TB] Packed WT V    : 18432 beats at 0x00300000
+# [TB] Packed WT PROJ : 18432 beats at 0x00400000
+# [TB] Packed WT MLP1 : 73728 beats at 0x00500000
+# [TB] Packed WT MLP2 : 73728 beats at 0x00800000
+# [TB] Packed BIAS Q    : 192 beats at 0x00b00000
+# [TB] Packed BIAS K    : 192 beats at 0x00b10000
+# [TB] Packed BIAS V    : 192 beats at 0x00b20000
+# [TB] Packed BIAS PROJ : 192 beats at 0x00b30000
+# [TB] Packed BIAS MLP1 : 768 beats at 0x00b40000
+# [TB] Packed BIAS MLP2 : 192 beats at 0x00b50000
+# [TB] Packed LN NORM1: 144 beats at 0x00bc0000
+# [TB] Packed LN NORM2: 144 beats at 0x00bd0000
+# [TB] Packed GELU LUT: stage=2 beats=8 addr=0x00c30000 from software_verifications/top/full_swin_vectors/s2_b1/gelu_lut.mem
+# [TB] Packed REQUANT stage=2 phase=0: 0 beats at 0x00be0000
+# [TB] Packed REQUANT stage=2 phase=1: 336 beats at 0x00be5400
+# [TB] Packed REQUANT stage=2 phase=2: 336 beats at 0x00bea800
+# [TB] Packed REQUANT stage=2 phase=3: 336 beats at 0x00befc00
+# [TB] Packed REQUANT stage=2 phase=4: 49 beats at 0x00bf5000
+# [TB] Packed REQUANT stage=2 phase=5: 0 beats at 0x00bfa400
+# [TB] Packed REQUANT stage=2 phase=6: 28 beats at 0x00bff800
+# [TB] Packed REQUANT stage=2 phase=7: 336 beats at 0x00c04c00
+# [TB] Packed REQUANT stage=2 phase=8: 0 beats at 0x00c0a000
+# [TB] Packed REQUANT stage=2 phase=9: 1344 beats at 0x00c0f400
+# [TB] Packed REQUANT stage=2 phase=10: 0 beats at 0x00c14800
+# [TB] Packed REQUANT stage=2 phase=11: 336 beats at 0x00c19c00
+# [TB] Packed REQUANT stage=2 phase=12: 0 beats at 0x00c1f000
+# [TB] Packed REQUANT stage=2 phase=13: 0 beats at 0x00c24400
+# [TB] Packed REQUANT stage=2 phase=14: 0 beats at 0x00c29800
+# [TB] Packed REQUANT stage=2 phase=15: 0 beats at 0x00c2ec00
+# [TB] Packed BIAS RPB  : 16464 beats at 0x00b60000
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s2_b1/w000
+# [TB] Packed FMIB: 2688 beats at 0x00c40000
+# [TB] Window compare s2 b1 w0: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s2_b1/w001
+# [TB] Packed FMIB: 2688 beats at 0x00c40000
+# [TB] Window compare s2 b1 w1: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s2_b1/w002
+# [TB] Packed FMIB: 2688 beats at 0x00c40000
+# [TB] Window compare s2 b1 w2: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s2_b1/w003
+# [TB] Packed FMIB: 2688 beats at 0x00c40000
+# [TB] Window compare s2 b1 w3: PASS
+# [TB] INPUT_GLOBAL compare s2 b1: mismatches=0 visit_errors=0
+# [TB] OUTPUT_GLOBAL compare s2 b1: mismatches=0 visit_errors=0
+# [TB] Host committed RTL block output as next activation tensor (75264 elems)
+# [TB] >>> Stage 2 Block 2: H=14 C=384 Cmlp=1536 heads=12 shift=0
+# [TB] Loading shared block vectors from software_verifications/top/full_swin_vectors/s2_b2
+# [TB] Packed WT Q    : 18432 beats at 0x00100000
+# [TB] Packed WT K    : 18432 beats at 0x00200000
+# [TB] Packed WT V    : 18432 beats at 0x00300000
+# [TB] Packed WT PROJ : 18432 beats at 0x00400000
+# [TB] Packed WT MLP1 : 73728 beats at 0x00500000
+# [TB] Packed WT MLP2 : 73728 beats at 0x00800000
+# [TB] Packed BIAS Q    : 192 beats at 0x00b00000
+# [TB] Packed BIAS K    : 192 beats at 0x00b10000
+# [TB] Packed BIAS V    : 192 beats at 0x00b20000
+# [TB] Packed BIAS PROJ : 192 beats at 0x00b30000
+# [TB] Packed BIAS MLP1 : 768 beats at 0x00b40000
+# [TB] Packed BIAS MLP2 : 192 beats at 0x00b50000
+# [TB] Packed LN NORM1: 144 beats at 0x00bc0000
+# [TB] Packed LN NORM2: 144 beats at 0x00bd0000
+# [TB] Packed GELU LUT: stage=2 beats=8 addr=0x00c30000 from software_verifications/top/full_swin_vectors/s2_b2/gelu_lut.mem
+# [TB] Packed REQUANT stage=2 phase=0: 0 beats at 0x00be0000
+# [TB] Packed REQUANT stage=2 phase=1: 336 beats at 0x00be5400
+# [TB] Packed REQUANT stage=2 phase=2: 336 beats at 0x00bea800
+# [TB] Packed REQUANT stage=2 phase=3: 336 beats at 0x00befc00
+# [TB] Packed REQUANT stage=2 phase=4: 49 beats at 0x00bf5000
+# [TB] Packed REQUANT stage=2 phase=5: 0 beats at 0x00bfa400
+# [TB] Packed REQUANT stage=2 phase=6: 28 beats at 0x00bff800
+# [TB] Packed REQUANT stage=2 phase=7: 336 beats at 0x00c04c00
+# [TB] Packed REQUANT stage=2 phase=8: 0 beats at 0x00c0a000
+# [TB] Packed REQUANT stage=2 phase=9: 1344 beats at 0x00c0f400
+# [TB] Packed REQUANT stage=2 phase=10: 0 beats at 0x00c14800
+# [TB] Packed REQUANT stage=2 phase=11: 336 beats at 0x00c19c00
+# [TB] Packed REQUANT stage=2 phase=12: 0 beats at 0x00c1f000
+# [TB] Packed REQUANT stage=2 phase=13: 0 beats at 0x00c24400
+# [TB] Packed REQUANT stage=2 phase=14: 0 beats at 0x00c29800
+# [TB] Packed REQUANT stage=2 phase=15: 0 beats at 0x00c2ec00
+# [TB] Packed BIAS RPB  : 16464 beats at 0x00b60000
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s2_b2/w000
+# [TB] Packed FMIB: 2688 beats at 0x00c40000
+# [TB] Window compare s2 b2 w0: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s2_b2/w001
+# [TB] Packed FMIB: 2688 beats at 0x00c40000
+# [TB] Window compare s2 b2 w1: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s2_b2/w002
+# [TB] Packed FMIB: 2688 beats at 0x00c40000
+# [TB] Window compare s2 b2 w2: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s2_b2/w003
+# [TB] Packed FMIB: 2688 beats at 0x00c40000
+# [TB] Window compare s2 b2 w3: PASS
+# [TB] INPUT_GLOBAL compare s2 b2: mismatches=0 visit_errors=0
+# [TB] OUTPUT_GLOBAL compare s2 b2: mismatches=0 visit_errors=0
+# [TB] Host committed RTL block output as next activation tensor (75264 elems)
+# [TB] >>> Stage 2 Block 3: H=14 C=384 Cmlp=1536 heads=12 shift=3
+# [TB] Loading shared block vectors from software_verifications/top/full_swin_vectors/s2_b3
+# [TB] Packed WT Q    : 18432 beats at 0x00100000
+# [TB] Packed WT K    : 18432 beats at 0x00200000
+# [TB] Packed WT V    : 18432 beats at 0x00300000
+# [TB] Packed WT PROJ : 18432 beats at 0x00400000
+# [TB] Packed WT MLP1 : 73728 beats at 0x00500000
+# [TB] Packed WT MLP2 : 73728 beats at 0x00800000
+# [TB] Packed BIAS Q    : 192 beats at 0x00b00000
+# [TB] Packed BIAS K    : 192 beats at 0x00b10000
+# [TB] Packed BIAS V    : 192 beats at 0x00b20000
+# [TB] Packed BIAS PROJ : 192 beats at 0x00b30000
+# [TB] Packed BIAS MLP1 : 768 beats at 0x00b40000
+# [TB] Packed BIAS MLP2 : 192 beats at 0x00b50000
+# [TB] Packed LN NORM1: 144 beats at 0x00bc0000
+# [TB] Packed LN NORM2: 144 beats at 0x00bd0000
+# [TB] Packed GELU LUT: stage=2 beats=8 addr=0x00c30000 from software_verifications/top/full_swin_vectors/s2_b3/gelu_lut.mem
+# [TB] Packed REQUANT stage=2 phase=0: 0 beats at 0x00be0000
+# [TB] Packed REQUANT stage=2 phase=1: 336 beats at 0x00be5400
+# [TB] Packed REQUANT stage=2 phase=2: 336 beats at 0x00bea800
+# [TB] Packed REQUANT stage=2 phase=3: 336 beats at 0x00befc00
+# [TB] Packed REQUANT stage=2 phase=4: 49 beats at 0x00bf5000
+# [TB] Packed REQUANT stage=2 phase=5: 0 beats at 0x00bfa400
+# [TB] Packed REQUANT stage=2 phase=6: 28 beats at 0x00bff800
+# [TB] Packed REQUANT stage=2 phase=7: 336 beats at 0x00c04c00
+# [TB] Packed REQUANT stage=2 phase=8: 0 beats at 0x00c0a000
+# [TB] Packed REQUANT stage=2 phase=9: 1344 beats at 0x00c0f400
+# [TB] Packed REQUANT stage=2 phase=10: 0 beats at 0x00c14800
+# [TB] Packed REQUANT stage=2 phase=11: 336 beats at 0x00c19c00
+# [TB] Packed REQUANT stage=2 phase=12: 0 beats at 0x00c1f000
+# [TB] Packed REQUANT stage=2 phase=13: 0 beats at 0x00c24400
+# [TB] Packed REQUANT stage=2 phase=14: 0 beats at 0x00c29800
+# [TB] Packed REQUANT stage=2 phase=15: 0 beats at 0x00c2ec00
+# [TB] Packed BIAS RPB  : 16464 beats at 0x00b60000
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s2_b3/w000
+# [TB] Packed FMIB: 2688 beats at 0x00c40000
+# [TB] Window compare s2 b3 w0: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s2_b3/w001
+# [TB] Packed FMIB: 2688 beats at 0x00c40000
+# [TB] Window compare s2 b3 w1: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s2_b3/w002
+# [TB] Packed FMIB: 2688 beats at 0x00c40000
+# [TB] Window compare s2 b3 w2: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s2_b3/w003
+# [TB] Packed FMIB: 2688 beats at 0x00c40000
+# [TB] Window compare s2 b3 w3: PASS
+# [TB] INPUT_GLOBAL compare s2 b3: mismatches=0 visit_errors=0
+# [TB] OUTPUT_GLOBAL compare s2 b3: mismatches=0 visit_errors=0
+# [TB] Host committed RTL block output as next activation tensor (75264 elems)
+# [TB] >>> Stage 2 Block 4: H=14 C=384 Cmlp=1536 heads=12 shift=0
+# [TB] Loading shared block vectors from software_verifications/top/full_swin_vectors/s2_b4
+# [TB] Packed WT Q    : 18432 beats at 0x00100000
+# [TB] Packed WT K    : 18432 beats at 0x00200000
+# [TB] Packed WT V    : 18432 beats at 0x00300000
+# [TB] Packed WT PROJ : 18432 beats at 0x00400000
+# [TB] Packed WT MLP1 : 73728 beats at 0x00500000
+# [TB] Packed WT MLP2 : 73728 beats at 0x00800000
+# [TB] Packed BIAS Q    : 192 beats at 0x00b00000
+# [TB] Packed BIAS K    : 192 beats at 0x00b10000
+# [TB] Packed BIAS V    : 192 beats at 0x00b20000
+# [TB] Packed BIAS PROJ : 192 beats at 0x00b30000
+# [TB] Packed BIAS MLP1 : 768 beats at 0x00b40000
+# [TB] Packed BIAS MLP2 : 192 beats at 0x00b50000
+# [TB] Packed LN NORM1: 144 beats at 0x00bc0000
+# [TB] Packed LN NORM2: 144 beats at 0x00bd0000
+# [TB] Packed GELU LUT: stage=2 beats=8 addr=0x00c30000 from software_verifications/top/full_swin_vectors/s2_b4/gelu_lut.mem
+# [TB] Packed REQUANT stage=2 phase=0: 0 beats at 0x00be0000
+# [TB] Packed REQUANT stage=2 phase=1: 336 beats at 0x00be5400
+# [TB] Packed REQUANT stage=2 phase=2: 336 beats at 0x00bea800
+# [TB] Packed REQUANT stage=2 phase=3: 336 beats at 0x00befc00
+# [TB] Packed REQUANT stage=2 phase=4: 49 beats at 0x00bf5000
+# [TB] Packed REQUANT stage=2 phase=5: 0 beats at 0x00bfa400
+# [TB] Packed REQUANT stage=2 phase=6: 28 beats at 0x00bff800
+# [TB] Packed REQUANT stage=2 phase=7: 336 beats at 0x00c04c00
+# [TB] Packed REQUANT stage=2 phase=8: 0 beats at 0x00c0a000
+# [TB] Packed REQUANT stage=2 phase=9: 1344 beats at 0x00c0f400
+# [TB] Packed REQUANT stage=2 phase=10: 0 beats at 0x00c14800
+# [TB] Packed REQUANT stage=2 phase=11: 336 beats at 0x00c19c00
+# [TB] Packed REQUANT stage=2 phase=12: 0 beats at 0x00c1f000
+# [TB] Packed REQUANT stage=2 phase=13: 0 beats at 0x00c24400
+# [TB] Packed REQUANT stage=2 phase=14: 0 beats at 0x00c29800
+# [TB] Packed REQUANT stage=2 phase=15: 0 beats at 0x00c2ec00
+# [TB] Packed BIAS RPB  : 16464 beats at 0x00b60000
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s2_b4/w000
+# [TB] Packed FMIB: 2688 beats at 0x00c40000
+# [TB] Window compare s2 b4 w0: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s2_b4/w001
+# [TB] Packed FMIB: 2688 beats at 0x00c40000
+# [TB] Window compare s2 b4 w1: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s2_b4/w002
+# [TB] Packed FMIB: 2688 beats at 0x00c40000
+# [TB] Window compare s2 b4 w2: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s2_b4/w003
+# [TB] Packed FMIB: 2688 beats at 0x00c40000
+# [TB] Window compare s2 b4 w3: PASS
+# [TB] INPUT_GLOBAL compare s2 b4: mismatches=0 visit_errors=0
+# [TB] OUTPUT_GLOBAL compare s2 b4: mismatches=0 visit_errors=0
+# [TB] Host committed RTL block output as next activation tensor (75264 elems)
+# [TB] >>> Stage 2 Block 5: H=14 C=384 Cmlp=1536 heads=12 shift=3
+# [TB] Loading shared block vectors from software_verifications/top/full_swin_vectors/s2_b5
+# [TB] Packed WT Q    : 18432 beats at 0x00100000
+# [TB] Packed WT K    : 18432 beats at 0x00200000
+# [TB] Packed WT V    : 18432 beats at 0x00300000
+# [TB] Packed WT PROJ : 18432 beats at 0x00400000
+# [TB] Packed WT MLP1 : 73728 beats at 0x00500000
+# [TB] Packed WT MLP2 : 73728 beats at 0x00800000
+# [TB] Packed BIAS Q    : 192 beats at 0x00b00000
+# [TB] Packed BIAS K    : 192 beats at 0x00b10000
+# [TB] Packed BIAS V    : 192 beats at 0x00b20000
+# [TB] Packed BIAS PROJ : 192 beats at 0x00b30000
+# [TB] Packed BIAS MLP1 : 768 beats at 0x00b40000
+# [TB] Packed BIAS MLP2 : 192 beats at 0x00b50000
+# [TB] Packed LN NORM1: 144 beats at 0x00bc0000
+# [TB] Packed LN NORM2: 144 beats at 0x00bd0000
+# [TB] Packed GELU LUT: stage=2 beats=8 addr=0x00c30000 from software_verifications/top/full_swin_vectors/s2_b5/gelu_lut.mem
+# [TB] Packed REQUANT stage=2 phase=0: 0 beats at 0x00be0000
+# [TB] Packed REQUANT stage=2 phase=1: 336 beats at 0x00be5400
+# [TB] Packed REQUANT stage=2 phase=2: 336 beats at 0x00bea800
+# [TB] Packed REQUANT stage=2 phase=3: 336 beats at 0x00befc00
+# [TB] Packed REQUANT stage=2 phase=4: 49 beats at 0x00bf5000
+# [TB] Packed REQUANT stage=2 phase=5: 0 beats at 0x00bfa400
+# [TB] Packed REQUANT stage=2 phase=6: 28 beats at 0x00bff800
+# [TB] Packed REQUANT stage=2 phase=7: 336 beats at 0x00c04c00
+# [TB] Packed REQUANT stage=2 phase=8: 0 beats at 0x00c0a000
+# [TB] Packed REQUANT stage=2 phase=9: 1344 beats at 0x00c0f400
+# [TB] Packed REQUANT stage=2 phase=10: 0 beats at 0x00c14800
+# [TB] Packed REQUANT stage=2 phase=11: 336 beats at 0x00c19c00
+# [TB] Packed REQUANT stage=2 phase=12: 0 beats at 0x00c1f000
+# [TB] Packed REQUANT stage=2 phase=13: 0 beats at 0x00c24400
+# [TB] Packed REQUANT stage=2 phase=14: 0 beats at 0x00c29800
+# [TB] Packed REQUANT stage=2 phase=15: 0 beats at 0x00c2ec00
+# [TB] Packed BIAS RPB  : 16464 beats at 0x00b60000
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s2_b5/w000
+# [TB] Packed FMIB: 2688 beats at 0x00c40000
+# [TB] Window compare s2 b5 w0: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s2_b5/w001
+# [TB] Packed FMIB: 2688 beats at 0x00c40000
+# [TB] Window compare s2 b5 w1: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s2_b5/w002
+# [TB] Packed FMIB: 2688 beats at 0x00c40000
+# [TB] Window compare s2 b5 w2: PASS
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s2_b5/w003
+# [TB] Packed FMIB: 2688 beats at 0x00c40000
+# [TB] Window compare s2 b5 w3: PASS
+# [TB] INPUT_GLOBAL compare s2 b5: mismatches=0 visit_errors=0
+# [TB] OUTPUT_GLOBAL compare s2 b5: mismatches=0 visit_errors=0
+# [TB] Host committed RTL block output as next activation tensor (75264 elems)
+# [TB] Stage 2 complete. Host transition to stage 3 uses the exported patch-merge tensor for s3_b0/global_input.mem.
+# [TB] >>> Stage 3 Block 0: H=7 C=768 Cmlp=3072 heads=24 shift=0
+# [TB] Loading shared block vectors from software_verifications/top/full_swin_vectors/s3_b0
+# [TB] Packed WT Q    : 73728 beats at 0x00100000
+# [TB] Packed WT K    : 73728 beats at 0x00200000
+# [TB] Packed WT V    : 73728 beats at 0x00300000
+# [TB] Packed WT PROJ : 73728 beats at 0x00400000
+# [TB] Packed WT MLP1 : 294912 beats at 0x00500000
+# [TB] Packed WT MLP2 : 294912 beats at 0x00800000
+# [TB] Packed BIAS Q    : 384 beats at 0x00b00000
+# [TB] Packed BIAS K    : 384 beats at 0x00b10000
+# [TB] Packed BIAS V    : 384 beats at 0x00b20000
+# [TB] Packed BIAS PROJ : 384 beats at 0x00b30000
+# [TB] Packed BIAS MLP1 : 1536 beats at 0x00b40000
+# [TB] Packed BIAS MLP2 : 384 beats at 0x00b50000
+# [TB] Packed LN NORM1: 288 beats at 0x00bc0000
+# [TB] Packed LN NORM2: 288 beats at 0x00bd0000
+# [TB] Packed GELU LUT: stage=3 beats=8 addr=0x00c30000 from software_verifications/top/full_swin_vectors/s3_b0/gelu_lut.mem
+# [TB] Packed REQUANT stage=3 phase=0: 0 beats at 0x00be0000
+# [TB] Packed REQUANT stage=3 phase=1: 672 beats at 0x00be5400
+# [TB] Packed REQUANT stage=3 phase=2: 672 beats at 0x00bea800
+# [TB] Packed REQUANT stage=3 phase=3: 672 beats at 0x00befc00
+# [TB] Packed REQUANT stage=3 phase=4: 49 beats at 0x00bf5000
+# [TB] Packed REQUANT stage=3 phase=5: 0 beats at 0x00bfa400
+# [TB] Packed REQUANT stage=3 phase=6: 28 beats at 0x00bff800
+# [TB] Packed REQUANT stage=3 phase=7: 672 beats at 0x00c04c00
+# [TB] Packed REQUANT stage=3 phase=8: 0 beats at 0x00c0a000
+# [TB] Packed REQUANT stage=3 phase=9: 2688 beats at 0x00c0f400
+# [TB] Packed REQUANT stage=3 phase=10: 0 beats at 0x00c14800
+# [TB] Packed REQUANT stage=3 phase=11: 672 beats at 0x00c19c00
+# [TB] Packed REQUANT stage=3 phase=12: 0 beats at 0x00c1f000
+# [TB] Packed REQUANT stage=3 phase=13: 0 beats at 0x00c24400
+# [TB] Packed REQUANT stage=3 phase=14: 0 beats at 0x00c29800
+# [TB] Packed REQUANT stage=3 phase=15: 0 beats at 0x00c2ec00
+# [TB] Host loaded activation seed from software_verifications/top/full_swin_vectors/s3_b0/global_input.mem (37632 elems)
+# [TB] Packed BIAS RPB  : 32928 beats at 0x00b60000
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s3_b0/w000
+# [TB] Packed FMIB: 5376 beats at 0x00c40000
+# [TB] Window compare s3 b0 w0: PASS
+# [TB] INPUT_GLOBAL compare s3 b0: mismatches=0 visit_errors=0
+# [TB] OUTPUT_GLOBAL compare s3 b0: mismatches=0 visit_errors=0
+# [TB] Host committed RTL block output as next activation tensor (37632 elems)
+# [TB] >>> Stage 3 Block 1: H=7 C=768 Cmlp=3072 heads=24 shift=0
+# [TB] Loading shared block vectors from software_verifications/top/full_swin_vectors/s3_b1
+# [TB] Packed WT Q    : 73728 beats at 0x00100000
+# [TB] Packed WT K    : 73728 beats at 0x00200000
+# [TB] Packed WT V    : 73728 beats at 0x00300000
+# [TB] Packed WT PROJ : 73728 beats at 0x00400000
+# [TB] Packed WT MLP1 : 294912 beats at 0x00500000
+# [TB] Packed WT MLP2 : 294912 beats at 0x00800000
+# [TB] Packed BIAS Q    : 384 beats at 0x00b00000
+# [TB] Packed BIAS K    : 384 beats at 0x00b10000
+# [TB] Packed BIAS V    : 384 beats at 0x00b20000
+# [TB] Packed BIAS PROJ : 384 beats at 0x00b30000
+# [TB] Packed BIAS MLP1 : 1536 beats at 0x00b40000
+# [TB] Packed BIAS MLP2 : 384 beats at 0x00b50000
+# [TB] Packed LN NORM1: 288 beats at 0x00bc0000
+# [TB] Packed LN NORM2: 288 beats at 0x00bd0000
+# [TB] Packed GELU LUT: stage=3 beats=8 addr=0x00c30000 from software_verifications/top/full_swin_vectors/s3_b1/gelu_lut.mem
+# [TB] Packed REQUANT stage=3 phase=0: 0 beats at 0x00be0000
+# [TB] Packed REQUANT stage=3 phase=1: 672 beats at 0x00be5400
+# [TB] Packed REQUANT stage=3 phase=2: 672 beats at 0x00bea800
+# [TB] Packed REQUANT stage=3 phase=3: 672 beats at 0x00befc00
+# [TB] Packed REQUANT stage=3 phase=4: 49 beats at 0x00bf5000
+# [TB] Packed REQUANT stage=3 phase=5: 0 beats at 0x00bfa400
+# [TB] Packed REQUANT stage=3 phase=6: 28 beats at 0x00bff800
+# [TB] Packed REQUANT stage=3 phase=7: 672 beats at 0x00c04c00
+# [TB] Packed REQUANT stage=3 phase=8: 0 beats at 0x00c0a000
+# [TB] Packed REQUANT stage=3 phase=9: 2688 beats at 0x00c0f400
+# [TB] Packed REQUANT stage=3 phase=10: 0 beats at 0x00c14800
+# [TB] Packed REQUANT stage=3 phase=11: 672 beats at 0x00c19c00
+# [TB] Packed REQUANT stage=3 phase=12: 0 beats at 0x00c1f000
+# [TB] Packed REQUANT stage=3 phase=13: 0 beats at 0x00c24400
+# [TB] Packed REQUANT stage=3 phase=14: 0 beats at 0x00c29800
+# [TB] Packed REQUANT stage=3 phase=15: 0 beats at 0x00c2ec00
+# [TB] Packed BIAS RPB  : 32928 beats at 0x00b60000
+# [TB] Loading window vectors from software_verifications/top/full_swin_vectors/s3_b1/w000
+# [TB] Packed FMIB: 5376 beats at 0x00c40000
+# [TB] Window compare s3 b1 w0: PASS
+# [TB] INPUT_GLOBAL compare s3 b1: mismatches=0 visit_errors=0
+# [TB] OUTPUT_GLOBAL compare s3 b1: mismatches=0 visit_errors=0
+# [TB] Host committed RTL block output as next activation tensor (37632 elems)
+# 
+# [TB] == Cycle Summary ==
+# [TB] Accelerator busy cycles : 81554676
+# [TB] Total overall cycles    : 81560084
+# 
+# *** FULL_SWIN_TRANSFORMER TEST PASSED ***
+# 
+# ** Note: $finish    : ./tests/top/tb_full_swin_transformer.sv(1516)
+#    Time: 815603755 ns  Iteration: 1  Instance: /tb_full_swin_transformer
+# End time: 22:53:44 on Jun 03,2026, Elapsed time: 2:06:15
+# Errors: 0, Warnings: 3
