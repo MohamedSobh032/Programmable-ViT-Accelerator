@@ -2,7 +2,7 @@
 set -e
 
 # Generate the SD card file structure for the Zedboard.
-# Run from the via-squared root:
+# Run from the root:
 #   sh petalinux/generate_sd_card.sh
 
 echo "=========================================="
