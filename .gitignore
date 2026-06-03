@@ -44,6 +44,7 @@ build
 via2_block_payload.h
 via2_boundary*_payload.h
 via2_stage*_payload.h
+sd_card
 
 # Ignore log files and memory dumps
 *.mem
