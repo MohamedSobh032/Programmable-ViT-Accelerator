@@ -1,4 +1,3 @@
-from __future__ import annotations
 
 from pathlib import Path
 
@@ -6,7 +5,6 @@ import numpy as np
 
 
 def load_state_dict(checkpoint_path: Path):
-    """Load the converted NumPy checkpoint next to the original model path."""
     npz_path = checkpoint_path.with_suffix(".npz")
     if not npz_path.exists():
         raise FileNotFoundError(
@@ -29,12 +27,8 @@ def transition_output(
     norm_bias: np.ndarray,
     reduction_weight: np.ndarray,
 ) -> np.ndarray:
-    """PatchMerging boundary between accelerator stages."""
     # Float64 keeps this path aligned with the reference vectors.
-    x = (
-        x_q.reshape(1, in_h * in_w, in_c).astype(np.float64)
-        - float(in_zp)
-    ) * float(in_scale)
+    x = (x_q.reshape(1, in_h * in_w, in_c).astype(np.float64) - float(in_zp)) * float(in_scale)
     x = x.reshape(1, in_h, in_w, in_c)
 
     x = np.concatenate(
@@ -49,15 +43,9 @@ def transition_output(
 
     mean = x.mean(axis=-1, keepdims=True)
     var = x.var(axis=-1, keepdims=True)
-    y = (
-        (x - mean) / np.sqrt(var + 1e-5)
-        * norm_weight.astype(np.float64)
-        + norm_bias.astype(np.float64)
+    y = (x - mean) / np.sqrt(var + 1e-5) * norm_weight.astype(np.float64) + norm_bias.astype(
+        np.float64
     )
 
     y = y @ reduction_weight.astype(np.float64).T
-    return (
-        np.clip(np.round(y / float(out_scale)) + int(out_zp), -128, 127)
-        .astype(np.int8)
-        .ravel()
-    )
+    return np.clip(np.round(y / float(out_scale)) + int(out_zp), -128, 127).astype(np.int8).ravel()

@@ -1,25 +1,31 @@
 import json
 import os
 
+import via2_mem
 from via2_constants import (
     AXI_DATA_W as DEFAULT_AXI_DATA_W,
+)
+from via2_constants import (
     DATA_WIDTH as DEFAULT_DATA_WIDTH,
+)
+from via2_constants import (
     PHASE_COUNT,
     REQUANT_CHANNELS,
+)
+from via2_constants import (
     SA_DIM as DEFAULT_SA_DIM,
 )
-import via2_mem
 
 # Swin-T defaults; overridden from vec-dir/manifest.json when present.
-DATA_WIDTH  = DEFAULT_DATA_WIDTH
-M_DIM       = 49
-C_DIM       = 96
-C_MLP_DIM   = 384
-NUM_HEADS   = 3
-HEAD_DIM    = 32
-SA_DIM      = DEFAULT_SA_DIM
-M_TILES     = (M_DIM + SA_DIM - 1) // SA_DIM
-LN_CHUNKS   = C_DIM // SA_DIM
+DATA_WIDTH = DEFAULT_DATA_WIDTH
+M_DIM = 49
+C_DIM = 96
+C_MLP_DIM = 384
+NUM_HEADS = 3
+HEAD_DIM = 32
+SA_DIM = DEFAULT_SA_DIM
+M_TILES = (M_DIM + SA_DIM - 1) // SA_DIM
+LN_CHUNKS = C_DIM // SA_DIM
 LN_PARAM_BYTES = (SA_DIM * (DATA_WIDTH + 16) + 7) // 8
 AXI_DATA_W = DEFAULT_AXI_DATA_W
 
@@ -28,21 +34,21 @@ def configure_from_manifest(vec_dir):
     global DATA_WIDTH, M_DIM, C_DIM, C_MLP_DIM, SA_DIM
     global M_TILES, LN_CHUNKS, LN_PARAM_BYTES
 
-    manifest_path = os.path.join(vec_dir, 'manifest.json')
+    manifest_path = os.path.join(vec_dir, "manifest.json")
     if not os.path.exists(manifest_path):
         return
 
     with open(manifest_path) as f:
         manifest = json.load(f)
 
-    cfg = manifest.get('config', {})
-    DATA_WIDTH = int(cfg.get('data_width', DATA_WIDTH))
-    M_DIM = int(cfg.get('m_dim', M_DIM))
-    C_DIM = int(cfg.get('c_dim', C_DIM))
-    C_MLP_DIM = int(cfg.get('c_mlp_dim', C_MLP_DIM))
-    SA_DIM = int(cfg.get('sa_dim', SA_DIM))
+    cfg = manifest.get("config", {})
+    DATA_WIDTH = int(cfg.get("data_width", DATA_WIDTH))
+    M_DIM = int(cfg.get("m_dim", M_DIM))
+    C_DIM = int(cfg.get("c_dim", C_DIM))
+    C_MLP_DIM = int(cfg.get("c_mlp_dim", C_MLP_DIM))
+    SA_DIM = int(cfg.get("sa_dim", SA_DIM))
     M_TILES = (M_DIM + SA_DIM - 1) // SA_DIM
-    LN_CHUNKS = int(cfg.get('ln_num_chunks', C_DIM // SA_DIM))
+    LN_CHUNKS = int(cfg.get("ln_num_chunks", C_DIM // SA_DIM))
     LN_PARAM_BYTES = (SA_DIM * (DATA_WIDTH + 16) + 7) // 8
 
 
@@ -147,10 +153,9 @@ def pack_weight(raw, rows, cols):
 
 
 def pack_bias(raw, length):
-    """Pad to an SA_DIM-byte multiple."""
     assert len(raw) == length, f"bias: got {len(raw)} bytes, expected {length}"
     pad = (-length) % SA_DIM
-    return raw + b'\x00' * pad
+    return raw + b"\x00" * pad
 
 
 def pack_bias8(raw, length):
@@ -188,7 +193,7 @@ def pack_rpb32(words):
 
 
 def pack_ln(rows):
-    """rows: [gamma(SA_DIM bytes) | beta(SA_DIM int16 values)] per chunk."""
+# rows: [gamma(SA_DIM bytes) | beta(SA_DIM int16 values)] per chunk.
     assert len(rows) == LN_CHUNKS, f"ln: got {len(rows)} chunks, expected {LN_CHUNKS}"
     for c in rows:
         assert len(c) == LN_PARAM_BYTES, f"ln chunk wrong width: {len(c)}"
@@ -229,12 +234,8 @@ def pack_requant(mult, shift, zero_point, use_dyadic):
                 idx = phase_base + channel
                 packed |= (mult[idx] & 0xFFFFFFFF) << (lane * 32)
                 packed |= (shift[idx] & 0xFF) << (SA_DIM * 32 + lane * 8)
-                packed |= (zero_point[idx] & 0xFF) << (
-                    SA_DIM * (32 + 8) + lane * DATA_WIDTH
-                )
-                packed |= (use_dyadic[idx] & 1) << (
-                    SA_DIM * (32 + 8 + DATA_WIDTH) + lane
-                )
+                packed |= (zero_point[idx] & 0xFF) << (SA_DIM * (32 + 8) + lane * DATA_WIDTH)
+                packed |= (use_dyadic[idx] & 1) << (SA_DIM * (32 + 8 + DATA_WIDTH) + lane)
             offset = phase * phase_stride_bytes + row * row_bytes
             out[offset : offset + row_bytes] = packed.to_bytes(row_bytes, "little")
     return bytes(out)

@@ -1,8 +1,9 @@
-import pickle
 import json
-import torch
-import numpy as np
+import pickle
 from pathlib import Path
+
+import numpy as np
+import torch
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -18,11 +19,11 @@ def to_primitive(obj):
     else:
         return obj
 
-p = ROOT / "sw_simulation_final" / "quant_trace.pkl"
+p = ROOT / "software" / "modeling" / "quant_trace.pkl"
 if p.exists():
     data = pickle.loads(p.read_bytes())
     json_data = to_primitive(data)
-    (ROOT / "sw_simulation_final" / "quant_trace.json").write_text(json.dumps(json_data, indent=2))
+    (ROOT / "software" / "modeling" / "quant_trace.json").write_text(json.dumps(json_data, indent=2))
     print("Converted quant_trace.pkl to quant_trace.json")
 else:
     print(f"Could not find {p}")

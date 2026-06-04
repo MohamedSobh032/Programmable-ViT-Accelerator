@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-from __future__ import annotations
 
 import argparse
 import json
@@ -7,36 +6,33 @@ import os
 import re
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Protocol
+from typing import Any, Protocol
 
 import numpy as np
 
+import via2_boundary
+import via2_classify
+import via2_preprocess
+from via2_constants import SA_DIM, WINDOW_SIZE
+from via2_mem import (
+    read_activation_file,
+    read_mem_bytes,
+    read_mem_u32,
+)
 
 HOST_DIR = Path(__file__).resolve().parent
 TOOLS_DIR = HOST_DIR.parents[0] / "baremetal" / "tools"
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
-import via2_boundary  # noqa: E402
-import via2_classify  # noqa: E402
-from via2_constants import SA_DIM, WINDOW_SIZE  # noqa: E402
-from via2_mem import (  # noqa: E402
-    read_activation_file,
-    read_mem_bytes,
-    read_mem_u32,
-)
-import via2_preprocess  # noqa: E402
-
-
 BLOCK_RE = re.compile(r"s(\d+)_b(\d+)$")
 WINDOW_RE = re.compile(r"w(\d+)$")
-DEFAULT_VECTOR_ROOT = (
-    Path("software_verifications") / "top" / "full_swin_packed"
-)
-DEFAULT_TRACE = Path("sw_simulation_final") / "quant_trace.json"
-DEFAULT_CHECKPOINT = Path("sw_simulation_final") / "swin_cifar10_slim.npz"
+DEFAULT_VECTOR_ROOT = Path("storage") / "top" / "full_swin_packed"
+DEFAULT_TRACE = Path("storage") / "quant_trace.json"
+DEFAULT_CHECKPOINT = Path("storage") / "swin_cifar10_slim.npz"
 
 
 @dataclass(frozen=True)
@@ -134,27 +130,25 @@ class GoldenVectorBackend:
 
         output = read_mem_bytes(ref_window_dir / "expected_final.mem")
         if len(output) != job.output_bytes:
-            raise ValueError(
-                f"{ref_window_dir}: output size {len(output)} != {job.output_bytes}"
-            )
+            raise ValueError(f"{ref_window_dir}: output size {len(output)} != {job.output_bytes}")
         return output
 
 
-def signed_bytes_to_array(raw: bytes) -> np.ndarray:
+def signed_bytes_to_array(raw):
     return np.frombuffer(raw, dtype=np.uint8).view(np.int8).copy()
 
 
-def array_to_u8_bytes(values: np.ndarray) -> bytes:
+def array_to_u8_bytes(values):
     return values.ravel().astype(np.uint8).tobytes()
 
 
-def compare_or_raise(label: str, got: bytes, expected: bytes, max_print: int = 8) -> None:
+def compare_or_raise(label, got, expected, max_print=8):
     if got == expected:
         return
 
     limit = min(len(got), len(expected))
     mismatches = 0
-    previews: list[str] = []
+    previews = []
     for idx in range(limit):
         if got[idx] != expected[idx]:
             if mismatches < max_print:
@@ -188,13 +182,9 @@ def sorted_stage_blocks(vector_root: Path, stage: int) -> list[Path]:
 
 def sorted_window_dirs(block_dir: Path) -> tuple[Path, ...]:
     windows = [
-        path
-        for path in block_dir.iterdir()
-        if path.is_dir() and WINDOW_RE.fullmatch(path.name)
+        path for path in block_dir.iterdir() if path.is_dir() and WINDOW_RE.fullmatch(path.name)
     ]
-    return tuple(
-        sorted(windows, key=lambda path: int(WINDOW_RE.fullmatch(path.name).group(1)))
-    )
+    return tuple(sorted(windows, key=lambda path: int(WINDOW_RE.fullmatch(path.name).group(1))))
 
 
 def default_reference_root(vector_root: Path) -> Path | None:
@@ -271,8 +261,8 @@ def partition_token_indices(height: int, width: int, shift: int) -> list[list[in
     return windows
 
 
-def pack_raw_fmib(raw: bytes, c_dim: int, m_dim: int) -> bytes:
-    """Pack generated raw FMIB order ``(m_tile, c, lane)`` into DDR order."""
+def pack_raw_fmib(raw, c_dim, m_dim):
+    # pack generated raw FMIB order (m_tile, c, lane) into DDR order
     m_tiles = (m_dim + SA_DIM - 1) // SA_DIM
     expected = m_tiles * c_dim * SA_DIM
     if len(raw) != expected:
@@ -288,6 +278,7 @@ def pack_raw_fmib(raw: bytes, c_dim: int, m_dim: int) -> bytes:
 def _load_config_words(window_dir: Path) -> list[int]:
     """Load config words from binary .bin (fast) or .mem (fallback)."""
     import struct
+
     bin_path = window_dir / "config_words.bin"
     if bin_path.exists():
         raw = bin_path.read_bytes()
@@ -320,20 +311,12 @@ def _runtime_plan(block: BlockContext, backend: AcceleratorBackend) -> BlockRunt
 
     block_name = block.block_dir.name
     cached_config = (
-        backend.get_cached_config(block_name, 0)
-        if hasattr(backend, 'get_cached_config')
-        else None
+        backend.get_cached_config(block_name, 0) if hasattr(backend, "get_cached_config") else None
     )
     if cached_config is not None:
-        raw_configs = [
-            backend.get_cached_config(block_name, i)
-            for i in range(len(indices_lists))
-        ]
+        raw_configs = [backend.get_cached_config(block_name, i) for i in range(len(indices_lists))]
     else:
-        raw_configs = [
-            _load_config_words(block.window_dirs[i])
-            for i in range(len(indices_lists))
-        ]
+        raw_configs = [_load_config_words(block.window_dirs[i]) for i in range(len(indices_lists))]
 
     config_words_by_window: list[tuple[int, ...]] = []
     output_bytes_by_window: list[int] = []
@@ -348,10 +331,7 @@ def _runtime_plan(block: BlockContext, backend: AcceleratorBackend) -> BlockRunt
         output_bytes_by_window.append(len(indices_lists[window_index]) * block.c_dim)
 
     plan = BlockRuntimePlan(
-        indices_by_window=tuple(
-            np.ascontiguousarray(idx, dtype=np.int32)
-            for idx in indices_lists
-        ),
+        indices_by_window=tuple(np.ascontiguousarray(idx, dtype=np.int32) for idx in indices_lists),
         config_words_by_window=tuple(config_words_by_window),
         output_bytes_by_window=tuple(output_bytes_by_window),
     )
@@ -360,15 +340,15 @@ def _runtime_plan(block: BlockContext, backend: AcceleratorBackend) -> BlockRunt
 
 
 def run_block(
-    backend: AcceleratorBackend,
-    block: BlockContext,
-    input_global: bytes,
-    strict_vectors: bool,
-    verify_expected: bool,
-    stop_window: int | None = None,
-    progress_every: int = 0,
-    progress_callback: Callable[[dict[str, Any]], None] | None = None,
-) -> bytes:
+    backend,
+    block,
+    input_global,
+    strict_vectors,
+    verify_expected,
+    stop_window=None,
+    progress_every=0,
+    progress_callback=None,
+):
     if len(input_global) != block.token_bytes:
         raise ValueError(
             f"{block.block_dir.name}: input size {len(input_global)} != {block.token_bytes}"
@@ -398,6 +378,7 @@ def run_block(
     _use_c_fmib = False
     try:
         import via2_accel_wrapper
+
         if via2_accel_wrapper.is_available():
             _use_c_fmib = True
     except ImportError:
@@ -434,9 +415,7 @@ def run_block(
                 )
             if verify_expected:
                 expected = read_mem_bytes(block.reference_dir / "expected_global.mem")
-                compare_or_raise(
-                    f"{block.block_dir.name} expected_global", fast_output, expected
-                )
+                compare_or_raise(f"{block.block_dir.name} expected_global", fast_output, expected)
             return fast_output
 
     def _prep_job(w_idx: int) -> WindowJob:
@@ -453,9 +432,13 @@ def run_block(
                 wa = np.pad(wa, ((0, pm - m), (0, 0)))
             fm = wa.reshape(mt, SA_DIM, block.c_dim).transpose(2, 0, 1).tobytes()
         return WindowJob(
-            block=block, window_index=w_idx, window_dir=block.window_dirs[w_idx],
-            config_words=config_words_by_window[w_idx], fmib_x_col=fm,
-            output_bytes=output_bytes_by_window[w_idx], new_block=n_blk,
+            block=block,
+            window_index=w_idx,
+            window_dir=block.window_dirs[w_idx],
+            config_words=config_words_by_window[w_idx],
+            fmib_x_col=fm,
+            output_bytes=output_bytes_by_window[w_idx],
+            new_block=n_blk,
         )
 
     def _scatter(w_idx: int, out: bytes, job: WindowJob):
@@ -463,7 +446,8 @@ def run_block(
             ref_window_dir = job.block.reference_window_dir(w_idx)
             compare_or_raise(
                 f"{block.block_dir.name}/w{w_idx:03d} expected_final",
-                out, read_mem_bytes(ref_window_dir / "expected_final.mem")
+                out,
+                read_mem_bytes(ref_window_dir / "expected_final.mem"),
             )
         idxs = indices_by_window[w_idx]
         m = len(idxs)
@@ -478,13 +462,14 @@ def run_block(
     wait_time = 0.0
     scatter_time = 0.0
     import concurrent.futures
+
     with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
         if last_window >= 0:
             t_prep = time.monotonic()
             prev_job = _prep_job(0)
             prep_time += time.monotonic() - t_prep
             future = executor.submit(backend.run_window, prev_job)
-            
+
         for window_index in range(1, last_window + 1):
             t_prep = time.monotonic()
             current_job = _prep_job(window_index)
@@ -492,10 +477,10 @@ def run_block(
             t_wait = time.monotonic()
             output = future.result()
             wait_time += time.monotonic() - t_wait
-            
+
             # Keep the next FPGA run queued while the previous result scatters.
             future = executor.submit(backend.run_window, current_job)
-            
+
             t_scatter = time.monotonic()
             _scatter(window_index - 1, output, prev_job)
             scatter_time += time.monotonic() - t_scatter
@@ -513,7 +498,7 @@ def run_block(
                     }
                 )
             prev_job = current_job
-            
+
         if last_window >= 0:
             t_wait = time.monotonic()
             output = future.result()
@@ -545,9 +530,7 @@ def run_block(
 
     if verify_expected:
         expected = read_mem_bytes(block.reference_dir / "expected_global.mem")
-        compare_or_raise(
-            f"{block.block_dir.name} expected_global", bytes(output_global), expected
-        )
+        compare_or_raise(f"{block.block_dir.name} expected_global", bytes(output_global), expected)
     return bytes(output_global)
 
 
@@ -576,9 +559,7 @@ class BoundaryRunner:
             boundary_precision or os.environ.get("VIA2_BOUNDARY_PRECISION", "exact")
         ).lower()
         if self.boundary_precision not in {"exact", "fast"}:
-            raise ValueError(
-                f"Unknown boundary precision: {self.boundary_precision}"
-            )
+            raise ValueError(f"Unknown boundary precision: {self.boundary_precision}")
         self._trace: dict[str, object] | None = None
         self._boundary_cache: dict[int, dict[str, Any]] = {}
 
@@ -605,7 +586,9 @@ class BoundaryRunner:
         to_block = self._reference_block(f"s{to_stage}_b0")
         expected = read_mem_bytes(to_block / "global_input.mem")
         if got != expected:
-            mismatches = sum(1 for idx in range(min(len(got), len(expected))) if got[idx] != expected[idx])
+            mismatches = sum(
+                1 for idx in range(min(len(got), len(expected))) if got[idx] != expected[idx]
+            )
             mismatches += abs(len(got) - len(expected))
             first = next(
                 (idx for idx in range(min(len(got), len(expected))) if got[idx] != expected[idx]),
@@ -687,8 +670,7 @@ class BoundaryRunner:
         out_c = int(to_manifest["c_dim"])
         if out_h * 2 != in_h or out_w * 2 != in_w or out_c != in_c * 2:
             raise ValueError(
-                f"Unexpected boundary shape {in_h}x{in_w}x{in_c} -> "
-                f"{out_h}x{out_w}x{out_c}"
+                f"Unexpected boundary shape {in_h}x{in_w}x{in_c} -> " f"{out_h}x{out_w}x{out_c}"
             )
 
         cached = {
@@ -722,12 +704,17 @@ class BoundaryRunner:
         # The C path keeps scalar boundary math aligned with the host reference.
         try:
             import via2_accel_wrapper
+
             if via2_accel_wrapper.is_available():
                 return via2_accel_wrapper.boundary_transition(
                     activation,
-                    params["in_h"], params["in_w"], params["in_c"],
-                    params["in_scale"], params["in_zp"],
-                    params["out_scale"], params["out_zp"],
+                    params["in_h"],
+                    params["in_w"],
+                    params["in_c"],
+                    params["in_scale"],
+                    params["in_zp"],
+                    params["out_scale"],
+                    params["out_zp"],
                     params["norm_weight"],
                     params["norm_bias"],
                     params["reduction_weight"],
@@ -754,21 +741,22 @@ class BoundaryRunner:
 
 _cached_blocks = {}
 
+
 def run_model(
-    vector_root: Path,
-    backend: AcceleratorBackend,
-    boundary: BoundaryRunner,
-    stop_stage: int | None,
-    stop_block: int | None,
-    stop_window: int | None,
-    strict_vectors: bool,
-    verify_expected: bool,
-    progress_every: int,
-    initial_activation: bytes | None = None,
-    reference_root: Path | None = None,
-    progress_callback: Callable[[dict[str, Any]], None] | None = None,
-    verbose: bool = True,
-) -> bytes:
+    vector_root,
+    backend,
+    boundary,
+    stop_stage,
+    stop_block,
+    stop_window,
+    strict_vectors,
+    verify_expected,
+    progress_every,
+    initial_activation=None,
+    reference_root=None,
+    progress_callback=None,
+    verbose=True,
+):
     global _cached_blocks
     cache_key = (str(vector_root), str(reference_root) if reference_root is not None else "")
     if cache_key not in _cached_blocks:
@@ -780,7 +768,7 @@ def run_model(
                 for path in sorted_stage_blocks(vector_root, stage)
             ]
         _cached_blocks[cache_key] = (_stages, _all_blocks)
-    
+
     stages, all_blocks = _cached_blocks[cache_key]
 
     if stop_stage is not None:
@@ -873,7 +861,7 @@ def ddr_fit_report() -> str:
     }
     capacities: dict[str, int] = {}
     ordered = sorted(slot_bases.items(), key=lambda item: item[1])
-    for (name, base), (_, next_base) in zip(ordered, ordered[1:]):
+    for (name, base), (_, next_base) in zip(ordered, ordered[1:], strict=False):
         capacities[name] = next_base - base
 
     max_sizes = {
@@ -952,8 +940,7 @@ def main() -> int:
         "--patch-precision",
         choices=("exact",),
         help=(
-            "PatchEmbed precision mode. Only exact is supported in the "
-            "verified runtime path."
+            "PatchEmbed precision mode. Only exact is supported in the " "verified runtime path."
         ),
     )
     parser.add_argument("--trace", type=Path, default=DEFAULT_TRACE)
@@ -1020,9 +1007,7 @@ def main() -> int:
         if args.reference_root is not None
         else default_reference_root(vector_root)
     )
-    boundary_mode = args.boundary_mode or (
-        "torch" if args.mode == "infer" else "expected"
-    )
+    boundary_mode = args.boundary_mode or ("torch" if args.mode == "infer" else "expected")
     verify_expected = args.mode == "verify"
     strict_vectors = verify_expected and not args.no_strict_vectors
     state = via2_boundary.load_state_dict(args.checkpoint.resolve())
@@ -1043,6 +1028,7 @@ def main() -> int:
 
     if args.backend == "local":
         import via2_local_backend
+
         backend = via2_local_backend.LocalLinuxBackend()
         backend.preload_all_blocks(vector_root)
     else:
@@ -1094,10 +1080,7 @@ def main() -> int:
             args.classification_json.write_text(
                 json.dumps(classification, indent=2) + "\n", encoding="utf-8"
             )
-            print(
-                "[via2_orchestrator] wrote classification: "
-                f"{args.classification_json}"
-            )
+            print("[via2_orchestrator] wrote classification: " f"{args.classification_json}")
     status_text = "PASS" if verify_expected else "DONE"
     print(
         f"[via2_orchestrator] *** {status_text} *** mode={args.mode} "

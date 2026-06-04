@@ -1,14 +1,13 @@
-import struct
 import json
 import mmap
 import os
+import struct
 import time
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
-from via2_orchestrator import BlockContext, WindowJob, AcceleratorBackend
 import via2_payload_pack as payload_pack
 from via2_constants import (
     SA_DIM,
@@ -45,11 +44,13 @@ from via2_constants import (
     VIA2_REG_USE_SHIFT_WIN,
     VIA2_STATUS_DONE,
 )
+from via2_orchestrator import AcceleratorBackend, BlockContext, WindowJob
+
 
 class LocalLinuxBackend(AcceleratorBackend):
     name = "local"
 
-    def __init__(self, quiet: bool = False) -> None:
+    def __init__(self, quiet: bool = False):
         self.quiet = quiet
         self.current_block: BlockContext | None = None
         self.residual_arrays: list[dict[str, Any]] = []
@@ -73,33 +74,42 @@ class LocalLinuxBackend(AcceleratorBackend):
         }
 
         if not self.quiet:
-            print(f"[via2_local_backend] Mapping AXI-Lite at 0x{VIA2_CTRL_BASE:08X} and DDR at 0x{VIA2_DDR_BASE:08X} via /dev/mem")
+            print(
+                f"[via2_local_backend] Mapping AXI-Lite at 0x{VIA2_CTRL_BASE:08X} and DDR at 0x{VIA2_DDR_BASE:08X} via /dev/mem"
+            )
         mem_fd = os.open("/dev/mem", os.O_RDWR | os.O_SYNC)
 
-        self.uio_mem = mmap.mmap(mem_fd, 4096, mmap.MAP_SHARED, mmap.PROT_READ | mmap.PROT_WRITE, offset=VIA2_CTRL_BASE)
-        self.ddr_mem = mmap.mmap(mem_fd, VIA2_DDR_MAP_SIZE, mmap.MAP_SHARED, mmap.PROT_READ | mmap.PROT_WRITE, offset=VIA2_DDR_BASE)
+        self.uio_mem = mmap.mmap(
+            mem_fd, 4096, mmap.MAP_SHARED, mmap.PROT_READ | mmap.PROT_WRITE, offset=VIA2_CTRL_BASE
+        )
+        self.ddr_mem = mmap.mmap(
+            mem_fd,
+            VIA2_DDR_MAP_SIZE,
+            mmap.MAP_SHARED,
+            mmap.PROT_READ | mmap.PROT_WRITE,
+            offset=VIA2_DDR_BASE,
+        )
 
         os.close(mem_fd)
 
-    def _write_uio(self, offset: int, value: int) -> None:
+    def _write_uio(self, offset: int, value: int):
         struct.pack_into("<I", self.uio_mem, offset, value)
 
-    def _read_uio(self, offset: int) -> int:
+    def _read_uio(self, offset: int):
         return struct.unpack_from("<I", self.uio_mem, offset)[0]
 
-    def _ensure_timing(self) -> None:
-        if not hasattr(self, '_t_ddr_write'):
+    def _ensure_timing(self):
+        if not hasattr(self, "_t_ddr_write"):
             self.reset_timing()
 
-    def reset_timing(self) -> None:
-        """Reset accumulated hardware phase timings for one inference pass."""
+    def reset_timing(self):
         self._t_ddr_write = 0.0
         self._t_axi_config = 0.0
         self._t_fpga_compute = 0.0
         self._t_ddr_read = 0.0
         self._n_windows = 0
 
-    def _program_block_config(self, block_name: str, w: tuple[int, ...] | list[int]) -> None:
+    def _program_block_config(self, block_name: str, w: tuple[int, ...] | list[int]):
         self._write_uio(VIA2_REG_M_DIM, w[2])
         self._write_uio(VIA2_REG_C_DIM, w[3])
         self._write_uio(VIA2_REG_C_MLP_DIM, w[4])
@@ -129,8 +139,7 @@ class LocalLinuxBackend(AcceleratorBackend):
             )
             self._write_uio(
                 VIA2_REG_RESIDUAL_OUT_CFG,
-                ((int(r.get("enable", 0)) & 1) << 31)
-                | int(r.get("out_zero_point", 0)),
+                ((int(r.get("enable", 0)) & 1) << 31) | int(r.get("out_zero_point", 0)),
             )
 
         if self.full_axi_config or not self._dram_ptrs_configured:
@@ -142,19 +151,20 @@ class LocalLinuxBackend(AcceleratorBackend):
 
         self._last_config_block = block_name
 
-    def preload_all_blocks(self, vector_root: Path) -> None:
+    def preload_all_blocks(self, vector_root: Path):
         """Read all blocks' packed binaries + config words from disk into RAM.
-        
+
         This avoids repeated SD card reads during inference. Total ~30 MB for
         12 blocks + 170 config files, easily fits in the 512 MB RAM.
         """
         import re
+
         t0 = time.time()
         self._block_cache: dict[str, dict[str, bytes]] = {}
         self._residual_cache: dict[str, list[dict[str, Any]]] = {}
         self._config_cache: dict[str, list[list[int]]] = {}
         total_bytes = 0
-        
+
         block_dirs = sorted(
             [d for d in vector_root.iterdir() if d.is_dir() and re.match(r"s\d+_b\d+", d.name)],
             key=lambda p: p.name,
@@ -170,7 +180,7 @@ class LocalLinuxBackend(AcceleratorBackend):
                     blobs[ddr_slot] = bin_path.read_bytes()
                     total_bytes += len(blobs[ddr_slot])
             self._block_cache[block_dir.name] = blobs
-            
+
             residual_path = packed_dir / "residual.json"
             if residual_path.exists():
                 self._residual_cache[block_dir.name] = json.loads(residual_path.read_text())
@@ -194,24 +204,23 @@ class LocalLinuxBackend(AcceleratorBackend):
                 f"({total_bytes / 1024 / 1024:.1f} MB) in {elapsed:.2f}s"
             )
 
-    def get_cached_config(self, block_name: str, window_index: int) -> list[int] | None:
-        """Return cached config words for a window, or None if not cached."""
-        if hasattr(self, '_config_cache') and block_name in self._config_cache:
+    def get_cached_config(self, block_name: str, window_index: int):
+        if hasattr(self, "_config_cache") and block_name in self._config_cache:
             configs = self._config_cache[block_name]
             if window_index < len(configs):
                 return configs[window_index]
         return None
 
-    def load_block(self, block: BlockContext) -> None:
+    def load_block(self, block: BlockContext):
         self.current_block = block
         block_name = block.block_dir.name
 
         # Fast path: use preloaded RAM cache (no SD card I/O)
-        if hasattr(self, '_block_cache') and block_name in self._block_cache:
+        if hasattr(self, "_block_cache") and block_name in self._block_cache:
             t0 = time.time()
             for ddr_slot, data in self._block_cache[block_name].items():
                 offset = VIA2_DDR_OFFSETS[ddr_slot]
-                self.ddr_mem[offset:offset + len(data)] = data
+                self.ddr_mem[offset : offset + len(data)] = data
             self.residual_arrays = self._residual_cache.get(block_name, [])
             elapsed = time.time() - t0
             if not self.quiet:
@@ -226,14 +235,16 @@ class LocalLinuxBackend(AcceleratorBackend):
                 bin_path = packed_dir / f"{ddr_slot}.bin"
                 if bin_path.exists():
                     data = bin_path.read_bytes()
-                    self.ddr_mem[offset:offset + len(data)] = data
+                    self.ddr_mem[offset : offset + len(data)] = data
             residual_path = packed_dir / "residual.json"
             self.residual_arrays = (
                 json.loads(residual_path.read_text()) if residual_path.exists() else []
             )
             elapsed = time.time() - t0
             if not self.quiet:
-                print(f"[via2_local_backend] Loaded packed binaries for {block_name} ({elapsed:.3f}s)")
+                print(
+                    f"[via2_local_backend] Loaded packed binaries for {block_name} ({elapsed:.3f}s)"
+                )
         else:
             payload = payload_pack.pack_payload(block.window_dirs[0], new_block=1)
             self.residual_arrays = payload_pack.residual_slots(payload.residual_arrays)
@@ -243,7 +254,7 @@ class LocalLinuxBackend(AcceleratorBackend):
                 if blob.ddr_slot not in VIA2_DDR_OFFSETS:
                     continue
                 offset = VIA2_DDR_OFFSETS[blob.ddr_slot]
-                self.ddr_mem[offset:offset + len(blob.data)] = blob.data
+                self.ddr_mem[offset : offset + len(blob.data)] = blob.data
 
     def run_block_fast(
         self,
@@ -251,8 +262,7 @@ class LocalLinuxBackend(AcceleratorBackend):
         input_global: bytes,
         indices_by_window: list[np.ndarray],
         config_words_by_window: list[tuple[int, ...]],
-    ) -> bytes | None:
-        """Run all windows of a loaded block in C, bypassing per-window Python."""
+    ):
         if (
             self.python_fpga_poll
             or self.full_axi_config
@@ -264,10 +274,7 @@ class LocalLinuxBackend(AcceleratorBackend):
             import via2_accel_wrapper
         except ImportError:
             return None
-        if not (
-            via2_accel_wrapper.is_available()
-            and via2_accel_wrapper.has_local_block_runner()
-        ):
+        if not (via2_accel_wrapper.is_available() and via2_accel_wrapper.has_local_block_runner()):
             return None
 
         if not indices_by_window:
@@ -331,7 +338,7 @@ class LocalLinuxBackend(AcceleratorBackend):
         self._n_windows += len(indices_by_window)
         return output_arr.tobytes()
 
-    def run_window(self, job: WindowJob) -> bytes:
+    def run_window(self, job: WindowJob):
         if self.current_block is None:
             raise RuntimeError("run_window called before load_block")
 
@@ -340,10 +347,10 @@ class LocalLinuxBackend(AcceleratorBackend):
         # Phase 1: DDR write (FMIB input data)
         t0 = time.time()
         act_off = VIA2_DDR_OFFSETS["act"]
-        self.ddr_mem[act_off:act_off+len(job.fmib_x_col)] = job.fmib_x_col
+        self.ddr_mem[act_off : act_off + len(job.fmib_x_col)] = job.fmib_x_col
         t1 = time.time()
         self._t_ddr_write += t1 - t0
-        
+
         # Phase 2: AXI-Lite config writes. The default fast path writes block-
         # scoped registers once and only per-window edge/new-block flags each
         # run. Set VIA2_FULL_AXI_CONFIG=1 to debug with the bare-metal sequence.
@@ -362,13 +369,12 @@ class LocalLinuxBackend(AcceleratorBackend):
 
         # Phase 3: FPGA start -> done
         import via2_accel_wrapper
+
         if via2_accel_wrapper.is_available() and not self.python_fpga_poll:
             status = via2_accel_wrapper.run_fpga(self.uio_mem)
             if not (status & VIA2_STATUS_DONE):
                 ctrl = self._read_uio(VIA2_REG_CTRL)
-                raise TimeoutError(
-                    f"FPGA timeout (STATUS=0x{status:08X}, CTRL=0x{ctrl:08X})"
-                )
+                raise TimeoutError(f"FPGA timeout (STATUS=0x{status:08X}, CTRL=0x{ctrl:08X})")
         else:
             self._write_uio(VIA2_REG_CTRL, VIA2_CTRL_ERR_CLR)
             self._write_uio(VIA2_REG_CTRL, VIA2_CTRL_START)
@@ -379,30 +385,27 @@ class LocalLinuxBackend(AcceleratorBackend):
                     break
                 if time.time() - start_time > 10.0:
                     ctrl = self._read_uio(VIA2_REG_CTRL)
-                    raise TimeoutError(
-                        f"FPGA timeout (STATUS=0x{status:08X}, CTRL=0x{ctrl:08X})"
-                    )
+                    raise TimeoutError(f"FPGA timeout (STATUS=0x{status:08X}, CTRL=0x{ctrl:08X})")
                 time.sleep(0.001)
         t3 = time.time()
         self._t_fpga_compute += t3 - t2
-        
+
         # Phase 4: DDR read output
         out_off = VIA2_DDR_OFFSETS["out"]
-        output = bytes(self.ddr_mem[out_off:out_off+job.output_bytes])
+        output = bytes(self.ddr_mem[out_off : out_off + job.output_bytes])
         t4 = time.time()
         self._t_ddr_read += t4 - t3
-        
+
         # Clear done/error for next window
         self._write_uio(VIA2_REG_CTRL, VIA2_CTRL_ERR_CLR)
 
         self._n_windows += 1
         return output
 
-    def print_timing_summary(self) -> None:
-        """Print accumulated per-phase timing breakdown."""
+    def print_timing_summary(self):
         if self.quiet:
             return
-        if not hasattr(self, '_n_windows') or self._n_windows == 0:
+        if not hasattr(self, "_n_windows") or self._n_windows == 0:
             return
         n = self._n_windows
         total = self._t_ddr_write + self._t_axi_config + self._t_fpga_compute + self._t_ddr_read

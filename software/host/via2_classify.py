@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-from __future__ import annotations
 
 import argparse
 import json
@@ -8,11 +7,11 @@ from typing import Any
 
 import numpy as np
 
+import via2_boundary
 from via2_mem import read_activation_file as read_activation
 
-
-DEFAULT_VECTOR_ROOT = Path("software_verifications") / "top" / "full_swin_vectors"
-DEFAULT_CHECKPOINT = Path("sw_simulation_final") / "swin_cifar10_best.pth"
+DEFAULT_VECTOR_ROOT = Path("storage") / "top" / "full_swin_vectors"
+DEFAULT_CHECKPOINT = Path("storage") / "swin_cifar10_best.pth"
 DEFAULT_LABELS = (
     "airplane",
     "automobile",
@@ -27,23 +26,14 @@ DEFAULT_LABELS = (
 )
 
 
-def load_labels(path: Path | None) -> list[str]:
+def load_labels(path: Path | None):
     if path is None:
         return list(DEFAULT_LABELS)
     labels = [line.strip() for line in path.read_text(encoding="utf-8").splitlines()]
     return [label for label in labels if label]
 
 
-def load_checkpoint_state(path: Path) -> dict[str, Any]:
-    import numpy as np
 
-    npz_path = path.with_suffix(".npz")
-    if not npz_path.exists():
-        raise FileNotFoundError(
-            f"NumPy weights not found at {npz_path}. "
-            f"Run convert_weights.py first to convert the .pth checkpoint."
-        )
-    return dict(np.load(str(npz_path), allow_pickle=False))
 
 
 def final_block_manifest(vector_root: Path) -> dict[str, Any]:
@@ -109,6 +99,7 @@ def classify_activation(
     topk: int,
 ) -> dict[str, Any]:
     import numpy as np
+
     height = int(manifest["h_dim"])
     width = int(manifest["w_dim"])
     c_dim = int(manifest["c_dim"])
@@ -121,7 +112,7 @@ def classify_activation(
 
     scale = float(manifest["global_output_scale"])
     zero_point = int(manifest["global_output_zero_point"])
-    
+
     raw = np.frombuffer(activation, dtype=np.uint8).astype(np.int16)
     raw[raw >= 128] -= 256
     x_q = raw.astype(np.float32).reshape(1, height * width, c_dim)
@@ -167,11 +158,8 @@ def classify_activation(
     }
 
 
-def print_result(result: dict[str, Any]) -> None:
-    print(
-        "[via2_classify] predicted "
-        f"{result['predicted_class']}:{result['predicted_label']}"
-    )
+def print_result(result: dict[str, Any]):
+    print("[via2_classify] predicted " f"{result['predicted_class']}:{result['predicted_label']}")
     for item in result["topk"]:
         print(
             "[via2_classify] "
@@ -181,7 +169,7 @@ def print_result(result: dict[str, Any]) -> None:
         )
 
 
-def main() -> int:
+def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("activation", type=Path)
     parser.add_argument("--vector-root", type=Path, default=DEFAULT_VECTOR_ROOT)
@@ -192,7 +180,7 @@ def main() -> int:
     args = parser.parse_args()
 
     labels = load_labels(args.labels)
-    state = load_checkpoint_state(args.checkpoint.resolve())
+    state = via2_boundary.load_state_dict(args.checkpoint.resolve())
     result = classify_activation(
         activation=read_activation(args.activation),
         manifest=final_block_manifest(args.vector_root.resolve()),

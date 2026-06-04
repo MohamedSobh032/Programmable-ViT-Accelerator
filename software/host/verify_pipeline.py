@@ -3,23 +3,25 @@ import json
 import os
 import sys
 import time
-import numpy as np
 from pathlib import Path
 
-import via2_orchestrator as orch
+import numpy as np
+
 import via2_boundary
+import via2_orchestrator as orch
 import via2_preprocess
 
-VECTOR_ROOT = Path("software_verifications/top/full_swin_vectors")
-TRACE = Path("sw_simulation_final/quant_trace.json")
-SLIM_TRACE = Path("sw_simulation_final/quant_trace_slim.json")
-CHECKPOINT = Path("sw_simulation_final/swin_cifar10_slim.npz")
+VECTOR_ROOT = Path("storage/full_swin_vectors")
+TRACE = Path("storage/quant_trace.json")
+SLIM_TRACE = Path("storage/quant_trace_slim.json")
+CHECKPOINT = Path("storage/swin_cifar10_slim.npz")
 
-def trace_quant_source() -> Path:
+
+def trace_quant_source():
     return SLIM_TRACE if SLIM_TRACE.exists() else TRACE
 
+
 def compare_bytes(label, got, expected):
-    """Compare two byte sequences. Returns mismatch count."""
     if len(got) != len(expected):
         print(f"    FAIL {label}: length {len(got)} vs {len(expected)}")
         return len(expected)
@@ -34,7 +36,7 @@ def compare_bytes(label, got, expected):
                 off1 += 1
             if mismatches <= 5:
                 print(f"      idx={i} got={sa} exp={sb} diff={sa-sb}")
-    
+
     if mismatches == 0:
         print(f"    PASS {label} ({len(got)} bytes)")
     elif mismatches <= 5 and off1 == mismatches:
@@ -55,8 +57,10 @@ def verify_patch_embed():
 
     t0 = time.time()
     result = via2_preprocess.patch_embed_activation(
-        image_tensor=image_tensor, state=state,
-        trace_path=TRACE, slim_trace_path=SLIM_TRACE,
+        image_tensor=image_tensor,
+        state=state,
+        trace_path=TRACE,
+        slim_trace_path=SLIM_TRACE,
     )
     elapsed = time.time() - t0
 
@@ -89,7 +93,10 @@ def verify_boundaries():
 
         t0 = time.time()
         np_result = via2_boundary.transition_output(
-            x_q, in_h, in_w, in_c,
+            x_q,
+            in_h,
+            in_w,
+            in_c,
             float(from_manifest["global_output_scale"]),
             int(from_manifest["global_output_zero_point"]),
             float(to_norm1["scale_in"]),
@@ -148,7 +155,7 @@ def verify_fpga_windows():
                     verify_expected=True,
                     progress_every=0,
                 )
-                mismatches = sum(1 for a, b in zip(output, expected_global) if a != b)
+                mismatches = sum(1 for a, b in zip(output, expected_global, strict=False) if a != b)
                 if mismatches == 0:
                     print(f"    PASS {block_dir.name}")
                 else:
@@ -186,8 +193,10 @@ def verify_end_to_end():
     # PatchEmbed drift would otherwise fan out into many block mismatches.
     image_tensor = via2_preprocess.trace_input_tensor(TRACE)
     activation = via2_preprocess.patch_embed_activation(
-        image_tensor=image_tensor, state=state,
-        trace_path=TRACE, slim_trace_path=SLIM_TRACE,
+        image_tensor=image_tensor,
+        state=state,
+        trace_path=TRACE,
+        slim_trace_path=SLIM_TRACE,
     )
     expected_pe = orch.read_mem_bytes(VECTOR_ROOT / "s0_b0" / "global_input.mem")
     pe_mismatches = compare_bytes("PatchEmbed vs golden", activation, expected_pe)
@@ -241,10 +250,12 @@ def verify_end_to_end():
     labels = list(via2_classify.DEFAULT_LABELS)
     result = via2_classify.classify_activation(final, manifest, classify_state, labels, topk=5)
 
-    print(f"\n  Classification result:")
+    print("\n  Classification result:")
     print(f"    predicted: {result['predicted_class']} ({result['predicted_label']})")
     for entry in result["topk"]:
-        print(f"    top{entry['rank']}: {entry['label']:12s} prob={entry['probability']:.4f} logit={entry['logit']:.4f}")
+        print(
+            f"    top{entry['rank']}: {entry['label']:12s} prob={entry['probability']:.4f} logit={entry['logit']:.4f}"
+        )
 
     return True
 
@@ -261,6 +272,7 @@ if __name__ == "__main__":
     print("\n" + "=" * 60)
     print("FINAL RESULTS")
     print("=" * 60)
+
     def status(value):
         if value is None:
             return "SKIP"

@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-from __future__ import annotations
 
 import argparse
 import json
@@ -8,12 +7,12 @@ from typing import Any
 
 import numpy as np
 
+import via2_boundary
 from via2_mem import read_mem_bytes, write_mem_bytes
 
-
-DEFAULT_TRACE = Path("sw_simulation_final") / "quant_trace.json"
-DEFAULT_CHECKPOINT = Path("sw_simulation_final") / "swin_cifar10_best.pth"
-DEFAULT_VECTOR_ROOT = Path("software_verifications") / "top" / "full_swin_vectors"
+DEFAULT_TRACE = Path("storage") / "quant_trace.json"
+DEFAULT_CHECKPOINT = Path("storage") / "swin_cifar10_best.pth"
+DEFAULT_VECTOR_ROOT = Path("storage") / "top" / "full_swin_vectors"
 DEFAULT_MEAN = (0.4914, 0.4822, 0.4465)
 DEFAULT_STD = (0.2470, 0.2435, 0.2616)
 IMG_SIZE = 224
@@ -21,14 +20,7 @@ PATCH_SIZE = 4
 EMBED_DIM = 96
 
 
-def load_checkpoint_state(path: Path) -> dict[str, Any]:
-    npz_path = path.with_suffix(".npz")
-    if not npz_path.exists():
-        raise FileNotFoundError(
-            f"NumPy weights not found at {npz_path}. "
-            "Run convert_weights.py first to convert the .pth checkpoint."
-        )
-    return dict(np.load(str(npz_path), allow_pickle=False))
+
 
 
 def resize_shorter_edge(image, size: int):
@@ -64,6 +56,7 @@ def image_to_tensor(
     if use_accel:
         try:
             import via2_accel_wrapper
+
             if via2_accel_wrapper.is_available():
                 return via2_accel_wrapper.preprocess_image(path, img_size, mean_values, std_values)
         except ImportError:
@@ -82,7 +75,6 @@ def image_to_tensor(
 
 
 def trace_input_tensor(trace_path: Path = DEFAULT_TRACE):
-    """Load the original PyTorch input tensor (before PatchEmbed) from the trace."""
     payload = json.loads(trace_path.read_text())
     val = payload["input_image"]
     if hasattr(val, "numpy"):
@@ -90,7 +82,7 @@ def trace_input_tensor(trace_path: Path = DEFAULT_TRACE):
     return np.array(val, dtype=np.float32)
 
 
-def _quant_trace_source(trace_path: Path, slim_trace_path: Path | None = None) -> Path:
+def _quant_trace_source(trace_path: Path, slim_trace_path: Path | None = None):
     if slim_trace_path is not None and slim_trace_path.exists():
         return slim_trace_path
     return trace_path
@@ -142,7 +134,7 @@ def patch_embed_activation(
     slim_trace_path: Path | None = None,
     use_accel: bool = True,
     patch_precision: str | None = None,
-) -> bytes:
+):
     weight, bias, norm_weight, norm_bias = _patch_params(state)
     scale, zero_point = stage0_quant_params(trace_path, slim_trace_path)
     precision = (patch_precision or "exact").lower()
@@ -153,17 +145,25 @@ def patch_embed_activation(
     if use_accel:
         try:
             import via2_accel_wrapper
+
             if via2_accel_wrapper.is_available():
                 return via2_accel_wrapper.patch_embed(
-                    image_tensor, weight, bias, norm_weight, norm_bias,
-                    scale, zero_point, PATCH_SIZE, EMBED_DIM,
+                    image_tensor,
+                    weight,
+                    bias,
+                    norm_weight,
+                    norm_bias,
+                    scale,
+                    zero_point,
+                    PATCH_SIZE,
+                    EMBED_DIM,
                 )
         except ImportError:
             pass
 
     B, C_in, H, W = image_tensor.shape
     H_out, W_out = H // PATCH_SIZE, W // PATCH_SIZE
-    
+
     patches = image_tensor.reshape(B, C_in, H_out, PATCH_SIZE, W_out, PATCH_SIZE)
     patches = patches.transpose(0, 2, 4, 1, 3, 5)
     patches = patches.reshape(B, H_out * W_out, C_in * PATCH_SIZE * PATCH_SIZE)
@@ -179,9 +179,9 @@ def patch_embed_activation(
     return q.view(np.uint8).tobytes()
 
 
-def compare_bytes(got: bytes, expected: bytes, max_print: int = 8) -> int:
+def compare_bytes(got: bytes, expected: bytes, max_print: int = 8):
     mismatches = 0
-    for idx, (g, e) in enumerate(zip(got, expected)):
+    for idx, (g, e) in enumerate(zip(got, expected, strict=False)):
         if g != e:
             if mismatches < max_print:
                 gs = g if g < 128 else g - 256
@@ -192,7 +192,7 @@ def compare_bytes(got: bytes, expected: bytes, max_print: int = 8) -> int:
     return mismatches
 
 
-def main() -> int:
+def main():
     parser = argparse.ArgumentParser()
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--image", type=Path, help="Input image file.")
@@ -229,7 +229,7 @@ def main() -> int:
         if args.trace_input
         else image_to_tensor(args.image.resolve())
     )
-    state = load_checkpoint_state(args.checkpoint.resolve())
+    state = via2_boundary.load_state_dict(args.checkpoint.resolve())
     activation = patch_embed_activation(
         image_tensor=image_tensor,
         state=state,
@@ -245,9 +245,7 @@ def main() -> int:
         print(f"[via2_preprocess] wrote {args.output_mem}")
 
     if args.check_vector:
-        expected = read_mem_bytes(
-            args.vector_root.resolve() / "s0_b0" / "global_input.mem"
-        )
+        expected = read_mem_bytes(args.vector_root.resolve() / "s0_b0" / "global_input.mem")
         mismatches = compare_bytes(activation, expected)
         status = "PASS" if mismatches <= args.max_mismatches else "FAIL"
         print(

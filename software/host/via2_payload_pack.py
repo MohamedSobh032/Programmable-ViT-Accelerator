@@ -1,17 +1,14 @@
 #!/usr/bin/env python3
-from __future__ import annotations
 
 import argparse
 import json
 import re
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import via2_payload_helper as payload_h
 from via2_mem import read_mem_bytes, read_mem_u32, read_mem_word_rows
-
 
 FORMAT_NAME = "via2-runtime-payload"
 FORMAT_VERSION = 1
@@ -56,7 +53,7 @@ class BufferBlob:
     ddr_slot: str | None = None
 
     @property
-    def relpath(self) -> str:
+    def relpath(self):
         return f"{self.group}/{self.name}.bin"
 
 
@@ -101,7 +98,7 @@ class PackedPayload:
         return tuple(blob for blob in self.blobs if blob.group != "shared")
 
 
-def words_to_le_bytes(words: list[int]) -> bytes:
+def words_to_le_bytes(words: list[int]):
     return b"".join((word & 0xFFFFFFFF).to_bytes(4, "little") for word in words)
 
 
@@ -142,21 +139,16 @@ def residual_slots(arrays: dict[str, list[int]]) -> list[dict[str, int]]:
     slots = []
     for slot in range(2):
         slots.append(
-            {
-                name: values[slot] if slot < len(values) else 0
-                for name, values in arrays.items()
-            }
+            {name: values[slot] if slot < len(values) else 0 for name, values in arrays.items()}
         )
     return slots
 
 
-def cfg_word(words: list[int], idx: int) -> int:
+def cfg_word(words: list[int], idx: int):
     return words[idx] if idx < len(words) else 0
 
 
-def window_config_from_words(
-    words: list[int], residual: list[dict[str, int]]
-) -> dict[str, Any]:
+def window_config_from_words(words: list[int], residual: list[dict[str, int]]) -> dict[str, Any]:
     return {
         "m_dim": cfg_word(words, 2),
         "c_dim": cfg_word(words, 3),
@@ -178,7 +170,7 @@ def window_config_from_words(
     }
 
 
-def _with_optional_new_block(words: list[int], new_block: int | None) -> list[int]:
+def _with_optional_new_block(words: list[int], new_block: int | None):
     out = list(words)
     if new_block is not None:
         while len(out) <= 41:
@@ -187,7 +179,7 @@ def _with_optional_new_block(words: list[int], new_block: int | None) -> list[in
     return out
 
 
-def pack_payload(vec_dir: str | Path, new_block: int | None = None) -> PackedPayload:
+def pack_payload(vec_dir: str | Path, new_block: int | None = None):
     window_dir_s, shared_dir_s, full_swin = payload_h.find_layout(str(vec_dir))
     config_words = _with_optional_new_block(
         payload_h.configure(window_dir_s, shared_dir_s), new_block
@@ -209,9 +201,7 @@ def pack_payload(vec_dir: str | Path, new_block: int | None = None) -> PackedPay
         BufferBlob(
             "expected_final",
             "reference",
-            read_mem_bytes(window_dir / "expected_final.mem")[
-                : payload_h.M_DIM * payload_h.C_DIM
-            ],
+            read_mem_bytes(window_dir / "expected_final.mem")[: payload_h.M_DIM * payload_h.C_DIM],
         ),
         BufferBlob(
             "w_q",
@@ -269,9 +259,7 @@ def pack_payload(vec_dir: str | Path, new_block: int | None = None) -> PackedPay
             "ln1_chunks",
             "shared",
             payload_h.pack_ln(
-                read_mem_word_rows(
-                    shared_dir / "ln1_params.mem", payload_h.ln_param_bytes()
-                )
+                read_mem_word_rows(shared_dir / "ln1_params.mem", payload_h.ln_param_bytes())
             ),
             SHARED_DDR_SLOTS["ln1_chunks"],
         ),
@@ -279,9 +267,7 @@ def pack_payload(vec_dir: str | Path, new_block: int | None = None) -> PackedPay
             "ln2_chunks",
             "shared",
             payload_h.pack_ln(
-                read_mem_word_rows(
-                    shared_dir / "ln2_params.mem", payload_h.ln_param_bytes()
-                )
+                read_mem_word_rows(shared_dir / "ln2_params.mem", payload_h.ln_param_bytes())
             ),
             SHARED_DDR_SLOTS["ln2_chunks"],
         ),
@@ -293,33 +279,25 @@ def pack_payload(vec_dir: str | Path, new_block: int | None = None) -> PackedPay
                 BufferBlob(
                     "b_q",
                     "shared",
-                    payload_h.pack_bias32(
-                        read_mem_u32(shared_dir / "b_q.mem"), payload_h.C_DIM
-                    ),
+                    payload_h.pack_bias32(read_mem_u32(shared_dir / "b_q.mem"), payload_h.C_DIM),
                     SHARED_DDR_SLOTS["b_q"],
                 ),
                 BufferBlob(
                     "b_k",
                     "shared",
-                    payload_h.pack_bias32(
-                        read_mem_u32(shared_dir / "b_k.mem"), payload_h.C_DIM
-                    ),
+                    payload_h.pack_bias32(read_mem_u32(shared_dir / "b_k.mem"), payload_h.C_DIM),
                     SHARED_DDR_SLOTS["b_k"],
                 ),
                 BufferBlob(
                     "b_v",
                     "shared",
-                    payload_h.pack_bias32(
-                        read_mem_u32(shared_dir / "b_v.mem"), payload_h.C_DIM
-                    ),
+                    payload_h.pack_bias32(read_mem_u32(shared_dir / "b_v.mem"), payload_h.C_DIM),
                     SHARED_DDR_SLOTS["b_v"],
                 ),
                 BufferBlob(
                     "b_o",
                     "shared",
-                    payload_h.pack_bias32(
-                        read_mem_u32(shared_dir / "b_o.mem"), payload_h.C_DIM
-                    ),
+                    payload_h.pack_bias32(read_mem_u32(shared_dir / "b_o.mem"), payload_h.C_DIM),
                     SHARED_DDR_SLOTS["b_o"],
                 ),
                 BufferBlob(
@@ -333,9 +311,7 @@ def pack_payload(vec_dir: str | Path, new_block: int | None = None) -> PackedPay
                 BufferBlob(
                     "b_m2",
                     "shared",
-                    payload_h.pack_bias32(
-                        read_mem_u32(shared_dir / "b_m2.mem"), payload_h.C_DIM
-                    ),
+                    payload_h.pack_bias32(read_mem_u32(shared_dir / "b_m2.mem"), payload_h.C_DIM),
                     SHARED_DDR_SLOTS["b_m2"],
                 ),
                 BufferBlob(
@@ -369,25 +345,19 @@ def pack_payload(vec_dir: str | Path, new_block: int | None = None) -> PackedPay
                 BufferBlob(
                     "b_q",
                     "shared",
-                    payload_h.pack_bias8(
-                        read_mem_bytes(shared_dir / "b_q.mem"), payload_h.C_DIM
-                    ),
+                    payload_h.pack_bias8(read_mem_bytes(shared_dir / "b_q.mem"), payload_h.C_DIM),
                     SHARED_DDR_SLOTS["b_q"],
                 ),
                 BufferBlob(
                     "b_k",
                     "shared",
-                    payload_h.pack_bias8(
-                        read_mem_bytes(shared_dir / "b_k.mem"), payload_h.C_DIM
-                    ),
+                    payload_h.pack_bias8(read_mem_bytes(shared_dir / "b_k.mem"), payload_h.C_DIM),
                     SHARED_DDR_SLOTS["b_k"],
                 ),
                 BufferBlob(
                     "b_v",
                     "shared",
-                    payload_h.pack_bias8(
-                        read_mem_bytes(shared_dir / "b_v.mem"), payload_h.C_DIM
-                    ),
+                    payload_h.pack_bias8(read_mem_bytes(shared_dir / "b_v.mem"), payload_h.C_DIM),
                     SHARED_DDR_SLOTS["b_v"],
                 ),
                 BufferBlob(
@@ -401,9 +371,7 @@ def pack_payload(vec_dir: str | Path, new_block: int | None = None) -> PackedPay
                 BufferBlob(
                     "b_m2",
                     "shared",
-                    payload_h.pack_bias8(
-                        read_mem_bytes(shared_dir / "b_m2.mem"), payload_h.C_DIM
-                    ),
+                    payload_h.pack_bias8(read_mem_bytes(shared_dir / "b_m2.mem"), payload_h.C_DIM),
                     SHARED_DDR_SLOTS["b_m2"],
                 ),
             ]
@@ -437,13 +405,13 @@ def write_payload(
     return manifest
 
 
-def _parse_new_block(value: str) -> int | None:
+def _parse_new_block(value: str):
     if value == "auto":
         return None
     return int(value)
 
 
-def main() -> int:
+def main():
     parser = argparse.ArgumentParser(
         description="Pack one full-Swin vector window into runtime binary buffers."
     )
@@ -475,9 +443,7 @@ def main() -> int:
         return 0
 
     write_payload(payload, args.out_dir, include_shared=include_shared)
-    total_bytes = sum(
-        len(blob.data) for blob in payload.iter_blobs(include_shared=include_shared)
-    )
+    total_bytes = sum(len(blob.data) for blob in payload.iter_blobs(include_shared=include_shared))
     print(f"[via2_payload_pack] wrote {args.out_dir} ({total_bytes} bytes)")
     for blob in payload.iter_blobs(include_shared=include_shared):
         print(f"  {blob.name:<16s} {blob.group:<9s} {len(blob.data):8d} bytes")

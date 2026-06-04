@@ -18,7 +18,7 @@
   #define EXPORT
 #endif
 
-/* Decode, center-crop, resize, and normalize into CHW float32. */
+// Decode + center-crop + bilinear resize + normalize → CHW float32.
 EXPORT int via2_preprocess_image(
     const char *filepath, 
     int target_size,
@@ -78,12 +78,12 @@ EXPORT int via2_preprocess_image(
 #define USE_NEON 0
 #endif
 
-/* rintf uses the platform default FE_TONEAREST rounding mode. */
+/* rintf → banker's rounding (FE_TONEAREST) */
 static inline float bankers_roundf(float x) {
     return rintf(x);
 }
 
-/* Microsecond timer used by optional boundary profiling. */
+/* µs monotonic clock for profiling */
 static inline uint64_t monotonic_us(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -98,7 +98,7 @@ static inline float hsum_f32x4(float32x4_t v) {
 }
 #endif
 
-/* C(M,N) = A(M,K) @ W(N,K)^T; W is stored row-major. */
+// C(M,N) = A(M,K) @ W(N,K)^T  —  W is row-major so we dot rows directly.
 static void matmul_at_wt(
     const float *A, int M, int K,
     const float *W, int N,
@@ -117,47 +117,24 @@ static void matmul_at_wt(
                 float *c1_row = C + (m + 1) * N;
                 int n = 0;
                 for (; n + 3 < N; n += 4) {
-                    float32x4_t acc00 = vdupq_n_f32(0.0f);
-                    float32x4_t acc01 = vdupq_n_f32(0.0f);
-                    float32x4_t acc02 = vdupq_n_f32(0.0f);
-                    float32x4_t acc03 = vdupq_n_f32(0.0f);
-                    float32x4_t acc10 = vdupq_n_f32(0.0f);
-                    float32x4_t acc11 = vdupq_n_f32(0.0f);
-                    float32x4_t acc12 = vdupq_n_f32(0.0f);
-                    float32x4_t acc13 = vdupq_n_f32(0.0f);
-                    const float *w0 = W + (n + 0) * K;
-                    const float *w1 = W + (n + 1) * K;
-                    const float *w2 = W + (n + 2) * K;
-                    const float *w3 = W + (n + 3) * K;
+                    float32x4_t acc[2][4];
+                    for(int i=0; i<2; i++) for(int j=0; j<4; j++) acc[i][j] = vdupq_n_f32(0.0f);
+                    const float *w[4] = { W + (n + 0) * K, W + (n + 1) * K, W + (n + 2) * K, W + (n + 3) * K };
+                    
                     for (int k = 0; k < K; k += 4) {
-                        float32x4_t a0 = vld1q_f32(a0_row + k);
-                        float32x4_t a1 = vld1q_f32(a1_row + k);
-                        float32x4_t w_vec;
-
-                        w_vec = vld1q_f32(w0 + k);
-                        acc00 = vmlaq_f32(acc00, a0, w_vec);
-                        acc10 = vmlaq_f32(acc10, a1, w_vec);
-
-                        w_vec = vld1q_f32(w1 + k);
-                        acc01 = vmlaq_f32(acc01, a0, w_vec);
-                        acc11 = vmlaq_f32(acc11, a1, w_vec);
-
-                        w_vec = vld1q_f32(w2 + k);
-                        acc02 = vmlaq_f32(acc02, a0, w_vec);
-                        acc12 = vmlaq_f32(acc12, a1, w_vec);
-
-                        w_vec = vld1q_f32(w3 + k);
-                        acc03 = vmlaq_f32(acc03, a0, w_vec);
-                        acc13 = vmlaq_f32(acc13, a1, w_vec);
+                        float32x4_t a[2] = { vld1q_f32(a0_row + k), vld1q_f32(a1_row + k) };
+                        // #pragma GCC unroll 4
+                        for (int j = 0; j < 4; j++) {
+                            float32x4_t w_vec = vld1q_f32(w[j] + k);
+                            acc[0][j] = vmlaq_f32(acc[0][j], a[0], w_vec);
+                            acc[1][j] = vmlaq_f32(acc[1][j], a[1], w_vec);
+                        }
                     }
-                    c0_row[n + 0] = hsum_f32x4(acc00);
-                    c0_row[n + 1] = hsum_f32x4(acc01);
-                    c0_row[n + 2] = hsum_f32x4(acc02);
-                    c0_row[n + 3] = hsum_f32x4(acc03);
-                    c1_row[n + 0] = hsum_f32x4(acc10);
-                    c1_row[n + 1] = hsum_f32x4(acc11);
-                    c1_row[n + 2] = hsum_f32x4(acc12);
-                    c1_row[n + 3] = hsum_f32x4(acc13);
+                    
+                    for (int j = 0; j < 4; j++) {
+                        c0_row[n + j] = hsum_f32x4(acc[0][j]);
+                        c1_row[n + j] = hsum_f32x4(acc[1][j]);
+                    }
                 }
                 for (; n < N; n++) {
                     float32x4_t acc0 = vdupq_n_f32(0.0f);
@@ -178,25 +155,20 @@ static void matmul_at_wt(
                 float *c_row = C + m * N;
                 int n = 0;
                 for (; n + 3 < N; n += 4) {
-                    float32x4_t acc0 = vdupq_n_f32(0.0f);
-                    float32x4_t acc1 = vdupq_n_f32(0.0f);
-                    float32x4_t acc2 = vdupq_n_f32(0.0f);
-                    float32x4_t acc3 = vdupq_n_f32(0.0f);
-                    const float *w0 = W + (n + 0) * K;
-                    const float *w1 = W + (n + 1) * K;
-                    const float *w2 = W + (n + 2) * K;
-                    const float *w3 = W + (n + 3) * K;
+                    float32x4_t acc[4];
+                    for(int j=0; j<4; j++) acc[j] = vdupq_n_f32(0.0f);
+                    const float *w[4] = { W + (n + 0) * K, W + (n + 1) * K, W + (n + 2) * K, W + (n + 3) * K };
+                    
                     for (int k = 0; k < K; k += 4) {
                         float32x4_t a = vld1q_f32(a_row + k);
-                        acc0 = vmlaq_f32(acc0, a, vld1q_f32(w0 + k));
-                        acc1 = vmlaq_f32(acc1, a, vld1q_f32(w1 + k));
-                        acc2 = vmlaq_f32(acc2, a, vld1q_f32(w2 + k));
-                        acc3 = vmlaq_f32(acc3, a, vld1q_f32(w3 + k));
+                        for(int j=0; j<4; j++) {
+                            acc[j] = vmlaq_f32(acc[j], a, vld1q_f32(w[j] + k));
+                        }
                     }
-                    c_row[n + 0] = hsum_f32x4(acc0);
-                    c_row[n + 1] = hsum_f32x4(acc1);
-                    c_row[n + 2] = hsum_f32x4(acc2);
-                    c_row[n + 3] = hsum_f32x4(acc3);
+                    
+                    for (int j = 0; j < 4; j++) {
+                        c_row[n + j] = hsum_f32x4(acc[j]);
+                    }
                 }
                 for (; n < N; n++) {
                     float32x4_t acc = vdupq_n_f32(0.0f);
@@ -210,7 +182,7 @@ static void matmul_at_wt(
         }
 #endif
         int m;
-        /* Process 2 output rows and 4 output columns at a time (2x4 microkernel) */
+        /* Process 2 output rows and 4 output columns at a time (2x4 kernel) */
         for (m = 0; m < (M & ~1); m += 2) {
             const float *a0_row = A + (m + 0) * K;
             const float *a1_row = A + (m + 1) * K;
@@ -218,52 +190,24 @@ static void matmul_at_wt(
             float *c1_row = C + (m + 1) * N;
             int n = 0;
             for (; n + 3 < N; n += 4) {
-                float32x4_t acc00 = vdupq_n_f32(0.0f);
-                float32x4_t acc01 = vdupq_n_f32(0.0f);
-                float32x4_t acc02 = vdupq_n_f32(0.0f);
-                float32x4_t acc03 = vdupq_n_f32(0.0f);
+                float32x4_t acc[2][4];
+                for(int i=0; i<2; i++) for(int j=0; j<4; j++) acc[i][j] = vdupq_n_f32(0.0f);
+                const float *w[4] = { W + (n + 0) * K, W + (n + 1) * K, W + (n + 2) * K, W + (n + 3) * K };
                 
-                float32x4_t acc10 = vdupq_n_f32(0.0f);
-                float32x4_t acc11 = vdupq_n_f32(0.0f);
-                float32x4_t acc12 = vdupq_n_f32(0.0f);
-                float32x4_t acc13 = vdupq_n_f32(0.0f);
-
-                const float *w0 = W + (n + 0) * K;
-                const float *w1 = W + (n + 1) * K;
-                const float *w2 = W + (n + 2) * K;
-                const float *w3 = W + (n + 3) * K;
-
                 for (int k = 0; k < K; k += 4) {
-                    float32x4_t a0 = vld1q_f32(a0_row + k);
-                    float32x4_t a1 = vld1q_f32(a1_row + k);
-                    float32x4_t w_vec;
-
-                    w_vec = vld1q_f32(w0 + k);
-                    acc00 = vmlaq_f32(acc00, a0, w_vec);
-                    acc10 = vmlaq_f32(acc10, a1, w_vec);
-
-                    w_vec = vld1q_f32(w1 + k);
-                    acc01 = vmlaq_f32(acc01, a0, w_vec);
-                    acc11 = vmlaq_f32(acc11, a1, w_vec);
-
-                    w_vec = vld1q_f32(w2 + k);
-                    acc02 = vmlaq_f32(acc02, a0, w_vec);
-                    acc12 = vmlaq_f32(acc12, a1, w_vec);
-
-                    w_vec = vld1q_f32(w3 + k);
-                    acc03 = vmlaq_f32(acc03, a0, w_vec);
-                    acc13 = vmlaq_f32(acc13, a1, w_vec);
+                    float32x4_t a[2] = { vld1q_f32(a0_row + k), vld1q_f32(a1_row + k) };
+                    // #pragma GCC unroll 4
+                    for (int j = 0; j < 4; j++) {
+                        float32x4_t w_vec = vld1q_f32(w[j] + k);
+                        acc[0][j] = vmlaq_f32(acc[0][j], a[0], w_vec);
+                        acc[1][j] = vmlaq_f32(acc[1][j], a[1], w_vec);
+                    }
                 }
-
-                c0_row[n + 0] = hsum_f32x4(acc00);
-                c0_row[n + 1] = hsum_f32x4(acc01);
-                c0_row[n + 2] = hsum_f32x4(acc02);
-                c0_row[n + 3] = hsum_f32x4(acc03);
-
-                c1_row[n + 0] = hsum_f32x4(acc10);
-                c1_row[n + 1] = hsum_f32x4(acc11);
-                c1_row[n + 2] = hsum_f32x4(acc12);
-                c1_row[n + 3] = hsum_f32x4(acc13);
+                
+                for (int j = 0; j < 4; j++) {
+                    c0_row[n + j] = hsum_f32x4(acc[0][j]);
+                    c1_row[n + j] = hsum_f32x4(acc[1][j]);
+                }
             }
             /* Remainder columns */
             for (; n < N; n++) {
@@ -279,31 +223,26 @@ static void matmul_at_wt(
                 c1_row[n] = hsum_f32x4(acc1);
             }
         }
-        /* Remainder rows (1x4 microkernel) */
+        /* Remainder rows (1x4 kernel) */
         for (; m < M; m++) {
             const float *a_row = A + m * K;
             float *c_row = C + m * N;
             int n = 0;
             for (; n + 3 < N; n += 4) {
-                float32x4_t acc0 = vdupq_n_f32(0.0f);
-                float32x4_t acc1 = vdupq_n_f32(0.0f);
-                float32x4_t acc2 = vdupq_n_f32(0.0f);
-                float32x4_t acc3 = vdupq_n_f32(0.0f);
-                const float *w0 = W + (n + 0) * K;
-                const float *w1 = W + (n + 1) * K;
-                const float *w2 = W + (n + 2) * K;
-                const float *w3 = W + (n + 3) * K;
+                float32x4_t acc[4];
+                for(int j=0; j<4; j++) acc[j] = vdupq_n_f32(0.0f);
+                const float *w[4] = { W + (n + 0) * K, W + (n + 1) * K, W + (n + 2) * K, W + (n + 3) * K };
+                
                 for (int k = 0; k < K; k += 4) {
                     float32x4_t a = vld1q_f32(a_row + k);
-                    acc0 = vmlaq_f32(acc0, a, vld1q_f32(w0 + k));
-                    acc1 = vmlaq_f32(acc1, a, vld1q_f32(w1 + k));
-                    acc2 = vmlaq_f32(acc2, a, vld1q_f32(w2 + k));
-                    acc3 = vmlaq_f32(acc3, a, vld1q_f32(w3 + k));
+                    for(int j=0; j<4; j++) {
+                        acc[j] = vmlaq_f32(acc[j], a, vld1q_f32(w[j] + k));
+                    }
                 }
-                c_row[n + 0] = hsum_f32x4(acc0);
-                c_row[n + 1] = hsum_f32x4(acc1);
-                c_row[n + 2] = hsum_f32x4(acc2);
-                c_row[n + 3] = hsum_f32x4(acc3);
+                
+                for (int j = 0; j < 4; j++) {
+                    c_row[n + j] = hsum_f32x4(acc[j]);
+                }
             }
             for (; n < N; n++) {
                 float32x4_t acc = vdupq_n_f32(0.0f);
@@ -342,7 +281,7 @@ static int profile_boundary(void) {
     return cached;
 }
 
-/* LayerNorm each row of x(M, D) in-place. */
+/* In-place LayerNorm over each row of x */
 
 static void layer_norm(
     float *x, int M, int D,
@@ -408,7 +347,7 @@ static void layer_norm(
     }
 }
 
-/* PatchMerging boundary; float64 around LayerNorm/requant keeps golden parity. */
+/* PatchMerging boundary uses f64 for LN + requant because f32 drifts by 1 in some outputs */
 
 void via2_boundary_transition(
     const uint8_t *input,       /* H*W*C unsigned bytes */
@@ -426,7 +365,7 @@ void via2_boundary_transition(
     int cat_c = in_c * 4;
     int M = out_h * out_w;     /* number of output tokens */
 
-    /* Float64 here matches the reference boundary path. */
+    /* f64 to match the Python reference, f32 causes off-by-one at some outputs */
     double *merged_d = (double *)malloc(M * cat_c * sizeof(double));
 
     double d_in_scale = (double)in_scale;
@@ -472,7 +411,7 @@ void via2_boundary_transition(
         }
     }
 
-    /* Convert to float32 for NEON matmul */
+    /* Downcast to f32 for the NEON matmul — LN was the sensitive part, not the matmul. */
     float *merged_f = (float *)malloc(M * cat_c * sizeof(float));
     for (int i = 0; i < M * cat_c; i++)
         merged_f[i] = (float)merged_d[i];
@@ -482,7 +421,7 @@ void via2_boundary_transition(
     matmul_at_wt(merged_f, M, cat_c, reduction_w, out_c, out_f);
     free(merged_f);
 
-    /* Requantize in float64 to match reference rounding. */
+    /* Requant back through f64 — rint() rounding must match the Python path exactly. */
     double d_inv_scale = 1.0 / (double)out_scale;
     int total = M * out_c;
     int i;
@@ -580,7 +519,7 @@ void via2_boundary_transition_fast(
     }
 }
 
-/* PatchEmbed uses float32 matmul and float64 LayerNorm/quantization. */
+/* PatchEmbed: f32 matmul is fine here, but LN + final quant need f64 (same story). */
 
 void via2_patch_embed(
     const float *image,         /* (c_in, img_h, img_w) CHW */
@@ -624,7 +563,7 @@ void via2_patch_embed(
         for (int n = 0; n < embed_dim; n++)
             x_f[m * embed_dim + n] += bias[n];
 
-    /* Float64 here matches the Python/reference path. */
+    /* Promote to f64 before LN — same reason as boundary, rounding sensitivity. */
     double *x_d = (double *)malloc(M * embed_dim * sizeof(double));
     for (int i = 0; i < M * embed_dim; i++)
         x_d[i] = (double)x_f[i];
@@ -663,7 +602,7 @@ void via2_patch_embed(
     free(x_d);
 }
 
-/* Prepare FMIB window data in accelerator DDR layout. */
+/* Pack window tokens into FMIB column-major DDR layout for the accelerator. */
 
 void via2_prepare_fmib(
     const uint8_t *global_act,  /* (n_tokens, c_dim) */
@@ -674,7 +613,7 @@ void via2_prepare_fmib(
     int m_tiles = (m_dim + sa_dim - 1) / sa_dim;
     int total = c_dim * m_tiles * sa_dim;
 
-    /* Padding lanes must be zeroed before the strided write. */
+    /* Zero the tail padding before the strided scatter. */
     memset(fmib_out, 0, total);
 
     /*
@@ -692,7 +631,7 @@ void via2_prepare_fmib(
     }
 }
 
-/* Scatter one window of FPGA output back into the global activation. */
+/* Write FPGA output rows back to their original token positions. */
 
 void via2_scatter_output(
     uint8_t *global_out,        /* (n_tokens, c_dim) */
@@ -813,7 +752,7 @@ uint32_t via2_run_local_block(
     return status;
 }
 
-/* FPGA start/done polling. */
+/* Kick off FPGA and spin until done or timeout. */
 
 uint32_t via2_run_fpga(volatile uint32_t *uio_mem, uint32_t timeout_us) {
     const uint32_t REG_CTRL = 0x00 / 4;

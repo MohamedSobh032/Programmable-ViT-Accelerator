@@ -3,8 +3,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-SRC = ROOT / "sw_simulation_final" / "quant_trace.json"
-DST = ROOT / "sw_simulation_final" / "quant_trace_slim.json"
+SRC = ROOT / "software" / "modeling" / "quant_trace.json"
+DST = ROOT / "software" / "modeling" / "quant_trace_slim.json"
 
 # Block counts per stage (Swin-Tiny)
 STAGE_BLOCKS = {0: 2, 1: 2, 2: 6, 3: 2}
@@ -29,12 +29,6 @@ def main():
     # Boundary transitions: need last-block norm2 and next-stage block0 norm1
     for from_stage in range(3):
         to_stage = from_stage + 1
-        last_block = STAGE_BLOCKS[from_stage] - 1
-
-        # Output quant params from last block of from_stage (unused by _run_torch 
-        # since it reads from manifest, but included for completeness)
-        
-        # Input quant params for next stage
         to_key = f"layers.{to_stage}.blocks.0.norm1"
         slim[to_key] = {
             "scale_in": trace[to_key]["scale_in"],

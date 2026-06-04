@@ -11,14 +11,13 @@ cd "$SCRIPT_DIR"
 
 SRC="via2_accel.c"
 OUT="via2_accel.so"
-CC="${CC:-arm-linux-gnueabihf-gcc}"
-
-if [ "${1:-}" != "" ] && [ "${1:-}" != "cross" ]; then
-    echo "usage: $0 [cross]" >&2
-    exit 2
+if [ "$(uname -m)" = "armv7l" ] || [ "$(uname -m)" = "aarch64" ]; then
+    CC="${CC:-gcc}"
+    echo "[build] Compiling natively with $CC..."
+else
+    CC="${CC:-arm-linux-gnueabihf-gcc}"
+    echo "[build] Cross-compiling with $CC..."
 fi
-
-echo "[build] Cross-compiling with $CC..."
 CFLAGS=(-O3 -mcpu=cortex-a9 -mfpu=neon -mfloat-abi=hard -fopenmp -shared -fPIC "-Wl,-rpath,\$ORIGIN")
 
 echo "[build] Command: $CC ${CFLAGS[*]} -o $OUT $SRC -lm"

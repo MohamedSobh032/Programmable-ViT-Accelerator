@@ -1,8 +1,9 @@
-from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+
 from via2_labels import CIFAR10_LABELS
+
 
 @dataclass(frozen=True)
 class ModelProfile:
@@ -20,7 +21,7 @@ class ModelProfile:
     slim_trace: Path | None = None
 
     @property
-    def num_classes(self) -> int:
+    def num_classes(self):
         return len(self.labels)
 
 
@@ -28,10 +29,10 @@ PROFILES = {
     "cifar10": ModelProfile(
         name="cifar10",
         display_name="CIFAR-10 Swin-Tiny INT8",
-        vector_root=Path("software_verifications") / "top" / "full_swin_packed",
-        checkpoint=Path("sw_simulation_final") / "swin_cifar10_slim.npz",
-        trace=Path("sw_simulation_final") / "quant_trace.json",
-        slim_trace=Path("sw_simulation_final") / "quant_trace_slim.json",
+        vector_root=Path("storage") / "full_swin_packed",
+        checkpoint=Path("storage") / "swin_cifar10_slim.npz",
+        trace=Path("storage") / "quant_trace.json",
+        slim_trace=Path("storage") / "quant_trace_slim.json",
         labels=CIFAR10_LABELS,
         mean=(0.4914, 0.4822, 0.4465),
         std=(0.2470, 0.2435, 0.2616),
@@ -39,7 +40,7 @@ PROFILES = {
 }
 
 
-def get_profile(name: str) -> ModelProfile:
+def get_profile(name: str):
     key = name.lower()
     try:
         return PROFILES[key]
@@ -48,5 +49,5 @@ def get_profile(name: str) -> ModelProfile:
         raise ValueError(f"unknown profile '{name}'. Available profiles: {choices}") from exc
 
 
-def profile_names() -> list[str]:
+def profile_names():
     return sorted(PROFILES)

@@ -7,7 +7,6 @@ import re
 import sys
 from pathlib import Path
 
-
 HOST_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HOST_DIR))
 
@@ -16,9 +15,7 @@ from via2_mem import clean_mem_line, read_mem_bytes
 
 BLOCK_RE = re.compile(r"s(\d+)_b(\d+)$")
 WINDOW_RE = re.compile(r"w(\d+)$")
-DEFAULT_VECTOR_ROOT = (
-    Path("software_verifications") / "top" / "full_swin_vectors"
-)
+DEFAULT_VECTOR_ROOT = Path("software_verifications") / "top" / "full_swin_vectors"
 
 
 def read_mem_indices(path: Path) -> list[int]:
@@ -54,9 +51,7 @@ def sorted_stage_blocks(vector_root: Path, stage: int) -> list[Path]:
 
 def sorted_window_dirs(block_dir: Path) -> list[Path]:
     windows = [
-        path
-        for path in block_dir.iterdir()
-        if path.is_dir() and WINDOW_RE.fullmatch(path.name)
+        path for path in block_dir.iterdir() if path.is_dir() and WINDOW_RE.fullmatch(path.name)
     ]
     return sorted(windows, key=lambda path: int(WINDOW_RE.fullmatch(path.name).group(1)))
 
@@ -101,9 +96,7 @@ def window_from_global(global_bytes: bytes, indices: list[int], c_dim: int) -> b
 
 def fmib_col_image(window_bytes: bytes, c_dim: int) -> bytes:
     if len(window_bytes) % c_dim != 0:
-        raise ValueError(
-            f"Window byte count {len(window_bytes)} is not divisible by C={c_dim}"
-        )
+        raise ValueError(f"Window byte count {len(window_bytes)} is not divisible by C={c_dim}")
     m_dim = len(window_bytes) // c_dim
     m_tiles = (m_dim + SA_DIM - 1) // SA_DIM
     out = bytearray()
@@ -133,14 +126,12 @@ def compare_bytes(
         if got[idx] != expected[idx]:
             if mismatches < max_print:
                 print(
-                    f"[FAIL] {label} idx={idx} "
-                    f"got=0x{got[idx]:02x} exp=0x{expected[idx]:02x}"
+                    f"[FAIL] {label} idx={idx} " f"got=0x{got[idx]:02x} exp=0x{expected[idx]:02x}"
                 )
             mismatches += 1
     mismatches += abs(len(got) - len(expected))
     print(
-        f"[FAIL] {label}: {mismatches} mismatches "
-        f"(got_len={len(got)} exp_len={len(expected)})"
+        f"[FAIL] {label}: {mismatches} mismatches " f"(got_len={len(got)} exp_len={len(expected)})"
     )
     return mismatches
 
@@ -152,10 +143,7 @@ def compare_indices(label: str, got: list[int], expected: list[int]) -> int:
     first = next((idx for idx in range(limit) if got[idx] != expected[idx]), limit)
     got_value = got[first] if first < len(got) else None
     exp_value = expected[first] if first < len(expected) else None
-    print(
-        f"[FAIL] {label}: first mismatch at {first} "
-        f"got={got_value} exp={exp_value}"
-    )
+    print(f"[FAIL] {label}: first mismatch at {first} " f"got={got_value} exp={exp_value}")
     return 1
 
 
@@ -168,9 +156,7 @@ def check_window_inputs(
     c_dim = int(manifest["c_dim"])
     errors = 0
     for window_idx, window_dir in enumerate(sorted_window_dirs(block_dir)):
-        window_bytes = window_from_global(
-            global_input, indices_by_window[window_idx], c_dim
-        )
+        window_bytes = window_from_global(global_input, indices_by_window[window_idx], c_dim)
         got_fmib = fmib_col_image(window_bytes, c_dim)
         exp_fmib = read_mem_bytes(window_dir / "fmib_x_col.mem")
         errors += compare_bytes(
@@ -264,9 +250,7 @@ def check_block(block_dir: Path, live_input: bytes | None) -> tuple[bytes, int]:
 
     indices_by_window = partition_token_indices(height, width, shift)
     errors += check_window_inputs(block_dir, manifest, live_input, indices_by_window)
-    reconstructed, scatter_errors = scatter_window_outputs(
-        block_dir, manifest, indices_by_window
-    )
+    reconstructed, scatter_errors = scatter_window_outputs(block_dir, manifest, indices_by_window)
     errors += scatter_errors
     errors += compare_bytes(
         f"{block_dir.name} scattered windows -> expected_global",

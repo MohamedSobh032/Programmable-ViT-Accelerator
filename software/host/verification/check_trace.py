@@ -1,11 +1,12 @@
-import pickle, json
+import json
+import pickle
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 
-pkl_path = ROOT / "sw_simulation_final" / "quant_trace.pkl"
-json_path = ROOT / "sw_simulation_final" / "quant_trace.json"
-slim_path = ROOT / "sw_simulation_final" / "quant_trace_slim.json"
+pkl_path = ROOT / "software" / "modeling" / "quant_trace.pkl"
+json_path = ROOT / "software" / "modeling" / "quant_trace.json"
+slim_path = ROOT / "software" / "modeling" / "quant_trace_slim.json"
 
 pkl = pickle.loads(pkl_path.read_bytes())["trace"]
 jsn = json.loads(json_path.read_text())["trace"]

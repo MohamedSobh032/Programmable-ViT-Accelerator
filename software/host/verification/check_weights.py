@@ -6,18 +6,17 @@ from pathlib import Path
 import numpy as np
 import torch
 
-
 ROOT = Path(__file__).resolve().parents[3]
 
 
 def main() -> None:
     pth = torch.load(
-        ROOT / "sw_simulation_final" / "swin_tiny_pretrained.pth",
+        ROOT / "software" / "modeling" / "swin_tiny_pretrained.pth",
         map_location="cpu",
     )
     npz = dict(
         np.load(
-            ROOT / "sw_simulation_final" / "swin_imagenet.npz",
+            ROOT / "software" / "modeling" / "swin_imagenet.npz",
             allow_pickle=False,
         )
     )

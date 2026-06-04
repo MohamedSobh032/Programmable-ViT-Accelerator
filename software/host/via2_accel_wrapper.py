@@ -1,4 +1,3 @@
-from __future__ import annotations
 
 import ctypes
 import os
@@ -19,31 +18,31 @@ try:
 
     _lib.via2_preprocess_image.restype = ctypes.c_int
     _lib.via2_preprocess_image.argtypes = [
-        ctypes.c_char_p,    # filepath
-        ctypes.c_int,       # target_size
-        ctypes.c_float,     # mean_r
-        ctypes.c_float,     # mean_g
-        ctypes.c_float,     # mean_b
-        ctypes.c_float,     # std_r
-        ctypes.c_float,     # std_g
-        ctypes.c_float,     # std_b
-        ctypes.c_void_p,    # out_tensor (float*)
+        ctypes.c_char_p,  # filepath
+        ctypes.c_int,  # target_size
+        ctypes.c_float,  # mean_r
+        ctypes.c_float,  # mean_g
+        ctypes.c_float,  # mean_b
+        ctypes.c_float,  # std_r
+        ctypes.c_float,  # std_g
+        ctypes.c_float,  # std_b
+        ctypes.c_void_p,  # out_tensor (float*)
     ]
 
     _lib.via2_boundary_transition.restype = None
     _lib.via2_boundary_transition.argtypes = [
-        ctypes.c_void_p,    # input (uint8*)
-        ctypes.c_int,       # in_h
-        ctypes.c_int,       # in_w
-        ctypes.c_int,       # in_c
-        ctypes.c_float,     # in_scale
-        ctypes.c_int,       # in_zp
-        ctypes.c_float,     # out_scale
-        ctypes.c_int,       # out_zp
-        ctypes.c_void_p,    # norm_weight (float*)
-        ctypes.c_void_p,    # norm_bias (float*)
-        ctypes.c_void_p,    # reduction_weight (float*)
-        ctypes.c_void_p,    # output (uint8*)
+        ctypes.c_void_p,  # input (uint8*)
+        ctypes.c_int,  # in_h
+        ctypes.c_int,  # in_w
+        ctypes.c_int,  # in_c
+        ctypes.c_float,  # in_scale
+        ctypes.c_int,  # in_zp
+        ctypes.c_float,  # out_scale
+        ctypes.c_int,  # out_zp
+        ctypes.c_void_p,  # norm_weight (float*)
+        ctypes.c_void_p,  # norm_bias (float*)
+        ctypes.c_void_p,  # reduction_weight (float*)
+        ctypes.c_void_p,  # output (uint8*)
     ]
     try:
         _lib.via2_boundary_transition_fast.restype = None
@@ -54,37 +53,37 @@ try:
 
     _lib.via2_patch_embed.restype = None
     _lib.via2_patch_embed.argtypes = [
-        ctypes.c_void_p,    # image (float*)
-        ctypes.c_int,       # img_h
-        ctypes.c_int,       # img_w
-        ctypes.c_int,       # c_in
-        ctypes.c_int,       # patch_size
-        ctypes.c_int,       # embed_dim
-        ctypes.c_void_p,    # weight (float*)
-        ctypes.c_void_p,    # bias (float*)
-        ctypes.c_void_p,    # norm_weight (float*)
-        ctypes.c_void_p,    # norm_bias (float*)
-        ctypes.c_float,     # scale
-        ctypes.c_int,       # zp
-        ctypes.c_void_p,    # output (uint8*)
+        ctypes.c_void_p,  # image (float*)
+        ctypes.c_int,  # img_h
+        ctypes.c_int,  # img_w
+        ctypes.c_int,  # c_in
+        ctypes.c_int,  # patch_size
+        ctypes.c_int,  # embed_dim
+        ctypes.c_void_p,  # weight (float*)
+        ctypes.c_void_p,  # bias (float*)
+        ctypes.c_void_p,  # norm_weight (float*)
+        ctypes.c_void_p,  # norm_bias (float*)
+        ctypes.c_float,  # scale
+        ctypes.c_int,  # zp
+        ctypes.c_void_p,  # output (uint8*)
     ]
     _lib.via2_prepare_fmib.restype = None
     _lib.via2_prepare_fmib.argtypes = [
-        ctypes.c_void_p,    # global_act (uint8*)
-        ctypes.c_void_p,    # indices (int*)
-        ctypes.c_int,       # m_dim
-        ctypes.c_int,       # c_dim
-        ctypes.c_int,       # sa_dim
-        ctypes.c_void_p,    # fmib_out (uint8*)
+        ctypes.c_void_p,  # global_act (uint8*)
+        ctypes.c_void_p,  # indices (int*)
+        ctypes.c_int,  # m_dim
+        ctypes.c_int,  # c_dim
+        ctypes.c_int,  # sa_dim
+        ctypes.c_void_p,  # fmib_out (uint8*)
     ]
 
     _lib.via2_scatter_output.restype = None
     _lib.via2_scatter_output.argtypes = [
-        ctypes.c_void_p,    # global_out (uint8*)
-        ctypes.c_void_p,    # window_out (uint8*)
-        ctypes.c_void_p,    # indices (int*)
-        ctypes.c_int,       # m_dim
-        ctypes.c_int,       # c_dim
+        ctypes.c_void_p,  # global_out (uint8*)
+        ctypes.c_void_p,  # window_out (uint8*)
+        ctypes.c_void_p,  # indices (int*)
+        ctypes.c_int,  # m_dim
+        ctypes.c_int,  # c_dim
     ]
 
     _lib.via2_run_fpga.restype = ctypes.c_uint32
@@ -93,20 +92,20 @@ try:
     try:
         _lib.via2_run_local_block.restype = ctypes.c_uint32
         _lib.via2_run_local_block.argtypes = [
-            ctypes.c_void_p,    # uio mmap
-            ctypes.c_void_p,    # ddr mmap
-            ctypes.c_void_p,    # global input
-            ctypes.c_void_p,    # global output
-            ctypes.c_void_p,    # indices flat
-            ctypes.c_void_p,    # window offsets
-            ctypes.c_void_p,    # window lengths
-            ctypes.c_void_p,    # config words flat
-            ctypes.c_int,       # num_windows
-            ctypes.c_int,       # c_dim
-            ctypes.c_int,       # sa_dim
-            ctypes.c_uint32,    # timeout_us per window
-            ctypes.c_void_p,    # timing_us[4]
-            ctypes.c_void_p,    # failed_window[1]
+            ctypes.c_void_p,  # uio mmap
+            ctypes.c_void_p,  # ddr mmap
+            ctypes.c_void_p,  # global input
+            ctypes.c_void_p,  # global output
+            ctypes.c_void_p,  # indices flat
+            ctypes.c_void_p,  # window offsets
+            ctypes.c_void_p,  # window lengths
+            ctypes.c_void_p,  # config words flat
+            ctypes.c_int,  # num_windows
+            ctypes.c_int,  # c_dim
+            ctypes.c_int,  # sa_dim
+            ctypes.c_uint32,  # timeout_us per window
+            ctypes.c_void_p,  # timing_us[4]
+            ctypes.c_void_p,  # failed_window[1]
         ]
     except AttributeError:
         pass
@@ -119,18 +118,16 @@ except OSError as exc:
     print(f"[via2_accel] C accelerator unavailable: {exc}")
 
 
-def is_available() -> bool:
+def is_available():
     return _available
 
 
-def disable() -> None:
-    """Disable the C accelerator for the current Python process."""
+def disable():
     global _available
     _available = False
 
 
-def load_error() -> OSError | None:
-    """Return the shared-library load error, if loading failed."""
+def load_error():
     return _load_error
 
 
@@ -144,14 +141,10 @@ def preprocess_image(
     mean: tuple[float, float, float] = (0.4914, 0.4822, 0.4465),
     std: tuple[float, float, float] = (0.2470, 0.2435, 0.2616),
 ) -> np.ndarray:
-    """Preprocess image entirely in C (decode, crop, resize, normalize)."""
     out = np.empty((3, target_size, target_size), dtype=np.float32)
-    path_bytes = str(filepath).encode('utf-8')
+    path_bytes = str(filepath).encode("utf-8")
     ret = _lib.via2_preprocess_image(
-        path_bytes, target_size,
-        mean[0], mean[1], mean[2],
-        std[0], std[1], std[2],
-        _ptr(out)
+        path_bytes, target_size, mean[0], mean[1], mean[2], std[0], std[1], std[2], _ptr(out)
     )
     if ret != 0:
         raise ValueError(f"C accelerator failed to load image: {filepath}")
@@ -160,15 +153,18 @@ def preprocess_image(
 
 def boundary_transition(
     input_bytes: bytes,
-    in_h: int, in_w: int, in_c: int,
-    in_scale: float, in_zp: int,
-    out_scale: float, out_zp: int,
+    in_h: int,
+    in_w: int,
+    in_c: int,
+    in_scale: float,
+    in_zp: int,
+    out_scale: float,
+    out_zp: int,
     norm_weight: np.ndarray,
     norm_bias: np.ndarray,
     reduction_weight: np.ndarray,
     fast: bool = False,
-) -> bytes:
-    """Run boundary transition via C+NEON. Returns unsigned bytes."""
+):
     out_h, out_w, out_c = in_h // 2, in_w // 2, in_c * 2
 
     inp = np.frombuffer(input_bytes, dtype=np.uint8)
@@ -183,9 +179,17 @@ def boundary_transition(
         else _lib.via2_boundary_transition
     )
     fn(
-        _ptr(inp), in_h, in_w, in_c,
-        in_scale, in_zp, out_scale, out_zp,
-        _ptr(nw), _ptr(nb), _ptr(rw),
+        _ptr(inp),
+        in_h,
+        in_w,
+        in_c,
+        in_scale,
+        in_zp,
+        out_scale,
+        out_zp,
+        _ptr(nw),
+        _ptr(nb),
+        _ptr(rw),
         _ptr(out),
     )
     return out.tobytes()
@@ -197,11 +201,11 @@ def patch_embed(
     bias: np.ndarray,
     norm_weight: np.ndarray,
     norm_bias: np.ndarray,
-    scale: float, zp: int,
+    scale: float,
+    zp: int,
     patch_size: int = 4,
     embed_dim: int = 96,
-) -> bytes:
-    """Run PatchEmbed via C+NEON. Returns unsigned bytes."""
+):
     # image is (1, C, H, W) or (C, H, W)
     if image.ndim == 4:
         image = image[0]
@@ -218,10 +222,18 @@ def patch_embed(
     out = np.empty(h_out * w_out * embed_dim, dtype=np.uint8)
 
     _lib.via2_patch_embed(
-        _ptr(img), img_h, img_w, c_in,
-        patch_size, embed_dim,
-        _ptr(w), _ptr(b), _ptr(nw), _ptr(nb),
-        scale, zp,
+        _ptr(img),
+        img_h,
+        img_w,
+        c_in,
+        patch_size,
+        embed_dim,
+        _ptr(w),
+        _ptr(b),
+        _ptr(nw),
+        _ptr(nb),
+        scale,
+        zp,
         _ptr(out),
     )
     return out.tobytes()
@@ -232,16 +244,18 @@ def prepare_fmib(
     indices: np.ndarray,
     c_dim: int,
     sa_dim: int = 16,
-) -> bytes:
-    """Prepare FMIB for a single window via C. Returns bytes."""
+):
     m_dim = len(indices)
     m_tiles = (m_dim + sa_dim - 1) // sa_dim
     idx = np.ascontiguousarray(indices, dtype=np.int32)
     out = np.empty(c_dim * m_tiles * sa_dim, dtype=np.uint8)
 
     _lib.via2_prepare_fmib(
-        _ptr(global_act), _ptr(idx),
-        m_dim, c_dim, sa_dim,
+        _ptr(global_act),
+        _ptr(idx),
+        m_dim,
+        c_dim,
+        sa_dim,
         _ptr(out),
     )
     return out.tobytes()
@@ -252,30 +266,33 @@ def scatter_output(
     window_out: bytes,
     indices: np.ndarray,
     c_dim: int,
-) -> None:
-    """Scatter window output into global activation array via C."""
+):
     m_dim = len(indices)
     wout = np.frombuffer(window_out, dtype=np.uint8)
     idx = np.ascontiguousarray(indices, dtype=np.int32)
 
     _lib.via2_scatter_output(
-        _ptr(global_out), _ptr(wout), _ptr(idx),
-        m_dim, c_dim,
+        _ptr(global_out),
+        _ptr(wout),
+        _ptr(idx),
+        m_dim,
+        c_dim,
     )
+
 
 def _buffer_ptr(buf) -> ctypes.c_void_p:
     return ctypes.c_void_p(ctypes.addressof(ctypes.c_uint8.from_buffer(buf)))
 
 
-def run_fpga(uio_mmap, timeout_s: float = 10.0) -> int:
-    """Run FPGA by polling C function to release the GIL. 
+def run_fpga(uio_mmap, timeout_s: float = 10.0):
+    """Run FPGA by polling C function to release the GIL.
     `uio_mmap` must be an mmap.mmap object."""
     # Obtain raw memory pointer from the mmap object
     timeout_us = max(1, int(timeout_s * 1_000_000))
     return int(_lib.via2_run_fpga(_buffer_ptr(uio_mmap), timeout_us))
 
 
-def has_local_block_runner() -> bool:
+def has_local_block_runner():
     return bool(is_available() and hasattr(_lib, "via2_run_local_block"))
 
 

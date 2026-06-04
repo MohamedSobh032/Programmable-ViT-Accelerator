@@ -4,15 +4,15 @@ import argparse
 import json
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 import via2_classify
 import via2_orchestrator
 import via2_preprocess
 from via2_profiles import ModelProfile, get_profile, profile_names
-
 
 HOST_DIR = Path(__file__).resolve().parent
 
@@ -39,22 +39,20 @@ class ClassifyRequest:
     no_accel: bool = False
 
 
-def _make_backend(request: ClassifyRequest):
+def _make_backend(request):
     backend_name = request.backend.lower()
     if backend_name == "golden":
         return via2_orchestrator.GoldenVectorBackend(validate_inputs=False)
 
     if backend_name == "local":
         import via2_local_backend
+
         return via2_local_backend.LocalLinuxBackend(quiet=request.quiet)
 
     raise ValueError(f"unsupported backend: {request.backend}")
 
 
-def _profile_paths(
-    profile: ModelProfile,
-    request: ClassifyRequest,
-) -> tuple[Path, Path, Path, Path | None, Path | None]:
+def _profile_paths(profile, request):
     vector_root = (request.vector_root or profile.vector_root).resolve()
     reference_root = (
         request.reference_root.resolve()
@@ -68,69 +66,57 @@ def _profile_paths(
     return vector_root, checkpoint, trace, slim_trace, reference_root
 
 
-_cached_state = None
-_cached_checkpoint = None
+class AppSession:
+    def __init__(self):
+        self.state = None
+        self.checkpoint = None
+        self.backend = None
+        self.backend_key = None
+        self.backend_preloaded_key = None
 
-def _get_state(checkpoint: Path) -> dict[str, Any]:
-    global _cached_state, _cached_checkpoint
-    if _cached_state is None or _cached_checkpoint != checkpoint:
-        import via2_boundary
-        print(f"[via2_app] Loading weights from {checkpoint}...")
-        _cached_state = via2_boundary.load_state_dict(checkpoint)
-        _cached_checkpoint = checkpoint
-    return _cached_state
+    def get_state(self, checkpoint):
+        if self.state is None or self.checkpoint != checkpoint:
+            import via2_boundary
+            
+            # loading takes a while, maybe we can optimize the caching later
+            print(f"Loading weights from {checkpoint}...")
+            self.state = via2_boundary.load_state_dict(checkpoint)
+            self.checkpoint = checkpoint
+        return self.state
 
+    def get_backend(self, request, vector_root, preload=True):
+        backend_key = (str(vector_root), request.backend.lower(), request.quiet)
+        if self.backend is None or self.backend_key != backend_key:
+            self.backend = _make_backend(request)
+            self.backend_key = backend_key
+            self.backend_preloaded_key = None
+            
+        if (
+            preload
+            and hasattr(self.backend, "preload_all_blocks")
+            and self.backend_preloaded_key != backend_key
+        ):
+            self.backend.preload_all_blocks(vector_root)
+            self.backend_preloaded_key = backend_key
+        return self.backend
 
-_cached_backend = None
-_cached_backend_key = None
-_cached_backend_preloaded_key = None
-
-def _make_backend_key(request: ClassifyRequest, vector_root: Path) -> tuple[Any, ...]:
-    return (
-        str(vector_root),
-        request.backend.lower(),
-        request.quiet,
-    )
-
-
-def _mark_backend_preloaded(backend_key: tuple[Any, ...]) -> None:
-    global _cached_backend_preloaded_key
-    _cached_backend_preloaded_key = backend_key
-
-
-def _get_backend(
-    request: ClassifyRequest,
-    vector_root: Path,
-    *,
-    preload: bool = True,
-) -> Any:
-    global _cached_backend, _cached_backend_key, _cached_backend_preloaded_key
-    backend_key = _make_backend_key(request, vector_root)
-    if _cached_backend is None or _cached_backend_key != backend_key:
-        _cached_backend = _make_backend(request)
-        _cached_backend_key = backend_key
-        _cached_backend_preloaded_key = None
-    if (
-        preload
-        and hasattr(_cached_backend, 'preload_all_blocks')
-        and _cached_backend_preloaded_key != backend_key
-    ):
-        _cached_backend.preload_all_blocks(vector_root)
-        _mark_backend_preloaded(backend_key)
-    return _cached_backend
+    def mark_preloaded(self):
+        self.backend_preloaded_key = self.backend_key
 
 
 def classify_image(
-    request: ClassifyRequest,
-    progress_callback: Callable[[dict[str, Any]], None] | None = None,
-) -> dict[str, Any]:
+    request,
+    session=None,
+    progress_callback=None,
+):
     profile = get_profile(request.profile_name)
-    vector_root, checkpoint, trace, slim_trace, reference_root = _profile_paths(
-        profile, request
-    )
+    vector_root, checkpoint, trace, slim_trace, reference_root = _profile_paths(profile, request)
     image = request.image.resolve()
-    warnings: list[str] = []
-    timings: dict[str, float] = {}
+    warnings = []
+    timings = {}
+
+    if not session:
+        session = AppSession()
 
     if request.backend.lower() == "golden":
         warnings.append(
@@ -145,29 +131,26 @@ def classify_image(
         try:
             import via2_accel_wrapper
             via2_accel_wrapper.disable()
-            print("[via2_app] C accelerator disabled (--no-accel)")
+            print("C accelerator disabled (--no-accel)")
         except ImportError:
             pass
 
-    state = _get_state(checkpoint)
-    backend_key = _make_backend_key(request, vector_root)
-    backend = _get_backend(request, vector_root, preload=False)
-    if hasattr(backend, 'quiet'):
+    state = session.get_state(checkpoint)
+    backend = session.get_backend(request, vector_root, preload=False)
+    if hasattr(backend, "quiet"):
         backend.quiet = request.quiet
+        
     preload_thread = None
-    preload_errors: list[BaseException] = []
-    global _cached_backend_preloaded_key
-    if (
-        hasattr(backend, 'preload_all_blocks')
-        and _cached_backend_preloaded_key != backend_key
-    ):
-        def _preload() -> None:
+    preload_errors = []
+    
+    if hasattr(backend, "preload_all_blocks") and session.backend_preloaded_key != session.backend_key:
+        def _preload():
             try:
                 backend.preload_all_blocks(vector_root)
             except BaseException as exc:
                 preload_errors.append(exc)
             else:
-                _mark_backend_preloaded(backend_key)
+                session.mark_preloaded()
 
         preload_thread = threading.Thread(target=_preload, daemon=True)
         preload_thread.start()
@@ -221,7 +204,7 @@ def classify_image(
         ),
     )
 
-    if hasattr(backend, 'reset_timing'):
+    if hasattr(backend, "reset_timing"):
         backend.reset_timing()
 
     start = time.monotonic()
@@ -242,7 +225,7 @@ def classify_image(
     )
     timings["orchestrate_s"] = time.monotonic() - start
 
-    if not request.quiet and hasattr(backend, 'print_timing_summary'):
+    if not request.quiet and hasattr(backend, "print_timing_summary"):
         backend.print_timing_summary()
 
     if request.output_final is not None:
@@ -296,7 +279,7 @@ def print_app_result(result: dict[str, Any]) -> None:
         f"setup={timings['setup_s']:.2f}s "
         f"image={timings['image_s']:.2f}s "
         f"patch={timings['patch_embed_s']:.2f}s "
-        + (f"preload={timings['preload_s']:.2f}s " if 'preload_s' in timings else "")
+        + (f"preload={timings['preload_s']:.2f}s " if "preload_s" in timings else "")
         + f"orchestrate={timings['orchestrate_s']:.2f}s "
         f"classify={timings['classify_s']:.2f}s "
         f"total={timings['total_s']:.2f}s"
@@ -360,8 +343,12 @@ def _add_classify_args(parser: argparse.ArgumentParser) -> None:
             "runs 2..N when N > 1."
         ),
     )
-    parser.add_argument("--boundary-mode", choices=("torch", "expected"), default="torch",
-                        help="'torch' computes boundaries with numpy/C. 'expected' reads golden vectors from disk.")
+    parser.add_argument(
+        "--boundary-mode",
+        choices=("torch", "expected"),
+        default="torch",
+        help="'torch' computes boundaries with numpy/C. 'expected' reads golden vectors from disk.",
+    )
     parser.add_argument(
         "--boundary-precision",
         choices=("exact", "fast"),
@@ -374,16 +361,24 @@ def _add_classify_args(parser: argparse.ArgumentParser) -> None:
         "--patch-precision",
         choices=("exact",),
         help=(
-            "PatchEmbed precision mode. Only exact is supported in the "
-            "verified runtime path."
+            "PatchEmbed precision mode. Only exact is supported in the " "verified runtime path."
         ),
     )
-    parser.add_argument("--verify", action="store_true",
-                        help="Verify each FPGA window output against golden vectors.")
-    parser.add_argument("--no-accel", action="store_true",
-                        help="Disable C accelerator, use numpy fallback for boundaries and PatchEmbed.")
-    parser.add_argument("--quiet", action="store_true",
-                        help="Suppress per-stage/backend timing logs during classify.")
+    parser.add_argument(
+        "--verify",
+        action="store_true",
+        help="Verify each FPGA window output against golden vectors.",
+    )
+    parser.add_argument(
+        "--no-accel",
+        action="store_true",
+        help="Disable C accelerator, use numpy fallback for boundaries and PatchEmbed.",
+    )
+    parser.add_argument(
+        "--quiet",
+        action="store_true",
+        help="Suppress per-stage/backend timing logs during classify.",
+    )
 
 
 def main() -> int:
@@ -433,20 +428,25 @@ def main() -> int:
         no_accel=args.no_accel,
     )
 
-    results: list[dict[str, Any]] = []
+    results = []
+    session = AppSession()
     for run_idx in range(args.repeat):
         if args.repeat > 1:
-            print(f"[via2_app] repeat {run_idx + 1}/{args.repeat}")
-        result = classify_image(request)
+            print(f"repeat {run_idx + 1}/{args.repeat}")
+        result = classify_image(request, session=session)
         print_app_result(result)
         results.append(result)
 
-    result = results[0] if args.repeat == 1 else {
-        "status": "ok",
-        "repeat": args.repeat,
-        "runs": results,
-        "summary": _repeat_summary(results),
-    }
+    result = (
+        results[0]
+        if args.repeat == 1
+        else {
+            "status": "ok",
+            "repeat": args.repeat,
+            "runs": results,
+            "summary": _repeat_summary(results),
+        }
+    )
     if args.repeat > 1:
         summary = result["summary"]
         print(

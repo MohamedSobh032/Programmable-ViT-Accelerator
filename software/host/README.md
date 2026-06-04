@@ -21,8 +21,8 @@ The CIFAR-10 profile explicitly points at both the full trace and the optional
 slim trace:
 
 ```text
-trace      = sw_simulation_final/quant_trace.json
-slim_trace = sw_simulation_final/quant_trace_slim.json
+trace      = storage/quant_trace.json
+slim_trace = storage/quant_trace_slim.json
 ```
 
 When `slim_trace` exists, runtime quantization lookups use it. If it is missing

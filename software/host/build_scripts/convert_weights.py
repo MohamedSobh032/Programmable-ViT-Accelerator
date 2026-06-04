@@ -52,19 +52,19 @@ def main() -> None:
     parser.add_argument(
         "--checkpoint",
         type=Path,
-        default=Path("sw_simulation_final/swin_cifar10_best.pth"),
+        default=Path("software/modeling/swin_cifar10_best.pth"),
         help="Path to the .pth checkpoint file.",
     )
     parser.add_argument(
         "--trace",
         type=Path,
-        default=Path("sw_simulation_final/quant_trace.pkl"),
+        default=Path("software/modeling/quant_trace.pkl"),
         help="Path to the quant_trace.pkl file.",
     )
     parser.add_argument(
         "--output",
         type=Path,
-        default=Path("sw_simulation_final/swin_cifar10_best.npz"),
+        default=Path("software/modeling/swin_cifar10_best.npz"),
         help="Path for the output .npz file.",
     )
     args = parser.parse_args()

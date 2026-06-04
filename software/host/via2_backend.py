@@ -1,4 +1,3 @@
-from __future__ import annotations
 
 import argparse
 import json
@@ -16,9 +15,8 @@ from urllib.parse import parse_qs, urlparse
 import via2_app
 from via2_profiles import get_profile, profile_names
 
-
 MAX_UPLOAD_BYTES = 32 * 1024 * 1024
-DEFAULT_UPLOAD_DIR = Path("build") / "via2_uploads"
+DEFAULT_UPLOAD_DIR = Path("application") / "via2_uploads"
 DEFAULT_STATIC_DIR = Path(__file__).resolve().parent / "web"
 TOKEN_RE = re.compile(r'([^=;\s]+)(?:="([^"]*)"|=([^;]*))?')
 FILENAME_SAFE_RE = re.compile(r"[^A-Za-z0-9_.-]+")
@@ -53,7 +51,7 @@ class BackendDefaults:
     static_dir: Path
 
 
-def parse_bool(value: Any, default: bool = False) -> bool:
+def parse_bool(value: Any, default: bool = False):
     if value is None:
         return default
     if isinstance(value, bool):
@@ -66,19 +64,19 @@ def parse_bool(value: Any, default: bool = False) -> bool:
     return default
 
 
-def parse_int(value: Any, default: int) -> int:
+def parse_int(value: Any, default: int):
     if value is None or value == "":
         return default
     return int(value)
 
 
-def parse_optional_path(value: Any, default: Path | None = None) -> Path | None:
+def parse_optional_path(value: Any, default: Path | None = None):
     if value is None or value == "":
         return default
     return Path(str(value))
 
 
-def safe_filename(filename: str) -> str:
+def safe_filename(filename: str):
     name = Path(filename).name or "upload.png"
     return FILENAME_SAFE_RE.sub("_", name)
 
@@ -174,14 +172,10 @@ def request_from_defaults(
         profile_name=str(fields.get("profile") or defaults.profile),
         backend=defaults.backend,
         vector_root=parse_optional_path(fields.get("vector_root"), defaults.vector_root),
-        reference_root=parse_optional_path(
-            fields.get("reference_root"), defaults.reference_root
-        ),
+        reference_root=parse_optional_path(fields.get("reference_root"), defaults.reference_root),
         checkpoint=parse_optional_path(fields.get("checkpoint"), defaults.checkpoint),
         trace=parse_optional_path(fields.get("trace"), defaults.trace),
-        slim_trace=parse_optional_path(
-            fields.get("slim_trace"), defaults.slim_trace
-        ),
+        slim_trace=parse_optional_path(fields.get("slim_trace"), defaults.slim_trace),
         labels=parse_optional_path(fields.get("labels"), defaults.labels),
         progress_every=parse_int(fields.get("progress_every"), defaults.progress_every),
         topk=parse_int(fields.get("topk"), defaults.topk),
@@ -200,16 +194,15 @@ def request_from_defaults(
 
 
 def warmup_backend(
-    server: Via2BackendServer,
-    image_path: Path,
-) -> None:
-    """Run one classification at startup so later requests use the hot path."""
+    server,
+    image_path,
+):
     print(f"[via2_backend] warmup start image={image_path}")
     t0 = time.monotonic()
     try:
         request = request_from_defaults(server.defaults, image_path)
-        result = via2_app.classify_image(request)
-    except Exception as exc:  # noqa: BLE001 - keep server usable after warmup failure.
+        result = via2_app.classify_image(request, session=server.app_session)
+    except Exception as exc:  #  keep server usable after warmup failure.
         server.warmed = False
         server.warmup_result = None
         server.warmup_error = str(exc)
@@ -238,7 +231,7 @@ class Via2BackendServer(ThreadingHTTPServer):
         server_address: tuple[str, int],
         handler_class: type[BaseHTTPRequestHandler],
         defaults: BackendDefaults,
-    ) -> None:
+    ):
         super().__init__(server_address, handler_class)
         self.defaults = defaults
         self.jobs_lock = threading.Lock()
@@ -248,11 +241,12 @@ class Via2BackendServer(ThreadingHTTPServer):
         self.warmed = False
         self.warmup_result: dict[str, Any] | None = None
         self.warmup_error: str | None = None
-        
+        self.app_session = via2_app.AppSession()
+
         self.worker_thread = threading.Thread(target=self._worker_loop, daemon=True)
         self.worker_thread.start()
 
-    def _worker_loop(self) -> None:
+    def _worker_loop(self):
         while True:
             with self.jobs_lock:
                 while not self.job_queue:
@@ -261,36 +255,45 @@ class Via2BackendServer(ThreadingHTTPServer):
                 job = self.jobs[job_id]
                 job.status = "running"
                 job.progress = None
-            
-            try:
-                def progress_cb(update: dict[str, Any]) -> None:
-                    with self.jobs_lock:
-                        job.progress = update
 
-                result = via2_app.classify_image(job.request, progress_callback=progress_cb)  # type: ignore
+            current_job = job
+            try:
+
+                def progress_cb(
+                    update: dict[str, Any],
+                    job_state: JobState = current_job,
+                ):
+                    with self.jobs_lock:
+                        job_state.progress = update
+
+                result = via2_app.classify_image(
+                    current_job.request,
+                    session=self.app_session,
+                    progress_callback=progress_cb,
+                )  # type: ignore[arg-type]
                 with self.jobs_lock:
-                    job.result = result
-                    job.status = "completed"
+                    current_job.result = result
+                    current_job.status = "completed"
             except Exception as e:
                 with self.jobs_lock:
-                    job.error = str(e)
-                    job.status = "error"
+                    current_job.error = str(e)
+                    current_job.status = "error"
 
 
 class Via2Handler(BaseHTTPRequestHandler):
     server: Via2BackendServer
 
-    def end_headers(self) -> None:
+    def end_headers(self):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
         super().end_headers()
 
-    def do_OPTIONS(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API.
+    def do_OPTIONS(self):  # BaseHTTPRequestHandler API.
         self.send_response(204)
         self.end_headers()
 
-    def do_GET(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API.
+    def do_GET(self):  # BaseHTTPRequestHandler API.
         parsed = urlparse(self.path)
         if parsed.path == "/api/health":
             self.send_json(
@@ -326,14 +329,14 @@ class Via2Handler(BaseHTTPRequestHandler):
                 position = -1
                 if job.status == "queued" and job_id in self.server.job_queue:
                     position = self.server.job_queue.index(job_id)
-                
+
                 pct = 0
                 if job.status == "running" and job.progress:
                     p = job.progress
                     last = p.get("last_window", 1)
                     last = last if last > 0 else 1
                     pct = (p.get("window", 0) / last) * 100
-                
+
                 resp = {
                     "id": job.id,
                     "status": job.status,
@@ -349,12 +352,12 @@ class Via2Handler(BaseHTTPRequestHandler):
             return
         self.send_json(404, {"status": "error", "error": "not found"})
 
-    def do_POST(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API.
+    def do_POST(self):  # BaseHTTPRequestHandler API.
         parsed = urlparse(self.path)
         if parsed.path == "/api/classify":
             self.send_json(400, {"status": "error", "error": "use /api/classify/jobs instead"})
             return
-            
+
         if parsed.path != "/api/classify/jobs":
             self.send_json(404, {"status": "error", "error": "not found"})
             return
@@ -368,15 +371,13 @@ class Via2Handler(BaseHTTPRequestHandler):
                 self.server.job_queue.append(job_id)
                 self.server.worker_cond.notify()
             self.send_json(200, {"status": "ok", "job_id": job_id})
-        except Exception as exc:  # noqa: BLE001 - HTTP API should return JSON.
+        except Exception as exc:  # api should return JSON and avoid crash
             self.send_json(500, {"status": "error", "error": str(exc)})
 
-    def read_body(self) -> bytes:
+    def read_body(self):
         content_length = int(self.headers.get("Content-Length", "0"))
         if content_length > MAX_UPLOAD_BYTES:
-            raise ValueError(
-                f"request body is {content_length} bytes; max is {MAX_UPLOAD_BYTES}"
-            )
+            raise ValueError(f"request body is {content_length} bytes; max is {MAX_UPLOAD_BYTES}")
         return self.rfile.read(content_length)
 
     def read_classify_request(self) -> via2_app.ClassifyRequest:
@@ -415,7 +416,7 @@ class Via2Handler(BaseHTTPRequestHandler):
 
         return request_from_defaults(defaults, image_path, fields)
 
-    def send_json(self, status: int, payload: dict[str, Any]) -> None:
+    def send_json(self, status: int, payload: dict[str, Any]):
         encoded = (json.dumps(payload, indent=2) + "\n").encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -423,9 +424,11 @@ class Via2Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(encoded)
 
-    def try_send_static(self, request_path: str) -> bool:
+    def try_send_static(self, request_path: str):
         static_root = self.server.defaults.static_dir.resolve()
-        rel_path = Path("index.html") if request_path in {"", "/"} else Path(request_path.lstrip("/"))
+        rel_path = (
+            Path("index.html") if request_path in {"", "/"} else Path(request_path.lstrip("/"))
+        )
         if str(rel_path).replace("\\", "/").startswith("api/"):
             return False
 
@@ -447,13 +450,13 @@ class Via2Handler(BaseHTTPRequestHandler):
         self.wfile.write(content)
         return True
 
-    def log_message(self, fmt: str, *args: Any) -> None:
+    def log_message(self, fmt: str, *args: Any):
         if self.server.defaults.quiet:
             return
         print(f"[via2_backend] {self.address_string()} - {fmt % args}")
 
 
-def main() -> int:
+def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8080)

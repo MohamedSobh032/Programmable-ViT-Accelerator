@@ -14,7 +14,6 @@ sys.path.insert(0, str(HOST_DIR))
 import via2_payload_pack as payload_pack
 from via2_mem import read_mem_u32
 
-
 BLOCK_RE_PATTERN = r"s(\d+)_b(\d+)"
 WINDOW_RE_PATTERN = r"w(\d+)"
 
