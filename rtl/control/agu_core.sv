@@ -163,6 +163,7 @@
         agu_rd_ab_mode_a          = MODE_COL;
         agu_rd_ab_mode_b          = MODE_ROW;
 
+        // AB is the only buffer with per-phase base addresses
         unique case (phase_id)
             P_QKV_Q : begin
                 agu_wr_ab_base   = AB_ADDR_W'(AB_Q_BASE);
@@ -177,21 +178,21 @@
                 agu_rd_ab_base_a = AB_ADDR_W'(AB_N1_BASE);
             end
             P_S : begin
-                agu_rd_bias_row_addr  = BIAS_ADDR_W'(nl_in_row);
-                agu_wr_ab_base        = AB_ADDR_W'(AB_S_BASE);
-                agu_wr_ab_col_offset  = AB_ADDR_W'(SCORE_COL_BASE);
-                agu_rd_ab_base_a      = AB_ADDR_W'(AB_Q_BASE);
-                agu_rd_ab_base_b      = AB_ADDR_W'(AB_K_BASE);
+                agu_rd_bias_row_addr   = BIAS_ADDR_W'(nl_in_row);
+                agu_wr_ab_base         = AB_ADDR_W'(AB_S_BASE);
+                agu_wr_ab_col_offset   = AB_ADDR_W'(SCORE_COL_BASE);
+                agu_rd_ab_base_a       = AB_ADDR_W'(AB_Q_BASE);
+                agu_rd_ab_base_b       = AB_ADDR_W'(AB_K_BASE);
                 agu_rd_ab_a_col_offset = AB_ADDR_W'(active_head_col);
                 agu_rd_ab_b_col_offset = AB_ADDR_W'(active_head_col);
                 agu_rd_ab_b_transpose  = 1'b1;
                 agu_rd_ab_mode_b       = MODE_COL;
             end
             P_V : begin
-                agu_wr_ab_base        = AB_ADDR_W'(AB_Z_BASE);
-                agu_wr_ab_col_offset  = AB_ADDR_W'(active_head_col);
-                agu_rd_ab_base_a      = AB_ADDR_W'(AB_S_BASE);
-                agu_rd_ab_base_b      = AB_ADDR_W'(AB_V_BASE);
+                agu_wr_ab_base         = AB_ADDR_W'(AB_Z_BASE);
+                agu_wr_ab_col_offset   = AB_ADDR_W'(active_head_col);
+                agu_rd_ab_base_a       = AB_ADDR_W'(AB_S_BASE);
+                agu_rd_ab_base_b       = AB_ADDR_W'(AB_V_BASE);
                 agu_rd_ab_a_col_offset = AB_ADDR_W'(SCORE_COL_BASE);
                 agu_rd_ab_b_col_offset = AB_ADDR_W'(active_head_col);
             end
@@ -199,15 +200,15 @@
                 agu_rd_ab_base_a = AB_ADDR_W'(AB_Z_BASE);
             end
             P_NORM1 : begin
-                agu_wr_ab_base = AB_ADDR_W'(AB_N1_BASE);
+                agu_wr_ab_base   = AB_ADDR_W'(AB_N1_BASE);
             end
             P_MLP_GEMM1 : begin
                 agu_wr_ab_base   = AB_ADDR_W'(AB_H_BASE);
                 agu_rd_ab_base_a = AB_ADDR_W'(AB_N1_BASE);
             end
             P_MLP_GEMM2 : begin
-                agu_wr_ab_base       = AB_ADDR_W'(AB_OUT_BASE);
-                agu_rd_ab_base_a     = AB_ADDR_W'(AB_H_BASE);
+                agu_wr_ab_base   = AB_ADDR_W'(AB_OUT_BASE);
+                agu_rd_ab_base_a = AB_ADDR_W'(AB_H_BASE);
             end
             default : begin
             end

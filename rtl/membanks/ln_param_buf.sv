@@ -39,12 +39,12 @@ module ln_param_buf #(
 )(
     input  logic                            clk,
 
-    // --- DMA write port ---
+    // --- write port ---
     input  logic                            wr_en,
     input  logic [ADDR_W-1:0]               wr_addr,
     input  logic [ROW_W-1:0]                wr_data,
 
-    // --- LN read port (1-cycle latency) ---
+    // --- LN read port ---
     input  logic [ADDR_W-1:0]               rd_addr,
     output logic signed [GAMMA_W-1:0]       gamma_out [CHUNK_SIZE],
     output logic signed [BETA_W-1:0]        beta_out  [CHUNK_SIZE]

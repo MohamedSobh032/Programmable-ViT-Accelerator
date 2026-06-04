@@ -135,9 +135,7 @@ module control_register_file #(
 
     logic                               cfg_residual_sel;
 
-    // =========================================================================
     // Word-index constants (match AXI-Lite register map)
-    // =========================================================================
     localparam logic [5:0] W_M_DIM              = 6'd2;         // M dimension (Window^2)
     localparam logic [5:0] W_C_DIM              = 6'd3;         // C dimension (Channels)
     localparam logic [5:0] W_C_MLP_DIM          = 6'd4;         // C MLP dimension
@@ -240,18 +238,18 @@ module control_register_file #(
             cfg_am_use_shift_win   <= 1'b0;
         end else if (cfg_wr_en) begin
             case (cfg_wr_addr)
-                W_M_DIM:              cfg_m_dim              <= cfg_wr_data[DIM_WIDTH-1:0];
-                W_C_DIM:              cfg_c_dim              <= cfg_wr_data[DIM_WIDTH-1:0];
-                W_C_MLP_DIM:          cfg_c_mlp_dim          <= cfg_wr_data[DIM_WIDTH-1:0];
-                W_NUM_HEADS:          cfg_num_heads          <= cfg_wr_data[DIM_WIDTH-1:0];
-                W_HEAD_DIM:           cfg_head_dim           <= cfg_wr_data[DIM_WIDTH-1:0];
-                W_USE_RELU:           cfg_use_relu           <= cfg_wr_data[0];
-                W_DRAM_REQUANT:       cfg_dram_requant       <= cfg_wr_data;
-                W_DRAM_ACT:           cfg_dram_addr_act      <= cfg_wr_data;
-                W_DRAM_WEIGHT:        cfg_dram_addr_weight   <= cfg_wr_data;
-                W_DRAM_BIAS:          cfg_dram_addr_bias     <= cfg_wr_data;
-                W_DRAM_OUT:           cfg_dram_addr_out      <= cfg_wr_data;
-                W_LN_NUM_CHUNKS:      cfg_ln_num_chunks      <= cfg_wr_data[6:0];
+                W_M_DIM:              cfg_m_dim            <= cfg_wr_data[DIM_WIDTH-1:0];
+                W_C_DIM:              cfg_c_dim            <= cfg_wr_data[DIM_WIDTH-1:0];
+                W_C_MLP_DIM:          cfg_c_mlp_dim        <= cfg_wr_data[DIM_WIDTH-1:0];
+                W_NUM_HEADS:          cfg_num_heads        <= cfg_wr_data[DIM_WIDTH-1:0];
+                W_HEAD_DIM:           cfg_head_dim         <= cfg_wr_data[DIM_WIDTH-1:0];
+                W_USE_RELU:           cfg_use_relu         <= cfg_wr_data[0];
+                W_DRAM_REQUANT:       cfg_dram_requant     <= cfg_wr_data;
+                W_DRAM_ACT:           cfg_dram_addr_act    <= cfg_wr_data;
+                W_DRAM_WEIGHT:        cfg_dram_addr_weight <= cfg_wr_data;
+                W_DRAM_BIAS:          cfg_dram_addr_bias   <= cfg_wr_data;
+                W_DRAM_OUT:           cfg_dram_addr_out    <= cfg_wr_data;
+                W_LN_NUM_CHUNKS:      cfg_ln_num_chunks    <= cfg_wr_data[6:0];
                 W_LN_CFG: begin
                     cfg_ln1_z_x      <= cfg_wr_data[7:0];
                     cfg_ln1_z_y      <= cfg_wr_data[15:8];
@@ -304,9 +302,7 @@ module control_register_file #(
         end
     end
 
-    // =========================================================================
-    // Register read (combinational - zero-latency readback for axilite_regs)
-    // =========================================================================
+    // Register read
     always_comb begin
         case (cfg_rd_addr)
             W_M_DIM:              cfg_rd_data = {16'd0, cfg_m_dim};

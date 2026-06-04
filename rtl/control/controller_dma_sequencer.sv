@@ -213,6 +213,8 @@ module controller_dma_sequencer #(
         pack_dma_request                   = packed_request;
     endfunction
 
+    // Check what loading we currently need & if done.
+    // If done is simply are we in this state & xfer_done is raised.
     assign mem_state_is_idle         = (mem_state == MEM_IDLE);
     assign state_needs_wt_load       = needs_wt_load(state);
     assign state_needs_bias_load     = needs_bias_load(state);
@@ -281,6 +283,7 @@ module controller_dma_sequencer #(
         .prefetch_mem_req            (prefetch_mem_req),
         .writeback_done              (writeback_done)
     );
+
     // Weight and requant prefetchers keep their own rolling windows so the
     // arbiter only sees ready-to-issue requests.
     controller_dma_weight_prefetch #(
@@ -384,6 +387,7 @@ module controller_dma_sequencer #(
         .request_wt_needs_bias_chain    (request_sel_wt_needs_bias_chain)
     );
 
+    // easier handling bas m4 aktr
     always_comb begin
         request_sel = pack_dma_request(request_sel_valid, request_sel_kind, request_sel_phase,
                                        request_sel_wt_tile_col, request_sel_requant_row_base,
@@ -571,6 +575,7 @@ module controller_dma_xfer_fsm #(
         endcase
     endfunction
 
+    // memory state tracks the lifecycle of a single DMA request from acceptance to completion
     assign mem_state          = mem_state_q;
     assign mem_state_is_idle  = (mem_state_q == MEM_IDLE);
     assign mem_state_is_issue = is_issue_state(mem_state_q);
@@ -578,6 +583,7 @@ module controller_dma_xfer_fsm #(
     assign mem_xfer_done      = mem_state_is_wait && xfer_done;
     assign wt_bias_chain_wait = (mem_state_q == MEM_WT_WAIT) && active_wt_needs_bias_chain;
     assign request_issue_state = issue_state_for_kind(request_kind);
+
     // A completion edge can accept the next request immediately as long as the
     // WT->BIAS chain is not consuming that same cycle internally.
     assign request_accept = request_valid && (mem_state_is_idle || (mem_xfer_done && !wt_bias_chain_wait));
@@ -585,6 +591,7 @@ module controller_dma_xfer_fsm #(
     always_comb begin
         mem_next_state = mem_state_q;
 
+        // If idle, can only transition on a new request. If issuing, must wait
         if (mem_state_is_idle) begin
             if (request_valid) begin
                 mem_next_state = request_issue_state;
@@ -719,11 +726,11 @@ module controller_dma_phase_requests #(
     logic writeback_started_q;
     logic writeback_done_q;
 
-    assign prefetch_window_active     = (state == P_PROJ);
-    assign state_is_ln_dma_phase      = is_ln_dma_phase(state);
-    assign fmib_request_phase         = needs_fmib_load(state) ? state : next_state;
-    assign next_ln_dma_phase          = resolve_ln_dma_phase(state, next_state);
-    assign prefetch_ln_dma_phase      = resolve_ln_dma_phase(state, P_NORM1);
+    assign prefetch_window_active     = (state == P_PROJ);              // state must be Projection of the attention evaluation
+    assign state_is_ln_dma_phase      = is_ln_dma_phase(state);         // layer norm params fetching 
+    assign fmib_request_phase         = needs_fmib_load(state) ? state : next_state;    // FMIB phase is true if its FMIB_LOAD the first stage, if it is not then it is't the next state (state != P_FMIB_LOAD)
+    assign next_ln_dma_phase          = resolve_ln_dma_phase(state, next_state);        // state = P_PROJ, next = NORM1 then it returns NORM2, else the current phase
+    assign prefetch_ln_dma_phase      = resolve_ln_dma_phase(state, P_NORM1);           // always return norm2
     assign next_phase_ln_prefetched   = (prefetched_ln_phase == next_ln_dma_phase);
     assign next_phase_ln_completing   = ln_load_done && (active_phase == next_ln_dma_phase);
     assign phase_fmib_pending         = phase_fmib_pending_q && !fmib_load_done;

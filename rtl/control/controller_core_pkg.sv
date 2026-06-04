@@ -67,30 +67,36 @@ package controller_core_pkg;
         end
     endfunction
 
+    // matmul operation phases
     function automatic logic is_sa_phase(input logic [3:0] phase);
         is_sa_phase =  (phase == P_QKV_Q) || (phase == P_QKV_K) || (phase == P_QKV_V)
                     || (phase == P_S) || (phase == P_V) || (phase == P_PROJ)
                     || (phase == P_MLP_GEMM1) || (phase == P_MLP_GEMM2);
     endfunction
 
+    // layer norm
     function automatic logic is_nl_phase(input logic [3:0] phase);
         is_nl_phase = (phase == P_NORM1);
     endfunction
 
+    // SA writebacks
     function automatic logic is_sa_writeback_phase(input logic [3:0] phase);
         is_sa_writeback_phase =  (phase == P_QKV_Q) || (phase == P_QKV_K)
                               || (phase == P_QKV_V) || (phase == P_V);
     endfunction
 
+    // Direct SA to NL stream where it does not pass through OB
     function automatic logic is_sa_stream_nl_phase(input logic [3:0] phase);
         is_sa_stream_nl_phase = is_sa_writeback_phase(phase) || (phase == P_MLP_GEMM1) || (phase == P_MLP_GEMM2);
     endfunction
 
+    // SA Direct NL phases
     function automatic logic is_sa_direct_nl_phase(input logic [3:0] phase);
         is_sa_direct_nl_phase =  (phase == P_QKV_Q) || (phase == P_QKV_K) || (phase == P_QKV_V)
                               || (phase == P_MLP_GEMM1) || (phase == P_MLP_GEMM2);
     endfunction
 
+    // NL Counters within the nl tracker
     function automatic logic uses_nl_counters(input logic [3:0] phase);
         uses_nl_counters = is_nl_phase(phase) || is_sa_stream_nl_phase(phase);
     endfunction

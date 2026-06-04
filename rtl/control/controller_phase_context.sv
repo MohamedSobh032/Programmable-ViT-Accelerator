@@ -110,14 +110,15 @@ module controller_phase_context #(
 
     // Classify the upcoming phase once so the launch contract reads as named
     // scheduler predicates instead of a flat wall of special cases.
-    assign next_is_sa_phase            = is_sa_phase(next_state);
-    assign next_needs_wt_load          = needs_wt_load(next_state);
-    assign next_needs_bias_load        = needs_bias_load(next_state);
-    assign next_needs_ln_load          = needs_ln_load(next_state);
-    assign next_needs_requant_load     = needs_requant_load(next_state);
-    assign state_needs_wt_load         = needs_wt_load(state);
-    assign state_needs_bias_load       = needs_bias_load(state);
-    assign state_needs_requant_load    = needs_requant_load(state);
+    assign next_is_sa_phase            = is_sa_phase(next_state);           // Requires matmul
+    assign next_needs_wt_load          = needs_wt_load(next_state);     // Requires weight preloads to start SA
+    assign next_needs_bias_load        = needs_bias_load(next_state);   // Requires bias preloads to start SA
+    assign next_needs_ln_load          = needs_ln_load(next_state);     // Requires LN preloads
+    assign next_needs_requant_load     = needs_requant_load(next_state);    // requires requant
+    assign state_needs_wt_load         = needs_wt_load(state);  // this state needs weight loads
+    assign state_needs_bias_load       = needs_bias_load(state);        // thisu state needs bias loads
+    assign state_needs_requant_load    = needs_requant_load(state);     // this state needs requant loads
+    // only if there is a fsm switch
     assign entering_sa_phase           = phase_change && next_is_sa_phase;
     assign entering_wt_phase           = phase_change && next_needs_wt_load;
     assign entering_bias_only_phase    = phase_change && next_needs_bias_load && !next_needs_wt_load;
@@ -127,6 +128,8 @@ module controller_phase_context #(
     assign leaving_to_idle             = phase_change && (next_state == P_IDLE);
     assign reset_head_tracking         = phase_change && (((state == P_NORM1) && (next_state == P_QKV_Q)) || ((state == P_QKV_V) && (next_state == P_S)) || (next_state == P_IDLE));
     assign advance_head_tracking       = phase_change && (state == P_V) && (next_state == P_S);
+
+    // weights/bias/ln/requant loaded and we are entering the phase
     assign entering_loaded_wt_phase    = entering_wt_phase && wt_load_done && (wt_load_done_phase == next_state);
     assign entering_loaded_bias_phase  = entering_bias_only_phase && bias_load_done && (bias_load_done_phase == next_state);
     assign current_wt_load_done        = wt_load_done && state_needs_wt_load;

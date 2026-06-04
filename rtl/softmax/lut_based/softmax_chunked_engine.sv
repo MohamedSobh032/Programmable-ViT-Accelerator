@@ -80,8 +80,7 @@ module softmax_chunked_engine #(
     } sm_state_e;
 
     localparam logic signed [DATA_WIDTH-1:0] MIN_VAL = {1'b1, {(DATA_WIDTH-1){1'b0}}};
-    localparam logic [ROW_LEN_W-1:0] LAST_COL =
-        (VECTOR_DIM > SA_DIM) ? ROW_LEN_W'(VECTOR_DIM - SA_DIM) : '0;
+    localparam logic [ROW_LEN_W-1:0] LAST_COL = (VECTOR_DIM > SA_DIM) ? ROW_LEN_W'(VECTOR_DIM - SA_DIM) : '0;
     localparam int DRAINED_ROW_COUNT_W = $clog2(VECTOR_DIM + 1);
     localparam int SUM_TREE_LEVELS = $clog2(SA_DIM);
     localparam int SUM_TREE_SIZE = 1 << SUM_TREE_LEVELS;
@@ -157,15 +156,18 @@ module softmax_chunked_engine #(
         end
     endfunction
 
+    // still capturing, or captured & draining but not last beat, or capturing last beat.
     assign busy_window_o = ((state_q != SM_CAPTURE) && !(drain_emit_valid && drain_emit_last))
                         || ((state_q == SM_CAPTURE) && score_valid_i && last_col(score_col_i))
                         || ((state_q == SM_CAPTURE) && capture_stage_valid_q && last_col(capture_stage_col_q));
 
+    // scale at the SM_CAPTURE && last col.
     assign scale_req_capture_launch = (state_q == SM_CAPTURE) && capture_stage_valid_q && last_col(capture_stage_col_q);
     assign scale_req_valid = scale_req_capture_launch || ((state_q == SM_EXP) && !exp_req_done_q);
     assign scale_req_col = scale_req_capture_launch ? '0 : req_col_q;
     assign scale_req_row_max = scale_req_capture_launch ? capture_next_row_max : active_row_max_q;
 
+    // bypass exp scaling output directly
     assign exp_scale_valid = scale_out_valid;
     assign exp_scale_last = scale_out_last;
     assign exp_scale_col = scale_out_col;
@@ -174,6 +176,7 @@ module softmax_chunked_engine #(
     assign drain_emit_col = req_col_q;
     assign drain_emit_last = last_col(drain_emit_col);
 
+    // for each chunk in, mhtgen n4of myn el max bt3hom
     always_comb begin
         if ((capture_stage_col_q == '0) || !capture_stage_valid_q)
             capture_next_row_max = capture_stage_chunk_max_q;
@@ -183,6 +186,7 @@ module softmax_chunked_engine #(
             capture_next_row_max = capture_row_max_q;
     end
 
+    // sum of the current chunk
     always_comb begin
         for (int lane = 0; lane < SUM_TREE_SIZE; lane++) begin
             if ((lane < SA_DIM) && exp_scale_valid && scale_out_pass[lane])
@@ -203,6 +207,7 @@ module softmax_chunked_engine #(
         exp_chunk_sum = exp_sum_tree[SUM_TREE_LEVELS][0];
     end
 
+    // pass data into sigma and exp luts.
     always_comb begin
         for (int lane = 0; lane < SA_DIM; lane++) begin
             automatic int lane_idx;
@@ -414,6 +419,7 @@ module softmax_chunked_engine #(
             end
 
             unique case (state_q)
+                // computing exponential LUT
                 SM_EXP: begin
                     if (!exp_req_done_q) begin
                         req_col_q <= next_col(req_col_q);
@@ -427,6 +433,7 @@ module softmax_chunked_engine #(
                     end
                 end
 
+                // draining the output of the stored 49 elements (row score)
                 SM_DRAIN: begin
                     if (drain_emit_valid) begin
                         if (drain_emit_last) begin

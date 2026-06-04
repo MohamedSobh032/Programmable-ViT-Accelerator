@@ -113,6 +113,7 @@ module systolic_pe #(
                         acc_bank1 <= mac_sum;
 
                     acc_live    <= '0;
+                    // toggle active bank on every tile_last beat so the next tile accumulates into the other bank while the current tile's result is held stable for draining.
                     active_bank <= ~active_bank;
                 end else if (local_valid) begin
                     acc_live <= mac_sum;

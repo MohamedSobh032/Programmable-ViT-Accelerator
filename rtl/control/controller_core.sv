@@ -159,13 +159,17 @@ module controller_core #(
     logic                 last_head;
     logic                 norm_stage_is_mlp;
 
+    // is MLP for distinging between norm1 pre attention or norm2 pre mlp
     assign ctrl_norm_stage_is_mlp = norm_stage_is_mlp;
     assign ctrl_requant_slot_active[0] = ctrl_requant_slot_valid[0] && (ctrl_requant_slot0_phase == state);
     assign ctrl_requant_slot_active[1] = ctrl_requant_slot_valid[1] && (ctrl_requant_slot1_phase == state);
 
+    // head tracking
     assign cfg_num_heads_eff       = (cfg_num_heads == '0) ? DIM_WIDTH'(1) : cfg_num_heads;
     assign cfg_head_dim_eff        = (cfg_head_dim  == '0) ? cfg_C         : cfg_head_dim;
     assign last_head               = ((active_head_id + DIM_WIDTH'(1)) >= cfg_num_heads_eff);
+    
+    // softmax score tracking
     assign ps_query_m_base         = ctrl_nl_in_row & ~PS_SA_DIM_MASK;
     assign ps_query_local_row      = ctrl_nl_in_row & PS_SA_DIM_MASK;
     assign ps_score_write_last_row = ((ps_score_write_m_base_q + ps_score_write_local_row_q + DIM_WIDTH'(1)) >= cfg_M)

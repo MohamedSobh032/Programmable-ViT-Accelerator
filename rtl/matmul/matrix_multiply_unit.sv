@@ -152,13 +152,6 @@ module matrix_multiply_unit #(
     logic                         requant_rd_slot0_hit;
     logic                         requant_rd_slot1_hit;
 
-    initial begin
-        if ((SA_DIM <= 0) || ((SA_DIM & (SA_DIM - 1)) != 0))
-            $error("matrix_multiply_unit requires power-of-two SA_DIM for requant slot shifts");
-        if (REQUANT_SLOT_DEPTH != SA_DIM)
-            $error("matrix_multiply_unit requires REQUANT_SLOT_DEPTH == SA_DIM for requant slot masking");
-    end
-
     always_ff @(posedge clk) begin
         if (!rst_n || soft_reset) begin
             sa_res_row_addr_q <= '0;
@@ -201,6 +194,7 @@ module matrix_multiply_unit #(
         end
     end
 
+    // requant system
     always_comb begin
         automatic logic [DIM_WIDTH-1:0] row_idx;
         automatic logic [DIM_WIDTH-1:0] req_row_idx;
@@ -225,6 +219,7 @@ module matrix_multiply_unit #(
         requant_rd_addr = REQUANT_ADDR_W'(local_row_idx);
     end
 
+    // bias addresses
     assign bias_rd_row_addr = ctrl_bias_row_from_sa ? BIAS_ADDR_W'(sa_res_row_addr_q) : agu_rd_bias_row_addr;
     assign bias_rd_col_addr = BIAS_ADDR_W'(sa_res_col_addr);
 

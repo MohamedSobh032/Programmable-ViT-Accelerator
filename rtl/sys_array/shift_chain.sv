@@ -34,6 +34,7 @@ module shift_chain #(
     output logic                         valid_out
 );
 
+// fifo design
 generate
     if (CHAIN_LEN == 0) begin : passthrough
         // Lane 0 always enters the PE grid immediately - no delay needed.

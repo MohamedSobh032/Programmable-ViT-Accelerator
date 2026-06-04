@@ -94,6 +94,7 @@ module systolic_array_core #(
         end
     end
 
+    // triangular buffer for A
     triangular_buffer #(
         .DATA_WIDTH     (DATA_WIDTH + 2),
         .TRIANGULAR_DIM (ROW)
@@ -107,6 +108,7 @@ module systolic_array_core #(
         .valid_out (a_skew_vld)
     );
 
+    // unpack
     always_comb begin
         for (int r = 0; r < ROW; r++) begin
             a_skew_out[r]  = $signed(a_payload_out[r][DATA_WIDTH:0]);
@@ -114,6 +116,7 @@ module systolic_array_core #(
         end
     end
 
+    // triangular buffer for B
     triangular_buffer #(
         .DATA_WIDTH     (DATA_WIDTH),
         .TRIANGULAR_DIM (COL)
@@ -127,6 +130,7 @@ module systolic_array_core #(
         .valid_out (b_skew_vld)
     );
 
+    // PE grid
     systolic_array_grid #(
         .ROW        (ROW),
         .COL        (COL),

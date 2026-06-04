@@ -79,12 +79,14 @@ module softmax_chunk_mask_stage #(
 
     always_comb begin
         for (int i = 0; i < MAX_TREE_SIZE; i++) begin
+            // sanity if condition
             if ((i < SA_DIM) && pass_o[i])
                 max_tree[0][i] = data_o[i];
             else
                 max_tree[0][i] = MIN_VAL;
         end
 
+        // max tree connection
         for (int level = 0; level < MAX_TREE_LEVELS; level++) begin
             for (int i = 0; i < MAX_TREE_SIZE; i++) begin
                 if (i < (MAX_TREE_SIZE >> (level + 1))) begin

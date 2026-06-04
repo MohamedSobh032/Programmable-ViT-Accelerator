@@ -40,6 +40,7 @@ module attnmask_chunk #(
 
     localparam int BP = WINDOW_SIZE_M - SHIFT_SIZE_S;
 
+    // Functions to check if a given row/col index is in the shift region
     function automatic logic row_in_shift_region(input int idx);
         begin
             row_in_shift_region = ((idx / WINDOW_SIZE_M) >= BP);
@@ -58,13 +59,16 @@ module attnmask_chunk #(
                 pass_mask_o[i] = 1'b0;
                 data_out[i]    = MIN_VAL;
 
+            // produce kolo 3adi law m4 shifted window
             end else if (!use_shift_win) begin
                 pass_mask_o[i] = 1'b1;
                 data_out[i]    = data_in[i];
 
             end else begin
+                // el awel 4of hya el window de taba3 last row aw last win wla la2, b3dha check el index nfso
                 pass_mask_o[i] = (!is_last_row_win || (row_in_shift_region(int'(query_idx_i)) == row_in_shift_region(int'(col_base_i) + i)))
                               && (!is_last_col_win || (col_in_shift_region(int'(query_idx_i)) == col_in_shift_region(int'(col_base_i) + i)));
+                // masked? tl3 a2a2l value possible.
                 data_out[i] = pass_mask_o[i] ? data_in[i] : MIN_VAL;
             end
         end

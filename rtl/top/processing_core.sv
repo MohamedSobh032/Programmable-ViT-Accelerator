@@ -327,6 +327,7 @@ module processing_core #(
     logic [BIAS_ADDR_W-1:0]        bias_rd_col_addr_sel;
     logic                          nl_busy_from_nlb;
 
+    // nl issue registers
     always_ff @(posedge clk) begin
         if (!rst_n || soft_reset) begin
             nl_issue_valid_q     <= 1'b0;
@@ -401,8 +402,11 @@ module processing_core #(
         .rd_use_dyadic  (requant_use_dyadic_row)
     );
 
+    // proj fmib wr de post-attention output, 3shan n over-write 3la el original widnow data since we don't need it anymore 
     assign proj_fmib_wr_en = sa_res_valid && post_result_write_fmib;
 
+    // port B for Systolic array in the residual path read. allignment happens inside matmul epilogue pipe.
+    // port A read address is for layer normalization
     assign fmib_rd_a_row_addr = FMIB_ADDR_W'(agu_rd_ob_row_addr);
     assign fmib_rd_a_col_addr = FMIB_ADDR_W'(agu_rd_ob_col_addr);
     assign fmib_rd_b_row_addr = FMIB_ADDR_W'(sa_res_row_addr);
@@ -417,6 +421,7 @@ module processing_core #(
         for (int i = 0; i < SA_DIM; i++)
             fmib_wr_data_mux[i] = fmib_wr_data[i];
 
+        // in case enena projection fmib write y3ny post-attention, s3tha post requant data ely tl3a mel epilogue
         if (proj_fmib_wr_en) begin
             fmib_wr_mode_mux      = MODE_ROW;
             fmib_wr_base_addr_mux = FMIB_ADDR_W'(0);
@@ -454,6 +459,7 @@ module processing_core #(
         .rd_b_data       (fmib_resid_rd_data)
     );
 
+    // pingpong technique
     assign wt_wr_slot_sel = (wt_wr_base_addr == WT_ADDR_W'(WT_SLOT_DEPTH));
 
     pipo_bram_sp #(
@@ -606,6 +612,7 @@ module processing_core #(
         .rd_data       (ob_rd_data)
     );
 
+    // nonlinear configs
     always_comb begin
         nl_softmax_cfg.use_shift_win     = ctrl_am_use_shift_win;
         nl_softmax_cfg.is_last_row_win   = ctrl_am_is_last_row_win;
@@ -726,6 +733,7 @@ module processing_core #(
     assign ab_rd_a_base_addr = agu_rd_ab_base_a;
     assign ab_rd_a_col_addr  = AB_ADDR_W'(sa_a_col_addr) + agu_rd_ab_a_col_offset;
 
+    // offset because: heads handling.
     always_comb begin
         if (agu_rd_ab_b_transpose) begin
             ab_rd_b_row_addr_int = AB_ADDR_W'(sa_b_col_addr);
@@ -736,6 +744,7 @@ module processing_core #(
         end
     end
 
+    // final output a5iran!!!
     assign ab_out_data = ab_rd_b_data;
 
 endmodule

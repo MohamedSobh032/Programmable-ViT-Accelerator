@@ -118,12 +118,14 @@ module non_linear_block #(
     logic signed [DATA_WIDTH-1:0]    passthrough_data_d [SA_DIM];
     layer_norm_cfg_t                 layer_norm_cfg_q;
 
+    // clean coding b2a w kda, instead of spaghetti if conditions.
     assign pipe_is_passthrough = (nl_pipe_op_q == NL_OP_PASS);
     assign pipe_is_ln          = (nl_pipe_op_q == NL_OP_LAYER_NORM);
     assign pipe_is_relu        = (nl_pipe_op_q == NL_OP_RELU);
     assign pipe_is_gelu        = (nl_pipe_op_q == NL_OP_GELU);
     assign softmax_input_valid = nl_in_valid && (nl_op == NL_OP_SOFTMAX);
 
+    // unary means 1 cycle pipelined element-wise ops.
     assign unary_consume       = nl_pipe_valid_q && (pipe_is_passthrough || pipe_is_relu);
     assign gelu_consume        = nl_pipe_valid_q && pipe_is_gelu;
     assign ln_consume          = nl_pipe_valid_q && pipe_is_ln && ln_ready;
@@ -258,6 +260,7 @@ module non_linear_block #(
         .out_data_o           (softmax_out_data)
     );
 
+    // final output system
     always_comb begin
         nl_out_valid = 1'b0;
         nl_out_addr_valid = 1'b0;

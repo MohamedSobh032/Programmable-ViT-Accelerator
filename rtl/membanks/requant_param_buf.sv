@@ -57,21 +57,13 @@ module requant_param_buf #(
     localparam int ZP_BASE      = SHIFT_BASE + SA_DIM * 8;
     localparam int DYADIC_BASE  = ZP_BASE + SA_DIM * DATA_WIDTH;
 
-    // NOTE: Use distributed RAM. The original block-RAM inference produced a
-    // TDP RAMB36 with WRITE_MODE conflicts that caused cross-port read-during-
-    // write divergence between behavioral (XSim) and post-synth functional sim.
-    // Distributed RAM gives well-defined asynchronous-read semantics matching
-    // RTL and is sized (32 rows x 392 bits) such that LUT-RAM resource cost is
-    // negligible. Also initialize to 0 so reads of un-loaded entries are well-
-    // defined in BOTH behavioral and post-synth sim (otherwise behavioral RTL
-    // returns X for unwritten entries while synthesis primes BRAM/LUT-RAM to
-    // 0 by default; the mismatch can mask real bugs).
     (* ram_style = "distributed" *) logic [ROW_W-1:0] mem [0:DEPTH-1] = '{default:'0};
 
     logic [ROW_W-1:0]   rd_row_q;
     logic [DEPTH_W-1:0] wr_index;
     logic [DEPTH_W-1:0] rd_index;
 
+    // SLOT_0 address = 0, SLOT_1 address = SLOT_DEPTH, so add SLOT_DEPTH to the row address when the slot bit is set.
     always_comb begin
         wr_index = DEPTH_W'((wr_slot ? SLOT_DEPTH : 0) + int'(wr_addr));
         rd_index = DEPTH_W'((rd_slot ? SLOT_DEPTH : 0) + int'(rd_addr));
@@ -83,6 +75,7 @@ module requant_param_buf #(
         rd_row_q <= mem[rd_index];
     end
 
+    // read htb2a by rd_row_q 3latol mn8er ma netcheck el slots w kda 3shan hya already m3mola fl rd_index.
     always_comb begin
         for (int lane = 0; lane < SA_DIM; lane++) begin
             rd_multiplier[lane] = rd_row_q[lane*32 +: 32];

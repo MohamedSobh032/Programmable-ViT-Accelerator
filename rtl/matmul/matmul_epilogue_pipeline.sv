@@ -208,6 +208,7 @@ module matmul_epilogue_pipeline #(
     logic [OB_ADDR_W-1:0]          post_sum_ob_col_q;
     logic signed [FINAL_SUM_W-1:0] post_sum_data_q [SA_DIM];
 
+    // bias addition, aw RPB addition for P_S
     two_way_adder #(
         .SA_DIM      (SA_DIM),
         .ACC_WIDTH   (ACC_WIDTH),
@@ -219,6 +220,7 @@ module matmul_epilogue_pipeline #(
         .result     (twa_res_data)
     );
 
+    // allignment registers, 3-clock cycle delays so 3 registers for each signal needed --> *qqq
     always_ff @(posedge clk) begin
         if (!rst_n || soft_reset) begin
             sa_pipe_valid_q      <= 1'b0;
@@ -302,6 +304,7 @@ module matmul_epilogue_pipeline #(
         end
     end
 
+    // requant two-way-adder output
     requantizer_vector #(
         .NUM_ELEMENTS (SA_DIM),
         .IN_WIDTH     (ACC_WIDTH),
@@ -320,6 +323,7 @@ module matmul_epilogue_pipeline #(
         .valid_out   (twa_requant_valid)
     );
 
+    // requant residual path selector
     always_comb begin
         residual_post_enable        = 1'b0;
         residual_a_multiplier_sel   = '0;
@@ -351,6 +355,7 @@ module matmul_epilogue_pipeline #(
         end
     end
 
+    // helper function to clamp a wider signed value to the DATA_WIDTH range with saturation
     function automatic logic signed [DATA_WIDTH-1:0] clamp_to_data_width(
         input logic signed [FINAL_SUM_W-1:0] value
     );
@@ -368,6 +373,7 @@ module matmul_epilogue_pipeline #(
         end
     endfunction
 
+    // helper function to perform the residual centering, multiplication, and shifting in one step
     function automatic logic signed [RESID_RESULT_W-1:0] residual_round_shift(
         input logic signed [RESID_PRODUCT_W-1:0] product,
         input logic [7:0] shift
@@ -391,6 +397,7 @@ module matmul_epilogue_pipeline #(
         end
     endfunction
 
+    // preparing registered values for the post-processing stages: residual centering, multiplication, and shift prep
     always_ff @(posedge clk) begin
         if (!rst_n || soft_reset) begin
             post_prep_valid_q                   <= 1'b0;
@@ -420,6 +427,7 @@ module matmul_epilogue_pipeline #(
             post_prep_ob_col_q                  <= requant_ob_col_qqq;
         end
 
+        // residual centering prep: subtract zero points from TWA requant output and residual input to bring them back to a zero-mean domain before the cross-path scale multiply in the next stage
         begin
             for (int i = 0; i < SA_DIM; i++) begin
                 automatic logic signed [RESID_CENTER_W-1:0] residual_a_centered;
@@ -471,6 +479,7 @@ module matmul_epilogue_pipeline #(
         end
 
         begin
+            // resiudal multipleay
             for (int i = 0; i < SA_DIM; i++) begin
                 post_pipe_twa_data_q[i]  <= post_prep_twa_data_q[i];
                 post_pipe_bias_data_q[i] <= post_prep_bias_data_q[i];
@@ -508,6 +517,7 @@ module matmul_epilogue_pipeline #(
         end
 
         begin
+            // residual shift
             for (int i = 0; i < SA_DIM; i++) begin
                 post_shift_twa_data_q[i] <= post_pipe_twa_data_q[i];
                 post_shift_bias_data_q[i] <= post_pipe_bias_data_q[i];
@@ -546,6 +556,7 @@ module matmul_epilogue_pipeline #(
         end
 
         begin
+            // final sum: add residual path back to main path, add out_zero_point, then prepare for output saturation
             for (int i = 0; i < SA_DIM; i++) begin
                 post_sum_data_q[i] <= {{(FINAL_SUM_W-DATA_WIDTH){post_shift_twa_data_q[i][DATA_WIDTH-1]}}, post_shift_twa_data_q[i]};
                 if (post_shift_ctrl_q.post_bias_add) begin
@@ -580,6 +591,7 @@ module matmul_epilogue_pipeline #(
         end
 
         begin
+            // final output stage: clamp the final sums to the output data width with saturation before writing to OB or FMIB or to GELU aw ay haga y3ny m4 mohem
             for (int i = 0; i < SA_DIM; i++) begin
                 out_data_o[i] <= clamp_to_data_width(post_sum_data_q[i]);
             end

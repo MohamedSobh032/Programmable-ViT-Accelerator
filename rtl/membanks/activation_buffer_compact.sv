@@ -127,6 +127,7 @@ module activation_buffer_compact #(
         end
     endfunction
 
+    // COMPUte the bank offset for each port aalone.
     assign wr_offset   = bank_offset(base_wr_addr, row_wr_addr, col_wr_addr);
     assign rd_a_offset = bank_offset(base_rd_a_addr, row_rd_a_addr, col_rd_a_addr);
     assign rd_b_offset = bank_offset(base_rd_b_addr, row_rd_b_addr, col_rd_b_addr);
@@ -145,6 +146,7 @@ module activation_buffer_compact #(
     logic [ELEM_ADDR_W-1:0] rd_b_col_word_addr;
 
     always_comb begin
+        // base addresses computation: base + row * words_per_row.
         wr_row_base_c   = ELEM_ADDR_W'(base_wr_addr)   + mul_const_words(ELEM_ADDR_W'(row_wr_addr),   C_ROW_WORDS);
         wr_row_base_h   = ELEM_ADDR_W'(base_wr_addr)   + mul_const_words(ELEM_ADDR_W'(row_wr_addr),   H_ROW_WORDS);
         rd_a_row_base_c = ELEM_ADDR_W'(base_rd_a_addr) + mul_const_words(ELEM_ADDR_W'(row_rd_a_addr), C_ROW_WORDS);
@@ -152,10 +154,12 @@ module activation_buffer_compact #(
         rd_b_row_base_c = ELEM_ADDR_W'(base_rd_b_addr) + mul_const_words(ELEM_ADDR_W'(row_rd_b_addr), C_ROW_WORDS);
         rd_b_row_base_h = ELEM_ADDR_W'(base_rd_b_addr) + mul_const_words(ELEM_ADDR_W'(row_rd_b_addr), H_ROW_WORDS);
 
-        wr_row_base     = wr_use_h_layout     ? wr_row_base_h     : wr_row_base_c;
-        rd_a_row_base   = rd_a_use_h_layout   ? rd_a_row_base_h   : rd_a_row_base_c;
-        rd_b_row_base   = rd_b_use_h_layout   ? rd_b_row_base_h   : rd_b_row_base_c;
+        // select between C and H layout based on per-port configuration bit.
+        wr_row_base     = wr_use_h_layout   ? wr_row_base_h   : wr_row_base_c;
+        rd_a_row_base   = rd_a_use_h_layout ? rd_a_row_base_h : rd_a_row_base_c;
+        rd_b_row_base   = rd_b_use_h_layout ? rd_b_row_base_h : rd_b_row_base_c;
 
+        // column addresses is the same for both layouts.
         wr_col_word_addr   = ELEM_ADDR_W'(col_wr_addr)   >> WORD_SHIFT;
         rd_a_col_word_addr = ELEM_ADDR_W'(col_rd_a_addr) >> WORD_SHIFT;
         rd_b_col_word_addr = ELEM_ADDR_W'(col_rd_b_addr) >> WORD_SHIFT;
@@ -189,6 +193,7 @@ module activation_buffer_compact #(
             rd_a_lane_idx = BANK_ID - rd_a_offset;
             rd_b_lane_idx = BANK_ID - rd_b_offset;
 
+            // compact layout, by computing the lane stride on runtime, instead of other implementation ely f ba2eit el banks (striding sabet as a global param)
             wr_lane_stride_c   = mul_const_words(ELEM_ADDR_W'(wr_lane_idx),   C_ROW_WORDS);
             wr_lane_stride_h   = mul_const_words(ELEM_ADDR_W'(wr_lane_idx),   H_ROW_WORDS);
             rd_a_lane_stride_c = mul_const_words(ELEM_ADDR_W'(rd_a_lane_idx), C_ROW_WORDS);
@@ -196,50 +201,31 @@ module activation_buffer_compact #(
             rd_b_lane_stride_c = mul_const_words(ELEM_ADDR_W'(rd_b_lane_idx), C_ROW_WORDS);
             rd_b_lane_stride_h = mul_const_words(ELEM_ADDR_W'(rd_b_lane_idx), H_ROW_WORDS);
 
-            wr_lane_stride     = wr_use_h_layout     ? wr_lane_stride_h     : wr_lane_stride_c;
-            rd_a_lane_stride   = rd_a_use_h_layout   ? rd_a_lane_stride_h   : rd_a_lane_stride_c;
-            rd_b_lane_stride   = rd_b_use_h_layout   ? rd_b_lane_stride_h   : rd_b_lane_stride_c;
+            // select lane stride based on layout
+            wr_lane_stride     = wr_use_h_layout   ? wr_lane_stride_h   : wr_lane_stride_c;
+            rd_a_lane_stride   = rd_a_use_h_layout ? rd_a_lane_stride_h : rd_a_lane_stride_c;
+            rd_b_lane_stride   = rd_b_use_h_layout ? rd_b_lane_stride_h : rd_b_lane_stride_c;
 
-            wr_addr_bank = lane_word_addr(
-                wr_mode,
-                wr_row_base,
-                col_wr_addr,
-                wr_col_word_addr,
-                wr_lane_idx,
-                wr_lane_stride
-            );
-
-            rd_a_addr_bank = lane_word_addr(
-                rd_a_mode,
-                rd_a_row_base,
-                col_rd_a_addr,
-                rd_a_col_word_addr,
-                rd_a_lane_idx,
-                rd_a_lane_stride
-            );
-
-            rd_b_addr_bank = lane_word_addr(
-                rd_b_mode,
-                rd_b_row_base,
-                col_rd_b_addr,
-                rd_b_col_word_addr,
-                rd_b_lane_idx,
-                rd_b_lane_stride
-            );
-
+            // compute the bank-specific address for each port based on base, row, column, lane index, and layout
+            wr_addr_bank   = lane_word_addr(wr_mode, wr_row_base, col_wr_addr, wr_col_word_addr, wr_lane_idx, wr_lane_stride);
+            rd_a_addr_bank = lane_word_addr(rd_a_mode, rd_a_row_base, col_rd_a_addr, rd_a_col_word_addr, rd_a_lane_idx, rd_a_lane_stride);
+            rd_b_addr_bank = lane_word_addr(rd_b_mode, rd_b_row_base, col_rd_b_addr, rd_b_col_word_addr, rd_b_lane_idx, rd_b_lane_stride);
             port_a_addr    = wr_en ? wr_addr_bank : rd_a_addr_bank;
         end
 
+        // write has priority over read.
         always_ff @(posedge clk) begin
             if (wr_en)
                 mem[port_a_addr] <= wr_data[wr_lane_idx];
             a_rd_q <= mem[port_a_addr];
         end
 
+        // read-B is always from the BRAM and does not get forwarded.
         always_ff @(posedge clk) begin
             b_rd_q <= mem[rd_b_addr_bank];
         end
 
+        // collect the read data from each bank into a flat array for the output rotation logic.
         assign bank_a_rd_flat[bank] = a_rd_q;
         assign bank_b_rd_flat[bank] = b_rd_q;
     end
@@ -249,6 +235,7 @@ module activation_buffer_compact #(
         rd_b_offset_q <= rd_b_offset;
     end
 
+    // rotate the flat bank outputs based on the active offsets to produce the final read data for ports A and B.
     always_comb begin
         for (int lane = 0; lane < WIDTH_ELEMENTS; lane++) begin
             rd_a_data[lane] = bank_a_rd_flat[BANK_SEL_W'(lane) + rd_a_offset_q];

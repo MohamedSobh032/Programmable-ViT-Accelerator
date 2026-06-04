@@ -50,6 +50,8 @@ module pipo_bram_sp #(
         // the active slot directly, so there is no base-address decode.
         (* ram_style = "block" *) logic signed [DATA_WIDTH-1:0] slot0_mem [SLOT_DEPTH];
         (* ram_style = "block" *) logic signed [DATA_WIDTH-1:0] slot1_mem [SLOT_DEPTH];
+
+        // Simulation-only flat array for easy waveform viewing. Not synthesised.
 `ifndef SYNTHESIS
         logic signed [DATA_WIDTH-1:0] mem [2 * SLOT_DEPTH];
 `endif
@@ -58,6 +60,7 @@ module pipo_bram_sp #(
         logic signed [DATA_WIDTH-1:0] slot1_rd_q;
 
         always_ff @(posedge clk) begin
+            // write_slot == 0 then write to slot0_mem, else write to slot1_mem. e3mlha b !
             if (wr_en && !wr_slot) begin
                 slot0_mem[wr_row_addr] <= wr_data[bank];
 `ifndef SYNTHESIS

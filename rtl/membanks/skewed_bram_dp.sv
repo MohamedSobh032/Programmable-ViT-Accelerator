@@ -183,34 +183,10 @@ module skewed_bram_dp #(
             rd_a_lane_stride = mul_const_words(ELEM_ADDR_W'(rd_a_lane_idx), ROW_WORDS);
             rd_b_lane_stride = mul_const_words(ELEM_ADDR_W'(rd_b_lane_idx), ROW_WORDS);
 
-            wr_addr_bank = lane_word_addr(
-                wr_mode,
-                base_wr_addr,
-                wr_row_word_base,
-                col_wr_addr,
-                wr_col_word_addr,
-                wr_lane_idx,
-                wr_lane_stride
-            );
-            rd_a_addr_bank = lane_word_addr(
-                rd_a_mode,
-                base_rd_a_addr,
-                rd_a_row_word_base,
-                col_rd_a_addr,
-                rd_a_col_word_addr,
-                rd_a_lane_idx,
-                rd_a_lane_stride
-            );
-            rd_b_addr_bank = lane_word_addr(
-                rd_b_mode,
-                base_rd_b_addr,
-                rd_b_row_word_base,
-                col_rd_b_addr,
-                rd_b_col_word_addr,
-                rd_b_lane_idx,
-                rd_b_lane_stride
-            );
-            port_a_addr = wr_en ? wr_addr_bank : rd_a_addr_bank;
+            wr_addr_bank   = lane_word_addr(wr_mode, base_wr_addr, wr_row_word_base, col_wr_addr, wr_col_word_addr, wr_lane_idx, wr_lane_stride);
+            rd_a_addr_bank = lane_word_addr(rd_a_mode, base_rd_a_addr, rd_a_row_word_base, col_rd_a_addr, rd_a_col_word_addr, rd_a_lane_idx, rd_a_lane_stride);
+            rd_b_addr_bank = lane_word_addr(rd_b_mode, base_rd_b_addr, rd_b_row_word_base, col_rd_b_addr, rd_b_col_word_addr, rd_b_lane_idx, rd_b_lane_stride);
+            port_a_addr    = wr_en ? wr_addr_bank : rd_a_addr_bank;
         end
 
         always_ff @(posedge clk) begin

@@ -237,6 +237,7 @@ module softmax_scale_pipeline #(
         end
     endfunction
 
+    // scale pipeline
     assign scale_ctx_shift_right    = (scale_ctx_shift_q > 0);
     assign scale_ctx_shift_left     = (scale_ctx_shift_q < 0);
     assign scale_ctx_shift_amt      = bounded_shift_amt(scale_ctx_shift_q);
@@ -396,14 +397,9 @@ module softmax_scale_pipeline #(
 
             for (int lane = 0; lane < SA_DIM; lane++) begin
                 scale_shift_value_q[lane] <= scale_product_to_shift_stage(
-                    scale_product_q[lane],
-                    scale_prod_shift_right_q,
-                    scale_prod_shift_left_q,
-                    scale_prod_right_drop_q,
-                    scale_prod_shift_low_q,
-                    scale_prod_round_bias_q,
-                    scale_prod_left_threshold_q
-                );
+                    scale_product_q[lane], scale_prod_shift_right_q, scale_prod_shift_left_q,
+                    scale_prod_right_drop_q, scale_prod_shift_low_q, scale_prod_round_bias_q,
+                    scale_prod_left_threshold_q);
                 scale_shift_pass_q[lane] <= scale_prod_pass_q[lane];
             end
 

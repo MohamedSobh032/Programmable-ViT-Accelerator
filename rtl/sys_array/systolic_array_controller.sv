@@ -190,15 +190,17 @@ module systolic_array_controller #(
         end
     end
 
+    // feed_req_n_offset is the N offset presented to the driver this cycle
     always_comb begin
         feed_req_n_offset = next_issue_valid ? next_issue_n_offset : feed_n_offset;
     end
 
+    // start_accept: controller accepts a start_mul and transitions from idle to active
     assign start_accept          = start_mul && !clear_active && !run_active;
-    assign feed_step             = run_active && feed_active && feed_ready;
-    assign feed_last_beat        = feed_step && (K_size != '0) && (feed_count == K_size - 1'b1);
-    assign feed_retire_request   = feed_active && feed_step && feed_last_beat;
-    assign feed_retire_pending   = feed_retire_request && retire_wait_valid;
+    assign feed_step             = run_active && feed_active && feed_ready; // advancing ready
+    assign feed_last_beat        = feed_step && (K_size != '0) && (feed_count == K_size - 1'b1); // last beat of the tile feed
+    assign feed_retire_request   = feed_active && feed_step && feed_last_beat; // need to retire this tile on the last beat
+    assign feed_retire_pending   = feed_retire_request && retire_wait_valid; // retire_wait is occupied
     assign drain_last_row        = drain_active && (write_row == DIM_WIDTH'(drain_tile.last_row));
     // Two tiles can run back-to-back only when K > COL; otherwise they would
     // race to write the same accumulator bank and corrupt partial sums.
@@ -206,8 +208,7 @@ module systolic_array_controller #(
     assign launch_path_available = !drain_active || drain_last_row || core_overlap_safe;
     assign can_launch_idle       = run_active && !feed_active && next_issue_valid
                                  && !retire_wait_valid && !retire_pending_valid
-                                 && !ready_queue_valid && launch_path_available
-                                 && feed_ready;
+                                 && !ready_queue_valid && launch_path_available && feed_ready;
     assign can_launch_follow     = next_issue_valid && !retire_wait_valid
                                  && !retire_pending_valid && !ready_queue_valid
                                  && core_overlap_safe && launch_path_available && feed_ready;
@@ -216,6 +217,7 @@ module systolic_array_controller #(
     assign retire_done_row       = b_stationary_run ? retire_wait_tile.last_row : '0;
     assign retire_wait_done      = retire_wait_valid && tile_done;
 
+    // Output assignments   ---
     assign feed_row_active = feed_tile.row_active;
     assign feed_col_active = feed_tile.col_active;
     assign done_row_index  = retire_wait_valid ? retire_done_row : '0;
@@ -259,6 +261,7 @@ module systolic_array_controller #(
             if (drain_active && drain_last_row)
                 drain_active_after_run = 1'b0;
 
+            // retiring wait is done, if the drain is not active and there is no reeady queue, start draining after run, else ready the queue after run
             if (retire_wait_done) begin
                 if ((!drain_active || drain_last_row) && !ready_queue_valid) begin
                     drain_active_after_run = 1'b1;
@@ -278,6 +281,7 @@ module systolic_array_controller #(
             end
         end
 
+        // run is complete when there are no active or pending tiles and no new issue is queued, and drain is not active or is draining its last row.
         run_complete_after_step = run_active
                                && !feed_active_after_run
                                && !next_issue_valid_after_run

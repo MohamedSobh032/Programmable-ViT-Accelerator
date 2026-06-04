@@ -69,6 +69,7 @@ module bias_active_cache #(
         end
     endfunction
 
+    // physical_addr: computes the physical cache address for a given row and column
     function automatic logic [CACHE_ADDR_W-1:0] physical_addr(
         input logic [ELEM_ADDR_W-1:0] row_word_base,
         input logic [ELEM_ADDR_W-1:0] col_word_addr
@@ -86,11 +87,13 @@ module bias_active_cache #(
     logic [CACHE_ADDR_W-1:0] rd_phys_addr;
 
     always_comb begin
+        // mul const words mhtaga tthat f global package.
         wr_row_word_base = mul_const_words(ELEM_ADDR_W'(row_wr_addr), ROW_WORDS);
         rd_row_word_base = mul_const_words(ELEM_ADDR_W'(row_rd_addr), ROW_WORDS);
         wr_col_word_addr = ELEM_ADDR_W'(col_wr_addr) >> WORD_SHIFT;
         rd_col_word_addr = ELEM_ADDR_W'(col_rd_addr) >> WORD_SHIFT;
 
+        // physical addresses 3shan nhot fl buffer 3latol
         wr_phys_addr = physical_addr(wr_row_word_base, wr_col_word_addr);
         rd_phys_addr = physical_addr(rd_row_word_base, rd_col_word_addr);
     end
@@ -102,8 +105,9 @@ module bias_active_cache #(
         always_ff @(posedge clk) begin
             if (wr_en)
                 mem[wr_phys_addr] <= wr_data[lane];
-            rd_q <= (wr_en && (wr_phys_addr == rd_phys_addr)) ? wr_data[lane]
-                                                              : mem[rd_phys_addr];
+            // collision handling, bas dah by prevent from being synthesized as BRAM w byb2a Distributed LUT
+            // probably can be changed since el write byt3ml el awel, eb2a test.
+            rd_q <= (wr_en && (wr_phys_addr == rd_phys_addr)) ? wr_data[lane] : mem[rd_phys_addr];
         end
 
         assign rd_data[lane] = rd_q;
