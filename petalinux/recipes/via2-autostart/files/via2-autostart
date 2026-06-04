@@ -12,15 +12,56 @@ case "$1" in
   start)
     echo "Starting ViA2..."
     # The SD card is usually mounted at /run/media/mmcblk0p1 or /mnt
-    # We will search for the install script and execute it
-    # Try multiple common paths (accounting for the via2_app folder)
     for base in /run/media/mmcblk0p1/via2_app /mnt/via2_app /run/media/mmcblk0p1 /mnt; do
-        if [ -f "$base/software/host/run_zedboard_backend.sh" ]; then
-            echo "Found via2-backend at $base, launching directly..."
-            cd "$base/software/host"
+        # Check the 'application' folder (as created by generate_sd_card.sh)
+        if [ -f "$base/application/run_zedboard_backend.sh" ]; then
+            echo "Found via2 at $base. Starting backend..."
+            cd "$base/application"
+            # Get current ip for user visibility before launching
+            ip_info=$(ip -4 addr show | grep -v '127.0.0.1' | grep 'inet ' | awk '{print $2}' | head -n 1)
+            
+            echo "==============================="
+            echo "Launching ViA2 Backend with the following settings:"
+            echo "Host:
+                  - IP: ${ip_info:-unknown}
+                  - Local URL: http://via2-zedboard.local:${VIA2_PORT:-8080}
+                  - Port: ${VIA2_PORT:-8080}"
+            echo "Boundary Precision: ${VIA2_BOUNDARY_PRECISION:-fast}"
+            echo "Accel Threads: ${VIA2_ACCEL_THREADS:-2}"
+            echo "Warmup Image: ${VIA2_WARMUP_IMAGE:-./test_images/00000_cat.png}"
+            echo "==============================="
+            
             # Launch directly with the correct environment variables in the background
-            VIA2_ACCEL_THREADS=2 VIA2_BOUNDARY_PRECISION=fast VIA2_HOST=0.0.0.0 VIA2_PORT=8080 \
+            VIA2_ACCEL_THREADS=2 \
+            VIA2_BOUNDARY_PRECISION=fast \
+            VIA2_HOST=0.0.0.0 \
+            VIA2_PORT=8080 \
+            VIA2_WARMUP_IMAGE="./test_images/00000_cat.png" \
               /bin/sh run_zedboard_backend.sh >> /var/log/via2-backend.log 2>&1 &
+
+            echo "==============================="
+            echo "ViA2 backend started successfully"
+            echo "Logs are being written to /var/log/via2-backend.log"
+            echo "Current test image list:"
+            
+            has_images=0
+            for f in "$base/test_images"/*.png "$base/test_images"/*.jpg; do
+                if [ -f "$f" ]; then
+                    echo "$f"
+                    has_images=1
+                fi
+            done
+            if [ "$has_images" -eq 0 ]; then
+                echo "No test images found."
+            fi
+            echo "==============================="
+            
+            # Windows mDNS strict-resolver fix: Hostnames cannot contain underscores
+            # Change the hostname to use a hyphen and restart Avahi so it broadcasts cleanly
+            hostname via2-zedboard
+            if [ -x /etc/init.d/avahi-daemon ]; then
+                /etc/init.d/avahi-daemon restart >/dev/null 2>&1
+            fi
             break
         fi
     done
@@ -31,9 +72,8 @@ case "$1" in
     ;;
   stop)
     echo "Stopping ViA2 Backend Autostart..."
-    if [ -f /etc/init.d/via2-backend ]; then
-        /etc/init.d/via2-backend stop
-    fi
+    pkill -f run_zedboard_backend.sh
+    pkill -f via2_backend.py
     ;;
   *)
     echo "Usage: $0 {start|stop}"

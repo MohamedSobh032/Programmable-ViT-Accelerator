@@ -58,6 +58,7 @@ CONFIG_openssh
 CONFIG_packagegroup-core-buildessential
 CONFIG_libgomp
 CONFIG_libgomp-dev
+CONFIG_avahi-daemon
 EOF
 
 # Enable the packages in the actual rootfs_config
@@ -69,13 +70,14 @@ echo "CONFIG_openssh=y" >> "$ROOTFS_CONF"
 echo "CONFIG_packagegroup-core-buildessential=y" >> "$ROOTFS_CONF"
 echo "CONFIG_libgomp=y" >> "$ROOTFS_CONF"
 echo "CONFIG_libgomp-dev=y" >> "$ROOTFS_CONF"
+echo "CONFIG_avahi-daemon=y" >> "$ROOTFS_CONF"
 
 echo "=========================================="
 echo "3.5 Creating Autostart Recipe"
 echo "=========================================="
 petalinux-create -t apps --template install -n via2-autostart --enable
-cp /mnt/d/Projects/via-squared/scripts/recipes/via2-autostart/via2-autostart.bb project-spec/meta-user/recipes-apps/via2-autostart/
-cp /mnt/d/Projects/via-squared/scripts/recipes/via2-autostart/files/via2-autostart project-spec/meta-user/recipes-apps/via2-autostart/files/
+cp /mnt/d/Projects/via-squared/petalinux/recipes/via2-autostart/via2-autostart.bb project-spec/meta-user/recipes-apps/via2-autostart/
+cp /mnt/d/Projects/via-squared/petalinux/recipes/via2-autostart/files/via2-autostart project-spec/meta-user/recipes-apps/via2-autostart/files/
 
 # Apply rootfs config silently
 petalinux-config -c rootfs --silentconfig
