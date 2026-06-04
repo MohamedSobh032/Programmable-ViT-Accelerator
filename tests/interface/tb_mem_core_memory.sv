@@ -46,6 +46,7 @@ module tb_mem_core_memory;
     localparam int DATA_WIDTH   = 8;
     localparam int ACC_WIDTH    = 32;
     localparam int DIM_WIDTH    = 16;
+    localparam int BIAS_WIDTH   = 32;
 
     // Buffer depths
     localparam int FMIB_DEPTH   = 4096;
@@ -80,6 +81,14 @@ module tb_mem_core_memory;
     // Packing constants
     localparam int ELEMS_PER_BEAT  = AXI_DATA_W / DATA_WIDTH;             // 16
     localparam int BEATS_PER_ROW   = (SA_DIM * DATA_WIDTH) / AXI_DATA_W;  // 1 for SA_DIM=16
+    localparam int BIAS_ELEMS_PER_BEAT = AXI_DATA_W / BIAS_WIDTH;         // 4
+    localparam int BIAS_BEATS_PER_ROW  = (SA_DIM * BIAS_WIDTH + AXI_DATA_W - 1) / AXI_DATA_W;
+    localparam int LN_BEATS_GAMMA      = (SA_DIM * 8  + AXI_DATA_W - 1) / AXI_DATA_W;
+    localparam int LN_BEATS_BETA       = (SA_DIM * 16 + AXI_DATA_W - 1) / AXI_DATA_W;
+    localparam int LN_BEATS_PER_CHUNK  = LN_BEATS_GAMMA + LN_BEATS_BETA;
+    localparam int REQUANT_SLOT_DEPTH  = SA_DIM;
+    localparam int REQUANT_PARAM_ADDR_W = (REQUANT_SLOT_DEPTH > 1) ? $clog2(REQUANT_SLOT_DEPTH) : 1;
+    localparam int REQUANT_ROW_W       = SA_DIM * (32 + 8 + DATA_WIDTH + 1);
 
     // Test sizes
     // T1 (FMIB, MODE_COL): the skewed-bank AGU bijectively maps a single
@@ -89,10 +98,10 @@ module tb_mem_core_memory;
     localparam int T1_BEATS = T1_ROWS * BEATS_PER_ROW;
     localparam int T2_ROWS  = 48;
     localparam int T2_BEATS = T2_ROWS * BEATS_PER_ROW;
-    localparam int T3_ROWS  = 8;
-    localparam int T3_BEATS = T3_ROWS * BEATS_PER_ROW;
-    localparam int T4_CHUNKS = 4;                            // LN param chunks (each needs 2 beats)
-    localparam int T4_BEATS  = T4_CHUNKS * 2;
+    localparam int T3_ROWS  = 1;
+    localparam int T3_BEATS = T3_ROWS * BIAS_BEATS_PER_ROW;
+    localparam int T4_CHUNKS = 4;                            // LN param chunks
+    localparam int T4_BEATS  = T4_CHUNKS * LN_BEATS_PER_CHUNK;
     localparam int T5_ROWS  = 16;
     localparam int T5_BEATS = T5_ROWS * BEATS_PER_ROW;
 
@@ -182,6 +191,8 @@ module tb_mem_core_memory;
     logic                    buf_bias_a_wr_en;
     logic [AXI_DATA_W-1:0]   buf_bias_a_wr_data;
     logic [BUF_ADDR_W-1:0]   mwu_beat_idx;
+    logic                    mwu_rd_advance;
+    logic                    mwu_rd_rewind;
     logic [AXI_DATA_W-1:0]   buf_out_b_rd_data;
 
     // straps
@@ -202,7 +213,7 @@ module tb_mem_core_memory;
     logic                              bs_bias_wr_en;
     logic [BIAS_ADDR_W-1:0]           bs_bias_wr_row_addr;
     logic [BIAS_ADDR_W-1:0]           bs_bias_wr_col_addr;
-    logic signed [DATA_WIDTH-1:0]     bs_bias_wr_data [SA_DIM];
+    logic signed [BIAS_WIDTH-1:0]     bs_bias_wr_data [SA_DIM];
 
     // AB readback (MWU packer source) - base supplied externally (AGU)
     logic [AB_ADDR_W-1:0]             bs_ab_rd_row_c;
@@ -212,10 +223,49 @@ module tb_mem_core_memory;
     // LN param buffer write
     logic                              bs_ln_param_wr_en;
     logic [LN_PARAM_ADDR_W-1:0]       bs_ln_param_wr_addr;
-    logic [2*AXI_DATA_W-1:0]          bs_ln_param_wr_data;
+    logic [LN_PARAM_ROW_W-1:0]        bs_ln_param_wr_data;
+
+    // Requant/GELU preload paths are not exercised here, but must be wired
+    // through because processing_core owns those memories.
+    logic                              bs_requant_param_wr_en;
+    logic                              bs_requant_param_wr_slot;
+    logic [REQUANT_PARAM_ADDR_W-1:0]  bs_requant_param_wr_addr;
+    logic [REQUANT_ROW_W-1:0]         bs_requant_param_wr_data;
+    logic                              bs_gelu_lut_wr_en;
+    logic [DATA_WIDTH-1:0]            bs_gelu_lut_wr_beat_idx;
+    logic [AXI_DATA_W-1:0]            bs_gelu_lut_wr_data;
 
     logic                              bs_unpack_busy;
     logic                              bs_pack_busy;
+
+    // Idle/default controller-side signals required by the current
+    // processing_core interface.
+    logic                              pc_wt_read_slot;
+    logic                              pc_wt_read_active;
+    logic [DIM_WIDTH-1:0]              pc_requant_req_row_base;
+    logic                              pc_requant_read_slot;
+    logic                              pc_requant_read_active;
+    logic                              pc_residual_enable [0:1];
+    logic signed [31:0]                pc_residual_a_multiplier [0:1];
+    logic [7:0]                        pc_residual_a_shift [0:1];
+    logic signed [DATA_WIDTH-1:0]      pc_residual_a_zero_point [0:1];
+    logic signed [31:0]                pc_residual_b_multiplier [0:1];
+    logic [7:0]                        pc_residual_b_shift [0:1];
+    logic signed [DATA_WIDTH-1:0]      pc_residual_b_zero_point [0:1];
+    logic signed [DATA_WIDTH-1:0]      pc_residual_out_zero_point [0:1];
+
+    always_comb begin
+        for (int slot = 0; slot < 2; slot++) begin
+            pc_residual_enable[slot]         = 1'b0;
+            pc_residual_a_multiplier[slot]   = 32'sd1;
+            pc_residual_a_shift[slot]        = '0;
+            pc_residual_a_zero_point[slot]   = '0;
+            pc_residual_b_multiplier[slot]   = 32'sd1;
+            pc_residual_b_shift[slot]        = '0;
+            pc_residual_b_zero_point[slot]   = '0;
+            pc_residual_out_zero_point[slot] = '0;
+        end
+    end
 
     // =====================================================================
     // Counters for write-enable pulses (used by T1 to verify DMA path)
@@ -388,6 +438,8 @@ module tb_mem_core_memory;
         .buf_bias_a_wr_en (buf_bias_a_wr_en),
         .buf_bias_a_wr_data(buf_bias_a_wr_data),
         .mwu_beat_idx     (mwu_beat_idx),
+        .mwu_rd_advance   (mwu_rd_advance),
+        .mwu_rd_rewind    (mwu_rd_rewind),
         .buf_out_b_rd_data(buf_out_b_rd_data),
 
         .unpack_start(unpack_start),
@@ -401,22 +453,38 @@ module tb_mem_core_memory;
     buffer_subsystem #(
         .SA_DIM       (SA_DIM),
         .DATA_WIDTH   (DATA_WIDTH),
+        .BIAS_WIDTH   (BIAS_WIDTH),
         .AXI_DATA_W   (AXI_DATA_W),
         .BUF_ADDR_W   (BUF_ADDR_W),
         .FMIB_DEPTH   (FMIB_DEPTH),
         .WT_DEPTH     (WT_DEPTH),
         .BIAS_DEPTH   (BIAS_DEPTH),
         .AB_DEPTH     (AB_DEPTH),
+        .FMIB_ADDR_W  (FMIB_ADDR_W),
+        .WT_ADDR_W    (WT_ADDR_W),
+        .BIAS_ADDR_W  (BIAS_ADDR_W),
+        .AB_ADDR_W    (AB_ADDR_W),
+        .LN_PARAM_ADDR_W(LN_PARAM_ADDR_W),
+        .LN_PARAM_ROW_W (LN_PARAM_ROW_W),
+        .REQUANT_SLOT_DEPTH(REQUANT_SLOT_DEPTH),
+        .REQUANT_PARAM_ADDR_W(REQUANT_PARAM_ADDR_W),
+        .REQUANT_ROW_W(REQUANT_ROW_W),
+        .DIM_W        (DIM_WIDTH),
         .LN_MAX_CHUNKS(LN_MAX_CHUNKS)
     ) u_bs (
         .clk(clk), .rst_n(rst_n),
         .soft_reset(1'b0),
 
-        .cfg_m_dim     (16'(SA_DIM)),  // single-tile width for this TB
+        .cfg_m_dim     (DIM_WIDTH'(SA_DIM)),  // single-tile width for this TB
+        .cfg_c_dim     (DIM_WIDTH'(SA_DIM)),
+        .cfg_c_mlp_dim (DIM_WIDTH'(SA_DIM)),
 
         .unpack_start  (unpack_start),
         .pack_start    (pack_start),
         .unpack_type   (unpack_type),
+        .unpack_target_phase(4'd0),
+        .unpack_wt_tile_col (16'd0),
+        .unpack_requant_slot(1'b0),
 
         .buf_act_a_wr_en  (buf_act_a_wr_en),
         .buf_act_a_wr_data(buf_act_a_wr_data),
@@ -425,6 +493,8 @@ module tb_mem_core_memory;
         .buf_bias_a_wr_en (buf_bias_a_wr_en),
         .buf_bias_a_wr_data(buf_bias_a_wr_data),
         .mwu_beat_idx     (mwu_beat_idx),
+        .mwu_rd_advance   (mwu_rd_advance),
+        .mwu_rd_rewind    (mwu_rd_rewind),
         .buf_out_b_rd_data(buf_out_b_rd_data),
 
         .fmib_wr_en       (bs_fmib_wr_en),
@@ -449,6 +519,15 @@ module tb_mem_core_memory;
         .ln_param_wr_addr(bs_ln_param_wr_addr),
         .ln_param_wr_data(bs_ln_param_wr_data),
 
+        .requant_param_wr_en  (bs_requant_param_wr_en),
+        .requant_param_wr_slot(bs_requant_param_wr_slot),
+        .requant_param_wr_addr(bs_requant_param_wr_addr),
+        .requant_param_wr_data(bs_requant_param_wr_data),
+
+        .gelu_lut_wr_en      (bs_gelu_lut_wr_en),
+        .gelu_lut_wr_beat_idx(bs_gelu_lut_wr_beat_idx),
+        .gelu_lut_wr_data    (bs_gelu_lut_wr_data),
+
         .unpack_busy(bs_unpack_busy),
         .pack_busy  (bs_pack_busy)
     );
@@ -460,15 +539,22 @@ module tb_mem_core_memory;
         .DATA_WIDTH    (DATA_WIDTH),
         .ACC_WIDTH     (ACC_WIDTH),
         .DIM_WIDTH     (DIM_WIDTH),
+        .BIAS_WIDTH    (BIAS_WIDTH),
         .SA_DIM        (SA_DIM),
         .LN_MAX_CHUNKS (LN_MAX_CHUNKS),
         .LN_PARAM_DEPTH(LN_PARAM_DEPTH),
+        .LN_PARAM_ADDR_W(LN_PARAM_ADDR_W),
+        .LN_PARAM_ROW_W (LN_PARAM_ROW_W),
         .SM_VECTOR_DIM (SM_VECTOR_DIM),
         .FMIB_DEPTH    (FMIB_DEPTH),
         .WT_DEPTH      (WT_DEPTH),
         .BIAS_DEPTH    (BIAS_DEPTH),
         .OB_DEPTH      (OB_DEPTH),
-        .AB_DEPTH      (AB_DEPTH)
+        .AB_DEPTH      (AB_DEPTH),
+        .REQUANT_SLOT_DEPTH(REQUANT_SLOT_DEPTH),
+        .REQUANT_ADDR_W(REQUANT_PARAM_ADDR_W),
+        .REQUANT_ROW_W (REQUANT_ROW_W),
+        .GELU_LUT_LOAD_W(AXI_DATA_W)
     ) u_pc (
         .clk(clk), .rst_n(rst_n),
         .soft_reset(1'b0),
@@ -488,41 +574,47 @@ module tb_mem_core_memory;
 
         // ---- BIAS write (from buffer_subsystem) ----
         .bias_wr_en       (bs_bias_wr_en),
-        .bias_wr_base_addr({BIAS_ADDR_W{1'b0}}),
         .bias_wr_row_addr (bs_bias_wr_row_addr),
         .bias_wr_col_addr (bs_bias_wr_col_addr),
         .bias_wr_data     (bs_bias_wr_data),
 
+        // ---- LN / requant / GELU preload paths ----
+        .ln_param_wr_en       (bs_ln_param_wr_en),
+        .ln_param_wr_addr     (bs_ln_param_wr_addr),
+        .ln_param_wr_data     (bs_ln_param_wr_data),
+        .requant_param_wr_en  (bs_requant_param_wr_en),
+        .requant_param_wr_slot(bs_requant_param_wr_slot),
+        .requant_param_wr_addr(bs_requant_param_wr_addr),
+        .requant_param_wr_data(bs_requant_param_wr_data),
+        .gelu_lut_wr_en       (bs_gelu_lut_wr_en),
+        .gelu_lut_wr_beat_idx (bs_gelu_lut_wr_beat_idx),
+        .gelu_lut_wr_data     (bs_gelu_lut_wr_data),
+
         // ---- AGU base addresses + modes (idle - compute not used) ----
         .agu_rd_fmib_base      ('0),
-        .agu_rd_fmib_mode      (1'b0),
         .agu_rd_fmib_resid_base('0),
+        .agu_rd_fmib_mode      (1'b0),
         .agu_rd_fmib_resid_mode(1'b0),
-        .agu_rd_wt_base        ('0),
-        .agu_rd_wt_mode        (1'b0),
-        .agu_rd_bias_base      ('0),
         .agu_rd_bias_row_addr  ('0),
-        .agu_rd_bias_mode      (1'b0),
         .agu_wr_ob_base        ('0),
         .agu_rd_ob_base_addr   ('0),
-        .agu_rd_ob_base_addr_b ('0),
         .agu_rd_ob_row_addr    ('0),
         .agu_rd_ob_col_addr    ('0),
-        .agu_rd_ob_mode        (1'b0),
         .agu_wr_ab_base        ('0),
         .agu_wr_ab_row         ('0),
         .agu_wr_ab_col         ('0),
+        .agu_wr_ab_col_offset  ('0),
         .agu_rd_ab_base_a      ('0),
-        .agu_rd_ab_mode_a      (1'b0),
         .agu_rd_ab_base_b      ('0),
-        .agu_rd_ab_mode_b      (1'b0),
         .agu_rd_ab_a_col_offset    ('0),
         .agu_rd_ab_b_col_offset    ('0),
         .agu_rd_ab_b_transpose     (1'b0),
         .agu_rd_ab_out_base    ('0),
-        .agu_rd_ab_out_mode    (1'b0),  // ROW mode for MWU readback
         .agu_rd_ab_out_row     (bs_ab_rd_row_c),
         .agu_rd_ab_out_col     (bs_ab_rd_col_c),
+        .agu_rd_ab_mode_a      (1'b0),
+        .agu_rd_ab_mode_b      (1'b0),
+        .agu_rd_ab_out_mode    (1'b0),  // ROW mode for MWU readback
         .ab_out_data           (pc_ab_out_data),
 
         // ---- Controller commands (idle) ----
@@ -531,10 +623,29 @@ module tb_mem_core_memory;
         .ctrl_sa_n         ('0),
         .ctrl_sa_k         ('0),
         .ctrl_si_mode      (2'b00),
-        .ctrl_twa_mode     (2'b00),
-        .ctrl_ob_load_valid(1'b0),
+        .ctrl_twa_add_bias (1'b0),
+        .ctrl_sa_output_enable(1'b0),
+        .ctrl_sa_a_unsigned(1'b0),
+        .ctrl_bias_row_from_sa(1'b0),
+        .ctrl_epilogue_post_bias_add(1'b0),
+        .ctrl_epilogue_residual_sel(2'b00),
+        .ctrl_sa_out_write_ob(1'b0),
+        .ctrl_sa_out_write_fmib(1'b0),
         .ctrl_nl_mode      (3'd0),
         .ctrl_nl_valid     (1'b0),
+        .ctrl_pv_read_softmax_a(1'b0),
+        .ctrl_mmu_pv_read_softmax_a(1'b0),
+        .ctrl_ab_wr_use_h_layout(1'b0),
+        .ctrl_ab_rd_a_use_h_layout(1'b0),
+        .ctrl_ab_rd_b_use_h_layout(1'b0),
+        .ctrl_wt_slot_valid(2'b01),
+        .ctrl_wt_slot0_col ('0),
+        .ctrl_wt_slot1_col ('0),
+        .wt_read_slot      (pc_wt_read_slot),
+        .wt_read_active    (pc_wt_read_active),
+        .requant_req_row_base(pc_requant_req_row_base),
+        .requant_read_slot (pc_requant_read_slot),
+        .requant_read_active(pc_requant_read_active),
 
         .sa_busy       (),
         .sa_res_valid  (),
@@ -542,21 +653,30 @@ module tb_mem_core_memory;
         .nl_busy       (),
         .nl_out_valid  (),
 
-        .ctrl_requant_shift (8'd0),
+        .ctrl_requant_slot_valid(2'b01),
+        .ctrl_requant_slot_active(2'b01),
+        .ctrl_requant_slot0_row_base('0),
+        .ctrl_requant_slot1_row_base('0),
+        .ctrl_residual_enable(pc_residual_enable),
+        .ctrl_residual_a_multiplier(pc_residual_a_multiplier),
+        .ctrl_residual_a_shift(pc_residual_a_shift),
+        .ctrl_residual_a_zero_point(pc_residual_a_zero_point),
+        .ctrl_residual_b_multiplier(pc_residual_b_multiplier),
+        .ctrl_residual_b_shift(pc_residual_b_shift),
+        .ctrl_residual_b_zero_point(pc_residual_b_zero_point),
+        .ctrl_residual_out_zero_point(pc_residual_out_zero_point),
+
         .ctrl_ln_num_chunks ('0),
         .ctrl_ln_z_x        ('0),
         .ctrl_ln_z_y        ('0),
         .ctrl_ln_n_gamma    ('0),
 
-        .ln_param_wr_en  (bs_ln_param_wr_en),
-        .ln_param_wr_addr(bs_ln_param_wr_addr),
-        .ln_param_wr_data(bs_ln_param_wr_data[LN_PARAM_ROW_W-1:0]),
-
-        .ctrl_gelu_q_scale       ('0),
         .ctrl_am_start_mat       (1'b0),
         .ctrl_am_use_shift_win   (1'b0),
         .ctrl_am_is_last_row_win (1'b0),
-        .ctrl_am_is_last_col_win (1'b0)
+        .ctrl_am_is_last_col_win (1'b0),
+        .ctrl_softmax_input_scale_m(32'sd1073741824),
+        .ctrl_softmax_input_scale_shift(8'sd30)
     );
 
     // =====================================================================
@@ -570,94 +690,136 @@ module tb_mem_core_memory;
         return byte'((beat_idx * 16 + elem) ^ tag);
     endfunction
 
+    function automatic logic [BIAS_WIDTH-1:0] expected_bias_word(
+        input int  row,
+        input int  lane,
+        input byte tag
+    );
+        automatic int beat_idx;
+        automatic int elem_in_beat;
+
+        beat_idx     = row * BIAS_BEATS_PER_ROW + (lane / BIAS_ELEMS_PER_BEAT);
+        elem_in_beat = lane % BIAS_ELEMS_PER_BEAT;
+        expected_bias_word = '0;
+
+        for (int b = 0; b < BIAS_WIDTH / 8; b++) begin
+            expected_bias_word[b * 8 +: 8] =
+                expected_byte_from_beat(beat_idx,
+                                        elem_in_beat * (BIAS_WIDTH / 8) + b,
+                                        tag);
+        end
+    endfunction
+
+    function automatic logic [15:0] expected_ln_beta_word(
+        input int  chunk,
+        input int  lane,
+        input byte tag
+    );
+        automatic int beta_elems_per_beat;
+        automatic int beat_idx;
+        automatic int elem_in_beat;
+
+        beta_elems_per_beat = AXI_DATA_W / 16;
+        beat_idx = chunk * LN_BEATS_PER_CHUNK
+                 + LN_BEATS_GAMMA
+                 + (lane / beta_elems_per_beat);
+        elem_in_beat = lane % beta_elems_per_beat;
+        expected_ln_beta_word = '0;
+
+        for (int b = 0; b < 2; b++) begin
+            expected_ln_beta_word[b * 8 +: 8] =
+                expected_byte_from_beat(beat_idx, elem_in_beat * 2 + b, tag);
+        end
+    endfunction
+
     //  BRAM peek helpers 
     // Generate-block instances cannot be indexed with a variable; each
     // function below uses a case statement with literal bank indices.
 
     function automatic byte peek_fmib(input int bank, input int addr);
         case (bank)
-            0:  return byte'(u_pc.u_fmib.u_bram_dp.g_bank[0].mem[addr]);
-            1:  return byte'(u_pc.u_fmib.u_bram_dp.g_bank[1].mem[addr]);
-            2:  return byte'(u_pc.u_fmib.u_bram_dp.g_bank[2].mem[addr]);
-            3:  return byte'(u_pc.u_fmib.u_bram_dp.g_bank[3].mem[addr]);
-            4:  return byte'(u_pc.u_fmib.u_bram_dp.g_bank[4].mem[addr]);
-            5:  return byte'(u_pc.u_fmib.u_bram_dp.g_bank[5].mem[addr]);
-            6:  return byte'(u_pc.u_fmib.u_bram_dp.g_bank[6].mem[addr]);
-            7:  return byte'(u_pc.u_fmib.u_bram_dp.g_bank[7].mem[addr]);
-            8:  return byte'(u_pc.u_fmib.u_bram_dp.g_bank[8].mem[addr]);
-            9:  return byte'(u_pc.u_fmib.u_bram_dp.g_bank[9].mem[addr]);
-            10: return byte'(u_pc.u_fmib.u_bram_dp.g_bank[10].mem[addr]);
-            11: return byte'(u_pc.u_fmib.u_bram_dp.g_bank[11].mem[addr]);
-            12: return byte'(u_pc.u_fmib.u_bram_dp.g_bank[12].mem[addr]);
-            13: return byte'(u_pc.u_fmib.u_bram_dp.g_bank[13].mem[addr]);
-            14: return byte'(u_pc.u_fmib.u_bram_dp.g_bank[14].mem[addr]);
-            15: return byte'(u_pc.u_fmib.u_bram_dp.g_bank[15].mem[addr]);
+            0:  return byte'(u_pc.u_fmib.g_bank[0].mem[addr]);
+            1:  return byte'(u_pc.u_fmib.g_bank[1].mem[addr]);
+            2:  return byte'(u_pc.u_fmib.g_bank[2].mem[addr]);
+            3:  return byte'(u_pc.u_fmib.g_bank[3].mem[addr]);
+            4:  return byte'(u_pc.u_fmib.g_bank[4].mem[addr]);
+            5:  return byte'(u_pc.u_fmib.g_bank[5].mem[addr]);
+            6:  return byte'(u_pc.u_fmib.g_bank[6].mem[addr]);
+            7:  return byte'(u_pc.u_fmib.g_bank[7].mem[addr]);
+            8:  return byte'(u_pc.u_fmib.g_bank[8].mem[addr]);
+            9:  return byte'(u_pc.u_fmib.g_bank[9].mem[addr]);
+            10: return byte'(u_pc.u_fmib.g_bank[10].mem[addr]);
+            11: return byte'(u_pc.u_fmib.g_bank[11].mem[addr]);
+            12: return byte'(u_pc.u_fmib.g_bank[12].mem[addr]);
+            13: return byte'(u_pc.u_fmib.g_bank[13].mem[addr]);
+            14: return byte'(u_pc.u_fmib.g_bank[14].mem[addr]);
+            15: return byte'(u_pc.u_fmib.g_bank[15].mem[addr]);
             default: return '0;
         endcase
     endfunction
 
     function automatic byte peek_wt(input int bank, input int addr);
         case (bank)
-            0:  return byte'(u_pc.u_wt.u_bram_sp.g_bank[0].mem[addr]);
-            1:  return byte'(u_pc.u_wt.u_bram_sp.g_bank[1].mem[addr]);
-            2:  return byte'(u_pc.u_wt.u_bram_sp.g_bank[2].mem[addr]);
-            3:  return byte'(u_pc.u_wt.u_bram_sp.g_bank[3].mem[addr]);
-            4:  return byte'(u_pc.u_wt.u_bram_sp.g_bank[4].mem[addr]);
-            5:  return byte'(u_pc.u_wt.u_bram_sp.g_bank[5].mem[addr]);
-            6:  return byte'(u_pc.u_wt.u_bram_sp.g_bank[6].mem[addr]);
-            7:  return byte'(u_pc.u_wt.u_bram_sp.g_bank[7].mem[addr]);
-            8:  return byte'(u_pc.u_wt.u_bram_sp.g_bank[8].mem[addr]);
-            9:  return byte'(u_pc.u_wt.u_bram_sp.g_bank[9].mem[addr]);
-            10: return byte'(u_pc.u_wt.u_bram_sp.g_bank[10].mem[addr]);
-            11: return byte'(u_pc.u_wt.u_bram_sp.g_bank[11].mem[addr]);
-            12: return byte'(u_pc.u_wt.u_bram_sp.g_bank[12].mem[addr]);
-            13: return byte'(u_pc.u_wt.u_bram_sp.g_bank[13].mem[addr]);
-            14: return byte'(u_pc.u_wt.u_bram_sp.g_bank[14].mem[addr]);
-            15: return byte'(u_pc.u_wt.u_bram_sp.g_bank[15].mem[addr]);
+            0:  return byte'(u_pc.u_wt.g_bank[0].mem[addr]);
+            1:  return byte'(u_pc.u_wt.g_bank[1].mem[addr]);
+            2:  return byte'(u_pc.u_wt.g_bank[2].mem[addr]);
+            3:  return byte'(u_pc.u_wt.g_bank[3].mem[addr]);
+            4:  return byte'(u_pc.u_wt.g_bank[4].mem[addr]);
+            5:  return byte'(u_pc.u_wt.g_bank[5].mem[addr]);
+            6:  return byte'(u_pc.u_wt.g_bank[6].mem[addr]);
+            7:  return byte'(u_pc.u_wt.g_bank[7].mem[addr]);
+            8:  return byte'(u_pc.u_wt.g_bank[8].mem[addr]);
+            9:  return byte'(u_pc.u_wt.g_bank[9].mem[addr]);
+            10: return byte'(u_pc.u_wt.g_bank[10].mem[addr]);
+            11: return byte'(u_pc.u_wt.g_bank[11].mem[addr]);
+            12: return byte'(u_pc.u_wt.g_bank[12].mem[addr]);
+            13: return byte'(u_pc.u_wt.g_bank[13].mem[addr]);
+            14: return byte'(u_pc.u_wt.g_bank[14].mem[addr]);
+            15: return byte'(u_pc.u_wt.g_bank[15].mem[addr]);
             default: return '0;
         endcase
     endfunction
 
-    function automatic byte peek_bias(input int bank, input int addr);
+    function automatic logic [BIAS_WIDTH-1:0] peek_bias(input int bank, input int addr);
         case (bank)
-            0:  return byte'(u_pc.u_bias_buf.g_lane[0].mem[addr]);
-            1:  return byte'(u_pc.u_bias_buf.g_lane[1].mem[addr]);
-            2:  return byte'(u_pc.u_bias_buf.g_lane[2].mem[addr]);
-            3:  return byte'(u_pc.u_bias_buf.g_lane[3].mem[addr]);
-            4:  return byte'(u_pc.u_bias_buf.g_lane[4].mem[addr]);
-            5:  return byte'(u_pc.u_bias_buf.g_lane[5].mem[addr]);
-            6:  return byte'(u_pc.u_bias_buf.g_lane[6].mem[addr]);
-            7:  return byte'(u_pc.u_bias_buf.g_lane[7].mem[addr]);
-            8:  return byte'(u_pc.u_bias_buf.g_lane[8].mem[addr]);
-            9:  return byte'(u_pc.u_bias_buf.g_lane[9].mem[addr]);
-            10: return byte'(u_pc.u_bias_buf.g_lane[10].mem[addr]);
-            11: return byte'(u_pc.u_bias_buf.g_lane[11].mem[addr]);
-            12: return byte'(u_pc.u_bias_buf.g_lane[12].mem[addr]);
-            13: return byte'(u_pc.u_bias_buf.g_lane[13].mem[addr]);
-            14: return byte'(u_pc.u_bias_buf.g_lane[14].mem[addr]);
-            15: return byte'(u_pc.u_bias_buf.g_lane[15].mem[addr]);
+            0:  return u_pc.u_bias_buf.g_lane[0].mem[addr];
+            1:  return u_pc.u_bias_buf.g_lane[1].mem[addr];
+            2:  return u_pc.u_bias_buf.g_lane[2].mem[addr];
+            3:  return u_pc.u_bias_buf.g_lane[3].mem[addr];
+            4:  return u_pc.u_bias_buf.g_lane[4].mem[addr];
+            5:  return u_pc.u_bias_buf.g_lane[5].mem[addr];
+            6:  return u_pc.u_bias_buf.g_lane[6].mem[addr];
+            7:  return u_pc.u_bias_buf.g_lane[7].mem[addr];
+            8:  return u_pc.u_bias_buf.g_lane[8].mem[addr];
+            9:  return u_pc.u_bias_buf.g_lane[9].mem[addr];
+            10: return u_pc.u_bias_buf.g_lane[10].mem[addr];
+            11: return u_pc.u_bias_buf.g_lane[11].mem[addr];
+            12: return u_pc.u_bias_buf.g_lane[12].mem[addr];
+            13: return u_pc.u_bias_buf.g_lane[13].mem[addr];
+            14: return u_pc.u_bias_buf.g_lane[14].mem[addr];
+            15: return u_pc.u_bias_buf.g_lane[15].mem[addr];
             default: return '0;
         endcase
     endfunction
 
     task automatic poke_act_buf(input int bank, input int addr, input byte val);
         case (bank)
-            0:  u_pc.u_act_buf.u_bram_tp.g_bank[0].mem[addr]  = val;
-            1:  u_pc.u_act_buf.u_bram_tp.g_bank[1].mem[addr]  = val;
-            2:  u_pc.u_act_buf.u_bram_tp.g_bank[2].mem[addr]  = val;
-            3:  u_pc.u_act_buf.u_bram_tp.g_bank[3].mem[addr]  = val;
-            4:  u_pc.u_act_buf.u_bram_tp.g_bank[4].mem[addr]  = val;
-            5:  u_pc.u_act_buf.u_bram_tp.g_bank[5].mem[addr]  = val;
-            6:  u_pc.u_act_buf.u_bram_tp.g_bank[6].mem[addr]  = val;
-            7:  u_pc.u_act_buf.u_bram_tp.g_bank[7].mem[addr]  = val;
-            8:  u_pc.u_act_buf.u_bram_tp.g_bank[8].mem[addr]  = val;
-            9:  u_pc.u_act_buf.u_bram_tp.g_bank[9].mem[addr]  = val;
-            10: u_pc.u_act_buf.u_bram_tp.g_bank[10].mem[addr] = val;
-            11: u_pc.u_act_buf.u_bram_tp.g_bank[11].mem[addr] = val;
-            12: u_pc.u_act_buf.u_bram_tp.g_bank[12].mem[addr] = val;
-            13: u_pc.u_act_buf.u_bram_tp.g_bank[13].mem[addr] = val;
-            14: u_pc.u_act_buf.u_bram_tp.g_bank[14].mem[addr] = val;
-            15: u_pc.u_act_buf.u_bram_tp.g_bank[15].mem[addr] = val;
+            0:  u_pc.u_act_buf.g_bank[0].mem[addr]  = val;
+            1:  u_pc.u_act_buf.g_bank[1].mem[addr]  = val;
+            2:  u_pc.u_act_buf.g_bank[2].mem[addr]  = val;
+            3:  u_pc.u_act_buf.g_bank[3].mem[addr]  = val;
+            4:  u_pc.u_act_buf.g_bank[4].mem[addr]  = val;
+            5:  u_pc.u_act_buf.g_bank[5].mem[addr]  = val;
+            6:  u_pc.u_act_buf.g_bank[6].mem[addr]  = val;
+            7:  u_pc.u_act_buf.g_bank[7].mem[addr]  = val;
+            8:  u_pc.u_act_buf.g_bank[8].mem[addr]  = val;
+            9:  u_pc.u_act_buf.g_bank[9].mem[addr]  = val;
+            10: u_pc.u_act_buf.g_bank[10].mem[addr] = val;
+            11: u_pc.u_act_buf.g_bank[11].mem[addr] = val;
+            12: u_pc.u_act_buf.g_bank[12].mem[addr] = val;
+            13: u_pc.u_act_buf.g_bank[13].mem[addr] = val;
+            14: u_pc.u_act_buf.g_bank[14].mem[addr] = val;
+            15: u_pc.u_act_buf.g_bank[15].mem[addr] = val;
             default: ;
         endcase
     endtask
@@ -756,13 +918,10 @@ module tb_mem_core_memory;
         do_xfer(3'b001, T2_SRC_ADDR, BUF_ADDR_W'(T2_BEATS));
         repeat(2) @(posedge clk);
 
-        // WT writes mode=ROW with cfg_m_dim=SA_DIM=16 --> each beat r maps
-        // to (row=r, col=0). Lane c lands at:
-        //   bank = (r + 0 + c) & (SA_DIM-1)
-        //   addr = r * ROW_WORDS + ((0 + c) >> WORD_SHIFT) = r   (for c < 16)
+        // WT preload lands directly in the PIPO bank matching the lane index.
         for (int r = 0; r < T2_ROWS; r++) begin
             for (int c = 0; c < SA_DIM; c++) begin
-                automatic int bank = (r + c) & (SA_DIM-1);
+                automatic int bank = c;
                 automatic int addr = r;
                 automatic byte exp = expected_byte_from_beat(r, c, 8'hB2);
                 automatic byte got = peek_wt(bank, addr);
@@ -789,17 +948,15 @@ module tb_mem_core_memory;
         do_xfer(3'b010, T3_SRC_ADDR, BUF_ADDR_W'(T3_BEATS));
         repeat(2) @(posedge clk);
 
-        // BIAS writes mode=ROW with cfg_m_dim=SA_DIM=16 --> same mapping as WT.
+        // BIAS stores 32-bit per-lane words. Four AXI beats form one SA_DIM row.
         for (int r = 0; r < T3_ROWS; r++) begin
             for (int c = 0; c < SA_DIM; c++) begin
-                automatic int bank = (r + c) & (SA_DIM-1);
-                automatic int addr = r;
-                automatic byte exp = expected_byte_from_beat(r, c, 8'hC3);
-                automatic byte got = peek_bias(bank, addr);
+                automatic logic [BIAS_WIDTH-1:0] exp = expected_bias_word(r, c, 8'hC3);
+                automatic logic [BIAS_WIDTH-1:0] got = peek_bias(c, r);
                 if (got !== exp) begin
                     test_errors++;
                     if (test_errors <= 16)
-                        $display("  [T3] MISMATCH row=%0d col=%0d got=0x%02h exp=0x%02h",
+                        $display("  [T3] MISMATCH row=%0d col=%0d got=0x%08h exp=0x%08h",
                                  r, c, got, exp);
                 end
             end
@@ -820,18 +977,15 @@ module tb_mem_core_memory;
         repeat(2) @(posedge clk);
 
         // LN param buffer: u_pc.u_ln_param_buf.mem[chunk] is LN_PARAM_ROW_W bits.
-        // buffer_subsystem assembles 2 beats per chunk:
-        //   ln_param_wr_data = {beta_beat, gamma_beat}
-        //   --> mem[chunk] = {β_128b, γ_128b}
-        // So: gamma[c] = mem[chunk][c*8 +: 8], beta[c] = mem[chunk][(16+c)*8 +: 8]
+        // buffer_subsystem assembles one gamma beat followed by two beta beats.
+        // The row layout is gamma[127:0] then beta[383:128].
         for (int chunk = 0; chunk < T4_CHUNKS; chunk++) begin
             for (int c = 0; c < SA_DIM; c++) begin
-                automatic int gamma_beat = chunk * 2;
-                automatic int beta_beat  = chunk * 2 + 1;
+                automatic int gamma_beat = chunk * LN_BEATS_PER_CHUNK;
                 automatic byte exp_g = expected_byte_from_beat(gamma_beat, c, 8'hD4);
                 automatic byte got_g = byte'(u_pc.u_ln_param_buf.mem[chunk][c * DATA_WIDTH +: DATA_WIDTH]);
-                automatic byte exp_b = expected_byte_from_beat(beta_beat, c, 8'hD4);
-                automatic byte got_b = byte'(u_pc.u_ln_param_buf.mem[chunk][(SA_DIM + c) * DATA_WIDTH +: DATA_WIDTH]);
+                automatic logic [15:0] exp_b = expected_ln_beta_word(chunk, c, 8'hD4);
+                automatic logic [15:0] got_b = u_pc.u_ln_param_buf.mem[chunk][SA_DIM * DATA_WIDTH + c * 16 +: 16];
                 // γ check
                 if (got_g !== exp_g) begin
                     test_errors++;
@@ -843,7 +997,7 @@ module tb_mem_core_memory;
                 if (got_b !== exp_b) begin
                     test_errors++;
                     if (test_errors <= 16)
-                        $display("  [T4] BETA MISMATCH chunk=%0d elem=%0d got=0x%02h exp=0x%02h",
+                        $display("  [T4] BETA MISMATCH chunk=%0d elem=%0d got=0x%04h exp=0x%04h",
                                  chunk, c, got_b, exp_b);
                 end
             end

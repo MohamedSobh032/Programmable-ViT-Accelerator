@@ -1,5 +1,7 @@
 transcript on
-vlib work
+if {![file isdirectory work]} {
+    vlib work
+}
 vmap work work
 
 # ── Compile RTL — leaf modules first ──────────────────────────────────────────
@@ -13,12 +15,9 @@ vlog -sv ./rtl/membanks/linearized_bram_dp.sv
 vlog -sv ./rtl/membanks/skewed_bram_dp.sv
 vlog -sv ./rtl/membanks/bias_active_cache.sv
 vlog -sv ./rtl/membanks/activation_buffer_compact.sv
-vlog -sv ./rtl/membanks/bram_tp.sv
-vlog -sv ./rtl/membanks/bram_tp_top.sv
-vlog -sv ./rtl/membanks/linearizer.sv
 
 # Layer norm
-vlog -sv ./rtl/layer_norm/isqrt_lut.sv
+vlog -sv ./rtl/layer_norm/isqrt_log_lut.sv
 vlog -sv ./rtl/membanks/ln_param_buf.sv
 vlog -sv ./rtl/layer_norm/layer_norm.sv
 
@@ -34,7 +33,7 @@ vlog -sv ./rtl/softmax/lut_based/attnmask_chunk.sv
 
 # Systolic array
 vlog -sv ./rtl/sys_array/shift_chain.sv
-vlog -sv ./rtl/sys_array/
+vlog -sv ./rtl/sys_array/triangular_buffer.sv
 vlog -sv ./rtl/sys_array/systolic_pe.sv
 vlog -sv ./rtl/sys_array/systolic_input_selector.sv
 vlog -sv ./rtl/sys_array/systolic_array_grid.sv
@@ -58,6 +57,9 @@ vlog -sv ./rtl/gelu/lut_based/gelu_vector.sv
 # Top
 vlog -sv ./rtl/top/pc_datapath_pkg.sv
 vlog -sv ./rtl/top/non_linear_block.sv
+vlog -sv ./rtl/membanks/requant_param_buf.sv
+vlog -sv ./rtl/matmul/matmul_epilogue_pipeline.sv
+vlog -sv ./rtl/matmul/matrix_multiply_unit.sv
 vlog -sv ./rtl/top/processing_core.sv
 
 # Testbench
@@ -151,6 +153,8 @@ add wave -radix hexadecimal sim:/tb_mem_core_memory/buf_act_a_wr_data
 add wave sim:/tb_mem_core_memory/buf_wt_a_wr_en
 add wave sim:/tb_mem_core_memory/buf_bias_a_wr_en
 add wave -radix unsigned    sim:/tb_mem_core_memory/mwu_beat_idx
+add wave sim:/tb_mem_core_memory/mwu_rd_advance
+add wave sim:/tb_mem_core_memory/mwu_rd_rewind
 add wave -radix hexadecimal sim:/tb_mem_core_memory/buf_out_b_rd_data
 
 # ── buffer_subsystem internals ──
@@ -166,10 +170,13 @@ add wave sim:/tb_mem_core_memory/u_bs/unpack_busy
 add wave -divider "buffer_subsystem packer"
 add wave sim:/tb_mem_core_memory/u_bs/pack_busy
 add wave sim:/tb_mem_core_memory/u_bs/pack_base_loaded
-add wave -radix unsigned sim:/tb_mem_core_memory/u_bs/pack_base_beat
-add wave -radix unsigned sim:/tb_mem_core_memory/u_bs/beat_offset
-add wave -radix unsigned sim:/tb_mem_core_memory/u_bs/row_off
-add wave -radix unsigned sim:/tb_mem_core_memory/u_bs/bir
+add wave -radix unsigned sim:/tb_mem_core_memory/u_bs/pack_row_q
+add wave -radix unsigned sim:/tb_mem_core_memory/u_bs/pack_chunk_q
+add wave -radix unsigned sim:/tb_mem_core_memory/u_bs/pack_beat_q
+add wave -radix unsigned sim:/tb_mem_core_memory/u_bs/pack_col_q
+add wave sim:/tb_mem_core_memory/u_bs/pack_step_advance
+add wave sim:/tb_mem_core_memory/u_bs/pack_step_rewind
+add wave -radix unsigned sim:/tb_mem_core_memory/u_bs/bir_q
 
 # ── processing_core write enables ──
 add wave -divider "processing_core write enables"
