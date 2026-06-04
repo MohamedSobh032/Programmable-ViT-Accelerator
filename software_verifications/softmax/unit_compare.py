@@ -31,7 +31,7 @@ except ImportError:
     swin_t = None
 
 
-DEFAULT_TRACE_PATH = REPO_ROOT / "sw_simulation_final" / "quant_trace.pkl"
+DEFAULT_TRACE_PATH = REPO_ROOT / "software" / "modeling" / "quant_trace.pkl"
 DEFAULT_DATA_ROOT = REPO_ROOT / "quantization" / "data"
 DEFAULT_VECTOR_DIM = 49
 DEFAULT_IMG_SIZE = 224
@@ -412,7 +412,7 @@ def _print_sample(result: dict, row_index: int) -> None:
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Compare the notebook QIntSoftmax against the hardware-faithful 2D-LUT ApproximateSoftmax.")
     parser.add_argument("--source", choices=["auto", "trace", "swin", "synthetic"], default="auto", help="Input source: prefer quant_trace.pkl, capture live Swin logits, or use synthetic logits.")
-    parser.add_argument("--trace", type=Path, default=DEFAULT_TRACE_PATH, help="Path to quant_trace.pkl produced by sw_simulation_final/quant_swin_hw.ipynb.")
+    parser.add_argument("--trace", type=Path, default=DEFAULT_TRACE_PATH, help="Path to quant_trace.pkl produced by software/modeling/quant_swin_hw.ipynb.")
     parser.add_argument("--data-root", type=Path, default=DEFAULT_DATA_ROOT, help="Root directory of CIFAR-10 data for Swin capture mode.")
     parser.add_argument("--image-index", type=int, default=0, help="CIFAR-10 test image index used in Swin capture mode.")
     parser.add_argument("--sample-case", type=int, default=0, help="Which compared tensor set to print as the sample case.")
