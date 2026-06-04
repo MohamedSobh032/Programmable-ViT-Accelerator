@@ -1,34 +1,11 @@
 """
 models/swin_block.py
 ====================
-``QSwinBlock`` — hardware-faithful quantized Swin Transformer block.
+``QSwinBlock`` is the quantized Swin Transformer block used on hardware.
 
-Accelerator contract
---------------------
-* **Input**:  INT8 tensor dispatched by ``BasicLayer`` (CPU side).
-* **Output**: INT8 tensor returned to ``BasicLayer`` (CPU side).
-* **All internal operations** are integer-only once ``freeze()`` is called.
-
-Residual addition
------------------
-Conventional float residual addition is replaced by
-:meth:`_int_add_requant`, which applies two independent fixed-point
-requantizations (one per branch) before integer addition.  The formula::
-
-    out = requant(a − z_a, M_a, shift_a, z_out)
-          + requant(b − z_b, M_b, shift_b, z_out)
-          − z_out
-
-counts ``z_out`` once (avoids double-adding the bias offset).
-
-Residual scale ratios
----------------------
-Four ratios are precomputed at ``freeze()``:
-
-``r1a`` = ``s_norm1_input / s_res1``  — shortcut branch of residual 1
-``r1b`` = ``s_attn_proj_out / s_res1`` — attention branch of residual 1
-``r2a`` = ``s_res1 / s_res2``          — shortcut branch of residual 2
-``r2b`` = ``s_mlp_fc2_out / s_res2``  — MLP branch of residual 2
+Once ``freeze()`` runs, the block stays in integer math end to end. Residuals
+are handled by separate fixed-point requantization on each branch before the
+integer add.
 """
 
 import torch
@@ -98,7 +75,7 @@ class QSwinBlock(nn.Module):
             self.shift_size  = 0
             self.window_size = min(H, W)
 
-        # Sub-modules
+        # Submodules.
         self.norm1 = QIntLayerNorm(dim)
         self.attn  = QWindowAttention(
             dim, to_2tuple(self.window_size), num_heads, qkv_bias=qkv_bias
@@ -106,7 +83,7 @@ class QSwinBlock(nn.Module):
         self.norm2 = QIntLayerNorm(dim)
         self.mlp   = QMlp(dim, int(dim * mlp_ratio), dim, drop)
 
-        # Build cyclic-shift attention mask (shift-window variant only)
+        # Build the cyclic-shift attention mask for the shifted-window case.
         if self.shift_size > 0:
             img_mask = torch.zeros(1, H, W, 1)
             h_slices = (
@@ -135,11 +112,11 @@ class QSwinBlock(nn.Module):
             attn_mask = None
         self.register_buffer("attn_mask", attn_mask)
 
-        # Observers for residual-addition output ranges
+        # Observers for the residual-add output ranges.
         self._obs_res1 = MinMaxObserver("per_tensor")
         self._obs_res2 = MinMaxObserver("per_tensor")
 
-        # Quantization parameters (populated by freeze())
+        # Quantization state filled in by freeze().
         self.s_res1 = self.z_res1 = None
         self.s_res2 = self.z_res2 = None
         self.M_r1a  = self.shift_r1a = None
@@ -183,8 +160,8 @@ class QSwinBlock(nn.Module):
 
     def calibrate(self, x_fp: torch.Tensor) -> torch.Tensor:
         """
-        Run one FP32 forward pass, calibrating all sub-modules and
-        recording residual-output statistics.
+        Run one FP32 pass, calibrate every submodule, and record the
+        residual-output stats.
 
         Returns
         -------
@@ -231,7 +208,7 @@ class QSwinBlock(nn.Module):
     # ------------------------------------------------------------------
 
     def freeze(self) -> None:
-        """Derive all integer hardware registers from calibration data."""
+        """Derive the integer hardware registers from calibration data."""
         self.norm1.freeze()
         self.attn.freeze()
         self.norm2.freeze()
@@ -273,8 +250,8 @@ class QSwinBlock(nn.Module):
         """
         Integer residual addition with precomputed fixed-point requantization.
 
-        Both branches are independently requantized to the output scale and
-        the output zero-point is counted once::
+        Each branch is requantized on its own, then the output zero-point is
+        counted once::
 
             out = requant(a − z_a, M_a, shift_a, z_out)
                   + requant(b − z_b, M_b, shift_b, z_out)
@@ -340,10 +317,10 @@ class QSwinBlock(nn.Module):
         B, L, C = x.shape
         shortcut = x
 
-        # norm1 → INT8
+        # Run norm1 in INT8.
         x_normed = self.norm1(x, quant=True)
 
-        # Window attention
+        # Window attention path.
         xv = x_normed.view(B, H, W, C)
         if self.shift_size > 0:
             xv = torch.roll(xv, (-self.shift_size, -self.shift_size), (1, 2))
@@ -357,7 +334,7 @@ class QSwinBlock(nn.Module):
             wins_out = torch.roll(wins_out, (self.shift_size, self.shift_size), (1, 2))
         attn_out = wins_out.view(B, L, C)
 
-        # Residual 1 — pure integer addition with independent requantization
+        # Residual 1: add the two branches after separate requantization.
         x = self._int_add_requant(
             shortcut, attn_out,
             int(self.norm1.z_x.item()),
@@ -367,12 +344,12 @@ class QSwinBlock(nn.Module):
             self.M_r1b, self.shift_r1b,
         )
 
-        # norm2 → MLP
+        # Run norm2 and the MLP in INT8.
         shortcut   = x
         x_normed2  = self.norm2(x, quant=True)
         mlp_out    = self.mlp(x_normed2, quant=True)
 
-        # Residual 2 — pure integer addition with independent requantization
+        # Residual 2: add the two branches after separate requantization.
         x = self._int_add_requant(
             shortcut, mlp_out,
             int(self.z_res1.item()),
@@ -381,4 +358,4 @@ class QSwinBlock(nn.Module):
             self.M_r2a, self.shift_r2a,
             self.M_r2b, self.shift_r2b,
         )
-        return x   # INT8 → back to CPU (BasicLayer)
+        return x   # Return INT8 to BasicLayer.

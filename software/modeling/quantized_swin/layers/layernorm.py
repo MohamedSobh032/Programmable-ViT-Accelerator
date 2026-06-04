@@ -1,21 +1,10 @@
 """
 layers/layernorm.py
 ===================
-``QIntLayerNorm`` — Config-C hardware LayerNorm.
+``QIntLayerNorm`` is the integer LayerNorm used on the hardware path.
 
-Design choices
---------------
-* **Variance**:   computed in integer from the I-BERT formula
-  ``C * Σ(x²) − (Σx)²`` to avoid division.
-* **ISQRT**:      approximated via the log-addressed LUT from
-  :func:`~quantized_swin.core.luts.isqrt_log_lut`.
-* **Gamma**:      fused as a per-channel INT8 signed multiplier
-  (``M_gamma``) with a global right-shift (``n_gamma``) derived from the
-  leading-bit of the max absolute gamma.
-* **Beta**:       pre-quantised to output scale (``b_int``).
-
-All quantities except the input and output INT8 tensors remain in integer
-arithmetic once ``freeze()`` has been called.
+Variance stays in integer math, reciprocal square root comes from the LUT,
+and gamma/beta are folded into integer registers at ``freeze()`` time.
 """
 
 import torch
@@ -29,7 +18,7 @@ from quantized_swin.core.luts      import isqrt_log_lut
 
 class QIntLayerNorm(nn.LayerNorm):
     """
-    Hardware-faithful integer LayerNorm (Config C).
+    Integer LayerNorm used on the hardware path (Config C).
 
     Lifecycle
     ---------
@@ -48,20 +37,20 @@ class QIntLayerNorm(nn.LayerNorm):
     def __init__(self, normalized_shape, eps: float = 1e-5) -> None:
         super().__init__(normalized_shape, eps=eps)
 
-        # Observers
+        # Track input and output ranges.
         self._obs_in  = MinMaxObserver("per_tensor")
         self._obs_out = MinMaxObserver("per_tensor")
 
-        # Quantization parameters
+        # Quantization parameters.
         self.s_x = self.z_x = self.zp_x = None
         self.s_y = self.z_y = self.zp_y = None
 
-        # Hardware configuration registers
-        self.C          = None   # number of features (last dim)
+        # Hardware configuration registers.
+        self.C          = None   # number of features in the last dimension
         self.M_gamma    = None   # INT8 gamma multiplier per channel
-        self.n_gamma    = None   # global right-shift for gamma
+        self.n_gamma    = None   # shared right shift for gamma
         self.sign_gamma = None   # sign mask (+1 / −1)
-        self.b_int      = None   # pre-quantised bias (beta)
+        self.b_int      = None   # beta already quantized to output scale
 
         self.calibrated = False
 
@@ -70,7 +59,7 @@ class QIntLayerNorm(nn.LayerNorm):
     # ------------------------------------------------------------------
 
     def calibrate(self, x: torch.Tensor) -> None:
-        """Record min/max statistics from a FP32 activation batch."""
+        """Record min/max stats from one FP32 activation batch."""
         self._obs_in.update(x)
         self._obs_out.update(
             F.layer_norm(x, self.normalized_shape, self.weight, self.bias, self.eps)
@@ -82,11 +71,10 @@ class QIntLayerNorm(nn.LayerNorm):
 
     def freeze(self) -> None:
         """
-        Compute all integer hardware registers from accumulated statistics.
+        Compute the integer hardware registers from the collected stats.
 
-        The gamma quantization uses a *global* right-shift ``N_global``
-        derived from the maximum absolute exponent across all gamma channels,
-        ensuring uniform shift hardware (single global shift register).
+        Gamma uses one shared right shift derived from the largest channel,
+        so the hardware only needs a single shift value.
         """
         self.s_x, self.z_x = self._obs_in.compute_scale_zp(BT_INT8)
         self.zp_x           = self.z_x
@@ -102,9 +90,9 @@ class QIntLayerNorm(nn.LayerNorm):
         gamma = self.weight.detach().float().view(-1)
         beta  = self.bias.detach().float().view(-1)
 
-        # Compute integer gamma: a_fp = gamma / s_y
+        # Convert gamma to the output scale before quantizing it.
         a_fp     = gamma / self.s_y.item()
-        qbits_eff = 7  # 8-bit signed gamma → 7 bits for magnitude
+        qbits_eff = 7  # 8-bit signed gamma leaves 7 bits for magnitude
 
         _, exp       = torch.frexp(a_fp.abs())
         global_exp   = exp.max()
@@ -116,7 +104,7 @@ class QIntLayerNorm(nn.LayerNorm):
         self.M_gamma = M.clamp(-128, 127)
         self.sign_gamma = torch.ones_like(self.M_gamma)
 
-        # Pre-quantised beta
+        # Beta is already quantized to the output scale.
         self.b_int    = torch.round(beta / self.s_y.item()).long()
         self.calibrated = True
 
@@ -142,24 +130,24 @@ class QIntLayerNorm(nn.LayerNorm):
 
         assert self.calibrated, "QIntLayerNorm must be frozen before INT8 inference."
 
-        # Centre input (subtract zero-point)
+        # Center the input by subtracting the zero-point.
         q   = x.long()
         q_c = q - self.z_x.long()
         C   = q_c.shape[-1]
 
-        # Integer variance: C * Σ(x²) − (Σx)²
+        # Integer variance: C * Σ(x²) − (Σx)².
         acc_sum    = q_c.sum(dim=-1, keepdim=True)
         acc_sum_sq = (q_c * q_c).sum(dim=-1, keepdim=True)
         var        = (C * acc_sum_sq - acc_sum * acc_sum).clamp(0)
 
-        # Approximate reciprocal square root via log-addressed LUT
+        # Use the log-addressed LUT for the reciprocal square root.
         isqrt_val = isqrt_log_lut(var, max_exp=34)
 
-        # Normalise
+        # Normalize the activations.
         deviation = C * q_c - acc_sum
         prod      = deviation * isqrt_val
 
-        # Apply fused INT8 gamma (M_gamma) with global shift (n_gamma)
+        # Fold in the fused INT8 gamma and shared shift.
         M_g = self.M_gamma.to(q_c.device)
         n_g = self.n_gamma.to(q_c.device)
         sg  = self.sign_gamma.to(q_c.device)

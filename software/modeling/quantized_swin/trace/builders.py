@@ -1,15 +1,10 @@
 """
 trace/builders.py
 =================
-Per-module trace-entry builder functions.
+Helpers that build one trace entry per module.
 
-Each ``_build_*_entry`` function accepts the captured input/output tensors
-and the frozen module, then returns a fully populated dictionary that
-conforms to the hardware validation trace schema.
-
-All tensor payloads are wrapped in :func:`_make_tensor_summary` dicts so
-the serialized pickle carries both metadata (shape, dtype, min/max/mean)
-and the raw tensor data for hex-dump verification.
+Each ``_build_*_entry`` function takes the captured tensors plus the frozen
+module and returns a dictionary that matches the trace schema.
 """
 
 from __future__ import annotations
@@ -25,8 +20,8 @@ def _make_tensor_summary(t: torch.Tensor) -> dict | None:
     """
     Return a compact summary dict for tensor *t*.
 
-    The dict carries both statistical metadata and the raw tensor (detached,
-    on CPU) so downstream tooling can perform exact hex-level comparisons.
+    The summary keeps both the stats and the raw tensor so downstream tools
+    can compare values exactly.
 
     Parameters
     ----------
@@ -83,7 +78,7 @@ def _build_qlinear_entry(
     act_in_bytes  = x_in.numel()  * x_in.element_size()
     act_out_bytes = y_out.numel() * y_out.element_size()
 
-    # Reconstruct integer input for the trace
+    # Rebuild the integer input for the trace.
     x_int             = (x_in.long() - mod.z_x.cpu().long()).to(torch.int8)
     q_input_tensor    = x_int.detach().cpu()
     q_weights_tensor  = mod.w_int.detach().cpu() if mod.w_int is not None else None
@@ -174,7 +169,7 @@ def _build_qintlayernorm_entry(
         "act_in_bytes":         act_in_bytes,
         "act_out_bytes":        act_out_bytes,
         "tensor_layout":        "row_major_C_contiguous",
-        # LayerNorm-specific hardware registers
+        # LayerNorm-specific hardware registers.
         "ln_C":                 mod.C,
         "ln_M_gamma":           _make_tensor_summary(mod.M_gamma.detach().cpu())    if mod.M_gamma    is not None else None,
         "ln_n_gamma":           _make_tensor_summary(mod.n_gamma.detach().cpu())    if mod.n_gamma    is not None else None,

@@ -1,31 +1,14 @@
 """
 utils/arithmetic.py
 ===================
-Pure fixed-point integer arithmetic helpers used throughout the quantized
-inference stack.
+Small fixed-point helpers for requantization.
 
-All three functions implement the *dyadic requantization* transform::
+The functions here implement the dyadic transform::
 
     y = (acc * M + half) >> shift + zp_out
 
-where ``M`` is a Q31 integer multiplier and ``shift`` is a non-negative
-right-shift count.  The ``half`` term implements *round-half-up* rounding
-without any floating-point operations.
-
-``compute_requant_fixed_point``
-    Decomposes a float ratio into ``(M, shift)`` using ``torch.frexp``.
-    Intended to be called **once** at freeze time; the result is stored in
-    hardware configuration registers.
-
-``requantize``
-    Performs the dyadic requantization *with* an on-the-fly float-ratio
-    decomposition (calls ``torch.frexp`` at runtime).  Used only in the CPU
-    inter-block scale-conversion path inside ``BasicLayer``.
-
-``requantize_precomputed``
-    Performs the dyadic requantization with **pre-loaded** ``M`` and
-    ``shift`` tensors (zero ``frexp`` calls).  This is the hardware path
-    used inside every quantized layer's ``forward()`` method.
+where ``M`` is a Q31 multiplier and ``shift`` is the right-shift count.
+``half`` gives round-half-up behavior without leaving integer math.
 """
 
 import torch
@@ -35,9 +18,8 @@ def compute_requant_fixed_point(ratio: torch.Tensor):
     """
     Decompose a float ratio into a Q31 integer multiplier and a shift count.
 
-    This function is called **once** at ``freeze()`` time and its outputs are
-    stored as hardware configuration registers.  At inference time only integer
-    operations are needed.
+    This runs once at ``freeze()`` time and stores the result as hardware
+    configuration state. Inference then stays in integer math.
 
     The decomposition satisfies::
 
@@ -46,14 +28,14 @@ def compute_requant_fixed_point(ratio: torch.Tensor):
     where ``M`` is a 31-bit unsigned integer (stored as ``int64``) and the
     effective right-shift is ``shift = 31 - exp`` (with ``exp`` from frexp).
 
-    Overflow handling: if rounding ``mantissa * 2^31`` overflows to ``2^31``
-    the multiplier is right-shifted by one and the exponent incremented,
-    preserving the same represented ratio.
+    Overflow handling: if rounding ``mantissa * 2^31`` reaches ``2^31``, the
+    multiplier is shifted down by one and the exponent is bumped so the ratio
+    stays the same.
 
     Parameters
     ----------
     ratio : torch.Tensor
-        Float tensor of scale ratios to decompose.
+        Float tensor of scale ratios to split apart.
 
     Returns
     -------
@@ -82,13 +64,12 @@ def requantize(
     """
     Float-ratio dyadic requantisation: ``acc`` (int64) → requantised int.
 
-    Performs an on-the-fly ``frexp`` decomposition of *ratio* at runtime.
-    This variant is used for the **CPU-side inter-block scale conversion**
-    inside ``BasicLayer.forward()`` where the ratio changes per block pair
-    and precomputation is not worth the register overhead.
+    Performs an on-the-fly ``frexp`` split of *ratio* at runtime. This is
+    used for the CPU-side inter-block scale conversion inside
+    ``BasicLayer.forward()`` where the ratio changes from block to block.
 
-    Round-half-up semantics: the ``+half`` offset is applied before the
-    right-shift for both positive and negative accumulators.
+    Round-half-up semantics: the ``+half`` offset is added before the shift
+    for both positive and negative accumulators.
 
     Parameters
     ----------
@@ -99,13 +80,13 @@ def requantize(
     zp_out : torch.Tensor
         Output zero-point (added after shifting).
     view_shape : list, optional
-        Shape to broadcast ``M``, ``shift``, ``zp_out`` to match ``acc``.
-        Defaults to ``[1, 1, …, 1, -1]`` (last dimension = channel axis).
+        Shape used to broadcast ``M``, ``shift``, and ``zp_out`` to match
+        ``acc``. Defaults to ``[1, 1, …, 1, -1]``.
 
     Returns
     -------
     torch.Tensor
-        Requantised integer tensor with the same shape as ``acc``.
+        Requantized integer tensor with the same shape as ``acc``.
     """
     acc      = acc.long()
     mantissa, exp = torch.frexp(ratio)
@@ -151,9 +132,9 @@ def requantize_precomputed(
     """
     Fixed-point requantisation with pre-loaded ``M`` and ``shift``.
 
-    This is the **hardware inference path**: ``M`` and ``shift`` are
-    configuration registers computed once at ``freeze()`` and stored alongside
-    the layer.  Zero floating-point operations occur at runtime.
+    This is the hardware inference path: ``M`` and ``shift`` are computed
+    once at ``freeze()`` and stored with the layer. No floating-point work
+    happens at runtime.
 
     Formula::
 
@@ -167,21 +148,21 @@ def requantize_precomputed(
     acc : torch.Tensor
         Integer accumulator, cast to ``int64`` internally.
     M : torch.Tensor
-        Q31 multiplier (``int64``), pre-computed by
+        Q31 multiplier (``int64``), precomputed by
         :func:`compute_requant_fixed_point`.
     shift : torch.Tensor
-        Right-shift count (``int64``), pre-computed by
+        Right-shift count (``int64``), precomputed by
         :func:`compute_requant_fixed_point`.
     zp_out : torch.Tensor
         Output zero-point added after the shift.
     view_shape : list, optional
-        Broadcast shape for ``M``, ``shift``, and ``zp_out``.  Defaults to
+        Broadcast shape for ``M``, ``shift``, and ``zp_out``. Defaults to
         ``[1, …, 1, -1]``.
 
     Returns
     -------
     torch.Tensor
-        Requantised integer tensor, same shape as ``acc``.
+        Requantized integer tensor with the same shape as ``acc``.
     """
     acc = acc.long()
     vs  = [1] * (acc.ndim - 1) + [-1] if view_shape is None else view_shape

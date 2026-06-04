@@ -1,24 +1,10 @@
 """
 models/swin_model.py
 ====================
-Float and mixed-precision Swin Transformer model components.
+Float and mixed-precision Swin Transformer building blocks.
 
-This module provides:
-
-* **Float components** (used as initialization base and for FP32 evaluation):
-  ``DropPath``, ``Mlp``, ``PatchEmbed``, ``WindowAttention``,
-  ``SwinTransformerBlock``, ``PatchMerging``.
-
-* **``BasicLayer``** — one Swin stage.  In quantized mode it orchestrates the
-  CPU ↔ accelerator data flow: quantise input → dispatch INT8 to each
-  ``QSwinBlock`` → inter-block requantize (CPU) → dequantise final output.
-
-* **``SwinTransformer``** — the full model with calibration lifecycle methods.
-
-* **``build_swin_tiny``** — factory with optional pretrained weight loading.
-
-* **``replace_swin_blocks``** — swaps ``SwinTransformerBlock`` instances with
-  ``QSwinBlock`` instances (copying weights) to prepare for calibration.
+The module defines the float reference pieces, the quantized stage wrapper,
+the full model, and the helpers used to swap blocks and load weights.
 """
 
 import math
@@ -36,12 +22,12 @@ from quantized_swin.utils.arithmetic  import requantize
 
 
 # ---------------------------------------------------------------------------
-# Float utility modules
+# Float helper modules
 # ---------------------------------------------------------------------------
 
 class DropPath(nn.Module):
     """
-    Stochastic depth — randomly drops entire residual branches.
+    Stochastic depth that randomly drops whole residual branches.
 
     Parameters
     ----------
@@ -90,7 +76,7 @@ class Mlp(nn.Module):
 
 class PatchEmbed(nn.Module):
     """
-    Image-to-patch embedding: Conv2d projection followed by LayerNorm.
+    Turn an image into patch tokens with a Conv2d projection and LayerNorm.
 
     Parameters
     ----------
@@ -126,11 +112,10 @@ class PatchEmbed(nn.Module):
 
 class WindowAttention(nn.Module):
     """
-    Standard float window self-attention (used inside ``SwinTransformerBlock``).
+    Standard float window self-attention used inside ``SwinTransformerBlock``.
 
-    This is the *float* counterpart of ``QWindowAttention``; it retains
-    the same relative position bias scheme but uses standard PyTorch
-    softmax and no quantization.
+    This is the float counterpart of ``QWindowAttention``. It keeps the same
+    relative-position bias setup, but uses normal PyTorch softmax.
 
     Parameters
     ----------
@@ -358,33 +343,12 @@ class PatchMerging(nn.Module):
 
 class BasicLayer(nn.Module):
     """
-    One Swin Transformer stage (a sequence of ``SwinTransformerBlock`` or
-    ``QSwinBlock`` instances followed by optional downsampling).
+     One Swin stage made up of ``SwinTransformerBlock`` or ``QSwinBlock``
+     instances, followed by optional downsampling.
 
-    Quantized execution model
-    -------------------------
-    1. CPU quantises the FP32 layer input to INT8 using the first block's
-       norm1 scale/zero-point.
-    2. Each ``QSwinBlock`` processes INT8 on the accelerator.
-    3. Between consecutive blocks the CPU performs a fixed-point
-       scale-conversion (inter-block requantize) to match the next block's
-       expected input scale.
-    4. After the last block the CPU dequantises INT8 → FP32.
-    5. PatchMerging (float) runs on the FP32 output.
-
-    Parameters
-    ----------
-    dim : int
-    input_resolution : tuple of int
-    depth : int
-    num_heads : int
-    window_size : int
-    mlp_ratio : float
-    qkv_bias : bool
-    drop : float
-    attn_drop : float
-    drop_path : float or list of float
-    downsample : callable or None
+     In quantized mode the CPU quantizes the stage input, each ``QSwinBlock``
+     runs on INT8 data, the CPU handles inter-block scale conversion, and the
+     final output is dequantized back to FP32.
     """
 
     def __init__(
@@ -431,13 +395,13 @@ class BasicLayer(nn.Module):
         )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        # ── Float path ────────────────────────────────────────────────
+        # Float path.
         if not self.quant:
             for block in self.blocks:
                 x = block(x)
             return self.downsample(x) if self.downsample is not None else x
 
-        # ── Quantized path ────────────────────────────────────────────
+        # Quantized path.
         assert isinstance(self.blocks[0], QSwinBlock), (
             "replace_swin_blocks() must be called before quantized inference."
         )
@@ -445,7 +409,7 @@ class BasicLayer(nn.Module):
             "QSwinBlock instances must be frozen before quantized inference."
         )
 
-        # CPU: quantise layer input (FP32) → INT8
+        # CPU: quantize the layer input from FP32 to INT8.
         s_in = self.blocks[0].norm1.s_x.item()
         z_in = self.blocks[0].norm1.z_x.item()
         x_q  = (torch.round(x / s_in) + z_in).clamp(
@@ -455,7 +419,7 @@ class BasicLayer(nn.Module):
         prev_block = None
         for block in self.blocks:
             if prev_block is not None:
-                # CPU: inter-block requantize (scale of prev output → scale of next input)
+                # CPU: match the previous block's output scale to the next block's input scale.
                 prev_c = x_q.long() - prev_block.z_res2.long()
                 ratio  = torch.tensor(
                     prev_block.s_res2.item() / block.norm1.s_x.item(),
@@ -465,10 +429,10 @@ class BasicLayer(nn.Module):
                 x_q = requantize(prev_c, ratio.reshape(1), block.norm1.z_x.to(x_q.device))
                 x_q = x_q.clamp(BT_INT8.lower_bound, BT_INT8.upper_bound).to(torch.int8)
 
-            x_q        = block(x_q, quant=True)   # ACCELERATOR dispatch
+            x_q        = block(x_q, quant=True)   # Send the INT8 tensor to the accelerator.
             prev_block = block
 
-        # CPU: dequantise final block INT8 → FP32
+        # CPU: dequantize the final INT8 output back to FP32.
         x_fp = (x_q.float() - prev_block.z_res2.item()) * prev_block.s_res2.item()
         return self.downsample(x_fp) if self.downsample is not None else x_fp
 
@@ -586,13 +550,13 @@ class SwinTransformer(nn.Module):
     # ------------------------------------------------------------------
 
     def freeze_blocks(self) -> None:
-        """Freeze all ``QSwinBlock`` instances in the model."""
+        """Freeze every ``QSwinBlock`` in the model."""
         for m in self.modules():
             if isinstance(m, QSwinBlock):
                 m.freeze()
 
     def model_open_calibrate(self) -> None:
-        """Enable calibration mode on all blocks (pass 1)."""
+        """Enable calibration mode on all blocks for pass 1."""
         self.calibrate      = True
         self.last_calibrate = False
         for m in self.modules():
@@ -601,7 +565,7 @@ class SwinTransformer(nn.Module):
                 m.last_calibrate = False
 
     def model_open_last_calibrate(self) -> None:
-        """Enable calibration mode with last-calibrate flag (pass 2)."""
+        """Enable calibration mode with the last-calibrate flag for pass 2."""
         self.calibrate      = True
         self.last_calibrate = True
         for m in self.modules():
@@ -619,7 +583,7 @@ class SwinTransformer(nn.Module):
                 m.last_calibrate = False
 
     def model_set_quant(self, quantize: bool) -> None:
-        """Toggle quantized inference mode across the full model."""
+        """Toggle quantized inference mode across the whole model."""
         self.quant = quantize
         for layer in self.layers:
             if hasattr(layer, "quant"):
@@ -633,13 +597,13 @@ class SwinTransformer(nn.Module):
     # ------------------------------------------------------------------
 
     def save_checkpoint(self, path) -> None:
-        """Save model state dict to *path*."""
+        """Save the model state dict to *path*."""
         torch.save(self.state_dict(), path)
 
     def load_checkpoint(self, path) -> object:
         """
-        Load state dict from *path*.  Accepts plain state dicts and dicts
-        with ``"state_dict"`` or ``"model"`` keys.
+        Load a state dict from *path*. Plain state dicts and dicts with
+        ``"state_dict"`` or ``"model"`` keys both work.
         """
         ckpt = torch.load(path, map_location="cpu")
         sd   = ckpt.get("state_dict", ckpt.get("model", ckpt))
@@ -664,8 +628,8 @@ def build_swin_tiny(num_classes: int = 1000, pretrained: bool = False) -> SwinTr
     num_classes : int
         Number of output classes.
     pretrained : bool
-        When *True*, downloads the official Swin-Tiny checkpoint from the
-        SwinTransformer GitHub release and loads all layers except ``head``.
+        When *True*, download the official Swin-Tiny checkpoint and load all
+        layers except ``head``.
 
     Returns
     -------
@@ -707,11 +671,11 @@ def build_swin_tiny(num_classes: int = 1000, pretrained: bool = False) -> SwinTr
 
 def replace_swin_blocks(model: nn.Module) -> nn.Module:
     """
-    Replace every ``SwinTransformerBlock`` inside each ``BasicLayer`` with
-    a ``QSwinBlock`` instance that copies the float weights.
+    Replace every ``SwinTransformerBlock`` inside each ``BasicLayer`` with a
+    ``QSwinBlock`` that copies the float weights.
 
-    This function must be called **before** calibration so that the
-    calibration pass exercises the quantized code paths.
+    Call this before calibration so the calibration pass exercises the
+    quantized code paths.
 
     Parameters
     ----------

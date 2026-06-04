@@ -1,11 +1,10 @@
 """
 pipeline/evaluate.py
 ====================
-Top-1 accuracy evaluation over a DataLoader.
+Top-1 accuracy helper for a DataLoader.
 
-The ``evaluate`` function accepts an explicit ``device`` argument rather
-than importing ``DEVICE`` from config, making it safe to call from any
-context regardless of how the config module was initialised.
+The ``evaluate`` function takes an explicit ``device`` instead of importing
+``DEVICE`` from config, so it can be called from any setup.
 """
 
 import torch
@@ -26,17 +25,17 @@ def evaluate(
     Parameters
     ----------
     model : nn.Module
-        Model to evaluate.  Should already be on *device*.
+        Model to evaluate. It should already live on *device*.
     loader : DataLoader
     device : torch.device
         Device to which input batches are moved.
     desc : str
-        tqdm progress-bar label.
+        Label shown in the tqdm progress bar.
 
     Returns
     -------
     float
-        Top-1 accuracy as a percentage (0 – 100).
+        Top-1 accuracy as a percentage from 0 to 100.
     """
     model.eval()
     correct = total = 0

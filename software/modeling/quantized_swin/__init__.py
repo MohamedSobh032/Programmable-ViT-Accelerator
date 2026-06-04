@@ -1,9 +1,10 @@
 """
 quantized_swin
 ==============
-Enterprise-grade modular package for hardware-faithful INT8 quantization of
-Swin Transformer models.  All quantization arithmetic is preserved bit-exact
-from the original single-file implementation.
+Small package for the quantized Swin Transformer stack.
+
+It keeps the INT8 math, config, and trace helpers together so the model can
+be wired up from one place.
 """
 
 from quantized_swin.config import (

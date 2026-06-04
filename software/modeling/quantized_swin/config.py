@@ -1,18 +1,17 @@
 """
 config.py
 =========
-Centralised configuration for the quantized Swin Transformer package.
+Central config for the quantized Swin Transformer package.
 
-All tunable hyper-parameters, global constants, file paths, and runtime
-device selection live here.  Import from this module rather than hard-coding
-values in other modules so that a single edit propagates everywhere.
+Keep the knobs, paths, and device choice here so the rest of the code can
+import them instead of hard-coding values in multiple places.
 """
 
 from pathlib import Path
 import torch
 
 # ---------------------------------------------------------------------------
-# Approximate-softmax hardware configuration
+# Approximate-softmax hardware settings
 # ---------------------------------------------------------------------------
 APPROX_SOFTMAX_KWARGS: dict = dict(
     w=8,                    # bit-width of LUT codes
@@ -23,7 +22,7 @@ APPROX_SOFTMAX_KWARGS: dict = dict(
 )
 
 # ---------------------------------------------------------------------------
-# Runtime device
+# Device selection
 # ---------------------------------------------------------------------------
 DEVICE: torch.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -34,7 +33,7 @@ CHECKPOINT_PATH: Path = Path("swin_cifar10_best.pth")
 TRACE_PATH:      Path = Path("quant_trace.pkl")
 
 # ---------------------------------------------------------------------------
-# Dataset / model hyper-parameters
+# Dataset and model settings
 # ---------------------------------------------------------------------------
 NUM_CLASSES:     int   = 10
 CALIB_BATCHES:   int   = 10
@@ -43,6 +42,6 @@ BATCH_SIZE:      int   = 64
 IMG_SIZE:        int   = 224
 
 # ---------------------------------------------------------------------------
-# Deterministic seed (used by the trace-export pass)
+# Seed for deterministic trace export
 # ---------------------------------------------------------------------------
 SEED: int = 42

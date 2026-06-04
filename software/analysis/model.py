@@ -1,12 +1,9 @@
 """
-model.py
---------
-Model initialisation and utility helpers for the Swin Transformer Tiny
-fine-tuned on CIFAR-10.
+Model setup helpers for the Swin-Tiny classifier used in the analysis
+pipeline.
 
-Single Responsibility: owns everything related to model construction —
-fetching pre-trained weights from timm, replacing the classification head,
-and reporting parameter counts.
+This module builds the pre-trained model, swaps in the CIFAR-10 head, and
+reports parameter counts.
 
 Usage
 -----
@@ -21,22 +18,14 @@ import torch.nn as nn
 from config import DEVICE, MODEL_NAME, NUM_CLASSES
 
 
-# ──────────────────────────────────────────────────────────────────────────────
-# Public API
-# ──────────────────────────────────────────────────────────────────────────────
+# Public helpers
 
 def build_model() -> nn.Module:
     """
-    Instantiate a Swin Transformer Tiny with ImageNet pre-trained weights and
-    replace the classification head to output ``NUM_CLASSES`` logits.
+    Build a Swin Transformer Tiny with ImageNet weights and swap the
+    classifier head to ``NUM_CLASSES`` outputs.
 
-    The model is immediately moved to the global ``DEVICE`` (GPU if available,
-    otherwise CPU).
-
-    Returns
-    -------
-    model : nn.Module
-        The ready-to-fine-tune Swin-Tiny model on ``DEVICE``.
+    The model is moved to ``DEVICE`` before it is returned.
     """
     model = timm.create_model(
         MODEL_NAME,
@@ -53,21 +42,7 @@ def build_model() -> nn.Module:
 
 
 def count_params(model: nn.Module) -> tuple[int, int]:
-    """
-    Count total and trainable parameters in a model.
-
-    Parameters
-    ----------
-    model : nn.Module
-        Any PyTorch module.
-
-    Returns
-    -------
-    total : int
-        Total number of parameters (frozen + trainable).
-    trainable : int
-        Number of parameters with ``requires_grad = True``.
-    """
+    """Return total and trainable parameter counts for a model."""
     total     = sum(p.numel() for p in model.parameters())
     trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
     return total, trainable

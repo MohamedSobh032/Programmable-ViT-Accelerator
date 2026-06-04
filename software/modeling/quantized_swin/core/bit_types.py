@@ -1,14 +1,13 @@
 """
 core/bit_types.py
 =================
-Defines the ``BitType`` descriptor and the three canonical instances used
-throughout the quantization stack:
+Small bit-width helper types used across the quantization stack.
 
-* ``BT_INT8``  — 8-bit signed integer  (weights and activations)
-* ``BT_UINT8`` — 8-bit unsigned integer (unsigned activations)
-* ``BT_INT32`` — 32-bit signed integer  (bias accumulation)
+The module also exposes the three standard instances used everywhere else:
 
-No third-party dependencies beyond PyTorch are required here.
+* ``BT_INT8``  — 8-bit signed integer for weights and activations
+* ``BT_UINT8`` — 8-bit unsigned integer for unsigned activations
+* ``BT_INT32`` — 32-bit signed integer for bias accumulation
 """
 
 import torch
@@ -16,7 +15,7 @@ import torch
 
 class BitType:
     """
-    Descriptor for a fixed-width integer type.
+    Simple descriptor for a fixed-width integer type.
 
     Attributes
     ----------
@@ -34,17 +33,17 @@ class BitType:
         self.name   = name or (("int" if signed else "uint") + str(bits))
 
     # ------------------------------------------------------------------
-    # Numeric range helpers
+    # Integer range helpers
     # ------------------------------------------------------------------
 
     @property
     def lower_bound(self) -> int:
-        """Minimum representable integer value."""
+        """Smallest value this type can represent."""
         return -(2 ** (self.bits - 1)) if self.signed else 0
 
     @property
     def upper_bound(self) -> int:
-        """Maximum representable integer value."""
+        """Largest value this type can represent."""
         return 2 ** (self.bits - 1) - 1 if self.signed else 2 ** self.bits - 1
 
     # ------------------------------------------------------------------
@@ -52,7 +51,7 @@ class BitType:
     # ------------------------------------------------------------------
 
     def torch_dtype(self) -> torch.dtype:
-        """Return the closest PyTorch scalar type for this bit-type."""
+        """Return the closest matching PyTorch scalar type."""
         if self.bits == 8 and self.signed:
             return torch.int8
         if self.bits == 8:
@@ -66,7 +65,7 @@ class BitType:
 
 
 # ---------------------------------------------------------------------------
-# Canonical instances
+# Shared instances
 # ---------------------------------------------------------------------------
 
 BT_INT8  = BitType(8,  True,  "int8")

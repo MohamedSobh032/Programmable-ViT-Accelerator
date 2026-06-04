@@ -1,27 +1,10 @@
 """
 run_pipeline.py
 ===============
-Top-level orchestration script for the quantized Swin Transformer pipeline.
+Top-level orchestration script for the quantized Swin pipeline.
 
-Execution stages
-----------------
-1.  **Environment bootstrap** — print device / version info, set deterministic
-    seeds.
-2.  **Data loading** — CIFAR-10 train + val loaders via
-    :func:`~quantized_swin.pipeline.data.get_cifar10_loaders`.
-3.  **Model construction** — ``build_swin_tiny`` with pretrained backbone.
-4.  **Fine-tuning or checkpoint load** — if
-    ``config.CHECKPOINT_PATH`` exists, load it; otherwise run
-    ``FINETUNE_EPOCHS`` epochs of AdamW + cosine-annealing fine-tuning and
-    save the best checkpoint.
-5.  **Block replacement** — swap ``SwinTransformerBlock`` → ``QSwinBlock``.
-6.  **Two-pass calibration** — pass 1 (``CALIB_BATCHES`` batches) + pass 2
-    (1 final batch with ``last_calibrate=True``), then ``freeze_blocks()``.
-7.  **Accuracy validation** — FP32 vs INT8 accuracy on the full val set.
-8.  **Quantization noise diagnostic** — per-layer SNR (dB) and cosine
-    similarity between FP32 and dequantised INT8 activations.
-9.  **Deterministic trace export** — single fixed image inference with forward
-    hooks; trace + memory stats serialised to ``config.TRACE_PATH``.
+It boots the environment, loads data, builds or restores the model, runs
+calibration, checks accuracy, and writes the trace payload.
 """
 
 import math
@@ -58,7 +41,7 @@ from quantized_swin.trace.builders     import _make_tensor_summary
 
 
 # ===========================================================================
-# Stage 1 — Environment bootstrap
+# Stage 1: environment setup
 # ===========================================================================
 
 print(f"Device:    {DEVICE}")
@@ -67,7 +50,7 @@ print(f"Torchvision {torchvision.__version__}")
 
 
 # ===========================================================================
-# Stage 2 — Data loading
+# Stage 2: data loading
 # ===========================================================================
 
 train_loader, val_loader = get_cifar10_loaders(
@@ -78,7 +61,7 @@ print(f"Train: {len(train_loader.dataset)} | Val: {len(val_loader.dataset)}")
 
 
 # ===========================================================================
-# Stage 3 — Model construction
+# Stage 3: model construction
 # ===========================================================================
 
 print("Building Swin-Tiny...")
@@ -86,7 +69,7 @@ model = build_swin_tiny(num_classes=NUM_CLASSES, pretrained=True).to(DEVICE)
 
 
 # ===========================================================================
-# Stage 4 — Fine-tuning or checkpoint load
+# Stage 4: fine-tuning or checkpoint load
 # ===========================================================================
 
 if CHECKPOINT_PATH.exists():
@@ -129,14 +112,14 @@ else:
 
 
 # ===========================================================================
-# Stage 5 — Block replacement
+# Stage 5: block replacement
 # ===========================================================================
 
 replace_swin_blocks(model)
 
 
 # ===========================================================================
-# Stage 6 — Two-pass calibration
+# Stage 6: two-pass calibration
 # ===========================================================================
 
 print(f"Running calibration ({CALIB_BATCHES} batches)…")
@@ -162,7 +145,7 @@ print("Calibration complete.")
 
 
 # ===========================================================================
-# Stage 7 — FP32 vs INT8 accuracy validation
+# Stage 7: FP32 vs INT8 accuracy check
 # ===========================================================================
 
 model.model_set_quant(False)
@@ -177,10 +160,10 @@ print(f"Accuracy drop:  {fp32_acc - int8_acc:.2f}%")
 
 
 # ===========================================================================
-# Stage 8 — Deterministic single inference pass & trace export
+# Stage 8: deterministic single-pass trace export
 # ===========================================================================
 
-# ── Deterministic seed ────────────────────────────────────────────────────
+# Set a deterministic seed.
 random.seed(SEED)
 np.random.seed(SEED)
 torch.manual_seed(SEED)
@@ -189,22 +172,22 @@ if torch.cuda.is_available():
 torch.backends.cudnn.deterministic = True
 torch.backends.cudnn.benchmark     = False
 
-# ── Select fixed single image (index 0 of val_loader batch 0) ────────────
+# Pick one fixed image from the first validation batch.
 _val_iter             = iter(val_loader)
 _batch_imgs, _batch_labels = next(_val_iter)
 img_single            = _batch_imgs[0:1].to(DEVICE)
 label_single          = _batch_labels[0].item()
 
-# ── Register trace hooks ──────────────────────────────────────────────────
+# Register trace hooks.
 model.model_set_quant(True)
 model.eval()
 register_trace_hooks(model)
 
-# ── Single INT8 forward pass ──────────────────────────────────────────────
+# Run one INT8 forward pass.
 with torch.no_grad():
     logits = model(img_single)
 
-# ── Remove hooks ─────────────────────────────────────────────────────────
+# Remove the hooks.
 for h in _hook_handles:
     h.remove()
 _hook_handles.clear()
@@ -216,7 +199,7 @@ print(f"Logit range:     [{logits.min().item():.4f}, {logits.max().item():.4f}]"
 print(f"Modules traced:  {len(_trace_cache)}")
 
 
-# ── Memory statistics ─────────────────────────────────────────────────────
+# Gather memory stats.
 def _compute_memory_stats(trace: OrderedDict) -> dict:
     total_param = total_act = peak_act = 0
     per_layer: dict = {}
@@ -242,7 +225,7 @@ def _compute_memory_stats(trace: OrderedDict) -> dict:
 
 memory_stats = _compute_memory_stats(_trace_cache)
 
-# ── Build and serialise trace payload ────────────────────────────────────
+# Build and serialize the trace payload.
 payload = {
     "trace":           _trace_cache,
     "memory":          memory_stats,

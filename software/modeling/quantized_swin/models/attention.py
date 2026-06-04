@@ -1,34 +1,10 @@
 """
 models/attention.py
 ===================
-``QWindowAttention`` — integer-only window self-attention.
+``QWindowAttention`` is the integer-only window attention block.
 
-Accelerator contract
---------------------
-* **QK path**:  INT64 matmul (double-precision simulation for exact INT32
-                products) → ``requantize_precomputed`` → INT8 logits.
-* **Softmax**:  :class:`~quantized_swin.layers.softmax.QIntSoftmax` returns
-                sigma-LUT normalised probability codes in ``[0, prec]``.
-* **AxV path**: INT64 matmul on ``q_prob`` codes (already normalised by the
-                sigma LUT) → ``requantize_precomputed`` → INT8.
-                No runtime division remains anywhere in the accelerator path.
-
-Relative position bias
-----------------------
-The RPB table is stored in floating-point as an ``nn.Parameter`` (for
-fine-tuning compatibility) and quantised to the attention-logit scale
-``s_attn`` once at ``freeze()``, stored as ``rpb_int`` (long) for integer
-addition in the quantized forward path.
-
-Scale ratios
-------------
-``ratio_qk``:
-    Converts the QK accumulator (in units of ``s_q^2``) to the attention-
-    logit INT8 scale.  Absorbs the ``head_scale = 1/sqrt(head_dim)`` factor.
-
-``ratio_av``:
-    Converts the AxV accumulator to the block-output INT8 scale.  Absorbs
-    the ``1 / softmax.prec`` normalisation factor implicit in the sigma LUT.
+The QK matmul, softmax, and AxV matmul all stay in integer math once the
+module has been frozen.
 """
 
 import torch
@@ -48,7 +24,7 @@ from quantized_swin.utils.arithmetic import (
 
 class QWindowAttention(nn.Module):
     """
-    Hardware-faithful quantized window self-attention.
+    Quantized window self-attention used in the hardware path.
 
     Parameters
     ----------
@@ -83,7 +59,7 @@ class QWindowAttention(nn.Module):
         )
         nn.init.trunc_normal_(self.relative_position_bias_table, std=0.02)
 
-        # Relative position index buffer
+        # Build the relative-position index once.
         coords_h = torch.arange(Wh)
         coords_w = torch.arange(Ww)
         coords   = torch.stack(torch.meshgrid(coords_h, coords_w, indexing="ij"))
@@ -95,7 +71,7 @@ class QWindowAttention(nn.Module):
         rel[:, :, 0] *= 2 * Ww - 1
         self.register_buffer("relative_position_index", rel.sum(-1))
 
-        # Sub-modules
+        # Submodules.
         self.qkv     = QLinear(dim, dim * 3, bias=qkv_bias)
         self.proj    = QLinear(dim, dim)
         self.softmax = QIntSoftmax(
@@ -103,11 +79,11 @@ class QWindowAttention(nn.Module):
             vector_dim=self.window_size[0] * self.window_size[1],
         )
 
-        # Observers for intermediate quantization
+        # Observers for the intermediate quantization ranges.
         self._obs_attn = MinMaxObserver("per_tensor")
         self._obs_av   = MinMaxObserver("per_tensor")
 
-        # Quantization parameters (populated by freeze())
+        # Quantization parameters filled in by freeze().
         self.s_attn = self.z_attn = None
         self.ratio_qk = self.M_qk = self.shift_qk = None
         self.rpb_int  = None
@@ -164,10 +140,10 @@ class QWindowAttention(nn.Module):
 
     def calibrate(self, x_fp: torch.Tensor, mask=None) -> None:
         """
-        Calibrate all sub-modules and intermediate quantization ranges.
+        Calibrate the submodules and the intermediate quantization ranges.
 
-        Masked logit positions (``|mask| > 50``) are excluded from the
-        attention-logit observer to prevent scale inflation.
+        Masked logit positions (``|mask| > 50``) stay out of the observer so
+        they do not blow up the logit scale.
         """
         self.qkv.calibrate(x_fp)
         attn_out, attn_logits_fp = self._float_forward(x_fp, mask)
@@ -194,21 +170,21 @@ class QWindowAttention(nn.Module):
     # ------------------------------------------------------------------
 
     def freeze(self) -> None:
-        """Derive all integer hardware registers from calibration data."""
+        """Derive the integer hardware registers from calibration data."""
         self.qkv.freeze()
         self.proj.freeze()
         self.softmax.freeze()
 
         self.s_attn, self.z_attn = self._obs_attn.compute_scale_zp(BT_INT8)
 
-        # QK requantization ratio: s_q^2 * head_scale / s_attn
+        # QK requantization ratio: ``s_q^2 * head_scale / s_attn``.
         s_q           = self.qkv.s_y.item()
         self.ratio_qk = torch.tensor(
             self.scale * s_q * s_q / self.s_attn.item(),
             dtype=torch.float32,
         )
 
-        # Quantize relative position bias to attention-logit scale
+        # Quantize the relative-position bias onto the attention-logit scale.
         Wh, Ww = self.window_size
         N       = Wh * Ww
         rpb_fp  = (
@@ -221,7 +197,7 @@ class QWindowAttention(nn.Module):
         )
         self.rpb_int = torch.round(rpb_fp / self.s_attn.item()).long()
 
-        # AxV requantization ratio: s_v / (s_av * prec)
+        # AxV requantization ratio: ``s_v / (s_av * prec)``.
         self.s_av, self.z_av = self._obs_av.compute_scale_zp(BT_INT8)
         self.ratio_av = torch.tensor(
             self.qkv.s_y.item() / max(self.s_av.item() * self.softmax.prec, 1e-12),
@@ -271,13 +247,13 @@ class QWindowAttention(nn.Module):
         )
         q_int, k_int, v_int = qkv_int[0], qkv_int[1], qkv_int[2]
 
-        # Centre: subtract output zero-point of QKV projection
+        # Subtract the QKV output zero-point before the matmuls.
         z = self.qkv.z_y.long()
         q_int = q_int - z
         k_int = k_int - z
         v_int = v_int - z
 
-        # QK matmul: INT64 via double-precision (exact INT32 products)
+        # Use INT64 math here so the INT32 products stay exact.
         acc_qk    = torch.matmul(
             q_int.double(), k_int.transpose(-2, -1).double()
         ).long()
@@ -287,10 +263,10 @@ class QWindowAttention(nn.Module):
             self.shift_qk.to(x.device),
             self.z_attn.to(x.device),
         )
-        # Add quantised relative position bias
+        # Add the quantized relative-position bias.
         logit_int = logit_int + self.rpb_int.to(x.device).unsqueeze(0)
 
-        # Apply shift-window attention mask
+        # Apply the shift-window attention mask.
         softmax_mask = None
         if mask is not None:
             nW        = mask.shape[0]
@@ -308,10 +284,10 @@ class QWindowAttention(nn.Module):
 
         logit_int = logit_int.clamp(BT_INT8.lower_bound, BT_INT8.upper_bound).to(torch.int8)
 
-        # Softmax → sigma-LUT normalised probability codes
+        # Convert softmax output to sigma-LUT probability codes.
         q_prob, prob_scale = self.softmax(logit_int, quant=True, mask=softmax_mask)
 
-        # AxV matmul: q_prob already normalised by sigma LUT — no runtime divide
+        # q_prob is already normalized by the sigma LUT, so no divide is needed.
         acc_av = torch.matmul(q_prob.double(), v_int.double()).long()
         av_req = requantize_precomputed(
             acc_av,

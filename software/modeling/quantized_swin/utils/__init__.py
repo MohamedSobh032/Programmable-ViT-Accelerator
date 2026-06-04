@@ -1,7 +1,7 @@
 """
 quantized_swin.utils
 ====================
-Low-level fixed-point arithmetic utilities shared across quantized layers.
+Shared fixed-point arithmetic helpers for the quantized layers.
 """
 
 from quantized_swin.utils.arithmetic import (

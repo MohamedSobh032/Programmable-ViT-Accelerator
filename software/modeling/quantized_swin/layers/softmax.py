@@ -1,35 +1,10 @@
 """
 layers/softmax.py
 =================
-``QIntSoftmax`` — hardware-friendly INT8 softmax using exp and sigma LUTs.
+``QIntSoftmax`` is the INT8 softmax used by the attention path.
 
-Architecture
-------------
-Standard float softmax requires a runtime division ``exp(x_i) / Σ exp(x_j)``.
-This implementation replaces that with two pre-built integer lookup tables:
-
-**Exp LUT** (``n_exp = 2^exp_addr_width`` entries)
-    Maps a quantised absolute logit ``x_abs`` (LUT-domain code) to
-    ``round(exp(−x_abs_float) * prec)``.
-
-**Sigma LUT** (``n_sigma2 × n_sigma1`` entries)
-    Maps ``(sum_code, x_abs_code)`` to
-    ``round(exp(−x_abs_float) / sum_float * prec)``.
-    Encodes the normalised probability directly — no runtime division.
-
-Scale adaptation
-----------------
-The attention logits arrive with calibrated scale ``s_x``.  The LUTs are
-built for a fixed magnitude scale ``input_range / (2^w − 1)``.  A
-precomputed fixed-point multiplier ``(M_input, shift_input)`` maps raw
-logit codes into the LUT address domain at inference time, preserving
-full INT8 precision.
-
-Class-level LUT caching
------------------------
-LUTs are keyed by the full ``(w, input_range, vector_dim, …)`` tuple and
-cached at class level (CPU tensors) and per-device (device tensors) to
-avoid rebuilding across layers that share the same configuration.
+Instead of dividing at runtime, it uses one LUT for exponentials and a
+second LUT for the already-normalized probability codes.
 """
 
 import math
@@ -49,7 +24,7 @@ from quantized_swin.utils.arithmetic import (
 
 class QIntSoftmax(nn.Module):
     """
-    Hardware-friendly softmax using exp/sigma LUT pair.
+    Hardware-friendly softmax backed by an exp/sigma LUT pair.
 
     Parameters
     ----------
@@ -70,7 +45,7 @@ class QIntSoftmax(nn.Module):
         self.vector_dim = vector_dim
         self._obs       = MinMaxObserver("per_tensor")
 
-        # Quantization parameters (populated by freeze())
+        # Quantization parameters filled in by freeze().
         self.s_x               = None
         self.input_scale_ratio = None
         self.M_input           = None
@@ -81,7 +56,7 @@ class QIntSoftmax(nn.Module):
         self._lut_exp          = None
         self._lut_sigma        = None
 
-        # Unpack hardware configuration from global config
+        # Pull the hardware configuration from the shared config.
         self.w                  = APPROX_SOFTMAX_KWARGS["w"]
         self.prec               = 2 ** self.w - 1
         self.input_range        = float(APPROX_SOFTMAX_KWARGS["input_range"])
@@ -89,7 +64,7 @@ class QIntSoftmax(nn.Module):
         self.sigma_addr1_width  = APPROX_SOFTMAX_KWARGS["sigma_addr1_width"]
         self.sigma_addr2_width  = APPROX_SOFTMAX_KWARGS["sigma_addr2_width"]
 
-        # Derived constants
+        # Derived constants.
         self.sum_width  = self.w + math.ceil(math.log2(self.vector_dim)) + 1
         self.n_exp      = 1 << self.exp_addr_width
         self.n_sigma1   = 1 << self.sigma_addr1_width
@@ -103,11 +78,10 @@ class QIntSoftmax(nn.Module):
 
     def _build_exp_lut(self) -> torch.Tensor:
         """
-        Build a 1-D exp LUT of length ``n_exp``.
+        Build the 1-D exp LUT.
 
-        Entry ``i`` encodes ``round(exp(−x_i_float) * prec)`` where
-        ``x_i_float = i * step * (input_range / prec)`` and
-        ``step = 2^(w − exp_addr_width)``.
+        Entry ``i`` stores ``round(exp(−x_i_float) * prec)`` where
+        ``x_i_float = i * step * (input_range / prec)``.
         """
         step         = float(1 << (self.w - self.exp_addr_width))
         actual_x_abs = torch.arange(self.n_exp, dtype=torch.float32) * step
@@ -118,12 +92,11 @@ class QIntSoftmax(nn.Module):
 
     def _build_sigma_lut(self) -> torch.Tensor:
         """
-        Build a 2-D sigma LUT of shape ``(n_sigma2, n_sigma1)``.
+        Build the 2-D sigma LUT.
 
-        Entry ``[j, i]`` encodes
-        ``round(exp(−x_i_float) / sum_j_float * prec)`` — the directly
-        normalised softmax probability for combination ``(sum_j, x_i)``.
-        No runtime division is required.
+        Entry ``[j, i]`` stores
+        ``round(exp(−x_i_float) / sum_j_float * prec)`` so the normalized
+        probability is already baked in.
         """
         elem_step = float(1 << (self.w - self.sigma_addr1_width))
         sum_step  = float(1 << (self.sum_width - self.sigma_addr2_width))
@@ -144,7 +117,7 @@ class QIntSoftmax(nn.Module):
     # ------------------------------------------------------------------
 
     def calibrate(self, x: torch.Tensor) -> None:
-        """Record attention-logit statistics (unmasked values only)."""
+        """Record attention-logit stats from the unmasked values."""
         self._obs.update(x)
 
     # ------------------------------------------------------------------
@@ -153,10 +126,10 @@ class QIntSoftmax(nn.Module):
 
     def freeze(self) -> None:
         """
-        Derive the input-scale adapter and populate (or retrieve) cached LUTs.
+        Derive the input-scale adapter and populate the cached LUTs.
 
-        The scale adapter converts raw INT8 logit codes to LUT-domain codes
-        via a precomputed fixed-point multiplier ``(M_input, shift_input)``.
+        The scale adapter maps raw INT8 logit codes into the LUT domain with
+        a precomputed fixed-point multiplier.
         """
         self.s_x, _ = self._obs.compute_scale_zp(BT_INT8)
 
@@ -166,7 +139,7 @@ class QIntSoftmax(nn.Module):
             self.input_scale_ratio.reshape(1)
         )
 
-        # Cache key covers all parameters that affect LUT content
+        # Cache key covers every setting that changes the LUT contents.
         cache_key = (
             self.w,
             self.input_range,
@@ -198,8 +171,8 @@ class QIntSoftmax(nn.Module):
 
     def _scale_to_lut_domain(self, raw_x_abs: torch.Tensor) -> torch.Tensor:
         """
-        Map raw (row_max − x) codes to LUT-domain codes via the precomputed
-        fixed-point scale adapter.
+        Map raw ``(row_max - x)`` codes into the LUT domain with the
+        precomputed scale adapter.
         """
         zero  = torch.zeros(1, dtype=torch.long, device=raw_x_abs.device)
         x_abs = requantize_precomputed(
@@ -227,16 +200,16 @@ class QIntSoftmax(nn.Module):
             FP32 logits (``quant=False``) or INT8 logit codes (``quant=True``).
         quant : bool
         mask : torch.Tensor, optional
-            Boolean or float mask; positions where ``mask.abs() > 50`` are
-            treated as padding and receive zero probability.
+            Boolean or float mask. Positions where ``mask.abs() > 50`` are
+            treated as padding and get zero probability.
 
         Returns
         -------
         When ``quant=False``:
             ``(softmax_probs, None)`` — standard FP32 softmax.
         When ``quant=True``:
-            ``(q_prob, prob_scale)`` — LUT-normalised probability codes and
-            a constant scale tensor (all entries equal to ``prec``).
+            ``(q_prob, prob_scale)`` — LUT-normalized probability codes and a
+            constant scale tensor with every entry set to ``prec``.
         """
         if not quant:
             return F.softmax(x.float(), dim=self.dim), None
@@ -257,7 +230,7 @@ class QIntSoftmax(nn.Module):
             mask_2d = mask.to(torch.bool).reshape(-1, shape[-1])
         active_2d = ~mask_2d
 
-        # Row-max subtraction (shift so max = 0, then take absolute value for LUT)
+        # Shift each row so the max becomes zero before the LUT lookup.
         row_max = torch.where(
             active_2d,
             logits_2d,
@@ -266,24 +239,24 @@ class QIntSoftmax(nn.Module):
         raw_x_abs = (row_max - logits_2d) & self.prec
         x_abs     = self._scale_to_lut_domain(raw_x_abs)
 
-        # Exp LUT lookup
+        # Look up the exponentials.
         exp_idx = (x_abs >> (self.w - self.exp_addr_width)).clamp(0, self.n_exp - 1)
         exp_q   = self._lut_exp[exp_idx]
         exp_q   = exp_q.masked_fill(mask_2d, 0)
 
-        # Row sum → sigma LUT address
+        # Turn the row sum into a sigma-LUT address.
         row_sum   = exp_q.sum(dim=-1).long()
         sum_idx   = (row_sum >> (self.sum_width - self.sigma_addr2_width)).clamp(0, self.n_sigma2 - 1)
         sigma_idx1 = (x_abs >> (self.w - self.sigma_addr1_width)).clamp(0, self.n_sigma1 - 1)
 
-        # Sigma LUT lookup (2-D index)
+        # Look up the normalized probability code.
         q_prob = self._lut_sigma[
             sum_idx.unsqueeze(-1).expand_as(sigma_idx1), sigma_idx1
         ]
         q_prob = q_prob.masked_fill(mask_2d, 0)
         q_prob = q_prob.reshape(shape)
 
-        # Constant scale tensor (prec at every position)
+        # Return a scale tensor filled with ``prec``.
         prob_scale = torch.full_like(
             q_prob.sum(dim=self.dim, keepdim=True), self.prec, dtype=torch.long
         )
