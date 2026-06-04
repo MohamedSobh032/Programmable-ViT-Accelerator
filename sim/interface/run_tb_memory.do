@@ -1,14 +1,15 @@
 transcript on
-vlib work
+if {![file isdirectory work]} {
+    vlib work
+}
 vmap work work
 
 # Compile RTL
-vlog -sv ./rtl/membanks/bram_dp.sv
-vlog -sv ./rtl/memory/memory_read_unit.sv
-vlog -sv ./rtl/memory/memory_write_unit.sv
+vlog -sv ./rtl/interface/memory_read_unit.sv
+vlog -sv ./rtl/interface/memory_write_unit.sv
 
 # Compile testbench
-vlog -sv ./tests/memory/tb_memory.sv
+vlog -sv ./tests/interface/tb_memory.sv
 
 # Run simulation
 vsim -voptargs=+acc=npr work.tb_memory

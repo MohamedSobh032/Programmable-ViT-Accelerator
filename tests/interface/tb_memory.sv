@@ -83,6 +83,8 @@ module tb_memory;
 
     //  MWU buffer read port 
     logic [BUF_ADDR_W-1:0]      mwu_buf_rd_addr;
+    logic                       mwu_buf_rd_advance;
+    logic                       mwu_buf_rd_rewind;
     logic [AXI_DATA_W-1:0]      mwu_buf_rd_data;
 
     //  Shared BRAM buffer 
@@ -235,9 +237,8 @@ module tb_memory;
     // =====================================================================
 
     // On-chip BRAM buffer - inline simple dual-port model.
-    // The synth-target `bram_dp` uses an array-of-elements port shape, but
-    // this TB drives flat 128-bit vectors directly from MRU/MWU. We model a
-    // 1W/1R synchronous-read BRAM here (write on Port A, read on Port B).
+    // This TB drives flat AXI beat vectors directly from MRU/MWU, so it uses a
+    // compact 1W/1R synchronous-read model instead of a compute-facing buffer.
     logic [AXI_DATA_W-1:0] tb_bram_mem [0:BUF_DEPTH-1];
     logic [AXI_DATA_W-1:0] tb_bram_b_rd;
 
@@ -309,6 +310,8 @@ module tb_memory;
         .m_axi_bvalid   (mwu_bvalid),
         .m_axi_bready   (mwu_bready),
         .buf_rd_addr    (mwu_buf_rd_addr),
+        .buf_rd_advance (mwu_buf_rd_advance),
+        .buf_rd_rewind  (mwu_buf_rd_rewind),
         .buf_rd_data    (mwu_buf_rd_data),
         .err_bresp      ()
     );
