@@ -1,9 +1,14 @@
 // =============================================================================
 // tb_full_swin_transformer
 // -----------------------------------------------------------------------------
-// Full-system scheduler bench for the 4-stage quantized Swin-Tiny pipeline.
-// A single system_top instance is compiled for the maximum stage sizing and
-// then re-used across all logical stages via runtime reprogramming.
+// End-to-end scheduler bench for the quantized Swin-Tiny flow.
+//
+// The real model is a sequence of stages, blocks, and windows. In hardware we
+// only instantiate one max-sized system_top here, then reprogram it the way a
+// host driver would. That makes this bench slower than a unit test, but it is
+// very good at catching the boring-but-expensive bugs: wrong window order,
+// stale CRF state between windows, mismatched DRAM packing, and bad scatter back
+// into the stage tensor.
 // =============================================================================
 `timescale 1ns / 1ps
 
@@ -52,6 +57,11 @@ module system_top_stage_node #(
     output logic [31:0]                    wb_beat_cnt_o
 );
 
+    // Small wrapper around system_top that gives the outer scheduler a private
+    // DRAM image and a few helper tasks. The old multi-node version of this
+    // bench used stage_slot to pick an instance; the argument is kept in the
+    // caller tasks so the outer flow still reads like a stage scheduler.
+
     localparam int BYTES_PER_BEAT  = AXI_DATA_W / 8;
     localparam int DRAM_BYTES      = 16 * 1024 * 1024;
     localparam int DRAM_WORDS      = DRAM_BYTES / BYTES_PER_BEAT;
@@ -84,6 +94,8 @@ module system_top_stage_node #(
     logic                    m_axi_mwu_bvalid = 1'b0;
     logic                    m_axi_mwu_bready;
 
+    // Beat-addressed DRAM. The DUT still drives byte addresses on AXI; the
+    // memory model converts with DRAM_ADDR_SHIFT at the bus boundary.
     logic [AXI_DATA_W-1:0] sim_dram [0:DRAM_WORDS-1];
     int wb_beat_cnt;
 
@@ -95,6 +107,7 @@ module system_top_stage_node #(
     logic [31:0] mwu_wr_addr = '0;
 
     task automatic clear_all_dram();
+        // Clear between blocks so leftover payloads cannot mask a missing preload.
         for (int i = 0; i < DRAM_WORDS; i++)
             sim_dram[i] = '0;
         wb_beat_cnt = 0;
@@ -118,17 +131,23 @@ module system_top_stage_node #(
         input int out_base_word_idx,
         input int max_output_beats
     );
+        // Only clear the output window before each run. Shared weights and block
+        // constants stay resident so each window does not pay a full reload cost.
         wb_beat_cnt = 0;
         for (int beat = 0; beat < max_output_beats; beat++)
             sim_dram[(out_base_word_idx + beat) & (DRAM_WORDS-1)] = '0;
     endtask
 
     always_comb begin
+        // Expose counters through normal signals; the outer module avoids
+        // reaching deep into this wrapper except through the helper tasks.
         wb_beat_cnt_o = wb_beat_cnt;
         acc_busy_mon = dut.acc_busy;
     end
 
     always_ff @(posedge clk) begin
+        // MRU read channel: one simple INCR burst at a time. This keeps the model
+        // deterministic and makes the address in the waveform easy to follow.
         m_axi_mru_rvalid <= 1'b0;
         m_axi_mru_rlast  <= 1'b0;
         if (!mru_burst_active) begin
@@ -160,6 +179,8 @@ module system_top_stage_node #(
             mwu_wr_addr        <= '0;
             wb_beat_cnt        <= 0;
         end else begin
+            // MWU write channel: store every accepted beat back into the same
+            // DRAM image and issue a response at the end of the burst.
             if (m_axi_mwu_bvalid && m_axi_mwu_bready)
                 m_axi_mwu_bvalid <= 1'b0;
 
@@ -246,6 +267,10 @@ module system_top_stage_node #(
 endmodule
 
 module tb_full_swin_transformer;
+
+    // The constants below describe both the largest compile-time footprint and
+    // the run-time Swin-Tiny stage schedule. The DUT is compiled for stage 3
+    // dimensions, then the CRF narrows it for the smaller stages.
 
     localparam int DATA_WIDTH      = 8;
     localparam int ACC_WIDTH       = 32;
@@ -360,6 +385,9 @@ module tb_full_swin_transformer;
     localparam int W_DRAM_GELU_LUT       = 'hCC;
 
     // Stage-local DRAM map sized for the largest stage3 payloads.
+    //
+    // Keep the regions far apart. A bad burst should show up as a wrong compare,
+    // not as a silent overwrite of the next payload.
     localparam logic [31:0] DRAM_WT_Q      = 32'h0010_0000;
     localparam logic [31:0] DRAM_WT_K      = 32'h0020_0000;
     localparam logic [31:0] DRAM_WT_V      = 32'h0030_0000;
@@ -396,6 +424,9 @@ module tb_full_swin_transformer;
     localparam string VEC_DIR_DEFAULT = "software_verifications/top/full_swin_vectors";
 
     string vec_dir;
+    // Plusargs let a long regression restart in the middle of the model:
+    //   +START_STAGE=2 +START_BLOCK=3 +START_WINDOW=5
+    // and optionally stop after a known window with STOP_*.
     int start_stage = 0;
     int start_block = 0;
     int start_window = 0;
@@ -429,6 +460,8 @@ module tb_full_swin_transformer;
     logic                                      acc_busy_mon;
     logic [31:0]                               wb_beat_cnt_stage;
 
+    // Window-local payloads. cfg_words and expected_final are reloaded for every
+    // window; weights, LN, requant, and residual data are block-shared.
     logic [31:0] cfg_words [0:63];
     logic [7:0]  mem_fmib_x [0:MAX_M_TILES*MAX_C_DIM*SA_DIM-1];
     logic [7:0]  mem_expect_window [0:MAX_M_DIM*MAX_C_DIM-1];
@@ -458,6 +491,11 @@ module tb_full_swin_transformer;
     logic [7:0]  mem_gelu_lut [0:GELU_LUT_DEPTH-1];
     logic [31:0] mem_i32_buf [0:MAX_C_MLP_DIM-1];
 
+    // Host-side tensor mirrors.
+    //
+    // mem_host_global is the activation tensor that software would feed into the
+    // next window. The two actual_* buffers reconstruct what the RTL consumed and
+    // produced so we can compare the whole block, not just each isolated window.
     logic [7:0] mem_global_ref [0:MAX_GLOBAL_ELEMS-1];
     logic [7:0] mem_host_global [0:MAX_GLOBAL_ELEMS-1];
     logic [7:0] mem_actual_input_global [0:MAX_GLOBAL_ELEMS-1];
@@ -483,6 +521,8 @@ module tb_full_swin_transformer;
     longint unsigned window_deadline_cycle = 0;
 
     always_ff @(posedge clk) begin
+        // A lightweight cycle counter is enough for watchdogs and a final busy
+        // summary; no need to depend on simulator-specific profiling hooks.
         if (rst_n) begin
             sim_cycle <= sim_cycle + 1;
             acc_cycle_total <= acc_cycle_total + (acc_busy_mon ? 1 : 0);
@@ -490,6 +530,7 @@ module tb_full_swin_transformer;
     end
 
     function automatic int stage_depth(input int stage);
+        // Swin-Tiny block counts: [2, 2, 6, 2].
         case (stage)
             0: return 2;
             1: return 2;
@@ -499,6 +540,7 @@ module tb_full_swin_transformer;
     endfunction
 
     function automatic int stage_hw(input int stage);
+        // Spatial size at the input of each stage, after patch merging.
         case (stage)
             0: return 56;
             1: return 28;
@@ -508,6 +550,7 @@ module tb_full_swin_transformer;
     endfunction
 
     function automatic int stage_c_dim(input int stage);
+        // Channel width per stage.
         case (stage)
             0: return S0_C_DIM;
             1: return S1_C_DIM;
@@ -517,6 +560,7 @@ module tb_full_swin_transformer;
     endfunction
 
     function automatic int stage_c_mlp_dim(input int stage);
+        // MLP hidden dimension per stage.
         case (stage)
             0: return S0_C_MLP_DIM;
             1: return S1_C_MLP_DIM;
@@ -526,6 +570,7 @@ module tb_full_swin_transformer;
     endfunction
 
     function automatic int stage_num_heads(input int stage);
+        // Attention head count per stage.
         case (stage)
             0: return S0_NUM_HEADS;
             1: return S1_NUM_HEADS;
@@ -535,12 +580,15 @@ module tb_full_swin_transformer;
     endfunction
 
     function automatic int stage_num_windows(input int stage);
+        // Windows are non-overlapping 7x7 chunks in this local-backend flow.
         int side;
         side = stage_hw(stage) / WINDOW_SIZE;
         return side * side;
     endfunction
 
     function automatic int block_shift_size(input int stage, input int block);
+        // Odd-numbered blocks use shifted windows except in the 7x7 final stage,
+        // where a shift would be a no-op.
         if ((block[0] == 1'b1) && (stage_hw(stage) > WINDOW_SIZE))
             return 3;
         return 0;
@@ -552,6 +600,8 @@ module tb_full_swin_transformer;
         input int c_mlp_dim,
         input int head_dim
     );
+        // Requant payloads are indexed by controller phase. Only compute phases
+        // have per-channel parameters; inactive phases get zero rows.
         case (phase)
             P_QKV_Q,
             P_QKV_K,
@@ -582,6 +632,9 @@ module tb_full_swin_transformer;
     endfunction
 
     task automatic fail_watchdog(input string reason, input string ctx);
+        // Print both scoped deadlines. When a run starts in the middle of the
+        // model, the window timeout is usually the useful one, but block context
+        // tells us whether the outer scheduler also got stuck.
         $display(
             "[TB] WATCHDOG %s: context=%s stage=%0d block=%0d window=%0d sim_cycle=%0d block_deadline=%0d window_deadline=%0d",
             reason,
@@ -636,6 +689,8 @@ module tb_full_swin_transformer;
     endtask
 
     task automatic wait_cycles_with_watchdog(input int cycles, input string ctx);
+        // Use this instead of bare repeat statements in code that can run while
+        // a scoped watchdog is armed.
         for (int i = 0; i < cycles; i++) begin
             @(posedge clk);
             check_scope_watchdogs(ctx);
@@ -643,6 +698,8 @@ module tb_full_swin_transformer;
     endtask
 
     task automatic node_clear_all_dram(input int stage_slot);
+        // stage_slot is retained for readability at the call site. There is only
+        // one physical wrapper instance in this version of the bench.
         u_dut.clear_all_dram();
     endtask
 
@@ -670,6 +727,8 @@ module tb_full_swin_transformer;
         input int stage_slot,
         input string lut_path
     );
+        // Some vector sets predate the GELU LUT dump. Missing LUT is reported but
+        // not fatal so older bring-up vectors can still exercise non-GELU paths.
         int fd;
         int beat_idx;
         fd = $fopen(lut_path, "r");
@@ -702,6 +761,8 @@ module tb_full_swin_transformer;
         input logic [AXI_LITE_ADDR_W-1:0] addr,
         input logic [AXI_LITE_DATA_W-1:0] data
     );
+        // Minimal AXI-Lite master write. Address and data are driven together,
+        // then the fork waits for both ready handshakes before waiting on BVALID.
         @(posedge clk);
         check_scope_watchdogs("axi_write_issue");
         s_axi_awaddr  <= addr;
@@ -724,6 +785,8 @@ module tb_full_swin_transformer;
     endtask
 
     task automatic program_static_dram_bases(input int stage_slot);
+        // These addresses do not change from window to window. Program them once
+        // after a hard reset, then only update edge flags for later windows.
         axi_write(stage_slot, AXI_LITE_ADDR_W'(W_DRAM_REQUANT),  DRAM_REQUANT);
         axi_write(stage_slot, AXI_LITE_ADDR_W'(W_DRAM_GELU_LUT), DRAM_GELU_LUT);
         axi_write(stage_slot, AXI_LITE_ADDR_W'(W_DRAM_ACT),       DRAM_ACT);
@@ -746,6 +809,8 @@ module tb_full_swin_transformer;
     endtask
 
     task automatic hard_reset_dut();
+        // Clear any half-completed AXI-Lite transaction before dropping reset.
+        // The block payload in wrapper DRAM is intentionally left alone.
         s_axi_awvalid = 1'b0;
         s_axi_wvalid  = 1'b0;
         s_axi_arvalid = 1'b0;
@@ -757,10 +822,14 @@ module tb_full_swin_transformer;
     endtask
 
     task automatic reset_stage_node_for_block(input int stage_slot);
+        // A new block gets a clean DRAM image because weights, RPB, and LN params
+        // all change. Within a block, windows reuse the shared payloads.
         node_clear_all_dram(stage_slot);
     endtask
 
     task automatic program_window_cfg(input int stage_slot);
+        // Shape and arithmetic mode registers. These come straight from the
+        // window config file so the bench follows the Python exporter.
         axi_write(stage_slot, AXI_LITE_ADDR_W'(W_M_DIM),               cfg_words[2]);
         axi_write(stage_slot, AXI_LITE_ADDR_W'(W_C_DIM),               cfg_words[3]);
         axi_write(stage_slot, AXI_LITE_ADDR_W'(W_C_MLP_DIM),           cfg_words[4]);
@@ -771,6 +840,9 @@ module tb_full_swin_transformer;
     endtask
 
     task automatic program_window_tail_cfg(input int stage_slot, input bit force_new_block);
+        // Tail registers are mostly per-window, but W_NEW_BLOCK needs a little
+        // care when resuming from the middle: the first resumed window must force
+        // the controller into a fresh block context.
         axi_write(stage_slot, AXI_LITE_ADDR_W'(W_LN_NUM_CHUNKS),       cfg_words[17]);
         axi_write(stage_slot, AXI_LITE_ADDR_W'(W_LN_CFG),              cfg_words[18]);
         axi_write(stage_slot, AXI_LITE_ADDR_W'(W_LN2_CFG),             cfg_words[48]);
@@ -783,10 +855,16 @@ module tb_full_swin_transformer;
         axi_write(stage_slot, AXI_LITE_ADDR_W'(W_CTRL), 32'h0000_0008);
     endtask
 
-    // Per-window edge flags (matches via2_local_backend.run_window AXI writes).
+    // Per-window edge flags.
+    //
+    // Later windows should not rewrite the whole CRF. Updating just the edge flags
+    // matches via2_local_backend.run_window and catches stale last-row/last-col
+    // handling without paying the full configuration cost each time.
     task automatic program_window_edge_cfg(input int stage_slot);
         axi_write(stage_slot, AXI_LITE_ADDR_W'(W_AM_IS_LAST_ROW_WIN), cfg_words[23]);
         axi_write(stage_slot, AXI_LITE_ADDR_W'(W_AM_IS_LAST_COL_WIN), cfg_words[24]);
+        // Leave W_NEW_BLOCK alone after the first window. Rewriting it here would
+        // make the bench less like the host path and can hide state-retention bugs.
         //axi_write(stage_slot, AXI_LITE_ADDR_W'(W_NEW_BLOCK),          cfg_words[41]);
     endtask
 
@@ -796,6 +874,9 @@ module tb_full_swin_transformer;
         input int c_mlp_dim,
         input int head_dim
     );
+        // Requant data is phase-major in DRAM. Each phase is padded to the maximum
+        // channel count so the hardware can form an address from phase + row
+        // without knowing the stage's actual C dimension.
         for (int phase = 0; phase < PHASE_COUNT; phase++) begin
             int channels;
             int rows;
@@ -814,6 +895,9 @@ module tb_full_swin_transformer;
                     int idx;
 
                     channel = row * SA_DIM + lane;
+                    // Padding lanes reuse the last real channel. That mirrors the
+                    // exporter and avoids random Xs in lanes the compute core will
+                    // mask away later.
                     idx = phase * MAX_REQUANT_CHANNELS
                         + ((channel < channels) ? channel : ((channels > 0) ? (channels - 1) : 0));
 
@@ -844,6 +928,8 @@ module tb_full_swin_transformer;
     endtask
 
     task automatic program_residual_cfg(input int stage_slot);
+        // Two residual slots are programmed per block. The controller selects the
+        // slot it needs per phase, so both must be valid before START.
         for (int slot = 0; slot < 2; slot++) begin
             axi_write(stage_slot, AXI_LITE_ADDR_W'(W_RESIDUAL_SEL), 32'(slot));
             axi_write(stage_slot, AXI_LITE_ADDR_W'(W_RESIDUAL_A_MULT), mem_residual_a_multiplier[slot]);
@@ -867,6 +953,8 @@ module tb_full_swin_transformer;
     endtask
 
     task automatic clear_global_buffers(input int token_count, input int c_dim);
+        // Clear only the active tensor area. The arrays are maximum-sized, but
+        // compares below only visit token_count*C elements for the current stage.
         int total_elems;
         total_elems = token_count * c_dim;
         for (int i = 0; i < total_elems; i++) begin
@@ -884,6 +972,8 @@ module tb_full_swin_transformer;
         input int token_count,
         input int c_dim
     );
+        // Host-feed mode starts each block from the Python-exported global input
+        // tensor, then subsequent blocks consume the RTL output committed below.
         int total_elems;
         total_elems = token_count * c_dim;
         $readmemh({block_dir, "/global_input.mem"}, mem_host_global);
@@ -891,6 +981,9 @@ module tb_full_swin_transformer;
     endtask
 
     task automatic commit_output_to_host(input int token_count, input int c_dim);
+        // Hand the reconstructed RTL block output to the next block in the same
+        // stage. Stage transitions are still seeded from exported patch-merge
+        // tensors because patch merge is outside this accelerator bench.
         int total_elems;
         total_elems = token_count * c_dim;
         for (int i = 0; i < total_elems; i++)
@@ -906,6 +999,9 @@ module tb_full_swin_transformer;
         input int cols,
         input string name
     );
+        // Weight files are row-major matrices, but the preloader wants output
+        // channel chunks first. Pack as:
+        //   for output chunk, for input row, for beat lane.
         int beat_idx;
         int chunks;
         $readmemh(path, mem_i8_buf);
@@ -941,6 +1037,8 @@ module tb_full_swin_transformer;
         input int length,
         input string name
     );
+        // Bias files are flat int32 vectors. Pack SA_DIM bias lanes into one
+        // logical row, split over as many AXI beats as the current bus width needs.
         int num_rows;
         int beat_idx;
         $readmemh(path, mem_i32_buf);
@@ -973,6 +1071,9 @@ module tb_full_swin_transformer;
         input logic [31:0] src [],
         input string name
     );
+        // Relative-position bias is per head and per attention row. The row is
+        // padded to RPB_ROW_STRIDE so the hardware can read SA_DIM lanes at a time
+        // even though the true window vector length is 49.
         int beat_idx;
         beat_idx = 0;
         for (int head = 0; head < num_heads; head++) begin
@@ -1007,6 +1108,8 @@ module tb_full_swin_transformer;
         input logic [LN_PARAM_ROW_W-1:0] src [],
         input string name
     );
+        // LayerNorm records are already packed by the exporter. Copy gamma bits
+        // first and beta bits second, preserving the exact hardware-facing order.
         localparam int GAMMA_BITS  = SA_DIM * DATA_WIDTH;
         localparam int BETA_BITS   = SA_DIM * 16;
         localparam int BEATS_GAMMA = (GAMMA_BITS + AXI_DATA_W - 1) / AXI_DATA_W;
@@ -1042,6 +1145,8 @@ module tb_full_swin_transformer;
     endtask
 
     task automatic pack_fmib_to_dram(input int stage_slot, input int c_dim);
+        // FMIB is packed column-major to match MODE_COL in the buffer subsystem:
+        // channel first, then 7x7 tokens grouped into SA_DIM lanes.
         int beat_idx;
         beat_idx = 0;
         for (int col = 0; col < c_dim; col++) begin
@@ -1067,6 +1172,9 @@ module tb_full_swin_transformer;
     endtask
 
     task automatic build_fmib_from_host_window(input int c_dim);
+        // Gather one local 7x7 window from the current host tensor. scatter_indices
+        // maps local token number to the flattened stage token index, including
+        // shifted-window ordering when the block asks for it.
         for (int idx = 0; idx < MAX_M_TILES*MAX_C_DIM*SA_DIM; idx++)
             mem_fmib_x[idx] = '0;
 
@@ -1095,6 +1203,9 @@ module tb_full_swin_transformer;
         input int c_mlp_dim,
         input int num_heads
     );
+        // Block-shared payloads are loaded once before iterating windows. This is
+        // the main reason the bench can run the full model without reloading
+        // weights for every single window.
         int c_chunks;
         c_chunks = c_dim / SA_DIM;
 
@@ -1140,11 +1251,14 @@ module tb_full_swin_transformer;
         input string block_dir,
         input int num_heads
     );
+        // RPB depends on block/stage/head count, not on the specific window.
         $readmemh({block_dir, "/b_rpb.mem"}, mem_b_rpb);
         pack_rpb_to_dram(stage_slot, num_heads, mem_b_rpb, "RPB");
     endtask
 
     task automatic load_window_vectors(input string window_dir);
+        // Window-local config gives edge flags and expected_final for this exact
+        // 7x7 window.
         $display("[TB] Loading window vectors from %s", window_dir);
         $readmemh({window_dir, "/config_words.mem"}, cfg_words);
         $readmemh({window_dir, "/expected_final.mem"}, mem_expect_window);
@@ -1152,6 +1266,8 @@ module tb_full_swin_transformer;
     endtask
 
     task automatic reconstruct_input_window(input int c_dim);
+        // Rebuild the full-stage input tensor from the exact FMIB data given to
+        // the DUT. The visit counters catch duplicate or missing scatter indices.
         for (int local_token = 0; local_token < WINDOW_TOKENS; local_token++) begin
             int global_token;
             int tile;
@@ -1178,6 +1294,9 @@ module tb_full_swin_transformer;
         input logic [7:0] actual [],
         input int visits []
     );
+        // Block-level compare: after all windows have run, every global token
+        // should have been visited exactly once and every channel should match the
+        // exporter reference.
         int elem_count;
         int mismatch_count;
         int visit_errors;
@@ -1218,11 +1337,16 @@ module tb_full_swin_transformer;
         input int window_index,
         input int c_dim
     );
+        // First check the writeback length, then compare the payload byte by byte.
+        // While checking, scatter the local window output back into the global
+        // output tensor so the block-level compare has a complete view.
         int beats_expected;
         beats_expected = expected_beats(WINDOW_TOKENS, c_dim);
 
         wait_cycles_with_watchdog(4, "window_writeback_settle");
 
+        // A wrong beat count is usually an address-generator or C-dimension bug,
+        // so stop immediately before dumping thousands of misleading byte errors.
         if (int'(wb_beat_cnt_stage) != beats_expected) begin
             $display(
                 "[TB] WINDOW BEAT ERR s%0d b%0d w%0d got=%0d exp=%0d",
@@ -1283,6 +1407,9 @@ module tb_full_swin_transformer;
         input int block,
         input int window_index
     );
+        // The controller leaves irq high after completion, so wait for a fresh
+        // rising edge rather than just irq==1. Subsequent STARTs use the
+        // write-one-to-clear/done-preserve command value expected by the CRF.
         logic [31:0] start_cmd;
         bit prev_irq;
         bit saw_rise;
@@ -1328,6 +1455,10 @@ module tb_full_swin_transformer;
     endtask
 
     // Reuse one physical DUT compiled for the maximum stage footprint.
+    //
+    // The scheduler below pretends this is a stage node, but there is only one
+    // instance. That keeps compile time reasonable while still exercising the
+    // same CRF reprogramming flow the deployment driver uses.
     system_top_stage_node #(
         .DATA_WIDTH       (DATA_WIDTH),
         .ACC_WIDTH        (ACC_WIDTH),
@@ -1385,9 +1516,13 @@ module tb_full_swin_transformer;
 
         $display("[TB] tb_full_swin_transformer: full-system test start");
 
+        // Start with a clean wrapper DRAM and no sticky done/irq state.
         dut_started_once = 1'b0;
         node_clear_all_dram(0);
 
+        // VEC_DIR points at the root that contains s<stage>_b<block> folders.
+        // START_* and STOP_* are intentionally independent so regressions can
+        // bisect a single bad window without editing this file.
         if (!$value$plusargs("VEC_DIR=%s", vec_dir))
             vec_dir = VEC_DIR_DEFAULT;
         void'($value$plusargs("START_STAGE=%d", start_stage));
@@ -1403,6 +1538,9 @@ module tb_full_swin_transformer;
         $display("[TB] Deployable host-feed mode: enabled");
 
         for (stage = start_stage; stage < NUM_STAGES; stage++) begin
+            // Stage geometry is fixed by Swin-Tiny. The per-window config files
+            // should agree with these values; mismatches usually fail during
+            // packing or beat-count checks.
             h_dim       = stage_hw(stage);
             token_count = h_dim * h_dim;
             c_dim       = stage_c_dim(stage);
@@ -1411,6 +1549,8 @@ module tb_full_swin_transformer;
             block_start_idx = (stage == start_stage) ? start_block : 0;
 
             for (block = block_start_idx; block < stage_depth(stage); block++) begin
+                // One block owns a set of shared parameters and many window-local
+                // activations. The block watchdog covers the full window loop.
                 block_dir = $sformatf("%s/s%0d_b%0d", vec_dir, stage, block);
                 window_start_idx = ((stage == start_stage) && (block == block_start_idx)) ? start_window : 0;
                 start_block_watchdog(stage, block);
@@ -1434,6 +1574,8 @@ module tb_full_swin_transformer;
                 load_block_rpb(stage, block_dir, num_heads);
 
                 for (window_index = window_start_idx; window_index < stage_num_windows(stage); window_index++) begin
+                    // Each window is the same accelerator program with different
+                    // scatter indices, edge flags, and expected output.
                     window_dir = $sformatf("%s/%s", block_dir, window_subdir(window_index));
                     start_window_watchdog(stage, block, window_index);
                     load_window_vectors(window_dir);
@@ -1441,6 +1583,8 @@ module tb_full_swin_transformer;
                     reconstruct_input_window(c_dim);
                     pack_fmib_to_dram(stage, c_dim);
                     if (window_index == window_start_idx) begin
+                        // First window after a block start or resume gets the full
+                        // reset/config sequence. Later windows only need edge flags.
                         hard_reset_dut();
                         program_window_cfg(stage);
                         program_residual_cfg(stage);
@@ -1454,12 +1598,17 @@ module tb_full_swin_transformer;
                     verify_window_output(stage, stage, block, window_index, c_dim);
                     stop_window_watchdog();
                     if (is_stop_window(stage, block, window_index)) begin
+                        // Partial pass is useful for nightly sharding and manual
+                        // debug runs; reaching the requested stop window is success.
                         $display("\n*** FULL_SWIN_TRANSFORMER PARTIAL TEST PASSED through s%0d b%0d w%0d ***\n", stage, block, window_index);
                         $finish;
                     end
                 end
 
                 if (window_start_idx == 0) begin
+                    // Only do block-global checks when the block started from
+                    // window zero. A resumed block has intentionally incomplete
+                    // visit counts for earlier windows.
                     compare_global_tensor(
                         {block_dir, "/global_input.mem"},
                         "INPUT_GLOBAL",
@@ -1489,6 +1638,8 @@ module tb_full_swin_transformer;
                     commit_output_to_host(token_count, c_dim);
 
                 if ((block == stage_depth(stage) - 1) && (stage < NUM_STAGES - 1)) begin
+                    // Patch merging is not modeled here. The next stage starts from
+                    // the exported global_input.mem for that stage instead.
                     $display(
                         "[TB] Stage %0d complete. Host transition to stage %0d uses the exported patch-merge tensor for s%0d_b0/global_input.mem.",
                         stage,
@@ -1501,6 +1652,8 @@ module tb_full_swin_transformer;
         end
 
         overall_end_cycle = sim_cycle;
+        // Cycle numbers are not pass/fail criteria, but they are handy when a
+        // scheduling change unexpectedly makes the full model much slower.
         $display("");
         $display("[TB] == Cycle Summary ==");
         $display("[TB] Accelerator busy cycles : %0d", acc_cycle_total);
@@ -1517,6 +1670,8 @@ module tb_full_swin_transformer;
     end
 
     initial begin
+        // Last-resort watchdog. Scoped block/window watchdogs should usually fire
+        // first with better context.
         #(WATCHDOG_CYCLES * CLK_PERIOD);
         $display("[TB] WATCHDOG TIMEOUT");
         $fatal(1, "tb_full_swin_transformer: watchdog timeout");

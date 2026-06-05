@@ -1,17 +1,25 @@
 // =============================================================================
-// tb_system_via_top - Full-system integration testbench
+// tb_system_via_top - single-window system integration bench
 // -----------------------------------------------------------------------------
-// Exercises the complete system_top data path using real test vectors:
-//   AXI-Lite --> CRF --> controller --> DMA --> buffer_subsystem --> via_top --> writeback
-// Populates simulated DRAM from via_top_vectors/*.mem files, then verifies
-// the MWU writeback output against expected_final.mem.
+// This bench is meant to look like the board-level software flow, just without
+// the board. It drops one Swin window into a tiny DRAM model, programs the CRF
+// through AXI-Lite, lets the DMA path pull everything through via_top, and then
+// checks the MWU writeback against the Python-generated golden window.
+//
+// The comments below are intentionally practical: most of the bugs this bench
+// catches are layout/stride/order mistakes, so the notes call out the exact
+// memory ordering assumptions instead of only naming the next block of code.
 // =============================================================================
 `timescale 1ns / 1ps
 
 module tb_system_via_top;
 
     // =========================================================================
-    // Parameters
+    // Compile-time geometry and bus sizing
+    //
+    // Keep these in sync with the maximum shape that system_top is compiled for.
+    // The vector files can request a smaller C/Cmlp/head count at run time, but
+    // the backing arrays and buffer depths still need room for the largest case.
     // =========================================================================
     localparam int DATA_WIDTH      = 8;
     localparam int ACC_WIDTH       = 32;
@@ -41,7 +49,11 @@ module tb_system_via_top;
     localparam int REQUANT_BEATS_PER_ROW = (REQUANT_ROW_W + AXI_DATA_W - 1) / AXI_DATA_W;
     localparam int REQUANT_PHASE_STRIDE_BEATS = ((REQUANT_CHANNELS + SA_DIM - 1) / SA_DIM) * REQUANT_BEATS_PER_ROW;
 
-    // Memory layout - must match tb_via_top exactly
+    // Local buffer layout seen by via_top.
+    //
+    // These strides are deliberately spelled out in the bench instead of hidden
+    // in a package, because this is where we usually notice drift between the
+    // hardware address generators and the software vector dumper.
     localparam int FMIB_ROW_STRIDE = MAX_C_DIM;
     localparam int WT_ROW_STRIDE   = SA_DIM;             // PIPO tile-local row stride
     localparam int BIAS_ROW_STRIDE = RPB_ROW_STRIDE;      // 64
@@ -61,7 +73,11 @@ module tb_system_via_top;
     localparam int AB_SLOT_WORDS = AB_C_SLOT_WORDS;
     localparam int AB_DEPTH   = AB_H_SLOT_WORDS + AB_C_SLOT_WORDS;
 
-    // Buffer base addresses
+    // Buffer base addresses inside the activation and bias memories.
+    //
+    // Several phases reuse the same physical activation slots. That reuse is
+    // legal only because the controller phases are serialized, so the names here
+    // document the logical phase owner more than a unique address region.
     localparam int BIAS_Q_BASE  = 0;
     localparam int BIAS_K_BASE  = MAX_C_CHUNKS;
     localparam int BIAS_V_BASE  = 2 * MAX_C_CHUNKS;
@@ -86,9 +102,11 @@ module tb_system_via_top;
     localparam int LN_PARAM_ROW_W  = SA_DIM * (DATA_WIDTH + 16); // 384b: 16 INT8 M_gamma + 16 INT16 b_int
     localparam int SM_ROW_LEN_W    = $clog2(SM_VECTOR_DIM + 1);
 
-    // Derived AXI packing constants - used everywhere DRAM/sim_dram is
-    // touched so the TB transparently supports any AXI_DATA_W (e.g. 128
-    // for ZCU104, 64 for Zedboard).
+    // Derived AXI packing constants.
+    //
+    // Every helper below goes through these values before touching sim_dram. That
+    // keeps the same bench usable when the platform changes AXI_DATA_W; otherwise
+    // a "works on 64-bit AXI" packing mistake can hide for a long time.
     localparam int BYTES_PER_BEAT  = AXI_DATA_W / 8;                 // 8 (AXI=64) or 16 (AXI=128)
     localparam int ELEMS_PER_BEAT  = AXI_DATA_W / DATA_WIDTH;        // bytes/beat (DATA_WIDTH=8)
     localparam int BEATS_PER_ROW   = (SA_DIM * DATA_WIDTH + AXI_DATA_W - 1) / AXI_DATA_W; // 16-elem row span
@@ -147,7 +165,11 @@ module tb_system_via_top;
     localparam int W_DRAM_BIAS_RPB     = 'hC8;
     localparam int W_DRAM_GELU_LUT     = 'hCC;
 
-    // DRAM base addresses - spaced for the largest staged stage1 payloads.
+    // DRAM base addresses.
+    //
+    // The gaps are intentionally generous. They make waveform debugging easier
+    // and prevent a bad burst length from quietly overlapping a neighboring
+    // payload before the final compare has a chance to complain.
     localparam logic [31:0] DRAM_WT_Q      = 32'h0001_0000;
     localparam logic [31:0] DRAM_WT_K      = 32'h0004_0000;
     localparam logic [31:0] DRAM_WT_V      = 32'h0007_0000;
@@ -244,19 +266,28 @@ module tb_system_via_top;
     logic                    irq;
 
     // =========================================================================
-    // Simulated DRAM - populated from test vectors in initial block
-    // Sized to cover the 4 MB byte range used by the TB regardless of
-    // AXI width (DRAM_OUT lives at 0x200000 = 2 MB).
+    // Simulated DRAM.
+    //
+    // The MRU and MWU stubs below both talk to this array. Treat the index as an
+    // AXI beat number, not a byte address; all byte-to-word conversion goes
+    // through DRAM_ADDR_SHIFT so address math stays honest.
     // =========================================================================
     localparam int DRAM_BYTES = 4 * 1024 * 1024;
     localparam int DRAM_WORDS = DRAM_BYTES / BYTES_PER_BEAT;
     logic [AXI_DATA_W-1:0] sim_dram [0:DRAM_WORDS-1];
 
-    // Writeback capture
+    // Writeback bookkeeping.
+    //
+    // The final data itself lands in sim_dram at DRAM_OUT. wb_beat_cnt just tells
+    // the checker how far the MWU actually wrote.
     logic [7:0] writeback_mem [0:M_DIM*MAX_C_DIM-1];
     int         wb_beat_cnt;
 
-    // Source vector storage
+    // Raw vector-file storage before it is repacked into AXI beat order.
+    //
+    // These arrays mirror the .mem files rather than the hardware memories. The
+    // pack_* tasks are the translation layer between Python's flat dumps and the
+    // buffer subsystem's tiled layout.
     logic [31:0] cfg_words [0:63];
     logic [7:0] mem_fmib_x [0:M_TILES*MAX_C_DIM*SA_DIM-1];
     logic [7:0] mem_w_q    [0:MAX_C_DIM*MAX_C_DIM-1];
@@ -316,7 +347,12 @@ module tb_system_via_top;
     endfunction
 
     // =========================================================================
-    // MRU AXI4 read slave - burst FSM
+    // MRU AXI4 read slave.
+    //
+    // This is a deliberately small memory model: it accepts an address channel
+    // beat, then returns one data beat per cycle while the DUT keeps rready high.
+    // Good enough for throughput/layout checking, but still close enough to AXI
+    // that broken burst lengths show up in the waveform.
     // =========================================================================
     logic        mru_burst_active = 1'b0;
     logic [31:0] mru_addr         = '0;
@@ -348,7 +384,11 @@ module tb_system_via_top;
     end
 
     // =========================================================================
-    // MWU AXI4 write slave - stores writeback data back into sim_dram
+    // MWU AXI4 write slave.
+    //
+    // The write side is where the final output returns to "DRAM". We ignore
+    // wstrb because the accelerator writes complete beats for this test; if that
+    // ever changes, this is the first place to tighten the model.
     // =========================================================================
     logic        mwu_burst_active_w = 1'b0;
     logic [31:0] mwu_wr_addr        = '0;
@@ -360,17 +400,19 @@ module tb_system_via_top;
             mwu_wr_addr        <= '0;
             wb_beat_cnt        <= 0;
         end else begin
-            // Accept write response
+            // Let the DUT retire the previous response before creating another.
             if (m_axi_mwu_bvalid && m_axi_mwu_bready)
                 m_axi_mwu_bvalid <= 1'b0;
 
-            // Accept AW
+            // Latch the burst start address. The data channel advances it beat by
+            // beat so the final sim_dram layout matches a normal AXI memory.
             if (m_axi_mwu_awvalid && m_axi_mwu_awready && !mwu_burst_active_w) begin
                 mwu_burst_active_w <= 1'b1;
                 mwu_wr_addr        <= m_axi_mwu_awaddr;
             end
 
-            // Accept W beats - store into sim_dram
+            // Store each W beat immediately. The non-blocking write is why the
+            // checker waits a few cycles before reading DRAM_OUT.
             if (m_axi_mwu_wvalid && m_axi_mwu_wready) begin
                 sim_dram[(mwu_wr_addr >> DRAM_ADDR_SHIFT) & (DRAM_WORDS-1)] <= m_axi_mwu_wdata;
                 mwu_wr_addr <= mwu_wr_addr + BYTES_PER_BEAT;
@@ -452,7 +494,11 @@ module tb_system_via_top;
     );
 
     // =========================================================================
-    // AXI-Lite write task
+    // AXI-Lite write helper.
+    //
+    // The CRF programming sequence is long, so the handshake noise lives here.
+    // Both address and data channels are issued together, then the task waits for
+    // each side independently just like a simple software driver would.
     // =========================================================================
     task automatic axi_write(
         input logic [AXI_LITE_ADDR_W-1:0] addr,
@@ -502,7 +548,10 @@ module tb_system_via_top;
     endtask
 
     // =========================================================================
-    // AXI-Lite read task
+    // AXI-Lite read helper.
+    //
+    // Used mostly on timeout paths. Keeping it real AXI-Lite instead of peeking
+    // into dut internals makes the failure print match what firmware could see.
     // =========================================================================
     task automatic axi_read(
         input  logic [AXI_LITE_ADDR_W-1:0] addr,
@@ -533,12 +582,16 @@ module tb_system_via_top;
     endtask
 
     // =========================================================================
-    // DRAM packing helpers
+    // DRAM packing helpers.
+    //
+    // Most failures in this test are off-by-one tile or lane problems. The
+    // helpers below keep each source-file convention next to the corresponding
+    // AXI beat layout so a bad compare can be traced back by hand.
     // =========================================================================
 
-    // Pack a row-major byte array into sim_dram at a given base address.
-    // Each logical 16-byte (SA_DIM-byte) row is split across BEATS_PER_ROW
-    // AXI beats of ELEMS_PER_BEAT bytes each.
+    // Generic row-major byte packer. A caller gives us logical rows of SA_DIM
+    // lanes, and we spill those lanes into however many AXI beats the platform
+    // requires. Padding lanes are left at zero.
     task automatic pack_bytes_to_dram(
         input logic [31:0] base_addr,
         input int          num_bytes,
@@ -566,10 +619,10 @@ module tb_system_via_top;
         end
     endtask
 
-    // Pack FMIB data in column-major order matching buffer_subsystem MODE_COL:
-    //   for col in 0..C-1: for mt in 0..M_TILES-1: 16 bytes (SA_DIM rows)
-    // fmib_x_col.mem is stored as: for each (mt, col), SA_DIM bytes.
-    // Each 16-byte logical row spans BEATS_PER_ROW AXI beats.
+    // FMIB is the odd one: the input file is already dumped in the column-major
+    // order expected by MODE_COL. Do not "simplify" this into row-major packing;
+    // that would make the first Q GEMM consume the right bytes in the wrong
+    // channel order.
     task automatic pack_fmib_to_dram();
         int c_dim;
         int beat_idx;
@@ -597,9 +650,8 @@ module tb_system_via_top;
         $display("[TB] Packed FMIB: %0d beats at 0x%08h", beat_idx, DRAM_ACT);
     endtask
 
-    // Pack weight matrix tile-major into DRAM.
-    // Layout: for each output-column tile, K rows; each row of SA_DIM
-    // bytes spans BEATS_PER_ROW AXI beats.
+    // Weight matrices are tiled over output columns. For each SA_DIM-wide column
+    // chunk we stream all K rows, matching the preloader's tile-major view.
     task automatic pack_weight_to_dram(
         input logic [31:0] base_addr,
         input int rows, input int cols,
@@ -633,7 +685,9 @@ module tb_system_via_top;
         $display("[TB] Packed WT %-5s: %0d beats at 0x%08h", name, beat_idx, base_addr);
     endtask
 
-    // Pack int32 bias vector into DRAM. Each logical SA row spans BIAS_BEATS_PER_ROW beats.
+    // Bias values are int32, so a "row" of SA_DIM bias lanes is wider than an
+    // activation row. The loop shape mirrors pack_bytes_to_dram but uses
+    // ELEMS_PER_BIAS_BEAT.
     task automatic pack_bias_to_dram(
         input logic [31:0] base_addr,
         input int length,
@@ -697,9 +751,9 @@ module tb_system_via_top;
         $display("[TB] Packed BIAS %-5s: %0d beats at 0x%08h", name, beat_idx, base_addr);
     endtask
 
-    // Pack LN params: 384b row = 128b γ + 256b β. With AXI=128 --> 3 beats / chunk.
-    //   Beat 0 = γ (bits[127:0])
-    //   Beats 1..LN_BEATS_β = β (bits[383:128]) split into AXI_DATA_W slices.
+    // LayerNorm params are stored as one packed record per channel chunk:
+    // gamma first, then beta. The DUT expects the split that way, so copy by bit
+    // position rather than by byte array to avoid endian guessing.
     task automatic pack_ln_to_dram(
         input logic [31:0] base_addr,
         input int num_chunks,
@@ -822,7 +876,11 @@ module tb_system_via_top;
     endtask
 
     // =========================================================================
-    // DMA & preload monitors
+    // DMA and preload monitors.
+    //
+    // These counters are not part of the golden-output check. They catch the
+    // "output happened by accident" class of bugs where a phase is skipped,
+    // loaded from the wrong stream, or fires in the wrong order.
     // =========================================================================
     int xfer_start_count = 0;
     int xfer_count_fmib = 0, xfer_count_wt = 0, xfer_count_bias = 0;
@@ -864,7 +922,11 @@ module tb_system_via_top;
         end
     end
 
-    // Per-phase first SA result + first OB read to localize the X
+    // Per-phase debug taps.
+    //
+    // The first SA/NL/OB samples make X-propagation much faster to localize. They
+    // are intentionally noisy when enabled, but limited to the first few events so
+    // the main pass/fail log stays readable.
     int sa_res_dbg [0:13];
     int ob_rd_dbg [0:13];
     int nl_out_per_phase [0:13];
@@ -874,7 +936,8 @@ module tb_system_via_top;
     always @(posedge clk) begin
         automatic logic [3:0] cs = dut.u_via_top.u_controller.state;
         if (dut.u_via_top.u_processing_core.nl_out_valid) nl_out_per_phase[cs]++;
-        // First-ever NL write per phase: capture wr_base/row/col + data
+        // First NL write per phase: useful for checking the selected AB slot and
+        // proving that the phase produced a real vector before later phases use it.
         if (dut.u_via_top.u_processing_core.nl_out_valid && nl_first_dbg[cs]==0) begin
             $display("[DBG] phase=%0d FIRST NL wr: base=%0d row=%0d col=%0d data[0]=%0d data[1]=%0d data[15]=%0d",
                 cs,
@@ -896,7 +959,8 @@ module tb_system_via_top;
                 dut.u_via_top.u_processing_core.nl_out_data[1],
                 dut.u_via_top.u_processing_core.nl_out_data[15]);
         end
-        // Sample additional NL writes for phase 6 (V) to compare AB[Z] content
+        // Phase 6 is where attention output and V data meet; sample a few extra
+        // writes here because a bad Z/V reuse bug tends to show up at this point.
         if (cs == 4'd6 && dut.u_via_top.u_processing_core.nl_out_valid &&
             (nl_out_per_phase[cs] inside {1, 5, 49, 50, 100, 200, 293}))
             $display("[DBG] phase=6 NL#%0d: row=%0d col=%0d data[0]=%0d data[1]=%0d data[15]=%0d",
@@ -906,7 +970,7 @@ module tb_system_via_top;
                 dut.u_via_top.u_processing_core.nl_out_data[0],
                 dut.u_via_top.u_processing_core.nl_out_data[1],
                 dut.u_via_top.u_processing_core.nl_out_data[15]);
-        // Sample for phase 3 (V values) - source of phase 6's AB[V]
+        // Phase 3 writes the V tensor that phase 6 later consumes.
         if (cs == 4'd3 && dut.u_via_top.u_processing_core.nl_out_valid &&
             (nl_out_per_phase[cs] inside {1, 5, 50, 100, 150, 200, 293}))
             $display("[DBG] phase=3 NL#%0d: row=%0d col=%0d data[0]=%0d data[1]=%0d data[15]=%0d",
@@ -916,7 +980,8 @@ module tb_system_via_top;
                 dut.u_via_top.u_processing_core.nl_out_data[0],
                 dut.u_via_top.u_processing_core.nl_out_data[1],
                 dut.u_via_top.u_processing_core.nl_out_data[15]);
-        // Track bias writes per phase to confirm load timing
+        // Bias writes are phase-dependent. Count them here so a preload timing
+        // issue can be separated from a compute issue.
         if (dut.u_via_top.bias_wr_en) begin
             $display("[DBG] @%0t bias_wr: base=%0d row=%0d col=%0d data[0]=%0d data[15]=%0d (controller_state=%0d)",
                 $time,
@@ -927,8 +992,8 @@ module tb_system_via_top;
                 dut.u_via_top.bias_wr_data[15],
                 cs);
         end
-        // First SA feed per phase. For phase 1, dump the first six K-chunks
-        // so we can verify the full token-0 Q input/weight stream.
+        // First SA feed per phase. For Q we dump several K chunks because token 0
+        // is the easiest hand-check against the Python vector dump.
         if (cs == 4'd1 && sa_feed_dbg[cs] < 6) begin
             $display("[DBG] phase=1 SA FEED#%0d: rd_a_base=%0d row=%0d col=%0d a[0]=%0d a[1]=%0d a[15]=%0d | rd_b_base=%0d row=%0d col=%0d b[0]=%0d b[1]=%0d b[15]=%0d",
                 sa_feed_dbg[cs] + 1,
@@ -1001,7 +1066,10 @@ module tb_system_via_top;
     end
 
     // =========================================================================
-    // Phase monitor
+    // Phase monitor.
+    //
+    // This prints only on state changes. It gives a quick progress breadcrumb in
+    // long simulations without flooding every cycle.
     // =========================================================================
     string phase_names[14] = '{"IDLE","QKV_Q","QKV_K","QKV_V","S","ATTN_SM","V","PROJ",
                                "NORM1","MLP_GEMM1","MLP_ACT","MLP_GEMM2","NORM2","DONE"};
@@ -1022,7 +1090,8 @@ module tb_system_via_top;
         end
     end
 
-    // Debug: trace first MWU write beats
+    // Trace the first MWU write beats so the first failing output byte can be
+    // matched against AB read coordinates in the same log.
     int mwu_dbg_cnt = 0;
     always @(posedge clk) begin
         if (m_axi_mwu_wvalid && m_axi_mwu_wready && mwu_dbg_cnt < 4) begin
@@ -1034,7 +1103,9 @@ module tb_system_via_top;
         end
     end
 
-    // Debug: count NL writes to AB during NORM2
+    // NORM2 writes the tensor that will be handed to writeback. These taps are a
+    // last stop before the data leaves via_top, so they are handy when DRAM_OUT
+    // has a mismatch but the earlier phase counters look sane.
     int nl_norm2_writes = 0;
     int nl_dump_cnt = 0;
     logic [3:0] prev_state = 4'd0;
@@ -1094,12 +1165,16 @@ module tb_system_via_top;
 
         $display("[TB] tb_system_via_top: full-system integration test start");
 
-        // Initialize DRAM to zero
+        // Start from a known DRAM image. This avoids stale data making a missing
+        // write look correct in a short run.
         for (int i = 0; i < DRAM_WORDS; i++)
             sim_dram[i] = '0;
 
         // -----------------------------------------------------------
-        // Step 1: Load vector files
+        // Load vector files.
+        //
+        // Window-local files live under vec_dir. Shared weights/biases may live
+        // one directory up, so probe w_q.mem before deciding which root to use.
         // -----------------------------------------------------------
         if (!$value$plusargs("VEC_DIR=%s", vec_dir))
             vec_dir = VEC_DIR_DEFAULT;
@@ -1145,7 +1220,10 @@ module tb_system_via_top;
         $readmemh({vec_dir, "/expected_final.mem"}, mem_expect);
 
         // -----------------------------------------------------------
-        // Step 2: Pack vectors into simulated DRAM
+        // Pack vectors into simulated DRAM.
+        //
+        // After this point the DUT should be able to run using only AXI reads,
+        // exactly as it would when software has already staged the payloads.
         // -----------------------------------------------------------
         $display("[TB] Packing vectors into simulated DRAM...");
         pack_fmib_to_dram();
@@ -1172,7 +1250,8 @@ module tb_system_via_top;
         $display("[TB] DRAM population complete");
 
         // -----------------------------------------------------------
-        // Step 3: Reset
+        // Reset after DRAM load. The memory model is outside reset, but the DUT
+        // state machines and CRF start from a clean state.
         // -----------------------------------------------------------
         rst_n = 1'b0;
         repeat (8) @(posedge clk);
@@ -1181,7 +1260,8 @@ module tb_system_via_top;
         $display("[TB] Reset released");
 
         // -----------------------------------------------------------
-        // Step 4: Program CRF via AXI-Lite
+        // Program the CRF through AXI-Lite. Keep the write order close to the
+        // software driver so register-order bugs reproduce here.
         // -----------------------------------------------------------
         axi_write(AXI_LITE_ADDR_W'(W_M_DIM),       cfg_words[2]);
         axi_write(AXI_LITE_ADDR_W'(W_C_DIM),       cfg_words[3]);
@@ -1210,16 +1290,16 @@ module tb_system_via_top;
         axi_write(AXI_LITE_ADDR_W'(W_SOFTMAX_SCALE_M),    cfg_words[39]);
         axi_write(AXI_LITE_ADDR_W'(W_SOFTMAX_SCALE_SHIFT),cfg_words[40]);
         axi_write(AXI_LITE_ADDR_W'(W_NEW_BLOCK),          32'd1);
-        // Enable IRQ
+        // Enable IRQ before START; the next write below raises START as well.
         axi_write(AXI_LITE_ADDR_W'(W_CTRL), 32'h0000_0008);
 
-        // DRAM bases
+        // Common DRAM bases used by several phases.
         axi_write(AXI_LITE_ADDR_W'(W_DRAM_REQUANT), DRAM_REQUANT);
         axi_write(AXI_LITE_ADDR_W'(W_DRAM_GELU_LUT), DRAM_GELU_LUT);
         axi_write(AXI_LITE_ADDR_W'(W_DRAM_ACT),  DRAM_ACT);
         axi_write(AXI_LITE_ADDR_W'(W_DRAM_OUT),  DRAM_OUT);
 
-        // Per-phase DRAM bases
+        // Per-phase DRAM bases for weights, biases, RPB, and LN payloads.
         axi_write(AXI_LITE_ADDR_W'(W_DRAM_WT_Q),    DRAM_WT_Q);
         axi_write(AXI_LITE_ADDR_W'(W_DRAM_WT_K),    DRAM_WT_K);
         axi_write(AXI_LITE_ADDR_W'(W_DRAM_WT_V),    DRAM_WT_V);
@@ -1238,14 +1318,15 @@ module tb_system_via_top;
         $display("[TB] CRF programmed");
 
         // -----------------------------------------------------------
-        // Step 5: Send START
+        // Send START. From here on the controller owns the phase sequence.
         // -----------------------------------------------------------
         $display("[TB] Sending START");
         axi_write(AXI_LITE_ADDR_W'(W_CTRL), 32'h0000_0009); // START=1, IRQ_EN=1
         monitor_enable = 1'b1;
 
         // -----------------------------------------------------------
-        // Step 6: Wait for IRQ or timeout
+        // Wait for IRQ or timeout. On timeout, read STATUS through AXI-Lite and
+        // also print the internal state as a debug shortcut.
         // -----------------------------------------------------------
         timeout_cnt = 0;
         while (!irq && timeout_cnt < TIMEOUT_CYCLES) begin
@@ -1265,7 +1346,8 @@ module tb_system_via_top;
         end
 
         // -----------------------------------------------------------
-        // Step 7: DMA transfer summary
+        // DMA transfer summary. These minimums are a cheap sanity check that the
+        // controller actually visited the expected preload/writeback paths.
         // -----------------------------------------------------------
         $display("");
         $display("[TB] == DMA Transfer Summary ==");
@@ -1282,7 +1364,7 @@ module tb_system_via_top;
         $display("[TB]   BIAS wr_en       : %0d", bias_wr_en_count);
         $display("[TB]   LN   wr_en       : %0d", ln_wr_en_count);
 
-        // Validate minimum transfer counts
+        // Validate minimum transfer counts before looking at the output bytes.
         if (xfer_count_fmib < 1) begin errors++; $display("[TB] ERR: FMIB < 1"); end
         if (xfer_count_wt   < 6) begin errors++; $display("[TB] ERR: WT < 6"); end
         if (xfer_count_bias < 5) begin errors++; $display("[TB] ERR: BIAS < 5"); end
@@ -1292,7 +1374,10 @@ module tb_system_via_top;
         if (first_xfer_type != 3'b110) begin errors++; $display("[TB] ERR: GELU prefetch did not occur before FMIB"); end
 
         // -----------------------------------------------------------
-        // Step 8: Verify writeback against expected_final.mem
+        // Verify writeback against expected_final.mem.
+        //
+        // The checker walks the beats the MWU actually wrote and compares only
+        // the live M*C window. Padding lanes are ignored.
         // -----------------------------------------------------------
         $display("");
         $display("[TB] == Writeback Verification ==");
@@ -1337,7 +1422,8 @@ module tb_system_via_top;
             nl_out_per_phase[10], nl_out_per_phase[11], nl_out_per_phase[12]);
 
         // -----------------------------------------------------------
-        // Step 9: Final result
+        // Final result. Fatal on failure so batch regressions stop at the first
+        // broken window and keep the useful log nearby.
         // -----------------------------------------------------------
         if (errors == 0)
             $display("\n*** SYSTEM_VIA_TOP TEST PASSED ***\n");
@@ -1350,7 +1436,8 @@ module tb_system_via_top;
     end
 
     // =========================================================================
-    // Watchdog
+    // Coarse watchdog. The scoped waits above give better context, but this keeps
+    // a wedged simulation from running forever if the main thread stalls early.
     // =========================================================================
     initial begin
         #(TIMEOUT_CYCLES * CLK_PERIOD * 2);
