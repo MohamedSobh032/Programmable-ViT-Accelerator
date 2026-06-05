@@ -1,17 +1,15 @@
 // =============================================================================
 // Module  : axilite_regs
 // =============================================================================
-// Thin AXI4-Lite protocol bridge for ViA² accelerator.
+// Thin AXI4-Lite protocol bridge for accelerator
 //
-// Handles the AXI4-Lite slave handshake and forwards configuration writes to
-// the control_register_file. Only CTRL (word 0) and STATUS (word 1) have
-// special behaviour managed locally (start pulse, soft reset, sticky error
-// bits, level-sensitive IRQ).
+// Handles the AXI4-Lite slave handshake and forwards configuration writes to the config_register_file
+// Only CTRL (word 0) and STATUS (word 1) have behaviour managed locally
+// (start pulse, soft reset, sticky error bits, level-sensitive IRQ)
 //
 // All other writes are forwarded as:
 //     cfg_wr_en = 1, cfg_wr_addr = word_index, cfg_wr_data = wdata
-// The control_register_file stores the values and provides a combinational
-// read port for PS readback.
+// The config_register_file stores the values and provides a combinational read port for PS readback
 //
 // Register Map (32-bit, byte-addressed) 
 //
@@ -23,12 +21,7 @@
 //                                     [3]=IRQ_EN     (R/W, gates irq output)
 //     1   0x04    STATUS      Local - [0]=BUSY, [1]=DONE_LATCH,
 //                                     [17:16]=MRU RRESP, [19:18]=MWU BRESP
-//   2-22  0x08+   Config      Forwarded --> control_register_file
-//
-// AXI-Lite Protocol 
-//
-//   Standard Xilinx-compatible AXI4-Lite slave. Supports 32-bit R/W.
-//   AWREADY / WREADY deassert after capture, reassert after B handshake.
+//   2-22  0x08+   Config      Forwarded --> config_register_file
 //
 // =============================================================================
 
@@ -88,9 +81,7 @@ module axilite_regs #(
     output logic                        irq
 );
 
-    // =========================================================================
     // Write handshake - capture AW and W independently
-    // =========================================================================
     logic                       aw_captured, w_captured;
     logic [ADDR_WIDTH-1:0]      aw_addr_r;
     logic [DATA_WIDTH-1:0]      w_data_r;
@@ -135,13 +126,11 @@ module axilite_regs #(
         end
     end
 
-    // =========================================================================
     // Write dispatch
-    // =========================================================================
     logic [ADDR_WIDTH-1:0] wr_word;
     assign wr_word = aw_addr_r >> 2;                      // word-aligned index
 
-    // ---- CTRL register (word 0) - self-clearing pulses ----------------------
+    // CTRL register (word 0) - self-clearing pulses
     logic start_raw;
     logic err_clear;
     logic irq_en;
@@ -169,14 +158,12 @@ module axilite_regs #(
 
     assign start_pulse = start_raw;
 
-    // ---- Forward config writes to register file (words 2+) ------------------
+    // Forward config writes to register file (words 2+)
     assign cfg_wr_en   = do_write && (wr_word != '0) && (wr_word != ADDR_WIDTH'(1));
     assign cfg_wr_addr = wr_word;
     assign cfg_wr_data = w_data_r;
 
-    // =========================================================================
     // STATUS / error / IRQ
-    // =========================================================================
     logic        done_latch;
     logic [3:0]  err_latch;      // {MWU BRESP[1:0], MRU RRESP[1:0]}
 
@@ -185,7 +172,7 @@ module axilite_regs #(
             done_latch <= 1'b0;
             err_latch  <= 4'b0;
         end else begin
-            // DONE latch - set-dominant; cleared by ERR_CLEAR
+            // DONE latch
             if (err_clear)     done_latch <= 1'b0;
             if (done)          done_latch <= 1'b1;
 
@@ -203,9 +190,7 @@ module axilite_regs #(
 
     assign irq = irq_en & done_latch;
 
-    // =========================================================================
     // Read handshake
-    // =========================================================================
     logic                       ar_captured;
     logic [ADDR_WIDTH-1:0]      ar_addr_r;
 

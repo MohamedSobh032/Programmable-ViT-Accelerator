@@ -2,7 +2,7 @@
 // Testbench : tb_axilite_crf
 // =============================================================================
 // Verifies that AXI-Lite writes through axilite_regs arrive correctly in the
-// control_register_file, and that AXI-Lite reads return the stored values.
+// config_register_file, and that AXI-Lite reads return the stored values.
 //
 // Test sequence:
 //   1. Write every config register via AXI-Lite
@@ -96,7 +96,7 @@ module tb_axilite_crf;
     logic                       rvalid;
     logic                       rready;
 
-    // axilite_regs <--> control_register_file
+    // axilite_regs <--> config_register_file
     logic                       cfg_wr_en;
     logic [ADDR_WIDTH-1:0]      cfg_wr_addr;
     logic [DATA_WIDTH-1:0]      cfg_wr_data;
@@ -213,7 +213,7 @@ module tb_axilite_crf;
         .irq            (irq)
     );
 
-    control_register_file #(
+    config_register_file #(
         .DIM_WIDTH  (DIM_WIDTH),
         .CFG_ADDR_W (ADDR_WIDTH),
         .CFG_DATA_W (DATA_WIDTH)

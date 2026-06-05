@@ -1,9 +1,7 @@
 // =============================================================================
 // dram_address_handler
 // =============================================================================
-// Combinational DRAM address and beat-count generator.  For each DMA transfer
-// type the controller_dma_sequencer requests, this module drives the correct
-// (xfer_addr, xfer_len) pair into mem_controller.
+// Combinational DRAM address and beat-count generator
 //
 // Address computation per xfer_type:
 //   000 (FMIB / activations):  cfg_dram_act, len = M × C / ELEMS_PER_BEAT
@@ -17,9 +15,6 @@
 //   100 (AB write-back):       cfg_dram_out, len = M × C_out / ELEMS_PER_BEAT
 //   101 (requant params):      cfg_dram_requant + requant_row_base offset
 //   110 (GELU LUT):            cfg_dram_gelu_lut, len = LUT_SIZE / ELEMS_PER_BEAT
-//
-// Beat-count portability:
-//   Length formulas divide by ELEMS_PER_BEAT = AXI_DATA_W / DATA_WIDTH.
 //
 // Upstream: controller_dma_sequencer (drives xfer_type, mem_wt_tile_col, etc.)
 // Downstream: mem_controller (receives xfer_addr, xfer_len)
@@ -35,11 +30,6 @@ module dram_address_handler #(
     parameter SM_VECTOR_DIM = 49,
     parameter AXI_DATA_W = 128,
     parameter int REQUANT_CHANNELS = 384,
-    // Number of INT8 elements packed in one AXI beat. For (AXI=128,DATA=8) --> 16,
-    // which happens to equal SA_DIM=16 on the ZCU104 build. On smaller PS-PL
-    // ports (e.g. Zedboard's 64-bit S_AXI_HP) it is 8 and a single SA_DIM-wide
-    // logical row spans BEATS_PER_ROW > 1 beats. Length formulas below MUST
-    // divide by ELEMS_PER_BEAT, NOT by SA_DIM.
     parameter int ELEMS_PER_BEAT = AXI_DATA_W / DATA_WIDTH,
     parameter int BIAS_BEATS_PER_ROW = (SA_DIM * BIAS_WIDTH + AXI_DATA_W - 1) / AXI_DATA_W,
     // Beats required to deliver one SA_DIM-wide logical row.
@@ -51,12 +41,12 @@ module dram_address_handler #(
     input logic                               rst_n,
     input logic                               soft_reset,
 
-    // ==== Memory controller interface (controller-driven DMA) ====
+    // Memory controller interface (controller-driven DMA)
     input logic  [2:0]                        xfer_type,
     output logic [AXI_ADDR_W-1:0]             xfer_addr,
     output logic [BUF_ADDR_W-1:0]             xfer_len,
 
-    // ==== Configuration registers (supplied by system_top CRF) ====
+    // Configuration registers (supplied by system_top CRF)
     input  logic [DIM_WIDTH-1:0]              cfg_M,
     input  logic [DIM_WIDTH-1:0]              cfg_C,
     input  logic [DIM_WIDTH-1:0]              cfg_C_mlp,
@@ -67,7 +57,7 @@ module dram_address_handler #(
     input  logic [AXI_ADDR_W-1:0]             cfg_dram_requant,
     input  logic [AXI_ADDR_W-1:0]             cfg_dram_gelu_lut,
     
-    // ==== Per-phase DRAM bases (supplied by system_top CRF, words 25..37) ====
+    // Per-phase DRAM bases (supplied by system_top CRF, words 25..37)
     input  logic [AXI_ADDR_W-1:0]             cfg_dram_wt_q,
     input  logic [AXI_ADDR_W-1:0]             cfg_dram_wt_k,
     input  logic [AXI_ADDR_W-1:0]             cfg_dram_wt_v,
@@ -84,7 +74,7 @@ module dram_address_handler #(
     input  logic [AXI_ADDR_W-1:0]             cfg_dram_ln_norm1,
     input  logic [AXI_ADDR_W-1:0]             cfg_dram_ln_norm2,
 
-    // ---- MEM-FSM phase tracking (routed from controller_core) ----
+    // MEM-FSM phase tracking (routed from controller_core)
     input logic [3:0]                         mem_target_phase,
     input logic [DIM_WIDTH-1:0]               mem_wt_tile_col,
     input logic [DIM_WIDTH-1:0]               mem_requant_row_base,
@@ -95,12 +85,7 @@ module dram_address_handler #(
     // via_xfer_len_wide holds the 32-bit beat count; xfer_len truncates to BUF_ADDR_W.
     //
     // Length formula:  beats = total_elements / ELEMS_PER_BEAT
-    // where ELEMS_PER_BEAT = AXI_DATA_W / DATA_WIDTH (16 on ZCU104, 8 on Zedboard).
-    //
-    // The previous version of this module hard-coded `/ SA_DIM`, which is
-    // numerically equal to `/ ELEMS_PER_BEAT` only when SA_DIM*DATA_WIDTH ==
-    // AXI_DATA_W (true for the ZCU104 build, false for the 64-bit Zedboard
-    // port). The corrected expression is portable across AXI widths.
+    // where ELEMS_PER_BEAT = AXI_DATA_W / DATA_WIDTH
     logic [31:0]                      via_xfer_len_wide;
     logic [31:0]                      wt_tile_byte_offset;
     logic [31:0]                      wt_c_tile_byte_offset;
@@ -237,7 +222,7 @@ module dram_address_handler #(
         end
     end
 
-    // Phase encoding - must match controller_core localparams exactly.
+    // Phase encoding - must match controller_core localparams exactly
     localparam logic [3:0] VT_P_IDLE       = 4'd0;
     localparam logic [3:0] VT_P_QKV_Q      = 4'd1;
     localparam logic [3:0] VT_P_QKV_K      = 4'd2;
@@ -280,11 +265,11 @@ module dram_address_handler #(
 
     // ------------------------------- DMA address / length selector -------------------------------
     // Drives xfer_addr and via_xfer_len_wide based on xfer_type and mem_target_phase.
-    // These are valid whenever the MEM-FSM is in an *_ISSUE state (xfer_start is high).
+    // These are valid whenever the MEM-FSM is in an *_ISSUE state (xfer_start is high)
     //
     // Each xfer_type case uses a single case(mem_target_phase) block that sets
     // both xfer_addr and via_xfer_len_wide together so omissions are immediately
-    // visible during review.
+    // visible during review
     //
     // xfer_type encoding (matches controller_core):
     //   3'b000  FMIB     - activation window,       triggered on VT_P_FMIB_LOAD
@@ -302,19 +287,19 @@ module dram_address_handler #(
         case (xfer_type_q)
 
             // ---- FMIB: load input activation window from DRAM ---------------------------
-            // Layout: M rows padded to SA_DIM boundary, C columns.
-            // mem_target_phase = VT_P_FMIB_LOAD (phase-independent address).
+            // Layout: M rows padded to SA_DIM boundary, C columns
+            // mem_target_phase = VT_P_FMIB_LOAD (phase-independent address)
             //
             // Total INT8 elements = ceil(M / SA_DIM) * SA_DIM * C.
-            // Beats               = total_elements / ELEMS_PER_BEAT.
+            // Beats               = total_elements / ELEMS_PER_BEAT
             3'b000: begin
                 xfer_addr         = cfg_dram_act;
                 via_xfer_len_wide = fmib_len_beats;
             end
 
             // ---- WT: load weight matrix for the upcoming SA phase ------------------------
-            // Tile-major layout: for each output-column tile, K rows of one
-            // SA_DIM-wide beat. Each WT transfer fetches one tile into a PIPO slot.
+            // Tile-major layout: for each output-column tile, K rows of one SA_DIM-wide beat
+            // Each WT transfer fetches one tile into a PIPO slot
             3'b001: begin
                 case (mem_target_phase_q)
                     VT_P_QKV_Q: begin
@@ -393,11 +378,9 @@ module dram_address_handler #(
             end
 
             // ---- LN: load LayerNorm gamma+beta params -----------------------------------
-            // C2 layout: per chunk we deliver
-            //   γ chunk = SA_DIM × INT8  = SA_DIM*8  bits  --> ceil(.../AXI_DATA_W) beats
-            //   β chunk = SA_DIM × INT16 = SA_DIM*16 bits  --> ceil(.../AXI_DATA_W) beats
-            // Per-chunk beats = γ_beats + β_beats; total = num_chunks × per-chunk.
-            // For AXI=128: 1 + 2 = 3 beats / chunk. For AXI=64: 2 + 4 = 6.
+            //   gamma chunk = SA_DIM * INT8  = SA_DIM*8  bits  --> ceil(.../AXI_DATA_W) beats
+            //   beta chunk = SA_DIM * INT16 = SA_DIM*16 bits  --> ceil(.../AXI_DATA_W) beats
+            // Per-chunk beats = gamma_beats + beta_beats; total = num_chunks * per-chunk.
             3'b011: begin
                 case (mem_target_phase_q)
                     VT_P_NORM1: begin

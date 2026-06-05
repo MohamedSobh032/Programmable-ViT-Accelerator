@@ -1,7 +1,7 @@
 // =============================================================================
 // interface_top
 // -----------------------------------------------------------------------------
-// Interface subsystem for the ViA² accelerator.
+// Interface subsystem for the accelerator.
 //
 // Bundles the four PS-facing interface units:
 //   axilite_regs        – AXI4-Lite slave / register bridge
@@ -9,10 +9,9 @@
 //   buffer_subsystem    – DMA staging buffers that feed / drain via_top BRAMs
 //   dram_address_handler – Address / length computation for each DMA phase
 //
-// system_top instantiates this module alongside control_register_file and
-// via_top.  All CRF config values required by the address handler and buffer
-// subsystem are passed in as input ports; preload write-enables and AB
-// read-back are passed out to via_top.
+// system_top instantiates this module alongside config_register_file and via_top
+// All CRF config values required by the address handler and buffer subsystem are passed in as input ports
+// Preload write-enables and AB read-back are passed out to via_top
 // =============================================================================
 
 module interface_top #(
@@ -115,7 +114,7 @@ module interface_top #(
     //  Level-sensitive interrupt 
     output logic                          irq,
 
-    //  CRF bridge (axilite_regs <--> control_register_file in system_top) 
+    //  CRF bridge (axilite_regs <--> config_register_file in system_top) 
     output logic                          cfg_wr_en,
     output logic [AXI_LITE_ADDR_W-1:0]    cfg_wr_addr,
     output logic [AXI_LITE_DATA_W-1:0]    cfg_wr_data,
@@ -163,11 +162,11 @@ module interface_top #(
     input  logic                          via_xfer_requant_wr_slot,
     input  logic [DIM_WIDTH-1:0]          via_active_head_id,
 
-    //  DMA status --> via_top 
+    //  DMA status to via_top 
     output logic                          xfer_done,
     output logic                          xfer_busy,
 
-    //  BRAM preload --> via_top 
+    //  BRAM preload to via_top 
     output logic                                  fmib_wr_en,
     output logic [FMIB_ADDR_W-1:0]                fmib_wr_row_addr,
     output logic [FMIB_ADDR_W-1:0]                fmib_wr_col_addr,
@@ -269,9 +268,10 @@ module interface_top #(
     assign xfer_start = via_xfer_start;
     assign xfer_type  = via_xfer_type;
 
-    //  Aggregate busy 
+    // Aggregate busy 
     assign agg_busy = acc_busy | xfer_busy;
 
+    // AXI4-Lite instantiation
     axilite_regs #(
         .ADDR_WIDTH (AXI_LITE_ADDR_W),
         .DATA_WIDTH (AXI_LITE_DATA_W)
@@ -310,9 +310,7 @@ module interface_top #(
         .irq            (irq)
     );
 
-    // =========================================================================
-    //  mem_controller 
-    // =========================================================================
+    //  Memory controller instantiation
     mem_controller #(
         .AXI_DATA_W    (AXI_DATA_W),
         .AXI_ADDR_W    (AXI_ADDR_W),
@@ -331,7 +329,7 @@ module interface_top #(
         .xfer_busy  (xfer_busy),
         .xfer_err   (dma_err),
 
-        // MRU AXI4
+        // MRU
         .mru_m_axi_araddr   (m_axi_mru_araddr),
         .mru_m_axi_arlen    (m_axi_mru_arlen),
         .mru_m_axi_arsize   (m_axi_mru_arsize),
@@ -344,7 +342,7 @@ module interface_top #(
         .mru_m_axi_rlast    (m_axi_mru_rlast),
         .mru_m_axi_rready   (m_axi_mru_rready),
 
-        // MWU AXI4
+        // MWU
         .mwu_m_axi_awaddr   (m_axi_mwu_awaddr),
         .mwu_m_axi_awlen    (m_axi_mwu_awlen),
         .mwu_m_axi_awsize   (m_axi_mwu_awsize),
@@ -360,15 +358,15 @@ module interface_top #(
         .mwu_m_axi_bvalid   (m_axi_mwu_bvalid),
         .mwu_m_axi_bready   (m_axi_mwu_bready),
 
-        // --> buffer_subsystem (DMA write fanout)
-    .buf_act_a_wr_en   (buf_act_a_wr_en_raw),
-    .buf_act_a_wr_data (buf_act_a_wr_data_raw),
-    .buf_wt_a_wr_en    (buf_wt_a_wr_en_raw),
-    .buf_wt_a_wr_data  (buf_wt_a_wr_data_raw),
-    .buf_bias_a_wr_en  (buf_bias_a_wr_en_raw),
-    .buf_bias_a_wr_data(buf_bias_a_wr_data_raw),
+        // To buffer_subsystem (DMA write fanout)
+        .buf_act_a_wr_en   (buf_act_a_wr_en_raw),
+        .buf_act_a_wr_data (buf_act_a_wr_data_raw),
+        .buf_wt_a_wr_en    (buf_wt_a_wr_en_raw),
+        .buf_wt_a_wr_data  (buf_wt_a_wr_data_raw),
+        .buf_bias_a_wr_en  (buf_bias_a_wr_en_raw),
+        .buf_bias_a_wr_data(buf_bias_a_wr_data_raw),
 
-        // buffer_subsystem (MWU read-back path)
+        // From buffer_subsystem (MWU read-back path)
         .mwu_beat_idx      (mwu_beat_idx),
         .mwu_rd_advance    (mwu_rd_advance),
         .mwu_rd_rewind     (mwu_rd_rewind),
@@ -379,9 +377,7 @@ module interface_top #(
         .unpack_type  (unpack_type)
     );
 
-    // =========================================================================
-    //  buffer_subsystem 
-    // =========================================================================
+    //  Buffer subsystem instantiation
     buffer_subsystem #(
         .SA_DIM          (SA_DIM),
         .DATA_WIDTH      (DATA_WIDTH),
@@ -468,9 +464,7 @@ module interface_top #(
         .pack_busy   ()
     );
 
-    // =========================================================================
-    //  dram_address_handler 
-    // =========================================================================
+    //  DRAM address handler instantiation
     dram_address_handler #(
         .AXI_ADDR_W       (AXI_ADDR_W),
         .BUF_ADDR_W       (BUF_ADDR_W),

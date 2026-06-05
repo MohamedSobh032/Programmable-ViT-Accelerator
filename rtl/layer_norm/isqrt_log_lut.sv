@@ -2,13 +2,10 @@
 // isqrt_log_lut
 // =============================================================================
 // 560-entry log-indexed LUT that returns a fixed-point approximation of
-// 1/sqrt(var) for integer variance values encountered during I-BERT LayerNorm.
-//
-// Bit-exact partner to software_verifications/layernorm/ln_golden_gen.py
-//   isqrt_log_lut_op() / build_isqrt_log_lut().
+// 1/sqrt(var) for integer variance values encountered during LayerNorm.
 //
 // Address layout:
-//   addr = E × 16 + M
+//   addr = E * 16 + M
 //   where:
 //     E = floor(log2(var_in)) clamped to [0, LUT_MAX_EXP=34]
 //         (found by scanning for the highest set bit - CLZ-style priority enc)
@@ -19,16 +16,6 @@
 //   Cycle 0: CLZ / exponent + variable register (e_clamped_q, var_q, zero_q)
 //   Cycle 0 (comb after ff): mantissa extraction, addr formation, ROM lookup
 //   Result data is combinational off the registered e_clamped_q.
-//
-// Special case:
-//   var_in == 0 --> data = 16'hFFFF (maximum value, avoids divide-by-zero;
-//   this can only happen if all input activations are identical).
-//
-// ROM loading:
-//   Under synthesis: bare filename `isqrt_log_rom.mem` (relative to Vivado
-//   project root where $readmemh searches).
-//   Under simulation: probes "isqrt_log_rom.mem" first (for testbenches run
-//   from rtl/layer_norm/), falling back to "rtl/layer_norm/isqrt_log_rom.mem".
 //
 // Upstream: layer_norm.sv (MATH_PIPE FSM stage, provides 40-bit variance)
 // Downstream: layer_norm.sv STREAM_OUT (multiplied by γ to form isqrt factor)
@@ -92,7 +79,7 @@ module isqrt_log_lut #(
     end
 
     // Mantissa extraction: (var_in >> max(0, e − LUT_MANT_B)) & 0xF.
-    // Shift removes sub-significant bits; masking keeps only the 4 mantissa bits.
+    // Shift removes sub-significant bits, masking keeps only the 4 mantissa bits
     logic [5:0] shift_amt;
     assign shift_amt = (e_clamped_q > 6'(LUT_MANT_B)) ? (e_clamped_q - 6'(LUT_MANT_B))
                                                       : 6'd0;
@@ -102,8 +89,8 @@ module isqrt_log_lut #(
     logic [LUT_MANT_B-1:0] mant;
     assign mant = mant_full[LUT_MANT_B-1:0];
 
-    // addr = E * 16 + M.  Since 1 << LUT_MANT_B == 16, this is a simple
-    // concatenation {e_clamped_q[4:0], mant[3:0]} - no multiplier required.
+    // addr = E * 16 + M.  Since 1 << LUT_MANT_B == 16
+    // simple concatenation {e_clamped_q[4:0], mant[3:0]}
     logic [$clog2(LUT_SIZE)-1:0] addr;
     assign addr = {e_clamped_q, mant};
 

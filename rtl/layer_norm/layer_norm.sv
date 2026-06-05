@@ -1,37 +1,33 @@
 // =============================================================================
 // layer_norm
 // =============================================================================
-// Integer-only LayerNorm INT8 quantized activations.
-// Bit-exact partner to software_verifications/layernorm/ln_golden_gen.py
-//   layer_norm_op_c2().
+// Integer-only LayerNorm INT8 quantized activations
 //
 // Algorithm:
-//   1. Accumulate centered sums:  Σq  = Σ(x_i − z_x),  Σq² = Σ(x_i − z_x)²
-//   2. Integer variance (I-BERT):  var = C·Σq² − (Σq)²
-//      (avoids floating-point mean; C = total number of elements = num_chunks×CHUNK_SIZE)
+//   1. Accumulate centered sums:  sum(q) = sum(x_i − z_x),  sum(q^2) = sum((x_i − z_x)^2)
+//   2. Integer variance:  var = C·sum(q^2) − (sum(q))^2
 //   3. isqrt lookup:  isqrt_val = LUT(var)  [16-bit Q0.16 approximation]
 //   4. Per-element output:
-//        y_i = sat8( (M_gamma × (x_i − z_x) × isqrt_val >> n_gamma) + b_int + z_y )
+//        y_i = sat8( (M_gamma * (x_i − z_x) * isqrt_val >> n_gamma) + b_int + z_y )
 //
 // I/O streaming:
-//   Input and output both use CHUNK_SIZE-wide beats (one SA_DIM-wide element
-//   per cycle).  The module must buffer the entire input row to re-stream it
-//   after computing the variance.  The row FIFO (max_chunks × CHUNK_SIZE INT8)
-//   stores the centered input while the variance is being computed.
+//   Input and output both use CHUNK_SIZE-wide beats (one SA_DIM-wide element per cycle)
+//   The module must buffer the entire input row to re-stream it after computing the variance
+//   The row FIFO (max_chunks * CHUNK_SIZE INT8) stores the centered input while the variance is being computed
 //
 // FSM:
-//   IDLE --> LOAD_ACC: consume input chunks, accumulate Σq / Σq², write row FIFO
+//   IDLE --> LOAD_ACC: consume input chunks, accumulate sum(q) / sum(q^2), write row FIFO
 //   LOAD_ACC --> LOAD_ACC_FLUSH: last chunk entered; one-cycle gap
-//   LOAD_ACC_FLUSH --> MATH_PIPE: compute C·Σq² and (Σq)²
-//   MATH_PIPE (2 cycles): cycle 0 computes C·Σq² and (Σq)²;
+//   LOAD_ACC_FLUSH --> MATH_PIPE: compute C·sum(q^2) and (sum(q))^2
+//   MATH_PIPE (2 cycles): cycle 0 computes C·sum(q^2) and (sum(q))^2;
 //                          cycle 1 forms var, issues LUT lookup
-//   MATH_PIPE --> STREAM_OUT: emit scaled INT8 per chunk using row FIFO + γ/β
+//   MATH_PIPE --> STREAM_OUT: emit scaled INT8 per chunk using row FIFO + gamma/beta
 //   STREAM_OUT --> IDLE: last chunk emitted; ready for the next row
 //
 // Parameters:
 //   cfg_z_x:   input  zero-point (applied before accumulation as centered offset)
 //   cfg_z_y:   output zero-point (added to final y_i before saturation)
-//   cfg_n_gamma: global right-shift for the (M_gamma × norm × isqrt) product
+//   cfg_n_gamma: global right-shift for the (M_gamma * norm * isqrt) product
 //
 // Upstream: non_linear_block (fmib_data for LN input X; cfg_* from controller)
 // Downstream: non_linear_block (valid_out / data_out written back to AB)
@@ -46,22 +42,22 @@ module layer_norm #(
     input  logic                            clk,
     input  logic                            rst_n,
 
-    // --- Normalization configuration (latch on first chunk) ---
+    // Normalization configuration (latch on first chunk)
     input  logic [CHUNK_CNT_W-1:0]          num_chunks,   // C / CHUNK_SIZE
     input  logic signed [7:0]               cfg_z_x,      // input  zero-point
     input  logic signed [7:0]               cfg_z_y,      // output zero-point
     input  logic        [4:0]               cfg_n_gamma,  // global γ shift
 
-    // --- Streaming input ---
+    // Streaming input
     input  logic                            chunk_valid,
     output logic                            ready,
     input  logic signed [DATA_W-1:0]        chunk_in [CHUNK_SIZE],
 
-    // --- Output interface ---
+    // Output interface
     output logic                            valid_out,
     output logic signed [DATA_W-1:0]        data_out [CHUNK_SIZE],
 
-    // --- Gamma/Beta parameter buffer interface ---
+    // Gamma/Beta parameter buffer interface
     output logic [CHUNK_CNT_W-1:0]          param_rd_addr,
     input  logic signed [DATA_W-1:0]        param_gamma [CHUNK_SIZE],  // M_gamma INT8
     input  logic signed [15:0]              param_beta  [CHUNK_SIZE]   // b_int   INT16
@@ -75,9 +71,7 @@ module layer_norm #(
             $error("layer_norm requires power-of-two CHUNK_SIZE for shift and reduction tree sizing");
     end
 
-    // ====================================================================
     // FSM
-    // ====================================================================
     typedef enum logic [2:0] {
         IDLE           = 3'b000,
         LOAD_ACC       = 3'b001,
@@ -88,18 +82,14 @@ module layer_norm #(
 
     state_t current_state, next_state;
 
-    // ====================================================================
     // Latched configuration
-    // ====================================================================
     logic [CHUNK_CNT_W-1:0]      max_chunks_reg;
     logic signed [7:0]           z_x_reg;
     logic signed [7:0]           z_y_reg;
     logic        [4:0]           n_gamma_reg;
-    logic signed [12:0]          c_reg;          // C = num_chunks * CHUNK_SIZE (≤ 1536)
+    logic signed [12:0]          c_reg;          // C = num_chunks * CHUNK_SIZE
 
-    // ====================================================================
     // Row FIFO: stores raw INT8 input (un-centered)
-    // ====================================================================
     logic [CHUNK_SIZE*DATA_W-1:0] row_fifo [MAX_CHUNKS];
     logic [CHUNK_CNT_W-1:0]       wr_ptr;
     logic [CHUNK_CNT_W-1:0]       rd_ptr;
@@ -108,7 +98,7 @@ module layer_norm #(
     logic [CHUNK_SIZE*DATA_W-1:0] row_fifo_wr_data;
 
     logic signed [DATA_W-1:0] fifo_elem_raw [CHUNK_SIZE];
-    logic signed [9:0]        qc           [CHUNK_SIZE];   // raw - z_x  (∈ [-255,254])
+    logic signed [9:0]        qc           [CHUNK_SIZE];   // raw - z_x
     always_comb begin
         for (int i = 0; i < CHUNK_SIZE; i++) begin
             fifo_elem_raw[i] = row_fifo[rd_ptr][i*DATA_W +: DATA_W];
@@ -130,12 +120,7 @@ module layer_norm #(
             row_fifo[row_fifo_wr_addr] <= row_fifo_wr_data;
     end
 
-    // ====================================================================
-    // Accumulators (signed, sized for worst case C=1536, q∈[-255,254])
-    //   |Σq|       ≤ 1536 * 255   ≈ 2^19   --> 32-bit safe
-    //   Σq²        ≤ 1536 * 65025 ≈ 2^27   --> 32-bit safe
-    //   C * Σq²    ≤ 1536 * 2^27  ≈ 2^37.5 --> need 40-bit
-    // ====================================================================
+    // Accumulators (signed, sized for worst case C=1536, q in [-255,254])
     logic signed [31:0]  acc_sum;
     logic signed [31:0]  acc_sum_sq;
 
@@ -147,9 +132,7 @@ module layer_norm #(
     logic signed [31:0]  reg_acc_sum;
     logic signed [12:0]  reg_C_lat;
 
-    // ====================================================================
     // Input adder trees (LOAD_ACC) -- accumulate centered q = x - z_x
-    // ====================================================================
     logic signed [13:0] in_chunk_sum;
     logic signed [21:0] in_chunk_sum_sq;
     logic signed [13:0] in_sum_tree    [0:SHIFT_LEN][0:REDUCE_TREE_SIZE-1];
@@ -207,9 +190,7 @@ module layer_norm #(
         in_chunk_sum_sq = in_sum_sq_tree[SHIFT_LEN][0];
     end
 
-    // ====================================================================
     // Variance datapath (combinational on acc_sum / acc_sum_sq / c_reg)
-    // ====================================================================
     logic signed [44:0] reg_sum_sq_x_C;
     logic signed [63:0] reg_sum_squared;
 
@@ -233,9 +214,7 @@ module layer_norm #(
             var_clamped = var_signed[39:0];
     end
 
-    // ====================================================================
     // Inverse square root LUT (combinational)
-    // ====================================================================
     logic [15:0] isqrt_data;
     isqrt_log_lut u_isqrt_log_lut (
         .clk    (clk),
@@ -244,9 +223,7 @@ module layer_norm #(
         .data   (isqrt_data)
     );
 
-    // ====================================================================
     // Param buffer prefetch
-    // ====================================================================
     always_comb begin
         if (current_state == MATH_PIPE)
             param_rd_addr = '0;
@@ -301,9 +278,7 @@ module layer_norm #(
         end
     end
 
-    // ====================================================================
     // FSM next state
-    // ====================================================================
     always_comb begin
         next_state = current_state;
         case (current_state)
@@ -327,9 +302,7 @@ module layer_norm #(
 
     assign ready = (current_state == IDLE) || (current_state == LOAD_ACC);
 
-    // ====================================================================
     // Sequential datapath
-    // ====================================================================
     always_ff @(posedge clk) begin
         if (!rst_n) begin
             acc_sum         <= '0;

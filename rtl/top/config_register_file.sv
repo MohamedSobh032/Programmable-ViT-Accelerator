@@ -1,15 +1,14 @@
 // =============================================================================
-// Module  : control_register_file
+// Module  : config_register_file
 // =============================================================================
-// Centralized register storage for all ViA² accelerator configuration.
+// Runtime configuration register file
 //
-// Written by axilite_regs via a simple write port (cfg_wr_en / addr / data).
-// Read back by axilite_regs via a combinational read port (cfg_rd_addr --> cfg_rd_data).
+// Written by axilite_regs via a simple write port (cfg_wr_en, cfg_wr_addr, cfg_wr_data).
+// Read back by axilite_regs via a combinational read port (cfg_rd_addr produces cfg_rd_data).
 //
-// Word indices 0 and 1 (CTRL / STATUS) are handled inside axilite_regs and
-// never appear here.
+// (CTRL / STATUS) are handled inside axilite_regs and never appear here
 //
-//  Register Map 
+//  Register Map (we put it here for easy reference)
 //
 //   Word  Offset  Name                   Width   Description
 //   ----  ------  ---------------------  ------  ----------------------------
@@ -24,9 +23,9 @@
 //    14   0x38    cfg_dram_addr_weight   32-bit  DRAM base for weights
 //    15   0x3C    cfg_dram_addr_bias     32-bit  DRAM base for bias
 //    16   0x40    cfg_dram_addr_out      32-bit  DRAM base for output
-//    17   0x44    cfg_ln_num_chunks       7-bit  LayerNorm num_chunks
-//    18   0x48    cfg_ln_cfg_packed      21-bit  {n_gamma[20:16], z_y[15:8], z_x[7:0]}
-//    19-22       (removed – legacy PS-driven DMA registers)
+//    17   0x44    cfg_ln_num_chunks       7-bit  LayerNorm num_chunks <- C / SA_DIM
+//    18   0x48    cfg_ln_cfg_packed      21-bit  {n_gamma[20:16], z_y[15:8], z_x[7:0]} <- Shift, Zero-points
+//    19-22        (currently unused)
 //    23   0x5C    cfg_am_is_last_row_win  1-bit  Bottom-edge window flag
 //    24   0x60    cfg_am_is_last_col_win  1-bit  Right-edge window flag
 //    25   0x64    cfg_dram_wt_q          32-bit  DRAM base for Q weights
@@ -50,7 +49,7 @@
 //
 // =============================================================================
 
-module control_register_file #(
+module config_register_file #(
     parameter int DIM_WIDTH  = 16,
     parameter int REQUANT_CHANNELS = 384,
     parameter int CFG_ADDR_W = 8,
@@ -65,19 +64,19 @@ module control_register_file #(
     input  logic [CFG_ADDR_W-1:0]       cfg_wr_addr,    // word index
     input  logic [CFG_DATA_W-1:0]       cfg_wr_data,
 
-    //  Read port (to axilite_regs, combinational) 
+    //  Combinational Read port (to axilite_regs)
     input  logic [CFG_ADDR_W-1:0]       cfg_rd_addr,    // word index
     output logic [CFG_DATA_W-1:0]       cfg_rd_data,
 
     //  Configuration Outputs 
-    // Layer dimensions
+    //  Layer dimensions
     output logic [DIM_WIDTH-1:0]        cfg_m_dim,
     output logic [DIM_WIDTH-1:0]        cfg_c_dim,
     output logic [DIM_WIDTH-1:0]        cfg_c_mlp_dim,
     output logic [DIM_WIDTH-1:0]        cfg_num_heads,
     output logic [DIM_WIDTH-1:0]        cfg_head_dim,
 
-    // Activation / non-linear config
+    //  Activation / non-linear config
     output logic                        cfg_use_relu,
     output logic                        cfg_residual_enable [0:1],
     output logic signed [31:0]          cfg_residual_a_multiplier [0:1],
@@ -88,14 +87,14 @@ module control_register_file #(
     output logic signed [7:0]           cfg_residual_b_zero_point [0:1],
     output logic signed [7:0]           cfg_residual_out_zero_point [0:1],
 
-    // DRAM addresses (32-bit byte addresses)
+    //  DRAM addresses (32-bit byte addresses)
     output logic [31:0]                 cfg_dram_addr_act,
     output logic [31:0]                 cfg_dram_addr_weight,
     output logic [31:0]                 cfg_dram_addr_bias,
     output logic [31:0]                 cfg_dram_addr_out,
     output logic [31:0]                 cfg_dram_requant,
 
-    // LayerNorm config (C2 packed: {n_gamma[20:16], z_y[15:8], z_x[7:0]})
+    //  LayerNorm config (packed: {n_gamma[20:16], z_y[15:8], z_x[7:0]})
     output logic [6:0]                  cfg_ln_num_chunks,
     output logic signed [7:0]           cfg_ln1_z_x,
     output logic signed [7:0]           cfg_ln1_z_y,
@@ -104,17 +103,17 @@ module control_register_file #(
     output logic signed [7:0]           cfg_ln2_z_y,
     output logic        [4:0]           cfg_ln2_n_gamma,
 
-    // Attention mask
+    //  Attention mask
     output logic                        cfg_am_use_shift_win,
     output logic                        cfg_am_is_last_row_win,
     output logic                        cfg_am_is_last_col_win,
 
-    // Softmax LUT-domain scaling
+    //  Softmax LUT-domain scaling
     output logic signed [31:0]          cfg_softmax_input_scale_m,
     output logic signed [7:0]           cfg_softmax_input_scale_shift,
     output logic                        cfg_new_block,
 
-    // Per-phase DRAM bases for controller-driven DMA loads (words 25..37)
+    //  Per-phase DRAM bases for controller-driven DMA loads (25-37)
     output logic [31:0]                 cfg_dram_wt_q,
     output logic [31:0]                 cfg_dram_wt_k,
     output logic [31:0]                 cfg_dram_wt_v,
@@ -135,7 +134,7 @@ module control_register_file #(
 
     logic                               cfg_residual_sel;
 
-    // Word-index constants (match AXI-Lite register map)
+    // Word-index constants
     localparam logic [5:0] W_M_DIM              = 6'd2;         // M dimension (Window^2)
     localparam logic [5:0] W_C_DIM              = 6'd3;         // C dimension (Channels)
     localparam logic [5:0] W_C_MLP_DIM          = 6'd4;         // C MLP dimension
@@ -149,7 +148,7 @@ module control_register_file #(
     localparam logic [5:0] W_DRAM_OUT           = 6'd16;        // DRAM base for output
     localparam logic [5:0] W_LN_NUM_CHUNKS      = 6'd17;        // LayerNorm num_chunks
     localparam logic [5:0] W_LN_CFG             = 6'd18;        // LN packed cfg {n_gamma,z_y,z_x}
-    // 6'd19 -> 6'd22 removed (legacy PS-driven DMA registers)
+    // 19-22 currently unused
     localparam logic [5:0] W_AM_IS_LAST_ROW_WIN = 6'd23;        // Bottom-edge window flag
     localparam logic [5:0] W_AM_IS_LAST_COL_WIN = 6'd24;        // Right-edge window flag
     localparam logic [5:0] W_DRAM_WT_Q          = 6'd25;        // DRAM base for Q weights
@@ -168,21 +167,19 @@ module control_register_file #(
     localparam logic [5:0] W_AM_USE_SHIFT_WIN   = 6'd38;        // Use shifted attention mask
     localparam logic [5:0] W_SOFTMAX_SCALE_M    = 6'd39;        // Softmax LUT-domain Q31 multiplier
     localparam logic [5:0] W_SOFTMAX_SCALE_SHIFT= 6'd40;        // Softmax LUT-domain shift
-    localparam logic [5:0] W_NEW_BLOCK         = 6'd41;        // 1=Prefetch GELU LUT before FMIB
+    localparam logic [5:0] W_NEW_BLOCK         = 6'd41;         // 1=Prefetch GELU LUT before FMIB
     localparam logic [5:0] W_RESIDUAL_SEL       = 6'd42;        // 0=PROJ residual, 1=MLP2 residual
-    localparam logic [5:0] W_RESIDUAL_A_MULT    = 6'd43;
+    localparam logic [5:0] W_RESIDUAL_A_MULT    = 6'd43;        // Multiplier for first residual input
     localparam logic [5:0] W_RESIDUAL_A_CFG     = 6'd44;        // {input_zp[15:8], shift[7:0]}
-    localparam logic [5:0] W_RESIDUAL_B_MULT    = 6'd45;
+    localparam logic [5:0] W_RESIDUAL_B_MULT    = 6'd45;        // Multiplier for second residual input
     localparam logic [5:0] W_RESIDUAL_B_CFG     = 6'd46;        // {input_zp[15:8], shift[7:0]}
     localparam logic [5:0] W_RESIDUAL_OUT_CFG   = 6'd47;        // {enable[31], out_zp[7:0]}
     localparam logic [5:0] W_LN2_CFG            = 6'd48;        // LN2 packed cfg {n_gamma,z_y,z_x}
-    localparam logic [5:0] W_DRAM_BIAS_PROJ     = 6'd49;
-    localparam logic [5:0] W_DRAM_BIAS_RPB      = 6'd50;
-    localparam logic [5:0] W_DRAM_GELU_LUT      = 6'd51;
+    localparam logic [5:0] W_DRAM_BIAS_PROJ     = 6'd49;        // DRAM base for PROJ bias (also used for residual bias when W_RESIDUAL_SEL=0)
+    localparam logic [5:0] W_DRAM_BIAS_RPB      = 6'd50;        // DRAM base for Row-Parallel Block (RPB) bias
+    localparam logic [5:0] W_DRAM_GELU_LUT      = 6'd51;        // DRAM base for packed GELU LUT
 
-    // =========================================================================
-    // Register write
-    // =========================================================================
+    // Register write logic
     always_ff @(posedge clk) begin
         if (!rst_n || soft_reset) begin
             cfg_m_dim              <= '0;
@@ -302,7 +299,7 @@ module control_register_file #(
         end
     end
 
-    // Register read
+    // Register read logic (combinational)
     always_comb begin
         case (cfg_rd_addr)
             W_M_DIM:              cfg_rd_data = {16'd0, cfg_m_dim};

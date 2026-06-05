@@ -2,7 +2,7 @@
 // via2_regs.h - ViA^2 accelerator register map for Zynq-7000 (Zedboard)
 // =============================================================================
 // AXI-Lite slave is mapped at 0x43C0_0000 by the BD (M_AXI_GP0).
-// Register layout matches rtl/control/control_register_file.sv and
+// Register layout matches rtl/control/config_register_file.sv and
 // rtl/control/axilite_regs.sv (CTRL/STATUS = words 0/1).
 // =============================================================================
 #ifndef VIA2_REGS_H_

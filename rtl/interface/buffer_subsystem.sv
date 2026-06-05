@@ -1,51 +1,41 @@
 // ============================================================================
 // buffer_subsystem
 // ============================================================================
-// Width-reshape bridge between the DMA domain (128-bit AXI words from
-// mem_controller) and the compute domain (SA_DIM-wide INT8 row arrays in
-// processing_core's linearised BRAMs).
+//  Width-reshape bridge between the DMA domain and the compute domain.
 //
 //  MRU Unpacker (DMA --> Compute) 
 //
-//   The MRU delivers 128-bit beats sequentially. Each processing_core BRAM
-//   row is SA_DIM × 8 bits wide. When SA_DIM > 16, a single row spans
-//   multiple AXI beats:  BEATS_PER_ROW = (SA_DIM * 8) / 128.
+//   The MRU delivers beats sequentially. Each processing_core BRAM row is SA_DIM * DATA_WIDTH bits wide
+//   When SA_DIM > AXI_DATA_W / DATA_WIDTH, a single row spans multiple AXI beats with the following eqn:
+//  
+//   BEATS_PER_ROW = (SA_DIM * DATA_WIDTH) / AXI_DATA_W
 //
-//   The unpacker accumulates BEATS_PER_ROW beats in a shift buffer, then
-//   commits the assembled row to the correct processing_core BRAM via the
-//   (row, col) write interface. The base address is supplied externally by
-//   the AGU and wired directly to the processing_core write port - this
-//   block only owns row/col counting. If BEATS_PER_ROW = 1 (e.g.
-//   SA_DIM=16), each beat is committed immediately with no buffering.
+//  The unpacker buffers incoming beats until a full row is assembled, then writes it to BRAM.
+//  It only manages the (row, col) offsets, while the AGU provides the base address.
+//  If a row fits in exactly one beat, buffering is skipped and it writes immediately.
 //
 //   Routing by xfer_type:
 //     000 --> FMIB  (fmib_wr_*)
 //     001 --> WT    (wt_wr_*)
 //     010 --> BIAS  (bias_wr_*)
-//     011 --> LN param buffer (BEATS_PER_ROW γ-beats then BEATS_PER_ROW β-beats
-//                            assembled into one (γ ‖ β) row)
+//     011 --> LN param buffer (BEATS_PER_ROW gamma beats then BEATS_PER_ROW beta beats assembled into one (gamma, beta) row)
 //     101 --> requant parameter buffer (packed multiplier/shift/zp/dyadic rows)
 //
 //  MWU Packer (Compute --> DMA) 
 //
-//   The MWU reads 128-bit beats from the chip. The packer reads a full
-//   SA_DIM-wide row from the Activation Buffer (AB Port C via ab_out_data),
-//   then slices it into the specific 128-bit beat the MWU is requesting.
-//   A 1-cycle pipeline register (bir_q) aligns the beat-slice MUX with the
-//   synchronous BRAM read latency inside processing_core.
+//  The packer reads a full row from the Activation Buffer and slices it into beats for the MWU
+//  A 1-cycle register aligns this slicing with the BRAM's read latency
 //
 //  LN Param Assembly 
 //
-//   When xfer_type=011, BEATS_PER_ROW γ-beats are assembled into a γ chunk,
-//   then BEATS_PER_ROW β-beats into a β chunk; on the final β-beat
-//   ln_param_wr_en pulses with the concatenated (β ‖ γ) row.
+//  Collects gamma beats then beta beats to form complete chunks
+//  Once both are assembled, it writes the concatenated (beta ‖ gamma) row at once
 //
-//  AGU/controller coexistence 
+//  AGU/Controller Coexistence 
 //
-//   This block drives the same preload pins the AGU/controller normally
-//   drives. For integration testing, the AGU/controller is held idle so
-//   there is no contention. A future production wiring should add a
-//   mux/arbiter between AGU writes and DMA writes.
+//  This block shares preload pins with the AGU. During testing, the AGU is kept idle to prevent conflicts 
+//
+//  Future designs should add an arbiter to multiplex between AGU and DMA writes
 // ============================================================================
 
 module buffer_subsystem #(
@@ -66,24 +56,24 @@ module buffer_subsystem #(
     parameter int AB_ADDR_W    = $clog2(AB_DEPTH),
 
     // Derived packing constants
-    parameter int ELEMS_PER_BEAT  = AXI_DATA_W / DATA_WIDTH,              // 16
-    parameter int BEATS_PER_ROW   = (SA_DIM * DATA_WIDTH) / AXI_DATA_W,   // e.g. 1 for SA_DIM=16
+    parameter int ELEMS_PER_BEAT  = AXI_DATA_W / DATA_WIDTH,              // 8 for DATA_WIDTH=8, AXI_DATA_W=64
+    parameter int BEATS_PER_ROW   = (SA_DIM * DATA_WIDTH) / AXI_DATA_W,   // 1 for SA_DIM=8, AXI_DATA_W = 64
     parameter int BIAS_ELEMS_PER_BEAT = AXI_DATA_W / BIAS_WIDTH,
     parameter int BIAS_BEATS_PER_ROW  = (SA_DIM * BIAS_WIDTH + AXI_DATA_W - 1) / AXI_DATA_W,
-        parameter int MAX_UNPACK_BEATS    = (BIAS_BEATS_PER_ROW > BEATS_PER_ROW)
+    parameter int MAX_UNPACK_BEATS    = (BIAS_BEATS_PER_ROW > BEATS_PER_ROW)
                                                                             ? ((BIAS_BEATS_PER_ROW > ((SA_DIM * (32 + 8 + DATA_WIDTH + 1) + AXI_DATA_W - 1) / AXI_DATA_W))
-                                                                                ? BIAS_BEATS_PER_ROW : ((SA_DIM * (32 + 8 + DATA_WIDTH + 1) + AXI_DATA_W - 1) / AXI_DATA_W))
+                                                                            ? BIAS_BEATS_PER_ROW : ((SA_DIM * (32 + 8 + DATA_WIDTH + 1) + AXI_DATA_W - 1) / AXI_DATA_W))
                                                                             : ((BEATS_PER_ROW > ((SA_DIM * (32 + 8 + DATA_WIDTH + 1) + AXI_DATA_W - 1) / AXI_DATA_W))
-                                                                                ? BEATS_PER_ROW : ((SA_DIM * (32 + 8 + DATA_WIDTH + 1) + AXI_DATA_W - 1) / AXI_DATA_W)),
+                                                                            ? BEATS_PER_ROW : ((SA_DIM * (32 + 8 + DATA_WIDTH + 1) + AXI_DATA_W - 1) / AXI_DATA_W)),
 
-    // LN parameter buffer (C2: signed INT8 M_gamma + signed INT16 b_int)
+    // LN parameter buffer (signed INT8 M_gamma + signed INT16 b_int)
     parameter int LN_MAX_CHUNKS    = 96,
     parameter int LN_PARAM_ADDR_W  = $clog2(LN_MAX_CHUNKS),
     parameter int LN_GAMMA_W       = 8,
     parameter int LN_BETA_W        = 16,
-    parameter int LN_GAMMA_BITS    = SA_DIM * LN_GAMMA_W,                 // 128
-    parameter int LN_BETA_BITS     = SA_DIM * LN_BETA_W,                  // 256
-    parameter int LN_PARAM_ROW_W   = LN_GAMMA_BITS + LN_BETA_BITS,        // 384
+    parameter int LN_GAMMA_BITS    = SA_DIM * LN_GAMMA_W,
+    parameter int LN_BETA_BITS     = SA_DIM * LN_BETA_W,
+    parameter int LN_PARAM_ROW_W   = LN_GAMMA_BITS + LN_BETA_BITS,
     parameter int LN_BEATS_GAMMA   = (LN_GAMMA_BITS + AXI_DATA_W - 1) / AXI_DATA_W,
     parameter int LN_BEATS_BETA    = (LN_BETA_BITS  + AXI_DATA_W - 1) / AXI_DATA_W,
     parameter int LN_BEAT_CNT_W    = $clog2((LN_BEATS_BETA > LN_BEATS_GAMMA ?
@@ -99,9 +89,9 @@ module buffer_subsystem #(
                                       ? $clog2(REQUANT_SLOT_DEPTH) : 1,
     parameter int REQUANT_BEAT_CNT_W = $clog2(REQUANT_BEATS_PER_ROW + 1),
 
-    // Runtime M-dimension width (element-space)
-    parameter int DIM_W = 16
-    , parameter int SM_VECTOR_DIM = 49
+    // Runtime M-dimension width
+    parameter int DIM_W = 16, 
+    parameter int SM_VECTOR_DIM = 49
 ) (
     input  logic                              clk,
     input  logic                              rst_n,
@@ -130,8 +120,8 @@ module buffer_subsystem #(
     input  logic                              buf_bias_a_wr_en,
     input  logic [AXI_DATA_W-1:0]             buf_bias_a_wr_data,
 
-    // MWU read-back interface. Step strobes track the MWU rd_ptr updates;
-    // the AGU owns base addressing.
+    // MWU read-back interface. Step strobes track the MWU rd_ptr updates
+    // the AGU owns base addressing
     input  logic [BUF_ADDR_W-1:0]             mwu_beat_idx,
     input  logic                              mwu_rd_advance,
     input  logic                              mwu_rd_rewind,
@@ -156,15 +146,15 @@ module buffer_subsystem #(
     output logic [BIAS_ADDR_W-1:0]            bias_wr_col_addr,
     output logic signed [BIAS_WIDTH-1:0]      bias_wr_data [SA_DIM],
 
-    // AB readback (MWU packer source - xfer_type=100). Base wired
-    // externally by AGU; this block only emits the row/col counter.
+    // AB readback (MWU packer source - xfer_type=100)
+    // Base wired externally by AGU, this block only emits the row/col counter
     output logic [AB_ADDR_W-1:0]              ab_rd_row_c,
     output logic [AB_ADDR_W-1:0]              ab_rd_col_c,
     input  logic signed [DATA_WIDTH-1:0]      ab_out_data [SA_DIM],
 
-    //  LN parameter buffer write port (assembled from γ + β beats) 
-    // The buffer row is (β chunk ‖ γ chunk) = LN_PARAM_ROW_W = 384 bits,
-    // independent of AXI width. γ is INT8, β is INT16 (C2 layout).
+    // LN parameter buffer write port (assembled from gamma + beta beats) 
+    // The buffer row is (beta chunk ‖ gamma chunk)
+    // gamma is INT8, beta is INT16
     output logic                              ln_param_wr_en,
     output logic [LN_PARAM_ADDR_W-1:0]        ln_param_wr_addr,
     output logic [LN_PARAM_ROW_W-1:0]         ln_param_wr_data,

@@ -5,7 +5,7 @@
 //   via_top          - controller_core + agu_core + processing_core
 //   interface_top    - axilite_regs + mem_controller + buffer_subsystem +
 //                       dram_address_handler
-//   control_register_file - AXI-Lite-programmed config registers
+//   config_register_file - AXI-Lite-programmed config registers
 //
 // Clock / reset topology:
 //   All logic shares a single clk.  Soft reset (from axilite_regs) propagates
@@ -176,7 +176,7 @@ module system_top #(
     //  Internal nets 
     // =========================================================================
 
-    // interface_top <--> control_register_file (CRF bridge)
+    // interface_top <--> config_register_file (CRF bridge)
     logic                       cfg_wr_en;
     logic [CFG_ADDR_W-1:0]      cfg_wr_addr;
     logic [CFG_DATA_W-1:0]      cfg_wr_data;
@@ -472,8 +472,8 @@ module system_top #(
         end
     end
 
-    //  control_register_file 
-    control_register_file #(
+    //  config_register_file 
+    config_register_file #(
         .DIM_WIDTH        (DIM_WIDTH),
         .REQUANT_CHANNELS (REQUANT_CHANNELS),
         .CFG_ADDR_W       (CFG_ADDR_W),
