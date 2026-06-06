@@ -145,7 +145,7 @@ module tb_system_via_top_vip;
     localparam logic [15:0] T_HEADS    = 16'd24;
     localparam logic [15:0] T_HEAD_DIM = 16'd32;
     localparam logic [6:0]  T_LN_CHUNKS= T_C / SA_DIM;
-    localparam logic [31:0] T_LN_CFG   = 32'h0000_0000; // C2 LN packed cfg (z_x=0, z_y=0, n_gamma=0)
+    localparam logic [31:0] T_LN_CFG   = 32'h0000_0000; // LN packed cfg (z_x=0, z_y=0, n_gamma=0)
 
     localparam string VEC_DIR_DEFAULT = "software_verifications/top/full_swin_vectors/s0_b0/w000";
     string vec_dir;
