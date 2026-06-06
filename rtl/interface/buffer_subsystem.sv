@@ -175,23 +175,14 @@ module buffer_subsystem #(
     output logic                              pack_busy
 );
 
-    // =====================================================================
-    //   MRU UNPACKER  
-    // Accumulates BEATS_PER_ROW 128-b beats into one SA_DIM-wide row, then
-    // pulses the corresponding processing_core preload write enable.
-    //
-    // Zero-latency commit: when the last beat of a row arrives, the write
-    // enable fires on the SAME cycle. Previous beats are sourced from
-    // beat_buf; the last beat is taken directly from dma_beat_data.
-    // =====================================================================
-
+    // MRU UNPACKER
     logic [2:0]                        unpack_type_r;    // latched destination
     logic [$clog2(MAX_UNPACK_BEATS > 1 ? MAX_UNPACK_BEATS : 2)-1:0] beat_in_row;
     logic [FMIB_ADDR_W-1:0]           row_count;        // rows committed so far (widest addr)
     logic [AXI_DATA_W-1:0]            beat_buf [MAX_UNPACK_BEATS];
     logic [$clog2(MAX_UNPACK_BEATS + 1)-1:0] unpack_beats_per_row;
 
-    // Active DMA-side beat for the latched channel (only one fires at a time).
+    // Active DMA-side beat for the latched channel (only one fires at a time)
     logic                              dma_beat_valid;
     logic [AXI_DATA_W-1:0]            dma_beat_data;
 
@@ -209,9 +200,7 @@ module buffer_subsystem #(
         endcase
     end
 
-    //  Combinational commit detection 
-    // commit_row fires on the SAME cycle as the last beat arrives: no
-    // registered delay. Row count and beat index are still registered.
+    // Combinational commit detection 
     logic                              commit_row;
     logic [FMIB_ADDR_W-1:0]           commit_row_idx;
     logic [2:0]                        commit_type;
@@ -261,13 +250,7 @@ module buffer_subsystem #(
         end
     end
 
-    // unpack_busy clearing: drop on next unpack_start (simple heuristic;
-    // TB-driven so no harm if it stays high until next transfer).
-
-    //  Convert active beats --> SA_DIM-wide INT8 row 
-    // For the commit cycle: beats 0..N-2 come from beat_buf (already stored
-    // on previous cycles), beat N-1 (the last) comes directly from
-    // dma_beat_data to avoid the 1-cycle register delay.
+    // Convert active beats to SA_DIM-wide INT8 row
     function automatic void assemble_row(
         input  logic [AXI_DATA_W-1:0] beats [MAX_UNPACK_BEATS],
         output logic signed [DATA_WIDTH-1:0] row_out [SA_DIM]
@@ -296,16 +279,10 @@ module buffer_subsystem #(
     logic signed [BIAS_WIDTH-1:0] bias_row_elems_raw   [SA_DIM];
     logic signed [BIAS_WIDTH-1:0] bias_row_elems       [SA_DIM];
 
-    // Per-channel element-space row/col counters (declared early; updated
-    // in the always_ff below). Needed up here so the tail-lane mask can
-    // read the current axis offset for the active commit_type.
     logic [FMIB_ADDR_W-1:0] fmib_row_q, fmib_col_q;
     logic [WT_ADDR_W-1:0]   wt_row_q,   wt_col_q;
     logic [BIAS_ADDR_W-1:0] bias_row_q, bias_col_q;
 
-    // Forward-declared so the tail-lane masking (further below in source
-    // order, but evaluated combinationally) can pick the correct wrap
-    // dimension per channel. Driven by the unpack_phase_q latch logic.
     localparam logic [3:0] PH_S         = 4'd4;
     localparam logic [3:0] PH_MLP_GEMM1 = 4'd9;
     logic [3:0]            unpack_phase_q;
@@ -331,20 +308,8 @@ module buffer_subsystem #(
         assemble_bias_row(merged, bias_row_elems_raw);
     end
 
-    //  Tail-lane masking 
-    // When cfg_m_dim is not a multiple of SA_DIM, the final beat along the
-    // vector axis carries fewer than SA_DIM valid elements. The DMA
-    // producer pads each beat to a full AXI word but the upper lanes are
-    // garbage. Zero those lanes here so downstream BRAMs (and ultimately
-    // the systolic array via row_active/col_active masking) see clean
-    // input. The vector axis depends on commit_type:
-    //   FMIB  (MODE_COL): vector spans rows  --> use fmib_row_q
-    //   WT    (MODE_ROW): vector spans cols  --> use wt_col_q
-    //   BIAS  (MODE_ROW): vector spans cols  --> use bias_col_q
-    // The wrap dimension depends on the channel:
-    //   FMIB  (MODE_COL): rows  --> cfg_m_dim
-    //   WT    (MODE_ROW): cols  --> wt_n_out   (cfg_c_dim or cfg_c_mlp_dim)
-    //   BIAS  (MODE_ROW): cols  --> bias_n_out (cfg_c_dim or cfg_c_mlp_dim)
+    // Tail-lane masking for partial rows
+    // When the row count exceeds the configured dimension, or when the final tile is narrower than SA_DIM
     logic [DIM_W:0]   fmib_valid_lanes;
     logic [DIM_W:0]   wt_valid_lanes;
     logic [DIM_W:0]   bias_valid_lanes;
@@ -383,30 +348,7 @@ module buffer_subsystem #(
         end
     end
 
-    //  Drive processing_core preload pins from commit 
-    // Each commit writes one full SA_DIM-wide row. The skewed_bank_agu
-    // inside bram_*_top expects element-space (row, col). One beat covers
-    // SA_DIM elements along one axis (the "vector" axis):
-    //   MODE_ROW (WT, BIAS): vector spans SA_DIM cols at fixed row.
-    //                       After each beat, col += SA_DIM.
-    //                       When col reaches cfg_m_dim, wrap to 0 and row++.
-    //   MODE_COL (FMIB):     vector spans SA_DIM rows at fixed col.
-    //                       After each beat, row += SA_DIM.
-    //                       When row reaches cfg_m_dim, wrap to 0 and col++.
-    // The base address is wired externally by the AGU.
-
-    //  Per-transfer N_out (column-dimension) latch 
-    // For WT and BIAS unpack the column wrap dimension depends on the
-    // controller phase that triggered the DMA (some weights are C×C, some
-    // are C×C_mlp, etc.). We latch the live phase id at unpack_start and
-    // derive the right N_out for the rest of the transfer.
-    //
-    //   FMIB: column dimension is cfg_c_dim, but FMIB walks rows (MODE_COL)
-    //         so the row-wrap is cfg_m_dim regardless of phase.
-    //   WT:   N_out = cfg_c_mlp_dim for P_MLP_GEMM1, else cfg_c_dim.
-    //   BIAS: N_out = cfg_c_mlp_dim for P_MLP_GEMM1, else cfg_c_dim.
-    //         Since the AGU always reads bias at row=0, BIAS never wraps
-    //         the row counter - col simply increments to N_out and stops.
+    //  Drive processing_core preload pins from commit
     always_ff @(posedge clk) begin
         if (!rst_n || soft_reset) begin
             unpack_phase_q  <= '0;
@@ -433,13 +375,6 @@ module buffer_subsystem #(
                     default: ;
                 endcase
             end else if (commit_row) begin
-                // The wrap conditions use `>=` so non-multiple wrap dim
-                // still wraps cleanly. The LHS comparison is left at full
-                // width (no narrow cast) so the `+ SA_DIM` carry never
-                // gets truncated to the address-width modulus - that
-                // truncation would make the wrap silently miss when
-                // (col_q + SA_DIM) overflows the address width (e.g.
-                // BIAS_ADDR_W=6 with col_q=48: 48+16=64 ≡ 0 mod 64).
                 unique case (commit_type)
                     3'b000: begin // FMIB - MODE_COL: row += SA_DIM, wrap on M_DIM
                         if ((fmib_row_q + SA_DIM) >= cfg_m_dim) begin
@@ -506,34 +441,17 @@ module buffer_subsystem #(
         end
     end
 
-    // =====================================================================
-    //   LN PARAM ASSEMBLER  
-    // C2 layout per LN_MAX_CHUNKS row:
-    //     bits[127:0]   = 16× INT8  signed M_gamma   (γ chunk = 128 b)
-    //     bits[383:128] = 16× INT16 signed b_int     (β chunk = 256 b)
-    //
-    // The DMA streams γ first then β over the WT channel. Beat counts:
-    //     γ beats  = LN_BEATS_GAMMA = ceil(128 / AXI_DATA_W)
-    //     β beats  = LN_BEATS_BETA  = ceil(256 / AXI_DATA_W)
-    //   ZCU104 (AXI=128): 1 + 2 = 3 beats / row
-    //   Zedboard (AXI=64): 2 + 4 = 6 beats / row
-    //
-    // Element 0 lives in the LSBs of each chunk. Beat slot s covers
-    // [s*AXI_DATA_W +: AXI_DATA_W] within its chunk.
-    // =====================================================================
-
+    //   LN PARAM ASSEMBLER 
     logic [LN_BEAT_CNT_W-1:0]        ln_beat_in_chunk;
-    logic                            ln_chunk_phase;    // 0=γ, 1=β
+    logic                            ln_chunk_phase;    // 0= gamma, 1= beta
     logic [LN_PARAM_ADDR_W-1:0]      ln_chunk_idx;
     logic [LN_GAMMA_BITS-1:0]        ln_gamma_buf;
     logic [LN_BETA_BITS-1:0]         ln_beta_buf;
-    logic                            ln_buf_rst_q; // registered reset for large ln param buffers
+    logic                            ln_buf_rst_q;      // registered reset for large ln param buffers
     logic [REQUANT_BEAT_CNT_W-1:0]   requant_beat_in_row;
     logic [REQUANT_PARAM_ADDR_W-1:0] requant_row_idx;
     logic [REQUANT_PAD_W-1:0]        requant_row_buf;
 
-    // Combinational view of the chunk after this beat is shifted in (used
-    // on the final beat so the write enable aligns with the data).
     logic [LN_GAMMA_BITS-1:0]        ln_gamma_next;
     logic [LN_BETA_BITS-1:0]         ln_beta_next;
     logic [REQUANT_PAD_W-1:0]        requant_row_next;
@@ -541,7 +459,7 @@ module buffer_subsystem #(
         ln_gamma_next = ln_gamma_buf;
         ln_beta_next  = ln_beta_buf;
         if (ln_chunk_phase == 1'b0) begin
-            // γ phase: insert beat into γ buffer at slot ln_beat_in_chunk
+            // gamma phase
             for (int s = 0; s < LN_BEATS_GAMMA; s++) begin
                 if (s == ln_beat_in_chunk) begin
                     ln_gamma_next[s*AXI_DATA_W +: AXI_DATA_W] =
@@ -549,6 +467,7 @@ module buffer_subsystem #(
                 end
             end
         end else begin
+            // beta phase
             for (int s = 0; s < LN_BEATS_BETA; s++) begin
                 if (s == ln_beat_in_chunk) begin
                     ln_beta_next[s*AXI_DATA_W +: AXI_DATA_W] =
@@ -631,7 +550,7 @@ module buffer_subsystem #(
         end
     end
 
-    // Registered reset for ln param buffers (breaks long route state0 --> FDRE/R)
+    // Registered reset for ln param buffers
     always_ff @(posedge clk)
         ln_buf_rst_q <= soft_reset || !rst_n;
 
@@ -650,27 +569,7 @@ module buffer_subsystem #(
         end
     end
 
-    // =====================================================================
-    //   MWU PACKER  
-    // mem_controller's MWU walks mwu_beat_idx in 128-b word units and
-    // is designed for a SYNCHRONOUS BRAM (1-cycle latency from address to
-    // data). The MWU's S_PF state already absorbs that 1-cycle latency.
-    //
-    // The on-chip AB BRAM is currently COMBINATIONAL, however, so we
-    // register the Port-C row address (and the in-row beat index) here to
-    // inject exactly that 1-cycle of latency into the readback path. From
-    // the MWU's perspective the path now looks synchronous.
-    //
-    // 
-    //  Resulting alignment with sync BRAM:
-    //    T   : MWU drives mwu_beat_idx=base; packer drives row=0
-    //          combinationally; sync BRAM samples it.
-    //    T+1 : BRAM presents row 0; MWU's S_PF captures into data_reg
-    //          and bumps rd_ptr; packer now drives row=1.
-    //    T+2 : BRAM presents row 1; S_W_BEAT ships row 0 from data_reg
-    //          and captures row 1.
-    // =====================================================================
-
+    // MWU PACKER
     logic                            pack_base_loaded;
 
     always_ff @(posedge clk) begin
@@ -821,19 +720,9 @@ module buffer_subsystem #(
         end
     end
 
-    // Drive processing_core's AB Port C (row, col) counters. The base address
-    // is wired externally from the AGU. col advances by SA_DIM per chunk so
-    // the diagonal-bank AGU lands on the correct in-row tile.
     assign ab_rd_row_c = pack_row_q;
     assign ab_rd_col_c = pack_col_q;
 
-    // Slice the SA_DIM-byte BRAM row into the requested AXI-beat slice.
-    // The AB BRAM is SYNCHRONOUS: ab_out_data presented in cycle T+1 was
-    // sampled with the row/col addresses from cycle T. The MWU bumps
-    // rd_ptr in S_AW_SEND so that by S_PF the live `bir` is one ahead of
-    // the data we're slicing. Register `bir` so the slice index matches
-    // the BRAM-read cycle. For BEATS_PER_ROW=1 (AXI=128) `bir` is always
-    // 0 and this register is a no-op - both modes work.
     logic [PACK_BEAT_W-1:0] bir_q;
     always_ff @(posedge clk) begin
         if (!rst_n || soft_reset) bir_q <= '0;
