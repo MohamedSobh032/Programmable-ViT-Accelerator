@@ -428,10 +428,10 @@
 # QuestaSim-64 vlog 2021.1 Compiler 2021.01 Jan 19 2021
 # Start time: 20:47:20 on Jun 03,2026
 # vlog -sv ./rtl/top/config_register_file.sv 
-# -- Compiling module control_register_file
+# -- Compiling module config_register_file
 # 
 # Top level modules:
-# 	control_register_file
+# 	config_register_file
 # End time: 20:47:20 on Jun 03,2026, Elapsed time: 0:00:00
 # Errors: 0, Warnings: 0
 # vlog -sv ./rtl/control/controller_core_pkg.sv
@@ -763,7 +763,7 @@
 # Loading work.tb_full_swin_transformer(fast)
 # Loading work.system_top_stage_node(fast)
 # Loading work.system_top(fast)
-# Loading work.control_register_file(fast)
+# Loading work.config_register_file(fast)
 # Loading work.via_top(fast)
 # Loading work.controller_core_pkg(fast)
 # Loading work.controller_core(fast)
