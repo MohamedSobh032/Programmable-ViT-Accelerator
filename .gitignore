@@ -47,9 +47,12 @@ via2_stage*_payload.h
 sd_card
 
 # Ignore log files and memory dumps
-software_verifications/top/full_swin_vectors/*
+software_verifications/**/*.mem
+tests/**/*.mem
 *.bin
 *.txt
-!requirements.txt
 *.json
 *.log
+
+# Don't ignore requirements.txt
+!requirements.txt
