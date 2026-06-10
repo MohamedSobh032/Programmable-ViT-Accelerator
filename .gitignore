@@ -29,7 +29,7 @@ vivado*.jou
 run_sim*
 standalone_xsim
 *.xpr
-project_1*
+*.bat
 
 # Ignore Vitis generated files
 _ide
